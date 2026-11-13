@@ -7,6 +7,7 @@
   const KEY = (id) => 'tagohub.layout.' + id;
 
   const S = { route: null, stops: [], cells: {}, sel: null, rows: 4, savedAt: 0 };
+  const city = () => $('#city').value;
 
   function hint(msg, ms = 4000) {
     const el = $('#hint');
@@ -139,7 +140,7 @@
     if (!no) return hint('노선 번호를 넣으세요.');
     hint('노선을 찾는 중…', 0);
     try {
-      const r = await api('/api/bus/routes', { city: 'seoul', no });
+      const r = await api('/api/bus/routes', { city: city(), no });
       if (!r.routes || !r.routes.length) return hint('그 번호의 노선이 없습니다.');
       await loadRoute(r.routes[0].routeId);
     } catch (e) { hint(e.message); }
@@ -148,7 +149,7 @@
   async function loadRoute(id) {
     hint('노선 정보를 불러오는 중…', 0);
     try {
-      const d = await api('/api/bus/route', { city: 'seoul', route: id });
+      const d = await api('/api/bus/route', { city: city(), route: id });
       S.route = { id, no: d.info.routeNo, start: d.info.start, end: d.info.end };
       S.stops = (d.stops || []).filter((s) => s.id).sort((a, b) => (a.ord || 0) - (b.ord || 0));
       S.cells = {}; S.sel = null; S.savedAt = 0;
