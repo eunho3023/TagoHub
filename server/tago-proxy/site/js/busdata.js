@@ -1007,6 +1007,9 @@ export const OUTSIDE_TIMES = [
   { box: [35.95, 36.20, 127.10, 127.45], label: "완주 고산북부권 마을버스 시간표 (완주군시설관리공단)", url: "https://www.wjss.or.kr/index.do?contentsSid=262" },
   // 영덕군 시내버스 운행시간표 (영덕군 누리집, CC 저작자표시-비영리-변경금지라 옮기지 않음)
   { city: "37350", label: "영덕 시내버스 운행시간표 (영덕군)", url: "https://www.yd.go.kr/?p=32933" },
+  // 곡성·무안 군내버스: 군청 누리집 표가 방면별 출발·회차표라 우리 노선(갈래 번호)과 1:1 로 안 맞음 → 틀린 시간을 넣지 않고 링크만 (2026-12-01)
+  { city: "36320", label: "곡성 군내버스 시간표 (곡성군)", url: "https://gokseong.go.kr/kr/subPage.do?menuNo=103003001000" },
+  { city: "36420", label: "무안 군내버스 운행시간표 (무안군)", url: "https://www.muan.go.kr/www/information/traffic" },
 ];
 /** 이 정류장에 붙일 원본 시간표 링크들: box 는 자리 사각형, city 는 정류장 도시 코드(이웃 군과 겹치지 않게) */
 export const outsideTimes = (lat, lng, city) => OUTSIDE_TIMES.filter((x) => (x.city ? x.city === city :

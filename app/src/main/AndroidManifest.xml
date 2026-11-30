@@ -10,6 +10,8 @@
     <!-- 경로 안내: 화면이 꺼져도 위치를 받는 포그라운드 서비스(안드로이드 14부터 유형 권한 필요)와 그 알림 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- 안드로이드 16 실시간 업데이트(하차 알림을 잠금 화면 위·상태 표시줄 칩으로) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <!-- 승차 알림: 앱을 닫아도 기다리는 버스 도착 정보를 받아 알림 (위치는 안 씀) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

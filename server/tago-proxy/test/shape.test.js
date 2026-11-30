@@ -378,4 +378,7 @@ test("인천: 자료 조각 공식 길이 정류장과 맞으면 앱 모양보�
   const { fileShape } = await import("../src/shape.js");
   assert.equal(await fileShape(envFor(126.71), id), null);
   assert.equal(await fileShape(envFor(126.7001), "GGB200000006"), null);
+  // 대구(DGB…)도 같은 방식
+  const { FILE_FIRST } = await import("../src/shape.js");
+  assert.ok(FILE_FIRST.test("DGB3000650005") && FILE_FIRST.test("ICB165000306") && !FILE_FIRST.test("SEB100100118"));
 });

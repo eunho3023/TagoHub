@@ -633,8 +633,11 @@ async function gpsStored(db, id) {
   return row && String(row.sig).endsWith(":g") ? row.poly : null;
 }
 
-/** 자료 조각 shapes/ 의 공식 노선 길을 앱이 올린 모양보다 먼저 쓰는 지역: 인천(ICB, 인천 BIS 링크 + 표준노드링크, 2026-12-01) */
-export const FILE_FIRST = /^ICB\d{9}$/;
+/**
+ * 자료 조각 shapes/ 의 공공 자료 노선 길을 앱이 올린 모양보다 먼저 쓰는 지역 (2026-12-01):
+ * 인천(ICB, 인천 BIS 링크 + 표준노드링크), 대구(DGB, 대구 버스 도로를 먼저 고른 표준노드링크)
+ */
+export const FILE_FIRST = /^(ICB\d{9}|DGB\d{10})$/;
 /** 자료 조각 shapes/{묶음}.json 의 공식 노선 길 (정류장 90% 가 100m 안을 지날 때만, 노선이 바뀌었으면 null) */
 export async function fileShape(env, id) {
   if (!FILE_FIRST.test(id) || !env.ASSETS) return null;

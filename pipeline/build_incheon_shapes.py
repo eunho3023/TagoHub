@@ -121,8 +121,9 @@ class Roads:
     CELL = (0.002, 0.0025)                          # 약 220m 칸
     BBOX = (150_000, 220_000, 520_000, 580_000)     # 표준노드링크 TM 좌표로 인천·김포·시흥·부천 언저리
 
-    def __init__(self, zip_path):
-        x0, x1, y0, y1 = self.BBOX
+    def __init__(self, zip_path, bbox=None, weight=None):
+        """bbox: 표준노드링크 TM 좌표 (x0, x1, y0, y1), weight(모양): 이 도로를 몇 배 멀게 칠지 (대구: 버스가 안 다니는 도로는 더 멀게)"""
+        x0, x1, y0, y1 = bbox or self.BBOX
         nodes = set()
         with zipfile.ZipFile(zip_path) as z:
             dbf = z.read("MOCT_NODE.dbf")
@@ -141,7 +142,8 @@ class Roads:
             fl = _dbf_fields(dbf, hlen)
             ff, ft = fl["F_NODE"], fl["T_NODE"]
             shp, shx = z.read("MOCT_LINK.shp"), z.read("MOCT_LINK.shx")
-            self.links = []          # (F_NODE, T_NODE, 길이 m, 모양)
+            self.links = []          # (F_NODE, T_NODE, 비용, 모양, 길이 m)
+            self.maxw = 1.0
             self.out = {}            # F_NODE → [링크 번호]
             for k in range(n):
                 s = hlen + k * rlen
@@ -157,12 +159,16 @@ class Roads:
                 geom = [grs80_to_wgs84(*struct.unpack("<dd", shp[o + 16 * j:o + 16 * j + 16])) for j in range(npts)]
                 if len(geom) < 2:
                     continue
+                length = sum(meters(p, q) for p, q in zip(geom, geom[1:]))
                 self.out.setdefault(f, []).append(len(self.links))
-                self.links.append((f, to, sum(meters(p, q) for p, q in zip(geom, geom[1:])), geom))
+                w = weight(geom) if weight else 1.0
+                self.maxw = max(self.maxw, w)
+                # (F_NODE, T_NODE, 길 찾기 비용, 모양, 실제 길이 m)
+                self.links.append((f, to, length * w, geom, length))
         self.nodes = nodes
         cy, cx = self.CELL
         self.grid = {}
-        for li, (_, _, _, geom) in enumerate(self.links):
+        for li, (_, _, _, geom, _) in enumerate(self.links):
             for si, (p, q) in enumerate(zip(geom, geom[1:])):
                 for gy in range(int(min(p[0], q[0]) / cy), int(max(p[0], q[0]) / cy) + 1):
                     for gx in range(int(min(p[1], q[1]) / cx), int(max(p[1], q[1]) / cx) + 1):
@@ -206,41 +212,45 @@ class Roads:
         self.trees[key] = (dist, prev)
         return dist, prev
 
-    def between(self, a, b):
+    def between(self, a, b, factor=1.25, slack=60.0, dev=0.3):
         """a→b 도로 모양. 못 찾거나, 직선의 1.25배+60m 보다 길거나, 직선에서 max(40m, 직선 길이의 30%) 넘게 벗어나면 None
         (짧은 구간에서 한 블록을 돌아 나오는 길을 막음)"""
         if a is None or b is None:
             return None
-        key = (round(a[0], 6), round(a[1], 6), round(b[0], 6), round(b[1], 6))
+        key = (round(a[0], 6), round(a[1], 6), round(b[0], 6), round(b[1], 6), factor, slack, dev)
         if key in self.cache:
             return self.cache[key]
         straight = meters(a, b)
-        limit = straight * 1.25 + 60
-        far = max(40.0, straight * 0.3)
+        limit = straight * factor + slack
+        far = max(40.0, straight * dev)
         res, best = None, float("inf")
         for da, la, oa, pa, sa in self.snaps(a):
-            ga, lena = self.links[la][3], self.links[la][2]
+            ga, lena = self.links[la][3], self.links[la][4]
             for db, lb, ob, pb, sb in self.snaps(b):
                 gb = self.links[lb][3]
                 if la == lb and oa <= ob:
-                    cost, line = ob - oa, [pa] + ga[sa + 1:sb + 1] + [pb]
+                    cost = real = ob - oa
+                    line = [pa] + ga[sa + 1:sb + 1] + [pb]
                 else:
-                    dist, prev = self._tree(self.links[la][1], max(0.0, limit - (lena - oa)))
+                    # 비용(가중) 으로 가장 싼 길, 한도는 실제 길이로 (비용 한도는 가장 큰 가중만큼 넉넉히)
+                    dist, prev = self._tree(self.links[la][1], max(0.0, (limit - (lena - oa)) * self.maxw))
                     mid = dist.get(self.links[lb][0])
                     if mid is None:
                         continue
-                    cost = (lena - oa) + mid + ob
                     chain, v = [], self.links[lb][0]
                     while v != self.links[la][1]:
                         li = prev[v]
                         chain.append(li)
                         v = self.links[li][0]
+                    real = (lena - oa) + sum(self.links[li][4] for li in chain) + ob
+                    cost = (lena - oa) + mid + ob
                     line = [pa] + ga[sa + 1:]
                     for li in reversed(chain):
                         line += self.links[li][3][1:]
                     line += gb[1:sb + 1] + [pb]
                 cost += da + db
-                if cost < best and cost <= limit and all(dist_to_path(q, [a, b]) <= far for q in line):
+                real += da + db
+                if cost < best and real <= limit and all(dist_to_path(q, [a, b]) <= far for q in line):
                     best, res = cost, line
         self.cache[key] = res
         return res

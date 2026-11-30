@@ -188,6 +188,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         dump(out / "routesum" / f"{b}.json", g)
     # 노선 실제 경로 (앱과 같은 자료): 경기 GBIS 경로이력(gbis_shapes) + 서울 TBIS 경유노드(assets/bus_route_shapes.tsv)
     # + 인천 BIS 링크·표준노드링크 도로 모양(assets/bus_route_shapes_ic.tsv, pipeline/build_incheon_shapes.py, 2026-12-01)
+    # + 대구 버스 도로·표준노드링크(assets/bus_route_shapes_dg.tsv, pipeline/build_daegu_shapes.py)
     # shapes/{0~1023}.json : {노선 id: polyline(정밀도 5)}. 웹 노선 지도가 OSRM 추정 대신 이것을 먼저 씀
     shapes = defaultdict(dict)
     if "gbis_shapes" in tables:
@@ -196,8 +197,9 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 shapes[bucket(rid)][rid] = poly
     for rid, pts in seoul_shapes(assets / "bus_route_shapes.tsv").items():
         shapes[bucket(rid)][rid] = encode_polyline(pts)
-    for rid, pts in seoul_shapes(assets / "bus_route_shapes_ic.tsv", prefix="").items():
-        shapes[bucket(rid)][rid] = encode_polyline(pts)
+    for name in ("bus_route_shapes_ic.tsv", "bus_route_shapes_dg.tsv"):   # 인천·대구 (앱 id 그대로)
+        for rid, pts in seoul_shapes(assets / name, prefix="").items():
+            shapes[bucket(rid)][rid] = encode_polyline(pts)
     for b, g in shapes.items():
         dump(out / "shapes" / f"{b}.json", g)
     cities = {c: n for c, n in db.execute("SELECT code, name FROM cities")}

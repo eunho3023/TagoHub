@@ -2626,9 +2626,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 2) 뒤에서 확인: 지도에서 손으로 고친 모양(웹과 같이 씀, MapEdits), 앱이 만들어 서버에 올린 모양(AppShapes) → 다르면 바꿔 그림
                 com.eunho.tagohub.data.MapEdits.refresh()
                 val fixed = com.eunho.tagohub.data.MapEdits.busShape(d.routeId)
-                // 인천은 앱 안 공식 노선 길(인천 BIS + 표준노드링크)이 정류장과 맞으면 그것이 먼저 (폰이 예전에 카카오로 만들어 올린 모양보다)
-                val incheon = if (fixed == null && com.eunho.tagohub.data.RouteShapes.isIncheon(d.routeId))
-                    withContext(Dispatchers.IO) { com.eunho.tagohub.data.RouteShapes.incheon(getApplication(), d.routeId) }
+                // 인천·대구는 앱 안 공공 자료 노선 길이 정류장과 맞으면 그것이 먼저 (폰이 예전에 카카오로 만들어 올린 모양보다)
+                val incheon = if (fixed == null && com.eunho.tagohub.data.RouteShapes.isRegionFile(d.routeId))
+                    withContext(Dispatchers.IO) { com.eunho.tagohub.data.RouteShapes.regionFile(getApplication(), d.routeId) }
                         ?.takeIf { pts.size < 2 || com.eunho.tagohub.data.Shapes.fitsStops(it, pts) } else null
                 val shared = if (fixed == null && incheon == null) com.eunho.tagohub.data.AppShapes.fetch(d.routeId) else null
                 val shape = fixed ?: incheon ?: shared ?: saved ?: run {

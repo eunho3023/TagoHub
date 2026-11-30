@@ -214,6 +214,9 @@ test("완주 고산북부권은 시간표를 옮기지 않고 원본(완주군�
   assert.equal(yd.length, 1);
   assert.ok(yd[0].url.startsWith("https://www.yd.go.kr/") && yd[0].label.includes("영덕"));
   assert.deepEqual(outsideTimes(36.39, 129.16, "37330"), []);
+  // 곡성(36320)·무안(36420)도 도시 코드로 군청 시간표 링크 (방면별 표라 노선과 1:1 이 안 돼 옮기지 않음)
+  assert.ok(outsideTimes(35.28, 127.29, "36320")[0].url.includes("gokseong.go.kr"));
+  assert.ok(outsideTimes(34.99, 126.48, "36420")[0].url.includes("muan.go.kr"));
   // WNB 노선 시간표 조각(data/times/wanju.json)은 더 묻지 않음
   const asked = [];
   const realFetch = globalThis.fetch;
