@@ -30,7 +30,7 @@ function stopLine(s, sub) {
   remember(s);
   return `<button class="row" ${act(() => go("stop", s.id, stopParams(s)))}>
     <span class="stopmark"></span>
-    <span class="grow"><b>${esc(s.name)}</b><small>${esc(sub ?? (s.no ? "정류장 번호 " + s.no : ""))}</small></span>
+    <span class="grow"><b>${esc(s.also || s.name)}</b><small>${esc(sub ?? (s.no ? "정류장 번호 " + s.no : ""))}</small></span>
   </button>`;
 }
 
@@ -95,7 +95,7 @@ function mergeRows(sums, arrivals, stopName, infos) {
 
 export function stopScreen(root, p) {
   let stop = known.get(p.id);
-  let alive = true, live = null, sums = null, city = null, toward = null;
+  let alive = true, live = null, sums = null, city = null, toward = null, title = null;
   // 노선 목록이 오면 바로 줄을 그리고, 실시간 도착은 오는 대로 채움 (노선 목록이 늦으면 도착이 온 뒤 3초까지 기다림)
   let waited = false, liveWait = null;
   const timers = [];
@@ -249,7 +249,7 @@ export function stopScreen(root, p) {
     const lateHtml = !ended ? "" : sectionHead("막차가 끊겼어요 · 근처에서 아직 다니는 노선") + (late == null || late === "loading" ? note("근처 700m 안 정류장을 찾는 중...") :
       late.length ? `<div class="list">${late.map((x) => stopLine(x.s, `${distText(x.m)} · 시간표상 운행 중 ${x.routes.slice(0, 6).map((q) => q.no).join(", ")}${x.routes.length > 6 ? " 외" : ""}`)).join("")}</div>` :
       note("근처 700m 안 정류장에도 시간표상 지금 다니는 노선이 없어요. 첫차 시각은 위 노선 줄에서 볼 수 있어요."));
-    root.innerHTML = header(stop.name, sub || null, {
+    root.innerHTML = header(title || stop.name, sub || null, {
       back: true,
       star: { on: Favorites.hasStop(stop), toggle: () => { Favorites.toggleStop(stop); draw(); } },
       action: isWide() ? null : { label: "위치", run: () => go("map", stop.id, { lat: stop.lat, lng: stop.lng }) },
@@ -272,6 +272,8 @@ export function stopScreen(root, p) {
     draw();
     timers.push(setTimeout(() => { waited = true; draw(); }, 6000));
     B.cityName(stop.city).then((c) => { city = c; draw(); });
+    // 한 점으로 묶인 다른 이름 정류장이 있으면 제목에 이름을 함께 (서는 버스·방면이 같아 다른 정류장처럼 보이지 않게)
+    B.spotMates(stop).then((m) => { const t = B.joinNames(stop, m); if (alive && t !== stop.name) { title = t; draw(); } }).catch(() => {});
     // 저장해 둔 노선 목록은 바로, 서버에서 달라진 목록이 오면 바꿔 그림
     B.stopRoutes(stop, { onNewer: (s) => { if (alive) { sums = s; draw(); } } }).then((s) => {
       sums = s; draw();

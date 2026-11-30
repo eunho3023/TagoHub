@@ -253,3 +253,13 @@ test("정류장 번호 '0'(경기 미정차 정류장)은 같은 번호로 보�
   assert.equal(sameStop(a, b), false);
   assert.equal(sameStop({ ...a, no: "31672", name: "가" }, { ...b, no: "31672", name: "나" }), true);   // 진짜 번호는 예전처럼
 });
+
+test("한 점으로 묶인 다른 이름 정류장은 이름을 함께 (삼례터미널 · 삼례시외버스터미널)", async () => {
+  const { joinNames } = await import("../site/js/busdata.js");
+  const me = { name: "삼례터미널" };
+  assert.equal(joinNames(me, [{ name: "삼례시외버스터미널" }, { name: "삼례 터미널" }]), "삼례터미널 · 삼례시외버스터미널");
+  assert.equal(joinNames(me, []), "삼례터미널");
+  // 다른 이름 안에 든 이름은 빼고, 셋까지
+  assert.equal(joinNames({ name: "길안" }, [{ name: "길안정류장" }]), "길안");
+  assert.equal(joinNames({ name: "가" }, [{ name: "나" }, { name: "다" }, { name: "라" }]), "가 · 나 · 다");
+});
