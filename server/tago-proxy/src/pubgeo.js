@@ -1,5 +1,5 @@
 // 공공기관 위치 자료 (/w/pub/...): 카카오 대신 쓰는 장소·주소·주유소 (2026-11-23, 11월 30일부터 웹·앱이 이쪽으로)
-// - 장소 이름 검색: 브이월드(국토교통부) 검색, 못 찾으면 카카오로 한 번 더
+// - 장소 이름 검색: 브이월드(국토교통부) 검색. 띄어 쓴 검색어를 못 찾으면 붙여서·나눠서 브이월드에 다시 (2026-12-01부터 카카오 예비 없음)
 // - 주소 → 좌표, 좌표 → 주소·법정동: 브이월드 검색·지오코더
 // - 주유소: 오피넷(한국석유공사) 반경 검색 (좌표가 KATEC 이라 바꿔서 주고받음)
 // - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 반경 검색 (2026-11-24부터, 은행은 상가정보에 없어 카카오)
@@ -10,7 +10,6 @@ import { encodeKey } from "./proxy.js";
 const VWORLD = "https://api.vworld.kr/req/";
 const OPINET = "https://www.opinet.co.kr/api/aroundAll.do";
 const SDSC = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInRadius";
-const KAKAO_KEYWORD = "https://dapi.kakao.com/v2/local/search/keyword.json";
 const COORD = /^-?\d{1,3}(\.\d{1,17})?$/;
 const HEADERS = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" };
 
@@ -111,12 +110,24 @@ export function vworldPlaces(body, query, near) {
     .map(({ p }) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, category: p.category }));
 }
 
-/** 카카오 키워드 검색 결과 → 같은 모양 (브이월드가 못 찾았을 때) */
-export function kakaoPlaces(body) {
-  return ((body && body.documents) || []).map((d) => ({
-    name: d.place_name, address: d.road_address_name || d.address_name || null,
-    lat: num(d.y), lng: num(d.x), category: String(d.category_name || "").split(" > ").pop() || null,
-  })).filter((p) => p.name && p.lat != null && p.lng != null);
+/**
+ * 띄어 쓴 검색어("스타벅스 강남")를 브이월드가 통째로 못 찾을 때 다시 물을 말: 붙인 말("스타벅스강남")과 가장 긴 낱말("스타벅스").
+ * 낱말이 하나뿐이면 빈 목록
+ */
+export function retryQueries(query) {
+  const words = String(query || "").trim().split(/\s+/).filter(Boolean);
+  if (words.length < 2) return [];
+  const longest = [...words].sort((a, b) => b.length - a.length)[0];
+  return [...new Set([words.join(""), longest])];
+}
+
+/** 가장 긴 낱말로 찾은 곳 중 나머지 낱말이 이름·주소·분류에 모두 들어간 곳만 ("스타벅스 강남" → 강남구·강남대로·강남점) */
+export function matchAllWords(places, query) {
+  const words = String(query || "").trim().split(/\s+/).filter(Boolean).map((w) => w.toLowerCase());
+  return places.filter((p) => {
+    const text = [p.name, p.address, p.category].filter(Boolean).join(" ").toLowerCase().replace(/\s+/g, "");
+    return words.every((w) => text.includes(w));
+  });
 }
 
 /** 브이월드 주소 검색 → [{name 도로명(없으면 지번), address 지번·건물 이름, lat, lng}] */
@@ -178,15 +189,18 @@ export function pubRequest(pathname, search) {
     return {
       cacheKey: "place?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}) }), ttl: 86400,
       async run(env, get) {
-        const body = await get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query: q, type: "place" }, env.VWORLD_KEY)).catch(() => null);
-        const places = vworldPlaces(body, q, at).slice(0, 15);
-        if (places.length || !env.KAKAO_REST_KEY) return { src: "vworld", places };
-        // 브이월드가 답을 못 함(오류) → 카카오 결과는 5분만 저장 (브이월드가 돌아오면 바로 브이월드로)
-        const short = !body;
-        // 브이월드가 못 찾음(띄어 쓴 검색어 "스타벅스 강남" 등) → 카카오
-        const qs = new URLSearchParams({ query: q, size: "15", ...(at ? { x: at[1], y: at[0], sort: "accuracy" } : {}) });
-        const kb = await get(KAKAO_KEYWORD + "?" + qs, { Authorization: "KakaoAK " + env.KAKAO_REST_KEY.trim() }).catch(() => null);
-        return { src: "kakao", places: kakaoPlaces(kb), ...(short ? { short: true } : {}) };
+        const ask = (query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place" }, env.VWORLD_KEY)).catch(() => null);
+        const body = await ask(q);
+        // 브이월드가 답을 못 함(오류) → 빈 결과는 5분만 저장 (브이월드가 돌아오면 바로)
+        if (!body) return { src: "vworld", places: [], short: true };
+        let places = vworldPlaces(body, q, at).slice(0, 15);
+        // 띄어 쓴 검색어("스타벅스 강남")를 못 찾음 → 붙여서, 그래도 없으면 가장 긴 낱말로 찾아 나머지 낱말이 든 곳만 (카카오 대신, 2026-12-01)
+        for (const again of retryQueries(q)) {
+          if (places.length) break;
+          const found = vworldPlaces(await ask(again), again, at);
+          places = (again.includes(" ") || again === q.replace(/\s+/g, "") ? found : matchAllWords(found, q)).slice(0, 15);
+        }
+        return { src: "vworld", places };
       },
     };
   }

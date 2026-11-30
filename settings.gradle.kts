@@ -7,8 +7,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // 카카오맵 SDK v2 (KakaoMaps SDK for Android)
-        maven { url = uri("https://devrepo.kakao.com/nexus/repository/kakaomap-releases/") }
         // 웹 버전 빌드 도구 (Kotlin/Wasm 이 받아 씀)
         ivy("https://nodejs.org/dist") {
             name = "Node.js"

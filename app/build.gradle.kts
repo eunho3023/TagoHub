@@ -81,11 +81,9 @@ android {
         buildConfigField("String", "CCTV_PROXY_KEY", "\"${localProps.getProperty("CCTV_PROXY_KEY", "")}\"")
         // 서울 열린데이터광장 실시간 지하철 인증키 (swopenapi)
         buildConfigField("String", "SEOUL_SUBWAY_KEY", "\"${apiKey("SEOUL_SUBWAY_KEY")}\"")
-        // 카카오맵 네이티브 앱 키 (카카오 개발자 사이트 → 내 애플리케이션 → 앱 키)
         // 브이월드 지도 키 (웹과 같은 키, 타볼까 웹 주소로 등록: 지도 그림을 받을 때 Referer 로 그 주소를 보냄)
         buildConfigField("String", "VWORLD_KEY", "\"${localProps.getProperty("VWORLD_KEY", "")}\"")
-        buildConfigField("String", "KAKAO_NATIVE_KEY", "\"${localProps.getProperty("KAKAO_NATIVE_KEY", "")}\"")
-        // 카카오 로컬 API (길찾기 장소 이름 검색) — 같은 카카오 앱의 REST API 키
+        // 카카오 REST API 키: 대중교통·도보·자전거·자동차 길찾기, 주변 은행 찾기 (장소·주소 검색은 2026-12-01부터 공공기관만)
         buildConfigField("String", "KAKAO_REST_KEY", "\"${apiKey("KAKAO_REST_KEY")}\"")
         // 정류장·노선 데이터 저장소 안내 파일 (GitHub Release data-latest 의 manifest.json, pipeline/README.md). local.properties 로 바꿀 수 있음
         buildConfigField("String", "DATA_MANIFEST_URL", "\"${localProps.getProperty("DATA_MANIFEST_URL", "https://github.com/eunho3023/TagoHub/releases/download/data-latest/manifest.json")}\"")
@@ -173,8 +171,6 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
-    // 카카오맵 SDK v2
-    implementation("com.kakao.maps.open:android:2.15.2")
     // 브이월드 지도 그리기 (2026-11-30, 카카오맵 대신)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 
