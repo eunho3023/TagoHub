@@ -41,6 +41,21 @@ WRONG = {
     "NAEK965": "경기",   # 성남천일 (성남터미널 회사별 자리인데 전남으로 잡혔음)
     "NAEK123": "경기",   # 동천(호남) (용인 동천 정류소, 울산 동천으로 잡혔음)
 }
+# 카카오가 같은 이름의 다른 지역(대개 서울·경기 가게)을 잡아 시·도와 위치가 모두 틀렸던 곳 (2026-11-30 점검: 번호대 시·도와 다르고
+# 번호대 터미널 중심에서 120km 넘게 떨어진 곳, 예: 순천만이 서울 강남에). 시·도를 고치고 그 시·도 안에서만 위치를 다시 찾음 (못 찾으면 비움)
+RELOCATE = {
+    "NAEK517": "전남", "NAEK593": "전남", "NAEK594": "전남", "NAEK584": "전남",   # 순천만·임자(대광)·임자(진리)·문장
+    "NAEK471": "경기", "NAEK470": "경기",                                          # 동백(용인)·명지대(용인)
+    "NAEK889": "경북", "NAEK855": "경북", "NAEK892": "경북",                       # 석계·삼근·인보
+    "NAEK211": "강원", "NAEK386": "충남", "NAEK380": "충남", "NAEK404": "충북",   # 동해그린·성연(서산)·연무대(논산)·관기(보은)
+    "NAEK605": "전북",                                                             # 호남제일
+    "NAI5020101": "경남", "NAI5204401": "경남", "NAI5230201": "경남", "NAI5036501": "경남",  # 가야·가야주공(함안)·쌍계사·부곡
+    "NAI5535901": "전북", "NAI5593901": "전북",                                    # 장신대·강진(전북)
+    "NAI5791001": "전남", "NAI5956101": "전남",                                    # 광천(전남)·소록도
+    "NAI3153401": "충남", "NAI3194501": "충남", "NAI3245301": "충남", "NAI3331201": "충남", "NAI3367401": "충남",  # 신창·운산·신양·화성(청양)·장항
+    "NAI2710401": "충북", "NAI2746901": "충북", "NAI2747801": "충북",              # 백운(제천)·교통대학·건국대(충주)
+    "NAI2570801": "강원",                                                          # 대진
+}
 # 고를 수 없는 자리: 2026-11-22 국토교통부 고속버스 조회에서 서울경부·센트럴시티·동서울·인천공항 T1/T2·대전복합·광주 오가는 차가
 # 한 대도 없고, 이름만으로 어디인지 알 수 없음 (공항왕복·평동)
 GONE = {"NAEK124", "NAEK458"}
@@ -84,12 +99,33 @@ def find(name: str, allowed: set, rest: str):
     return None
 
 
+def find_terminal(name: str, allowed: set, rest: str):
+    """이름 + 터미널·버스터미널·시외버스로, 시·도가 [allowed] 안이고 이름 앞 두 글자가 든 곳. 못 찾으면 None"""
+    base = re.sub(r"\(.*?\)", "", name).strip()
+    hint = (re.search(r"\((.*?)\)", name) or [None, ""])[1]
+    want = base.replace(" ", "")
+    for q in (f"{hint} {base} 터미널".strip(), f"{base} 버스터미널", f"{base} 터미널", f"{base} 시외버스"):
+        try:
+            docs = search(q, rest)
+        except Exception as e:
+            print("  카카오 오류", q, e, file=sys.stderr)
+            continue
+        time.sleep(0.05)
+        for d in docs:
+            if region_of(d.get("address_name", "")) in allowed and want[:2] in d["place_name"].replace(" ", "") and \
+                    ("터미널" in d["place_name"] or "정류" in d["place_name"] or "교통" in d.get("category_name", "")):
+                return float(d["y"]), float(d["x"]), region_of(d["address_name"])
+    return None
+
+
 def main():
     rest = prop("KAKAO_REST_KEY")
     rows = [l.split("\t") for l in TSV.read_text(encoding="utf-8").splitlines() if l.strip()]
     rows = [r + [""] * (5 - len(r)) for r in rows]
     rows = [r for r in rows if not JUNK.search(r[1].strip()) and r[0] not in GONE]
     for r in rows:
+        if r[0] in RELOCATE:
+            r[2], r[3], r[4] = RELOCATE[r[0]], "", ""
         if r[0] in WRONG:
             r[2], r[3], r[4] = WRONG[r[0]], "", ""
         if r[0] in BY_HAND and not r[2]:
@@ -115,6 +151,19 @@ def main():
             r[2], r[3], r[4] = g[2], f"{g[0]:.6f}", f"{g[1]:.6f}"
             filled += 1
             print(f"  {r[0]} {r[1]} → {g[2]} ({g[0]:.5f}, {g[1]:.5f})")
+    # 시·도를 바로잡은 곳: 그 시·도 안에서만 위치를 다시 찾음 (터미널 이름으로 먼저)
+    moved = 0
+    for r in rows:
+        if r[0] not in RELOCATE or r[3]:
+            continue
+        g = find_terminal(r[1], {r[2]}, rest) or find(r[1], {r[2]}, rest)
+        if g:
+            r[3], r[4] = f"{g[0]:.6f}", f"{g[1]:.6f}"
+            moved += 1
+            print(f"  {r[0]} {r[1]} → {r[2]} ({g[0]:.5f}, {g[1]:.5f})")
+        else:
+            print(f"  {r[0]} {r[1]} → {r[2]} (위치 못 찾아 비움)")
+    print(f"시·도 바로잡은 {len(RELOCATE)}곳 중 위치 {moved}곳 다시 찾음")
     TSV.write_text("\n".join("\t".join(r) for r in rows) + "\n", encoding="utf-8")
     left = sum(1 for r in rows if not r[2])
     print(f"{TSV.name}: {filled}곳 채움, 아직 빈 곳 {left}", flush=True)
