@@ -1,14 +1,20 @@
-// 지도 고치기 창 (관리자): 화면 안 정류장을 모두 띄우고, 점을 누른 뒤 새 자리를 누르면 옮김. 옮긴 것은 모아서 한 번에 저장.
-// 고른 정류장을 지나는 노선의 "노선 모양 고치기"로도 바로 감. 저장하면 웹·폰 앱 모두에 보임 (서버 /w/edits).
-// #/fixstops?lat=&lng=   (좌표를 주면 그 자리로)
-import { esc } from "./core.js";
+// 지도 고치기 (관리자) — 고치기는 이 화면 하나 (2026-11-30 사용자 요청: 노선 화면의 "노선 모양 고치기"와 설정의 지도 고치기를 합침).
+// 정류장 모드: 화면 안 정류장을 모두 띄우고, 점을 누른 뒤 새 자리를 누르면 옮김(모아서 한 번에 저장), 같은 자리 정류장 묶기·떼기.
+// 노선 모드: 고른 정류장에 서는 버스(또는 노선 화면에서 들어온 노선)의 선 모양 — 점 옮기기·넣기·지우기, 정류장에 붙이기.
+// 저장하면 웹·폰 앱 모두에 보임 (서버 /w/edits).
+// #/fixstops/<정류장 id>?lat=&lng=   정류장 모드 (좌표를 주면 그 자리로)
+// #/fixstops?route=<노선 id>&city=&no=   노선 모드로 바로 (예전 #/fix/<노선 id>?kind=bus 도 여기로)
+import { esc, busColor } from "./core.js";
 import { act, header, note } from "./ui.js";
 import { MapView } from "./map.js";
-import { go } from "./nav.js";
 import * as B from "./busdata.js";
 import * as E from "./edits.js";
+import { applySegFixes, despike } from "./roadline.js";
 
 const MIN_ZOOM = 15;
+/** 노선 모드: 한 화면에 그리는 선 위 점 최대 수, 점 줄이기 기준(m) (앱 EDIT_TOL_M 과 같음) */
+const MAX_DOTS = 700, TOL_M = 2;
+const same = (a, b) => Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7;
 
 export function fixStopsScreen(root, p, ctx) {
   if (!E.isAdmin()) { root.innerHTML = header("지도 고치기", null, { back: true }) + note("지도 고치기는 개발자만 할 수 있어요. 설정에서 개발자 아이디로 로그인하거나 관리자 키를 넣어 주세요."); return () => {}; }
@@ -18,7 +24,9 @@ export function fixStopsScreen(root, p, ctx) {
   const joinPick = new Map();
   /** 정류장 id → {orig:[위도,경도], to:[위도,경도], name} (아직 저장 안 함) */
   const moves = new Map();
-  root.innerHTML = header("지도 고치기", "정류장 위치·노선 모양", { back: true }) + `<div class="map-slot full"></div><div id="fixbar"></div>`;
+  /** 노선 모드: {id, city, no, color, stops, orig, pts, sel, hasEdit} (null 이면 정류장 모드) */
+  let rt = null;
+  root.innerHTML = header("지도 고치기", "정류장 위치·묶기·노선 모양", { back: true }) + `<div class="map-slot full"></div><div id="fixbar"></div>`;
   ctx.useMap(root.querySelector(".map-slot"));
   if (p.lat) MapView.view(+p.lat, +p.lng, 17);
 
@@ -35,8 +43,30 @@ export function fixStopsScreen(root, p, ctx) {
       .then((t) => { toward.set(s.id, t || null); if (alive) drawAll(); });
   }
   const towardText = (s) => { const t = toward.get(s.id); return t ? t + " 방면" : ""; };
+  const drawRoute = () => {
+    MapView.lines([{ pts: rt.pts, color: rt.color, width: 5 }]);
+    const b = MapView.bounds();
+    const inView = b ? rt.pts.map((q, i) => [q, i]).filter(([q]) => q[0] >= b.s && q[0] <= b.n && q[1] >= b.w && q[1] <= b.e) : [];
+    const dots = [];
+    // 선에 아직 안 붙은 정류장은 회색 (누르면 그 자리에 선을 붙임)
+    const onLine = (st) => rt.pts.some((q) => same(q, [st.lat, st.lng]));
+    const stopsIn = b ? rt.stops.filter((st) => st.lat != null && st.lat >= b.s && st.lat <= b.n && st.lng >= b.w && st.lng <= b.e && !onLine(st)) : [];
+    if (MapView.zoom() >= 14 || stopsIn.length <= 120) stopsIn.forEach((st) => dots.push({ id: "s:" + rt.stops.indexOf(st), lat: st.lat, lng: st.lng, color: "#9aa3b2", ring: "#fff", r: 6 }));
+    // 선 위 점: 정류장 자리 점은 노선 색으로 크게, 고른 점은 빨강
+    const isStop = (q) => rt.stops.some((st) => st.lat != null && same(q, [st.lat, st.lng]));
+    if (inView.length <= MAX_DOTS) for (const [q, i] of inView) {
+      const st = isStop(q);
+      dots.push({ id: "v:" + i, lat: q[0], lng: q[1], color: i === rt.sel ? "#D7262E" : st ? rt.color : "#fff", ring: i === rt.sel ? "#fff" : st ? "#fff" : rt.color, r: i === rt.sel ? 8 : st ? 7 : 5 });
+    }
+    MapView.dots(dots, (d) => {
+      if (d.id.startsWith("s:")) { const st = rt.stops[+d.id.slice(2)]; if (st) routeTap([st.lat, st.lng], true); return; }
+      if (!d.id.startsWith("v:")) return;
+      const i = +d.id.slice(2); rt.sel = rt.sel === i ? -1 : i; drawAll();
+    });
+  };
   const drawMap = () => {
     if (!alive) return;
+    if (rt) { if (rt.pts) drawRoute(); return; }
     const lines = [], dots = [];
     for (const [, m] of moves) lines.push({ pts: [m.orig, m.to], color: "#9aa3b2", width: 2, dash: true });
     for (const s of stops) {
@@ -77,6 +107,20 @@ export function fixStopsScreen(root, p, ctx) {
     if (!alive) return;
     const box = root.querySelector("#fixbar");
     if (!box) return;
+    if (rt) {
+      box.innerHTML = !rt.pts ? note(rt.err || "노선 정보를 받는 중...") + `<div class="toolrow"><button class="link" ${act(() => closeRoute())}>← 정류장 고치기로</button></div>` :
+        note(`「${rt.no}」 노선 모양 고치기 · 정차하는 정류장은 처음부터 선 위의 점(노선 색)이에요. 점을 누르고 → 옮길 곳을 누르면 옮겨지고, 점을 고르지 않고 선 가까이를 누르면 점이 새로 생겨요. 회색 정류장 점을 누르면 선이 정류장에 딱 붙어요.`) +
+        (msg ? `<p class="note"><b>${esc(msg)}</b></p>` : "") +
+        `<div class="toolrow">
+          <button class="link" ${act(() => closeRoute())}>← 정류장 고치기로</button>
+          ${rt.sel >= 0 ? `<button class="link" ${act(() => { if (rt.pts.length > 2) { rt.pts.splice(rt.sel, 1); rt.sel = -1; drawAll(); } })}>고른 점 지우기</button>` : ""}
+          <button class="link" ${act(() => { rt.pts = E.passStops(E.simplify(rt.orig, TOL_M), rt.stops); rt.sel = -1; msg = "자동으로 만든 모양으로 돌렸어요 (저장해야 반영돼요)"; drawAll(); })}>처음 모양으로</button>
+          ${rt.hasEdit ? `<button class="link" ${act(() => resetRoute())}>고친 모양 지우기</button>` : ""}
+          <span class="grow"></span>
+          <button class="btn" ${act(() => saveRoute())} ${busy ? "disabled" : ""}>${busy ? "저장 중..." : "노선 모양 저장"}</button>
+        </div>`;
+      return;
+    }
     const zoomOk = MapView.zoom() >= MIN_ZOOM;
     if (joining && sel) {
       let j = note(`「${sel.name}」과(와) 한 정류장으로 묶을 정류장 점을 누르세요 (다시 누르면 빠져요).`);
@@ -105,7 +149,7 @@ export function fixStopsScreen(root, p, ctx) {
       // 이 정류장에 서는 버스 (누르면 그 노선 모양 고치기)
       const got = buses.get(sel.id);
       const list = (got && got.length ? got : routes || []).slice().sort((a, b) => String(a.no).localeCompare(String(b.no), "ko", { numeric: true }));
-      if (list.length) h += `<p class="note">이 정류장에 서는 버스 ${list.length}개 · 누르면 노선 모양 고치기</p><div class="toolrow">${list.map((r) => `<button class="link" title="${esc([r.start, r.end].filter(Boolean).join(" → "))}" ${act(() => go("fix", r.id, { kind: "bus", no: r.no, name: r.no }))}>${esc(r.no)}</button>`).join("")}</div>`;
+      if (list.length) h += `<p class="note">이 정류장에 서는 버스 ${list.length}개 · 누르면 노선 모양 고치기</p><div class="toolrow">${list.map((r) => `<button class="link" title="${esc([r.start, r.end].filter(Boolean).join(" → "))}" ${act(() => openRoute(r.id, r.city || sel.city, r.no))}>${esc(r.no)}</button>`).join("")}</div>`;
       else h += `<p class="note">${got || routes ? "서는 버스 정보가 없어요." : "서는 버스 찾는 중..."}</p>`;
     }
     h += `<div class="toolrow"><span class="grow muted">${moves.size ? `${moves.size}곳 옮김 (저장 전)` : ""}</span>
@@ -114,6 +158,54 @@ export function fixStopsScreen(root, p, ctx) {
     box.innerHTML = h;
   };
   const drawAll = () => { drawMap(); drawBar(); };
+
+  /** 노선 모드로: 노선 정류장·자동 모양(지도에 보이는 선과 같게)·저장된 고친 모양을 받아 선 위 점으로 */
+  async function openRoute(id, city, no) {
+    rt = { id, city, no: no || "노선", color: "#2563eb", stops: [], orig: [], pts: null, sel: -1, hasEdit: false };
+    const mine = rt;
+    msg = ""; drawAll();
+    const all = await E.ready(true);
+    const r = await B.route(id, city).catch(() => null);
+    if (!alive || rt !== mine) return;
+    if (!r) { rt.err = "노선 정보를 받지 못했어요"; drawBar(); return; }
+    rt.stops = r.stops; rt.color = busColor(r.type); rt.no = r.no !== "노선" ? r.no : no || "노선"; rt.id = r.id;
+    const auto = await B.shape(r.id, city || r.city, r.stops, rt.no, { noEdit: true });
+    if (!alive || rt !== mine) return;
+    // 지도에 보이는 선과 같게: 정류장 사이 길 고치기(회차 길 등)를 끼우고 골목 들르기를 뺀 선에서 시작 (roadline.js)
+    const stopInfo = r.stops.filter((st) => st.lat != null).map((st) => [st.lat, st.lng, st.name, st.id]);
+    rt.orig = auto && auto.length >= 2 ? despike(applySegFixes(auto, stopInfo), stopInfo) : r.stops.filter((st) => st.lat != null).map((st) => [st.lat, st.lng]);
+    const fix = all.bus[r.id] || all.bus[B.legacyId(r.id)];
+    rt.hasEdit = !!fix;
+    rt.pts = E.passStops(fix ? B.decodePolyline(String(fix), 5) : E.simplify(rt.orig, TOL_M), rt.stops);
+    if (rt.pts.length) MapView.fit(rt.pts);
+    drawAll();
+  }
+  function closeRoute() { rt = null; msg = ""; load(); drawAll(); }
+  /** 노선 모드: 누른 곳에 점 옮기기·넣기. 정류장 가까이(손가락 크기)면 정류장 자리에 딱 붙임 */
+  function routeTap(ll, onStop = false) {
+    if (!ll || busy || !rt || !rt.pts) return;
+    const b = MapView.bounds();
+    const finger = b ? Math.max(2, Math.min(60, E.dist([b.s, b.w], [b.s, b.e]) * 0.02)) : 10;
+    const snap = onStop ? ll : E.nearestStop(rt.stops, ll, finger);
+    const q = snap || ll;
+    if (rt.sel >= 0) { rt.pts[rt.sel] = q; rt.sel = -1; }
+    else E.insertNear(rt.pts, q, snap ? 600 : 80);   // 정류장은 선에서 좀 떨어져 있어도 가까운 구간 사이에 넣음
+    msg = snap ? "정류장에 연결했어요" : ""; drawAll();
+  }
+  async function saveRoute() {
+    if (busy || !rt || !rt.pts || rt.pts.length < 2) return;
+    busy = true; msg = ""; drawBar();
+    try { await E.save("bus", rt.id, rt.pts.map((q) => [+q[0].toFixed(5), +q[1].toFixed(5)])); rt.hasEdit = true; msg = "노선 모양을 저장했어요. 웹과 폰 앱에서 모두 이 모양으로 보여요."; }
+    catch (e) { msg = e.message || "저장하지 못했어요"; }
+    busy = false; drawBar();
+  }
+  async function resetRoute() {
+    if (busy || !rt) return;
+    busy = true; drawBar();
+    try { await E.save("bus", rt.id, null); rt.hasEdit = false; rt.pts = E.passStops(E.simplify(rt.orig, TOL_M), rt.stops); rt.sel = -1; msg = "고친 모양을 지웠어요. 원래 자료로 보여요."; }
+    catch (e) { msg = e.message || "지우지 못했어요"; }
+    busy = false; drawAll();
+  }
 
   async function saveAll() {
     if (busy || !moves.size) return;
@@ -159,6 +251,7 @@ export function fixStopsScreen(root, p, ctx) {
     timer = setTimeout(async () => {
       const b = MapView.bounds();
       if (!b || !alive) return;
+      if (rt) { drawMap(); return; }   // 노선 모드는 노선 정류장만
       await E.ready();
       const got = MapView.zoom() < MIN_ZOOM ? [] : await B.stopsIn(b.s, b.w, b.n, b.e, 1500).catch(() => stops);
       if (!alive) return;
@@ -175,6 +268,7 @@ export function fixStopsScreen(root, p, ctx) {
     }, 250);
   }
   MapView.onTap((ll) => {
+    if (rt) { routeTap(ll); return; }
     if (!ll || busy || !sel || joining) return;
     const orig = moves.get(sel.id)?.orig || [sel.lat, sel.lng];
     moves.set(sel.id, { orig, to: ll, name: sel.name });
@@ -184,7 +278,7 @@ export function fixStopsScreen(root, p, ctx) {
   });
   const offIdle = MapView.onIdle(load);
   const offEdit = E.onChange(load);
-  MapView.ready.then(load);
+  MapView.ready.then(() => { if (p.route) openRoute(p.route, p.city, p.no); else load(); });
   drawBar();
   return () => { alive = false; clearTimeout(timer); offIdle(); offEdit(); MapView.onTap(null); };
 }
