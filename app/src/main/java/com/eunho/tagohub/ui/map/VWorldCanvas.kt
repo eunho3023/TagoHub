@@ -1,0 +1,848 @@
+package com.eunho.tagohub.ui.map
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import com.eunho.tagohub.BuildConfig
+import com.eunho.tagohub.core.Geo
+import com.eunho.tagohub.data.LatLng
+import com.eunho.tagohub.data.PathMath
+import com.eunho.tagohub.data.Shapes
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapListener
+import org.osmdroid.events.ScrollEvent
+import org.osmdroid.events.ZoomEvent
+import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.FolderOverlay
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Overlay
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.TilesOverlay
+import org.osmdroid.events.MapEventsReceiver
+import kotlin.math.atan2
+import kotlin.math.roundToInt
+
+/**
+ * 브이월드(국토교통부 공간정보 오픈플랫폼) 지도 — 웹(tabolkka.pages.dev)과 같은 지도 그림 (사용자 요청 2026-11-30, 예전엔 카카오맵).
+ * 그리는 도구는 osmdroid, 그림은 브이월드 WMTS(기본 Base, 위성 Satellite + 글자 Hybrid). 키가 없거나 그림이 안 오면 OpenStreetMap.
+ * 카카오맵은 지도 안에 정류장·역 아이콘(POI)이 있었지만 브이월드 그림에는 없어서, 정류장(StopPin)·지하철역(StationPin)을 직접 그림.
+ * MapCanvas 는 KakaoCanvas 와 같게 구현 (ViewModel 은 그대로).
+ */
+class VWorldCanvas(
+    ctx: Context,
+    private val vm: MapViewModel,
+) : MapEngine {
+
+    private val res = ctx.resources
+    private val density = res.displayMetrics.density
+    private val main = Handler(Looper.getMainLooper())
+    private val icons = MarkerBitmaps(density, kakao = false)
+    private val mapView: MapView
+
+    override val view get() = mapView
+
+    // ── 받은 내용 ──
+    private var stops: List<StopPin> = emptyList()
+    private var stations: List<StationPin> = emptyList()
+    private var selectedStation: String? = null
+    private var selectedTrain: String? = null
+    private var routeArgs: RouteArgs? = null
+    private var trip: Pair<List<TripSegment>, List<TripMark>> = emptyList<TripSegment>() to emptyList()
+    private var me: LatLng? = null
+    private var meHeadingDeg: Double? = null
+    private var vehicle = com.eunho.tagohub.data.VehicleIcon.Default
+    private var base: BaseMap = BaseMap.Base
+    private var overlays: Set<String> = emptySet()
+    private var pin: LatLng? = null
+    private var uticIncidents: List<UticIncidentPin> = emptyList()
+    private var uticRoadRisks: List<UticRoadRiskPin> = emptyList()
+    private var uticSafetyPoints: List<UticSafetyPin> = emptyList()
+    private var itsCctvs: List<ItsCctvPin> = emptyList()
+    private var trafficLights: List<com.eunho.tagohub.data.TrafficLightPoint> = emptyList()
+    private var liveSignals: List<LiveSignalPin> = emptyList()
+    private var itsRoadFeatures: List<ItsRoadFeaturePin> = emptyList()
+    private var busPins: List<VehiclePin> = emptyList()
+    private var klidBusPins: List<VehiclePin> = emptyList()
+    private var trainPins: List<VehiclePin> = emptyList()
+
+    private data class RouteArgs(val color: Int?, val stops: List<RoutePin>, val shape: List<LatLng>?, val parts: List<List<LatLng>>?, val strong: Int?)
+
+    // ── 층 (아래 → 위) ──
+    private val itsLineLayer = FolderOverlay()
+    private val tripLineLayer = FolderOverlay()
+    private val routeLineLayer = FolderOverlay()
+    private val stationLayer = FolderOverlay()
+    private val stopLayer = FolderOverlay()
+    private val routePinLayer = FolderOverlay()
+    private val tripMarkLayer = FolderOverlay()
+    private val markLayer = FolderOverlay()     // 신호등·돌발·CCTV·도로 정보
+    private val vehicleLayer = FolderOverlay()
+    private val pinLayer = FolderOverlay()
+    private val calloutLayer = FolderOverlay()
+    private val meLayer = FolderOverlay()
+
+    private var hybrid: TilesOverlay? = null
+    private var lastZoom = -1
+    private var touchMoved = false
+
+    /** 움직이는 차량 (버스·열차) */
+    private class Mover(
+        val marker: Marker, var path: List<LatLng>, var startFrac: Double, var endFrac: Double, var durMs: Long,
+        var glideFrom: LatLng?, var glideMs: Long, var t0: Long, var styleKey: String,
+    )
+    private val buses = HashMap<String, Mover>()
+    private val klidBuses = HashMap<String, Mover>()
+    private val trains = HashMap<String, Mover>()
+
+    private var meMarker: Marker? = null
+    private var meHeadingMarker: Marker? = null
+
+    private val bitmapCache = HashMap<String, BitmapDrawable>()
+    private fun drawable(key: String, make: () -> Bitmap): BitmapDrawable = bitmapCache.getOrPut(key) { BitmapDrawable(res, make()) }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            var moving = false
+            for (m in buses.values + klidBuses.values + trains.values) {
+                val elapsed = now - m.t0
+                val p = PathMath.vehicleAt(m.path, m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed)
+                m.marker.position = GeoPoint(p.lat, p.lng)
+                if (elapsed < m.glideMs + m.durMs) moving = true
+            }
+            mapView.invalidate()
+            if (moving) main.postDelayed(this, FRAME_MS)
+        }
+    }
+
+    private val reportLater = Runnable { onMoveEnd() }
+
+    init {
+        // 지도 그림 받기: 앱 이름을 알리고(OpenStreetMap 규칙), 브이월드는 등록한 서비스 주소(타볼까 웹)로 키를 확인하므로 그 주소를 Referer 로
+        Configuration.getInstance().apply {
+            load(ctx, ctx.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
+            userAgentValue = ctx.packageName
+            additionalHttpRequestProperties["Referer"] = REFERER
+            // 그림 저장은 앱 안 폴더에 (저장소 권한 없이)
+            osmdroidBasePath = java.io.File(ctx.filesDir, "osmdroid")
+            osmdroidTileCache = java.io.File(ctx.cacheDir, "osmdroid-tiles")
+        }
+        mapView = MapView(ctx).apply {
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            isTilesScaledToDpi = true
+            minZoomLevel = MIN_ZOOM
+            maxZoomLevel = MAX_ZOOM
+            isHorizontalMapRepetitionEnabled = false
+            isVerticalMapRepetitionEnabled = false
+            setScrollableAreaLimitLatitude(39.5, 32.5, 0)
+            setScrollableAreaLimitLongitude(123.5, 132.5, 0)
+            setTileSource(baseSource())
+            controller.setZoom(7.0)
+            controller.setCenter(GeoPoint(36.3, 127.8))
+        }
+        // 빈 곳 누르기·꾹 누르기 (표시를 누른 것은 표시가 먼저 받음 → 맨 아래 층)
+        mapView.overlays.add(MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint): Boolean {
+                vm.onMapTouched()
+                clearCallout()
+                if (vm.mapEdit.value != null) vm.editTap(p.latitude, p.longitude) else vm.onMapTap(p.latitude, p.longitude)
+                return true
+            }
+            override fun longPressHelper(p: GeoPoint): Boolean {
+                vm.onMapTouched()
+                vm.onMapLongPress(p.latitude, p.longitude)
+                return true
+            }
+        }))
+        listOf(itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
+            markLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
+        mapView.addMapListener(object : MapListener {
+            override fun onScroll(event: ScrollEvent?): Boolean { scheduleReport(); return false }
+            override fun onZoom(event: ZoomEvent?): Boolean { scheduleReport(); return false }
+        })
+        // 손으로 지도를 움직이면 안내 중 자동 따라가기를 잠시 멈춤 (카카오맵의 제스처 시작과 같게)
+        mapView.setOnTouchListener { _, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { touchMoved = false; vm.onMapTouched() }
+                MotionEvent.ACTION_MOVE -> if (!touchMoved) { touchMoved = true; vm.onUserMovedMap() }
+            }
+            false
+        }
+        applyBase()
+        // 지도가 자리를 잡은 뒤 처음 범위를 알림 (카카오맵 onMapReady 와 같은 때)
+        mapView.addOnFirstLayoutListener { _, _, _, _, _ ->
+            vm.onMapMode("kakao")   // MapScreen 은 "지도 준비됨" 뜻으로 이 값을 봄 (지도 종류 메뉴 등)
+            lastZoom = mapView.zoomLevelDouble.roundToInt()
+            redrawAll()
+            main.postDelayed({ onMoveEnd() }, 300)
+        }
+    }
+
+    // ───────────────────────── 지도 그림 ─────────────────────────
+
+    private val vworldKey = BuildConfig.VWORLD_KEY.replace(Regex("[^A-Za-z0-9-]"), "")
+
+    private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/")) {
+        override fun getTileURLString(index: Long): String =
+            "${baseUrl}$vworldKey/$layer/${MapTileIndex.getZoom(index)}/${MapTileIndex.getY(index)}/${MapTileIndex.getX(index)}.$ext"
+    }
+
+    private fun baseSource() = when {
+        vworldKey.isBlank() -> TileSourceFactory.MAPNIK
+        base == BaseMap.Satellite -> vworld("Satellite", "jpeg")
+        else -> vworld("Base", "png")
+    }
+
+    override fun setBase(type: BaseMap) {
+        if (base == type) return
+        base = type
+        applyBase()
+    }
+
+    /** 기본: 브이월드 Base, 위성: Satellite + 도로명·지명(Hybrid) 겹쳐 그림 */
+    private fun applyBase() {
+        mapView.setTileSource(baseSource())
+        hybrid?.let { mapView.overlays.remove(it); it.onDetach(mapView) }
+        hybrid = null
+        if (base == BaseMap.Satellite && vworldKey.isNotBlank()) {
+            val provider = MapTileProviderBasic(mapView.context, vworld("Hybrid", "png"))
+            hybrid = TilesOverlay(provider, mapView.context).apply {
+                loadingBackgroundColor = Color.TRANSPARENT
+                loadingLineColor = Color.TRANSPARENT
+            }
+            mapView.overlays.add(1, hybrid)   // 눌러 받기 층(0) 바로 위, 표시들 아래
+        }
+        mapView.invalidate()
+    }
+
+    // ───────────────────────── 화면 범위 → ViewModel ─────────────────────────
+
+    private fun scheduleReport() {
+        main.removeCallbacks(reportLater)
+        main.postDelayed(reportLater, 200)
+    }
+
+    private fun onMoveEnd() {
+        val z = mapView.zoomLevelDouble.roundToInt()
+        if (z != lastZoom) {
+            lastZoom = z
+            // 배율에 따라 보이는 글자·점이 달라지고, 노선 선을 오른쪽으로 비키는 거리(화면 dp → 실제 m)도 다시
+            drawStops(); drawStations(); drawRoute(); drawMarks()
+        }
+        report()
+    }
+
+    private fun report() {
+        if (mapView.width <= 0) return
+        val bb = mapView.boundingBox ?: return
+        val c = mapView.mapCenter
+        val z = mapView.zoomLevelDouble
+        val level = when {
+            z >= 15.0 -> 2
+            z >= 12.0 -> 1
+            else -> 0
+        }
+        val scaleM = metersPerPx() * 100f * density
+        vm.onMoveEnd(c.latitude, c.longitude, z, level, bb.latSouth, bb.lonWest, bb.latNorth, bb.lonEast,
+            trainsVisible = scaleM in 1.0..TRAIN_MAX_SCALE_M)
+    }
+
+    /** 지금 배율의 1px 이 몇 m 인지 */
+    private fun metersPerPx(): Double {
+        val w = mapView.width
+        if (w <= 0) return 0.0
+        val y = mapView.height / 2
+        val l = mapView.projection.fromPixels(0, y)
+        val r = mapView.projection.fromPixels(w, y)
+        return PathMath.metersPerPixel(LatLng(l.latitude, l.longitude), LatLng(r.latitude, r.longitude), w)
+    }
+
+    private fun zoom() = mapView.zoomLevelDouble
+
+    // ───────────────────────── 표시 만들기 ─────────────────────────
+
+    private fun px(dp: Float) = dp * density
+
+    /** 아이콘 아래에 이름 글자를 붙인 그림. 기준점 y 는 아이콘 가운데 */
+    private fun withName(icon: Bitmap, name: String, sp: Float = 11f): Pair<Bitmap, Float> {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = sp * density; color = Color.rgb(34, 34, 34); isFakeBoldText = true }
+        val halo = Paint(paint).apply { style = Paint.Style.STROKE; strokeWidth = 3 * density; color = Color.WHITE; strokeJoin = Paint.Join.ROUND }
+        val tw = paint.measureText(name)
+        val fm = paint.fontMetrics
+        val th = fm.descent - fm.ascent
+        val w = maxOf(icon.width.toFloat(), tw + 6 * density).toInt()
+        val h = (icon.height + th + 2 * density).toInt()
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawBitmap(icon, (w - icon.width) / 2f, 0f, null)
+        val x = (w - tw) / 2f
+        val y = icon.height + 1 * density - fm.ascent
+        c.drawText(name, x, y, halo)
+        c.drawText(name, x, y, paint)
+        return b to (icon.height / 2f) / h
+    }
+
+    private fun marker(at: LatLng, d: BitmapDrawable, ax: Float = Marker.ANCHOR_CENTER, ay: Float = Marker.ANCHOR_CENTER, onTap: (() -> Unit)? = null): Marker =
+        Marker(mapView).apply {
+            position = GeoPoint(at.lat, at.lng)
+            icon = d
+            setAnchor(ax, ay)
+            infoWindow = null
+            setPanToView(false)
+            setOnMarkerClickListener { _, _ ->
+                if (onTap == null) return@setOnMarkerClickListener false
+                main.post(onTap)
+                true
+            }
+        }
+
+    /** 지도 고치기 중이면 표시를 눌러도 그 자리를 누른 것으로 (카카오맵과 같게) */
+    private fun tapOr(at: LatLng, action: () -> Unit): () -> Unit = {
+        if (vm.mapEdit.value != null) vm.editTap(at.lat, at.lng) else action()
+    }
+
+    /** 버스 정류장: 둥근 파란 네모 + 흰 버스 (웹 지도와 같은 모양). 고른 것은 빨강·크게 */
+    private fun busStopIcon(selected: Boolean): Bitmap {
+        val s = px(if (selected) 26f else 20f)
+        val b = Bitmap.createBitmap(s.toInt() + 2, s.toInt() + 2, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        val r = RectF(1f, 1f, s, s)
+        p.color = Color.WHITE
+        c.drawRoundRect(r, s * 0.28f, s * 0.28f, p)
+        p.color = if (selected) STOP_SELECTED else STOP_COLOR
+        val inner = RectF(r.left + px(1.5f), r.top + px(1.5f), r.right - px(1.5f), r.bottom - px(1.5f))
+        c.drawRoundRect(inner, s * 0.24f, s * 0.24f, p)
+        // 흰 버스 (몸통 + 창 + 바퀴)
+        p.color = Color.WHITE
+        val bw = s * 0.46f
+        val bh = s * 0.5f
+        val bx = (s + 2 - bw) / 2f
+        val by = (s + 2 - bh) / 2f - s * 0.02f
+        c.drawRoundRect(RectF(bx, by, bx + bw, by + bh), bw * 0.18f, bw * 0.18f, p)
+        p.color = if (selected) STOP_SELECTED else STOP_COLOR
+        c.drawRect(RectF(bx + bw * 0.14f, by + bh * 0.16f, bx + bw * 0.86f, by + bh * 0.5f), p)
+        c.drawCircle(bx + bw * 0.25f, by + bh * 0.78f, bw * 0.08f, p)
+        c.drawCircle(bx + bw * 0.75f, by + bh * 0.78f, bw * 0.08f, p)
+        return b
+    }
+
+    /** 노선 진행 방향 화살표 (위쪽이 진행 방향) */
+    private fun arrowIcon(): Bitmap {
+        val w = px(11f)
+        val h = px(8f)
+        val b = Bitmap.createBitmap(w.toInt() + 2, h.toInt() + 2, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE; strokeWidth = px(2f); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+        c.drawPath(Path().apply { moveTo(1f + px(1f), h - px(1f)); lineTo(1f + w / 2f, px(1.5f)); lineTo(w - px(1f), h - px(1f)) }, p)
+        return b
+    }
+
+    private fun line(pts: List<LatLng>, color: Int, widthDp: Float, casing: Int? = Color.WHITE, dash: Boolean = false): List<Overlay> {
+        val geo = pts.map { GeoPoint(it.lat, it.lng) }
+        val out = ArrayList<Overlay>()
+        if (casing != null) out += Polyline(mapView).apply {
+            setPoints(geo)
+            outlinePaint.apply { this.color = casing; strokeWidth = px(widthDp + 3f); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+            infoWindow = null
+            setOnClickListener { _, _, _ -> false }
+        }
+        out += Polyline(mapView).apply {
+            setPoints(geo)
+            outlinePaint.apply {
+                this.color = color; strokeWidth = px(widthDp); strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+                if (dash) pathEffect = DashPathEffect(floatArrayOf(px(2f), px(7f)), 0f)
+            }
+            infoWindow = null
+            setOnClickListener { _, _, _ -> false }
+        }
+        return out
+    }
+
+    private fun FolderOverlay.clearAll() {
+        items.toList().forEach { remove(it); if (it is Marker) it.onDetach(mapView) }
+    }
+
+    private fun redrawAll() {
+        drawStops(); drawStations(); drawRoute(); drawTrip(); drawMe(); drawPin(); drawMarks()
+        drawVehicles(busPins, buses, false, null)
+        drawVehicles(klidBusPins, klidBuses, false, null)
+        drawVehicles(trainPins, trains, true, selectedTrain)
+    }
+
+    // ───────────────────────── 정류장·역 ─────────────────────────
+
+    override fun setStops(list: List<StopPin>) {
+        if (stops == list) return
+        stops = list
+        drawStops()
+    }
+
+    private fun drawStops() {
+        stopLayer.clearAll()
+        // 카카오맵은 지도 안 정류장 아이콘을 썼지만 브이월드 그림에는 없어서 직접 그림 (웹처럼 15단계부터, 고른 것은 늘)
+        val z = zoom()
+        for (s in stops) {
+            if (z < STOP_ZOOM && !s.selected) continue
+            val at = LatLng(s.lat, s.lng)
+            val d = if (s.selected) drawable("stopSel|${s.name}") { withName(busStopIcon(true), s.name, 12f).first }
+                else drawable("stop") { busStopIcon(false) }
+            val ay = if (s.selected) withNameAnchor(busStopIcon(true), s.name, 12f) else 0.5f
+            stopLayer.add(marker(at, d, 0.5f, ay, tapOr(at) { vm.onStopClick(s.id) }))
+        }
+        mapView.invalidate()
+    }
+
+    private val anchorCache = HashMap<String, Float>()
+    private fun withNameAnchor(icon: Bitmap, name: String, sp: Float): Float =
+        anchorCache.getOrPut("$name|$sp|${icon.height}") { withName(icon, name, sp).second }
+
+    override fun setStations(list: List<StationPin>) {
+        if (stations == list) return
+        stations = list
+        drawStations()
+    }
+
+    override fun selectStation(id: String?) {
+        selectedStation = id
+        drawStations()
+    }
+
+    private fun drawStations() {
+        stationLayer.clearAll()
+        // 지하철역도 카카오맵 지도 안 아이콘 대신 직접 (12단계부터 점, 15단계부터 이름)
+        val z = zoom()
+        for (p in stations) {
+            val sel = p.id == selectedStation
+            if (!sel && z < STATION_ZOOM) continue
+            val ring = if (p.colors.size > 1) TRANSFER_RING else p.colors.firstOrNull() ?: TRANSFER_RING
+            val named = sel || z >= STATION_NAME_ZOOM
+            val key = "st|$ring|$sel|${if (named) p.name else ""}"
+            val icon = icons.station(ring, if (sel) 1.4f else 1f, sel)
+            val d = drawable(key) { if (named) withName(icon, p.name, if (sel) 12f else 11f).first else icon }
+            val ay = if (named) withNameAnchor(icon, p.name, if (sel) 12f else 11f) else 0.5f
+            val at = LatLng(p.lat, p.lng)
+            stationLayer.add(marker(at, d, 0.5f, ay, tapOr(at) { vm.onStationClick(p.id) }))
+        }
+        mapView.invalidate()
+    }
+
+    // ───────────────────────── 도로·안전 정보 표시 ─────────────────────────
+
+    override fun setUticIncidents(list: List<UticIncidentPin>) { if (uticIncidents != list) { uticIncidents = list; drawMarks() } }
+    override fun setUticRoadRisks(list: List<UticRoadRiskPin>) { if (uticRoadRisks != list) { uticRoadRisks = list; drawMarks() } }
+    override fun setUticSafetyPoints(list: List<UticSafetyPin>) { if (uticSafetyPoints != list) { uticSafetyPoints = list; drawMarks() } }
+    override fun setItsCctvs(list: List<ItsCctvPin>) { if (itsCctvs != list) { itsCctvs = list; drawMarks() } }
+    override fun setItsRoadFeatures(list: List<ItsRoadFeaturePin>) { if (itsRoadFeatures != list) { itsRoadFeatures = list; drawMarks() } }
+    override fun setTrafficLights(list: List<com.eunho.tagohub.data.TrafficLightPoint>) { if (trafficLights != list) { trafficLights = list; drawMarks() } }
+    override fun setLiveSignals(list: List<LiveSignalPin>) { if (liveSignals != list) { liveSignals = list; drawMarks() } }
+
+    override fun setOverlays(ids: Set<String>) {
+        if (overlays == ids) return
+        overlays = ids
+        drawMarks()
+    }
+
+    private val AMBER = 0xFFFFC107.toInt()
+
+    /** 눌렀을 때 말풍선 → 말풍선을 누르면 자세히 (카카오맵과 같게) */
+    private var callout: Marker? = null
+
+    private fun clearCallout() {
+        callout?.let { calloutLayer.remove(it); it.onDetach(mapView) }
+        callout = null
+        mapView.invalidate()
+    }
+
+    private fun showCallout(title: String, at: LatLng, open: () -> Unit) {
+        clearCallout()
+        val d = BitmapDrawable(res, icons.callout(title.ifBlank { "정보" }))
+        callout = marker(at, d, 0.5f, 1f) { clearCallout(); open() }.also { calloutLayer.add(it) }
+        mapView.invalidate()
+    }
+
+    private fun drawMarks() {
+        markLayer.clearAll()
+        itsLineLayer.clearAll()
+        val z = zoom()
+        fun add(at: LatLng, key: String, minZoom: Double, make: () -> Bitmap, onTap: (() -> Unit)?) {
+            if (z < minZoom) return
+            markLayer.add(marker(at, drawable(key, make), onTap = onTap?.let { tapOr(at, it) }))
+        }
+        if ("utic_incidents" in overlays) uticIncidents.forEach { p ->
+            val at = LatLng(p.lat, p.lng)
+            add(at, "uticIncident", 10.0, { icons.triangleBadge(AMBER) }) { showCallout(p.title, at) { vm.onUticIncidentClick(p.id) } }
+        }
+        if ("utic_road_risk" in overlays) uticRoadRisks.forEach { p ->
+            val at = LatLng(p.lat, p.lng)
+            add(at, "uticRoadRisk", 10.0, { icons.triangleBadge(UTIC_ORANGE) }) { showCallout(p.title, at) { vm.onUticRoadRiskClick(p.id) } }
+        }
+        if ("utic_safety" in overlays) uticSafetyPoints.forEach { p ->
+            val at = LatLng(p.lat, p.lng)
+            add(at, "uticSafety", 11.0, { icons.letterBadge(UTIC_BLUE, "안") }) { showCallout(p.title, at) { vm.onUticSafetyPointClick(p.id) } }
+        }
+        if ("its_cctv" in overlays) itsCctvs.forEach { p ->
+            val at = LatLng(p.lat, p.lng)
+            add(at, "itsCctv", 11.0, { icons.cameraBadge() }) { showCallout(p.title, at) { vm.onItsCctvClick(p.id) } }
+        }
+        if ("traffic_lights" in overlays) {
+            trafficLights.forEach { p -> add(LatLng(p.lat, p.lng), "trafficLight${p.timer}", 0.0, { icons.trafficLight(p.timer) }, null) }
+            liveSignals.forEach { p ->
+                add(LatLng(p.lat, p.lng), "liveSignal${p.plan}", 0.0, { icons.trafficLight(timer = !p.plan, live = true) }) { vm.onLiveSignalClick(p.id) }
+            }
+        }
+        // 도로 정보: 선(고속도로 소통)은 소통 등급 색 선, 나머지는 점·배지
+        val (lines, points) = itsRoadFeatures.partition { it.path != null && it.path.size >= 2 }
+        lines.forEach { f ->
+            val color = when (f.id.split(':').getOrNull(1)) { "3" -> 0xFFD32F2F.toInt(); "2" -> 0xFFF9A825.toInt(); else -> 0xFF2E9E4F.toInt() }
+            line(f.path!!, color, 5f).forEach(itsLineLayer::add)
+        }
+        points.forEach { f ->
+            val grade = when {
+                f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" -> f.id.split(':').getOrNull(1)
+                f.layer == "parking" && f.id.startsWith("parking:live:") -> f.id.split(':').getOrNull(2)
+                else -> null
+            }
+            val at = LatLng(f.lat, f.lng)
+            add(at, "itsRoad:${f.layer}${grade.orEmpty()}", 10.0, { roadBadge(f.layer, grade) }) { showCallout(f.title, at) { vm.onItsRoadFeatureClick(f.id) } }
+        }
+        mapView.invalidate()
+    }
+
+    private fun roadBadge(layer: String, grade: String?): Bitmap = when (layer) {
+        "ex_flow" -> icons.routeDot(when (grade) { "3" -> 0xFFD32F2F.toInt(); "2" -> 0xFFF9A825.toInt(); else -> 0xFF2E9E4F.toInt() }, true)
+        "its_events", "its_safe_driving", "ex_safe" -> icons.triangleBadge(AMBER)
+        "its_disasters" -> icons.letterBadge(0xFF7B1FA2.toInt(), "재")
+        "its_vsl" -> icons.letterBadge(0xFF00897B.toInt(), "V")
+        "its_vms" -> icons.letterBadge(0xFF1565C0.toInt(), "전")
+        "its_vds" -> icons.letterBadge(0xFF546E7A.toInt(), "D")
+        "its_ice_sections" -> icons.letterBadge(0xFF00ACC1.toInt(), "빙")
+        "ex_rest" -> icons.letterBadge(0xFF2E7D32.toInt(), "휴")
+        "ex_toll" -> icons.letterBadge(0xFF1565C0.toInt(), "톨")
+        "ex_ic" -> icons.letterBadge(0xFF6D4C41.toInt(), "IC")
+        "ex_vms" -> icons.letterBadge(0xFFEF6C00.toInt(), "전광")
+        "ex_congest" -> icons.letterBadge(0xFFD32F2F.toInt(), "정체")
+        "ex_burst" -> icons.letterBadge(0xFFE65100.toInt(), "돌발")
+        "seoul_acc" -> icons.triangleBadge(0xFFD32F2F.toInt())
+        "seoul_bike" -> icons.letterBadge(when (grade) { "0" -> 0xFF9E9E9E.toInt(); "-" -> 0xFF607D8B.toInt(); else -> 0xFF2E7D32.toInt() }, grade ?: "따")
+        "parking" -> when (grade) {
+            null, "-" -> icons.letterBadge(0xFF1565C0.toInt(), "P")
+            "0" -> icons.letterBadge(0xFFD32F2F.toInt(), "만")
+            else -> icons.letterBadge(0xFF1565C0.toInt(), grade)
+        }
+        "ev" -> icons.letterBadge(if (grade == "0") 0xFF9E9E9E.toInt() else 0xFF00897B.toInt(), grade ?: "충")
+        in com.eunho.tagohub.data.Amenity.KINDS -> com.eunho.tagohub.data.Amenity.KINDS.getValue(layer).let { icons.letterBadge(it.color, it.label) }
+        else -> icons.letterBadge(ITS_CCTV_COLOR, "I")
+    }
+
+    // ───────────────────────── 노선 ─────────────────────────
+
+    override fun setRoute(color: Int?, stops: List<RoutePin>, shape: List<LatLng>?, parts: List<List<LatLng>>?, strong: Int?) {
+        routeArgs = RouteArgs(color, stops, shape, parts, strong)
+        drawRoute()
+    }
+
+    private fun drawRoute() {
+        routeLineLayer.clearAll()
+        routePinLayer.clearAll()
+        val a = routeArgs
+        val color = a?.color
+        if (a == null || color == null) { mapView.invalidate(); return }
+        val roadShape = (a.shape?.size ?: 0) >= 2 || (a.parts?.size ?: 0) >= 2
+        // 오른쪽 통행이라 진행 방향 오른쪽으로 띄워 그림 (상·하행이면 각자 → 나란히 두 줄, 고른 방향은 진하게)
+        val d = ROUTE_LINE_WIDTH_DP * 0.9 * density * metersPerPx()
+        val lines: List<Pair<List<LatLng>, Boolean>> = if ((a.parts?.size ?: 0) >= 2) {
+            a.parts!!.mapIndexed { i, p -> PathMath.offsetTwoWay(p, d, a.parts.filterIndexed { j, _ -> j != i }) to (a.strong == null || a.strong == i) }
+        } else if ((a.shape?.size ?: 0) >= 2) {
+            listOf(PathMath.offsetTwoWay(a.shape!!, d) to true)
+        } else {
+            listOf(a.stops.map { LatLng(it.lat, it.lng) } to true)
+        }
+        val arrow = drawable("arrow") { arrowIcon() }
+        val mpp = metersPerPx()
+        for ((pts0, strong) in lines) {
+            if (pts0.size < 2) continue
+            val pts = if (roadShape) Shapes.smooth(pts0) else pts0
+            val c = if (strong) color else (color and 0x00FFFFFF) or (0x5A shl 24)
+            // 길 모양을 받기 전(정류장끼리 곧게 이은 선)은 가는 점선 (웹과 같게, 진짜 길처럼 보이지 않게)
+            if (roadShape) line(pts, c, ROUTE_LINE_WIDTH_DP, if (strong) Color.WHITE else 0x78FFFFFF).forEach(routeLineLayer::add)
+            else line(pts, c, 3f, null, dash = true).forEach(routeLineLayer::add)
+            // 진행 방향 화살표: 화면에서 약 90px 마다
+            if (roadShape && strong && mpp > 0) arrowsAlong(pts, mpp * px(90f)).forEach { (at, deg) ->
+                routeLineLayer.add(marker(at, arrow).apply { rotation = -deg.toFloat(); isFlat = true; setOnMarkerClickListener { _, _ -> false } })
+            }
+        }
+        val drawn = lines.map { it.first }
+        val z = zoom()
+        for (p in a.stops) {
+            if (z < ROUTE_PIN_ZOOM && !p.focus) continue
+            val at = snapToLine(drawn, p)
+            val dot = icons.routeDot(color, p.focus)
+            val named = p.focus || z >= ROUTE_NAME_ZOOM
+            val key = "rp|$color|${p.focus}|${if (named) p.name else ""}"
+            val dr = drawable(key) { if (named) withName(dot, p.name, if (p.focus) 12f else 11f).first else dot }
+            val ay = if (named) withNameAnchor(dot, p.name, if (p.focus) 12f else 11f) else 0.5f
+            routePinLayer.add(marker(at, dr, 0.5f, ay, tapOr(at) { vm.onStopClick(p.id) }))
+        }
+        mapView.invalidate()
+    }
+
+    /** 선 위 [stepM] m 마다 (자리, 방위°) */
+    private fun arrowsAlong(pts: List<LatLng>, stepM: Double): List<Pair<LatLng, Double>> {
+        if (stepM <= 0) return emptyList()
+        val out = ArrayList<Pair<LatLng, Double>>()
+        var next = stepM / 2
+        var walked = 0.0
+        for (i in 0 until pts.size - 1) {
+            val a = pts[i]
+            val b = pts[i + 1]
+            val seg = Geo.meters(a.lat, a.lng, b.lat, b.lng)
+            if (seg <= 0) continue
+            while (next <= walked + seg) {
+                val t = (next - walked) / seg
+                val at = LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t)
+                val deg = Math.toDegrees(atan2((b.lng - a.lng) * Math.cos(Math.toRadians(a.lat)), b.lat - a.lat))
+                out += at to deg
+                next += stepM
+                if (out.size > 400) return out
+            }
+            walked += seg
+        }
+        return out
+    }
+
+    /** 정류장 점을 자기 방향 선 위 가장 가까운 자리로. 선과 60m 넘게 멀면 원래 좌표 (카카오맵과 같게) */
+    private fun snapToLine(lines: List<List<LatLng>>, p: RoutePin): LatLng {
+        val line = (if (lines.size >= 2) lines.getOrNull(p.part) else lines.firstOrNull()) ?: return LatLng(p.lat, p.lng)
+        if (line.size < 2 || p.fixed) return LatLng(p.lat, p.lng)
+        val here = LatLng(p.lat, p.lng)
+        val (frac, dist) = Shapes.project(line, here)
+        return if (dist <= 60.0) Shapes.along(line, frac) else here
+    }
+
+    // ───────────────────────── 길찾기 ─────────────────────────
+
+    override fun setTrip(segments: List<TripSegment>, marks: List<TripMark>) {
+        trip = segments to marks
+        drawTrip()
+    }
+
+    private fun drawTrip() {
+        tripLineLayer.clearAll()
+        tripMarkLayer.clearAll()
+        val (segs, marks) = trip
+        for (s in segs) {
+            if (s.points.size < 2) continue
+            if (s.dashed) line(s.points, s.color, 4f, null, dash = true).forEach(tripLineLayer::add)
+            else line(s.points, s.color, 6f).forEach(tripLineLayer::add)
+        }
+        for (m in marks) {
+            val at = LatLng(m.lat, m.lng)
+            if (m.tag) {
+                tripMarkLayer.add(marker(at, drawable("tg${m.color}${m.label}") { icons.routeTag(m.label, m.color) }))
+                continue
+            }
+            val icon = icons.tripMark(m.color)
+            val d = drawable("tm${m.color}|${m.label}") { withName(icon, m.label, 12f).first }
+            val key = m.key
+            tripMarkLayer.add(marker(at, d, 0.5f, withNameAnchor(icon, m.label, 12f),
+                if (key != null) ({ if (vm.mapEdit.value != null) vm.editMarkClick(key) }) else null))
+        }
+        mapView.invalidate()
+    }
+
+    // ───────────────────────── 버스·열차 ─────────────────────────
+
+    override fun setBuses(list: List<VehiclePin>) { busPins = list; drawVehicles(list, buses, false, null) }
+    override fun setKlidBuses(list: List<VehiclePin>) { klidBusPins = list; drawVehicles(list, klidBuses, false, null) }
+    override fun setTrains(list: List<VehiclePin>) { trainPins = list; drawVehicles(list, trains, true, selectedTrain) }
+    override fun selectTrain(id: String?) { selectedTrain = id; drawVehicles(trainPins, trains, true, id) }
+
+    private fun drawVehicles(list: List<VehiclePin>, movers: HashMap<String, Mover>, isTrain: Boolean, selected: String?) {
+        val want = list.associateBy { it.id }
+        movers.keys.filter { it !in want }.forEach { id -> movers.remove(id)?.let { vehicleLayer.remove(it.marker); it.marker.onDetach(mapView) } }
+        val now = System.currentTimeMillis()
+        for (v in list) {
+            if (v.path.isEmpty()) continue
+            val sel = v.id == selected
+            val bus3d = !isTrain && v.routeNo != null
+            val key = if (bus3d) "b3${v.color}|${v.routeNo}|${v.caption}|$sel" else "${if (isTrain) "t" else "v"}${v.color}${v.glyph}$sel|${v.label}"
+            val d = drawable(key) {
+                if (bus3d) icons.bus3d(v.color, v.routeNo!!, v.caption, sel)
+                else {
+                    val b = if (isTrain) icons.train(v.color, v.glyph, sel) else icons.vehicle(v.color, v.glyph, sel)
+                    if (v.label.isNotBlank()) withName(b, v.label, 10f).first else b
+                }
+            }
+            val start = Shapes.along(v.path, v.startFrac)
+            val m = movers[v.id]
+            if (m == null) {
+                val mk = marker(start, d, 0.5f, 0.5f, tapOr(start) { if (isTrain) vm.onTrainClick(v.id) else vm.onBusPinClick(v.id) })
+                vehicleLayer.add(mk)
+                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, key)
+                continue
+            }
+            if (m.styleKey != key) { m.marker.icon = d; m.styleKey = key }
+            // 지금 보이는 자리에서 이어서 (뒤로 순간이동 없음, 카카오맵과 같게)
+            val shown = LatLng(m.marker.position.latitude, m.marker.position.longitude)
+            var startFrac = v.startFrac
+            var dur = v.durationMs
+            var glide: LatLng? = null
+            if (Geo.meters(shown.lat, shown.lng, start.lat, start.lng) > 3.0) {
+                val (f, dist) = if (v.path.size >= 2) Shapes.project(v.path, shown) else (0.0 to Double.MAX_VALUE)
+                val end = maxOf(v.endFrac, v.startFrac)
+                if (dist < 15.0 && f > v.startFrac) {
+                    val span = end - v.startFrac
+                    dur = if (span <= 0 || f >= end) 0L else (v.durationMs * (end - f) / span).toLong()
+                    startFrac = minOf(f, end)
+                } else glide = shown
+            }
+            m.path = v.path
+            m.startFrac = startFrac
+            m.endFrac = maxOf(v.endFrac, startFrac)
+            m.durMs = dur
+            m.glideFrom = glide
+            m.glideMs = if (glide != null) GLIDE_MS else 0
+            m.t0 = now
+        }
+        main.removeCallbacks(ticker)
+        main.post(ticker)
+    }
+
+    // ───────────────────────── 내 위치·고른 자리 ─────────────────────────
+
+    override fun setMe(lat: Double, lng: Double) {
+        me = LatLng(lat, lng)
+        drawMe()
+    }
+
+    override fun setVehicle(kind: com.eunho.tagohub.data.VehicleIcon) {
+        if (vehicle == kind) return
+        vehicle = kind
+        meMarker?.let { meLayer.remove(it); it.onDetach(mapView) }
+        meMarker = null
+        drawMe()
+    }
+
+    override fun setMeHeading(deg: Double?) {
+        meHeadingDeg = deg
+        drawMe()
+    }
+
+    private fun drawMe() {
+        val p = me ?: return
+        val v = vehicle
+        val mk = meMarker ?: marker(p, drawable("me_${v.code}") { if (v.isVehicle) icons.vehicle(v) else icons.me() }).also {
+            it.isFlat = true
+            meMarker = it
+            meLayer.add(it)
+        }
+        mk.position = GeoPoint(p.lat, p.lng)
+        if (v.isVehicle) mk.rotation = -(meHeadingDeg ?: 0.0).toFloat()
+        // 내 위치 점 뒤 방향 부채꼴 (탈것 아이콘은 그 자체가 방향을 보여 줌)
+        val deg = meHeadingDeg
+        if (deg == null || v.isVehicle) {
+            meHeadingMarker?.let { meLayer.remove(it); it.onDetach(mapView) }
+            meHeadingMarker = null
+        } else {
+            val h = meHeadingMarker ?: marker(p, drawable("meHeading") { icons.meHeading() }, 0.5f, 1f).also {
+                it.isFlat = true
+                meHeadingMarker = it
+                meLayer.items.add(0, it)
+            }
+            h.position = GeoPoint(p.lat, p.lng)
+            h.rotation = -deg.toFloat()
+        }
+        mapView.invalidate()
+    }
+
+    override fun setPin(lat: Double?, lng: Double?) {
+        pin = if (lat != null && lng != null) LatLng(lat, lng) else null
+        drawPin()
+    }
+
+    private fun drawPin() {
+        pinLayer.clearAll()
+        val p = pin ?: return mapView.invalidate()
+        pinLayer.add(marker(p, drawable("pin") { icons.pin() }, 0.5f, 1f))
+        mapView.invalidate()
+    }
+
+    // ───────────────────────── 카메라 ─────────────────────────
+
+    override fun moveTo(lat: Double, lng: Double, zoom: Double?) {
+        mapView.controller.animateTo(GeoPoint(lat, lng), zoom ?: mapView.zoomLevelDouble, 400L)
+    }
+
+    override fun centerOn(lat: Double, lng: Double, panelFrac: Float) {
+        // 아래 패널이 화면 아래쪽을 가리므로 지도 중심을 그 절반만큼 아래로
+        val h = mapView.height
+        val span = if (h > 0) mapView.projection.fromPixels(mapView.width / 2, 0).latitude - mapView.projection.fromPixels(mapView.width / 2, h).latitude else 0.0
+        mapView.controller.animateTo(GeoPoint(lat - span * panelFrac / 2, lng), mapView.zoomLevelDouble, 350L)
+    }
+
+    override fun follow(lat: Double, lng: Double, zoom: Int, bearingDeg: Double?, aheadM: Double) {
+        val (la, ln) = if (bearingDeg != null && aheadM > 0) Geo.offset(lat, lng, bearingDeg, aheadM) else lat to lng
+        mapView.controller.animateTo(GeoPoint(la, ln), zoom.toDouble(), 800L)
+    }
+
+    override fun focus(lat: Double, lng: Double) = moveTo(lat, lng, maxOf(mapView.zoomLevelDouble, 16.0))
+
+    override fun fitTo(points: List<LatLng>) {
+        if (points.size < 2) return
+        val box = BoundingBox.fromGeoPointsSafe(points.map { GeoPoint(it.lat, it.lng) })
+        val go = { mapView.zoomToBoundingBox(box, true, (56 * density).toInt()) }
+        if (mapView.width > 0) go() else mapView.addOnFirstLayoutListener { _, _, _, _, _ -> go() }
+    }
+
+    // ───────────────────────── 생명주기 ─────────────────────────
+
+    override fun resume() = mapView.onResume()
+    override fun pause() = mapView.onPause()
+
+    override fun release() {
+        main.removeCallbacksAndMessages(null)
+        runCatching { mapView.onDetach() }
+    }
+
+    companion object {
+        private const val FRAME_MS = 66L
+        private const val GLIDE_MS = 1_200L
+        private const val MIN_ZOOM = 6.0
+        private const val MAX_ZOOM = 19.0
+        private const val TRAIN_MAX_SCALE_M = 499.0
+        private const val ROUTE_LINE_WIDTH_DP = 8f
+        /** 정류장 점이 보이는 배율 (웹 지도와 같게 15) */
+        private const val STOP_ZOOM = 15.0
+        private const val STATION_ZOOM = 12.0
+        private const val STATION_NAME_ZOOM = 15.0
+        private const val ROUTE_PIN_ZOOM = 12.0
+        private const val ROUTE_NAME_ZOOM = 16.0
+        /** 브이월드 키를 등록한 서비스 주소 (웹 타볼까) */
+        private const val REFERER = "https://tabolkka.pages.dev/"
+        private val STOP_COLOR = 0xFF2563EB.toInt()
+        private val STOP_SELECTED = 0xFFD7262E.toInt()
+        private val TRANSFER_RING = 0xFF333F4F.toInt()
+        private val UTIC_ORANGE = 0xFFF57C00.toInt()
+        private val UTIC_BLUE = 0xFF1976D2.toInt()
+        private val ITS_CCTV_COLOR = 0xFF673AB7.toInt()
+    }
+}

@@ -262,11 +262,8 @@ fun MapScreen(
     var mapFailed by remember { mutableStateOf(false) }
     val osm: MapEngine = remember(mapAttempt) {
         mapFailed = false
-        if (!KakaoCanvas.available) vm.onMapProblem(com.eunho.tagohub.core.DevMode.msg("카카오맵 앱 키가 없어요. local.properties 에 KAKAO_NATIVE_KEY 를 넣고 다시 빌드하세요.", "지도를 불러오지 못했어요. 잠시 뒤 새로고침 버튼을 눌러 주세요."))
-        KakaoCanvas(context, vm) { reason ->
-            mapFailed = true
-            vm.onKakaoFailed(reason, context.packageName, KakaoCanvas.keyHash(context))
-        }
+        // 2026-11-30: 웹과 같은 브이월드 지도 (VWorldCanvas). 예전 카카오맵(KakaoCanvas)은 남겨 둠
+        VWorldCanvas(context, vm)
     }
     DisposableEffect(osm, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -462,7 +459,7 @@ fun MapScreen(
             itsRoadLabels.filterKeys { it in overlays }.forEach { (id, label) ->
             }
             AlightStatusCard()
-            if (busy > 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = if (mapMode == MapMode.Bus) ModeColor.Bus else ModeColor.Subway)
+            // 새로고침할 때 화면 위를 가로지르던 진행 줄은 지움 (사용자 요청 2026-11-30)
         }
 
         // ── 안내 중 버튼 ── (아래쪽으로 내려 파란 배너·소통 막대를 가리지 않게)
