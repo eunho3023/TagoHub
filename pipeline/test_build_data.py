@@ -860,6 +860,12 @@ def test_static_city_times():
     d2.executemany("INSERT INTO routes VALUES (?, ?, ?)", [("YDB1", "110", "37340"), ("YDB2", "110", "37330")])
     yy = bd.static_city_info(d2, "YDB", bd.STATIC_TIMES / "yeongyang.csv", "37340")
     assert list(yy) == ["YDB1"] and yy["YDB1"] == ("06:30", "18:30", None)
+    # 청송 (같은 YDB, 도시 코드로 나눔): 청송 110 은 표에 없고 100 은 07:00 한 번
+    d2.execute("INSERT INTO routes VALUES ('YDB3', '100', '37330')")
+    cs = bd.static_city_info(d2, "YDB", bd.STATIC_TIMES / "cheongsong.csv", "37330")
+    assert list(cs) == ["YDB3"] and cs["YDB3"] == ("07:00", "07:00", None)
+    rows = [r.strip().split(",") for r in list(open(bd.STATIC_TIMES / "cheongsong.csv", encoding="utf-8"))[1:]]
+    assert len(rows) >= 100 and all("05:00" <= a <= b <= "23:59" for _, a, b in rows)
     assert len(list(open(bd.STATIC_TIMES / "changnyeong.csv", encoding="utf-8"))) > 100
     gs = {r.split(",")[0]: r.strip().split(",")[1:] for r in list(open(bd.STATIC_TIMES / "gunsan.csv", encoding="utf-8"))[1:]}
     assert len(gs) >= 45 and gs["1"] == ["06:17", "22:14"] and all("04:00" <= f <= l for f, l in gs.values())
