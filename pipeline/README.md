@@ -28,6 +28,15 @@
 
     python pipeline/test_build_data.py     # 가짜·실제 응답으로 해석·저장·압축까지 (인터넷 없이)
 
+## 인천 노선 길 (1년에 몇 번, 손으로)
+
+    python pipeline/build_incheon_shapes.py --nodelink NODELINKDATA.zip   # → app/src/main/assets/bus_route_shapes_ic.tsv
+    python pipeline/test_build_incheon_shapes.py
+
+- 인천시 노드현황·링크현황은 공공데이터포털에서 키 없이 받음. `NODELINKDATA.zip`(약 250MB)은 국가교통정보센터
+  https://www.its.go.kr/nodelink/nodelinkRef 의 최신 파일을 받아 줌 (없으면 교차로 사이 직선)
+- 웹 자료(`build_web_data.py`)가 이 파일을 shapes/ 에 넣고, 앱·웹·서버는 정류장과 맞을 때만 씀
+
 ## 지도 레이어 정보 저장본 (돌발·재난·CCTV 목록)
 
 `.github/workflows/overlays.yml` 이 **10분마다** `pipeline/build_overlays.py` 를 돌려 공공 API(UTIC·ITS)에서 전국 데이터를 받아
