@@ -1,6 +1,6 @@
 // 길찾기 (카카오): 장소 찾기 /w/kakao/place(11월 23일부터 공공기관 /w/pub/place), 대중교통 /w/kakao/transit, 자동차 /w/kakao/car(카카오모빌리티), 도보·자전거 /w/kakao/walk·bicycle.
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
-import { getText, esc, distText, onReturn, tryLater, PUB_ON } from "./core.js";
+import { getText, esc, distText, onReturn, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -8,12 +8,6 @@ import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
 
 export const MY_PLACE = "내 위치";
-/**
- * 길찾기·장소 검색은 좌표를 카카오로 보내야 해서 웹에서는 막아 두었다가(2026-11-05), 개인정보 처리방침·이용약관을 바꾸고
- * 공지(2026-11-22, notices.json)한 뒤 2026-11-23 부터 켬 (처음엔 11-29 였다가 사용자 결정으로 앞당김)
- */
-export const KAKAO_ROUTING_FROM = Date.parse("2026-11-23T00:00:00+09:00");
-export const KAKAO_ROUTING = Date.now() >= KAKAO_ROUTING_FROM;
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
 export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {} };
 /** 경유지 최대 (카카오모빌리티 자동차 길찾기 한도와 같음, 앱 KakaoDrive.MAX_WAYPOINTS) */
@@ -28,16 +22,9 @@ const legsOf = () => { const pts = [dir.from, ...dir.vias, dir.to]; return pts.s
 function changed() { dir.routes = null; dir.picked = null; dir.other = {}; }
 
 export async function searchPlaces(q, near) {
-  // 11월 23일부터 공공기관(브이월드, 못 찾으면 서버가 카카오로 한 번 더): 서버가 정리한 모양 그대로
-  if (PUB_ON()) {
-    const body = JSON.parse(await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat }));
-    return (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
-  }
-  const body = JSON.parse(await getText("w/kakao/place", { q: q.trim(), x: near?.lng, y: near?.lat }));
-  return (body.documents || []).map((m) => ({
-    name: m.place_name, address: m.road_address_name || m.address_name || null,
-    lat: parseFloat(m.y), lng: parseFloat(m.x), category: (m.category_name || "").split(" > ").pop() || null,
-  })).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  // 공공기관(브이월드, 못 찾으면 서버가 카카오로 한 번 더): 서버가 정리한 모양 그대로
+  const body = JSON.parse(await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat }));
+  return (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
 }
 
 async function transit(from, to) {
@@ -129,7 +116,6 @@ const label = (s) => (s.type === "BUS" ? "버스 " + (s.vehicles[0] || s.guidanc
  * 도착만 정했고 출발이 없으면 내 위치를 출발로 (startDirections 와 같게)
  */
 export function pickPlace(kind, pl) {
-  if (!KAKAO_ROUTING) { go("navi"); return; }
   if (kind === "via") { if (dir.vias.length < MAX_VIAS) dir.vias.push(pl); } else dir[kind] = pl;
   dir.q = ""; changed();
   dir.editing = !dir.from ? "from" : !dir.to ? "to" : null;
@@ -144,7 +130,6 @@ export function pickPlace(kind, pl) {
 
 /** 홈·집/회사에서: 도착은 고른 곳, 출발은 내 위치 (못 받으면 출발을 고르게) */
 export function startDirections(to) {
-  if (!KAKAO_ROUTING) { go("navi"); return; }
   Object.assign(dir, { to, from: null, vias: [], editing: "from", q: "", routes: null, picked: null, other: {} });
   go("navi");
   currentLocation().then((here) => {
@@ -153,11 +138,6 @@ export function startDirections(to) {
 }
 
 export function directionsScreen(root, p, ctx) {
-  if (!KAKAO_ROUTING) {
-    root.innerHTML = header("길찾기", "대중교통 길찾기") + note("준비 중이에요") +
-      note("11월 29일부터 웹에서도 길찾기와 장소 검색을 할 수 있어요 (공지사항 참고). 그 전에는 출발·도착 좌표를 보내지 않아서, 정류장 찾기·내 주변 정류장·내 위치는 이 기기 안에서만 처리돼요.");
-    return null;
-  }
   let alive = true, seq = 0;
   // 지도에서 고르기: 지도를 누른 자리 [위도, 경도]와 그 이름·주소
   let picking = false, pickAt = null, pickName = null, pickSeq = 0;

@@ -96,7 +96,7 @@ Get-ChildItem $pub -Directory | Where-Object { $_.Name -ne 'data' } | Remove-Ite
 # 브이월드(국토교통부) 지도 키 (local.properties 의 VWORLD_KEY). 웹 지도 그림을 브라우저가 바로 받으려고 웹 페이지에도 넣음
 # (카카오 지도 JavaScript 키처럼 공개되는 종류, 브이월드에 등록한 서비스 주소용). 키가 없으면 빈 값 → 웹 지도는 OpenStreetMap
 $vwKey = (Prop 'VWORLD_KEY') -replace '[^A-Za-z0-9-]', ''
-# 카카오 지도 JavaScript 키 (KAKAO_JS_KEY): 11월 29일까지 웹 지도 (site/js/core.js PUB_FROM 뒤에는 안 씀)
+# 카카오 지도 JavaScript 키 (KAKAO_JS_KEY): 관리자가 "지도 고치기" 중일 때만 쓰는 카카오 지도 (site/js/map.js kakaoImpl)
 $jsKey = (Prop 'KAKAO_JS_KEY') -replace '[^A-Za-z0-9]', ''
 
 # 타볼까 (Cloudflare Pages): 화면·자료·서버 코드 모두 (pages/functions 가 같은 src/index.js 를 돌림)
