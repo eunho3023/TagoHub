@@ -936,7 +936,39 @@ def test_gangneung_routes():
     assert len(real) > 100 and all(d.get("weekday") or d.get("sat") or d.get("holi") or d.get("weekdayDown") or d.get("satDown") or d.get("holiDown") for d in real.values())
 
 
+def test_fill_route_stop_coords():
+    """노선에만 있고 좌표가 없는 정류장(전주시 자료 노선의 새 정류장) → TAGO 정류소 이름 검색으로 좌표·번호를 채우고 정류장 표에 넣음"""
+    d = pathlib.Path(tempfile.mkdtemp()) / "t.db"
+    db = sqlite3.connect(d)
+    db.execute("CREATE TABLE stops(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, no TEXT, city TEXT)")
+    db.execute("CREATE TABLE routes(id TEXT PRIMARY KEY, no TEXT, city TEXT)")
+    db.execute("CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT, name TEXT, lat REAL, lng REAL, updown TEXT)")
+    db.executemany("INSERT INTO routes VALUES(?,?,?)", [("JUB305001650", "559", "35010"), ("TSBX", "1", "TS312")])
+    db.executemany("INSERT INTO route_stops VALUES(?,?,?,?,?,?,?)", [
+        ("JUB305001650", 1, "JUB305032845", "완주군보건소", None, None, None),
+        ("JUB305001650", 2, "JUB305032999", "모르는곳", None, None, None),
+        ("TSBX", 1, "TSBX1", "도시코드가숫자아님", None, None, None)])
+    db.commit(); db.close()
+
+    class F:
+        asked = []
+        def get(self, url, params, cache_file, max_age):
+            self.asked.append(params.get("nodeNm"))
+            if params.get("nodeNm") == "완주군보건소":
+                return json.dumps({"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [
+                    {"nodeid": "JUB305032844", "nodenm": "완주군보건소", "gpslati": 35.9222, "gpslong": 127.1225, "nodeno": 36779},
+                    {"nodeid": "JUB305032845", "nodenm": "완주군보건소", "gpslati": 35.92213, "gpslong": 127.12268, "nodeno": 36780}]}}}})
+            return json.dumps({"response": {"header": {"resultCode": "00"}, "body": {"items": ""}}})
+    f = F()
+    assert bd.fill_route_stop_coords(d, f) == 1
+    db = sqlite3.connect(d)
+    assert db.execute("SELECT name, lat, lng, no, city FROM stops WHERE id = 'JUB305032845'").fetchone() == ("완주군보건소", 35.92213, 127.12268, "36780", "35010")
+    assert db.execute("SELECT lat FROM route_stops WHERE stop_id = 'JUB305032845'").fetchone() == (35.92213,)
+    assert "도시코드가숫자아님" not in f.asked   # TAGO 에 없는 도시(교통안전공단 TS…)는 묻지 않음
+    assert db.execute("SELECT COUNT(*) FROM stops WHERE id = 'JUB305032999'").fetchone() == (0,)
+
+
 if __name__ == "__main__":
-    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes):
+    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")

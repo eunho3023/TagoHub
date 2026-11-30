@@ -246,3 +246,10 @@ test("종점 내리는 곳: 이 정류장 id 가 노선 맨 끝에만 있으면 
   assert.equal(alightOnlyAt([{ id: "A" }], "A"), false);
   assert.equal(alightOnlyAt(stops, "ZZZ"), false);
 });
+
+test("정류장 번호 '0'(경기 미정차 정류장)은 같은 번호로 보지 않음: 500m 안 삼례IC·익산JC 가 한 정류장으로 묶였음 (2026-11-30)", async () => {
+  const { sameStop } = await import("../site/js/busdata.js");
+  const a = { name: "삼례IC(미정차)", no: "0", city: "31", lat: 35.93, lng: 127.06 }, b = { name: "익산JC(미정차)", no: "0", city: "31", lat: 35.932, lng: 127.062 };
+  assert.equal(sameStop(a, b), false);
+  assert.equal(sameStop({ ...a, no: "31672", name: "가" }, { ...b, no: "31672", name: "나" }), true);   // 진짜 번호는 예전처럼
+});
