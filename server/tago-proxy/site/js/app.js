@@ -137,7 +137,7 @@ export async function openStation(g, line) {
   } catch (e) { /* 아래 */ }
   alert("역 정보를 받지 못했어요. 잠시 뒤 다시 해 주세요.");
 }
-/** 정류장 지도: 확대하면 보이는 곳 정류장, 누르면 카드 → 도착 정보 (지도 위에 겹쳐 그림) */
+/** 정류장 지도: 확대하면 보이는 곳 정류장, 누르면 바로 정류장 화면(고치기 중엔 카드) (지도 위에 겹쳐 그림) */
 /** 지도 버스 다시 받는 주기: 15초 (사용자 요청 2026-11-25, 5초였을 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 사이엔 새로고침 단추 */
 const MAP_BUS_MS = 15000;
 /** 초정밀 버스가 없는 지역: 이 확대부터 화면 안 정류장 노선마다 버스 위치를 물음, 노선은 가운데 정류장부터 이만큼 (한 번에 묻는 수) */
@@ -312,6 +312,9 @@ export function stopsMap(host, focus) {
         }
         info = null;
         picked = stops.find((s) => s.id === d.id) || picked;
+        // 정류장을 누르면 바로 정류장 화면 (사용자 요청 2026-11-30: 카드의 "도착 정보" 단추를 한 번 더 누르지 않게).
+        // 지도 고치기 중에는 예전처럼 카드(옮기기·묶기)
+        if (picked && !Edits.editing()) { const s0 = picked; go("stop", s0.id, { lat: s0.lat, lng: s0.lng }); return; }
         if (picked) pickMove("stop:" + picked.id, "stop", [picked.id], picked.lat, picked.lng, picked.name);
         busDots = []; busPoll?.now();
         drawBanner(); draw();
@@ -324,7 +327,7 @@ export function stopsMap(host, focus) {
       card.innerHTML = info + infoFix + undo;
     } else if (picked && picked.name) {
       card.style.display = "flex";
-      card.innerHTML = `<div><b>${esc(picked.name)}</b><small>${picked.no ? "정류장 번호 " + esc(picked.no) : ""}</small></div><button class="btn" ${act(() => go("stop", picked.id, { lat: picked.lat, lng: picked.lng }))}>도착 정보</button><button class="link" ${act(busNow)}>↻ 버스 새로고침</button>` +
+      card.innerHTML = `<div><b>${esc(picked.name)}</b><small>${picked.no ? "정류장 번호 " + esc(picked.no) : ""}</small></div><button class="link" ${act(busNow)}>↻ 버스 새로고침</button>` +
         fixBtn(() => go("fixstops", picked.id, { lat: picked.lat, lng: picked.lng })) + undo;
       // 시군 이름과 방면(지나는 노선의 다음 정류장)을 받는 대로 채움
       const p0 = picked, info = { c: null, t: null };

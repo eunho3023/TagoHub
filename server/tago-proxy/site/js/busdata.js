@@ -44,11 +44,14 @@ const parseStops = (rows) => (Array.isArray(rows) ? rows.map(stopOf).filter(Bool
 async function tile(name) { try { const rows = await cached(`data/tiles/${name}.json`); await Edits.ready(); return parseStops(rows); } catch (e) { return []; } }
 
 const SAME_SPOT_M = 30, SAME_NO_M = 500, BORROW_M = 120;
+/** 정류장 번호: "0"·빈 값은 번호 없음 (경기 미정차 정류장은 모두 "0" 이라 500m 안이면 서로 다른 정류장이 같은 정류장으로 묶였음, 2026-11-30 삼례IC·익산JC) */
+const stopNo = (n) => { const v = String(n ?? "").trim(); return v && !/^0+$/.test(v) ? v : null; };
 export function sameStop(a, b) {
   const d = meters(a.lat, a.lng, b.lat, b.lng);
-  if (a.no && a.no === b.no && d <= SAME_NO_M) return true;
+  const an = stopNo(a.no), bn = stopNo(b.no);
+  if (an && an === bn && d <= SAME_NO_M) return true;
   // 같은 지역에서 번호가 다르면 다른 정류장 (길 건너 맞은편 정류장은 이름이 같고 20~30m 떨어져 있음)
-  if (a.city === b.city && a.no && b.no && a.no !== b.no) return false;
+  if (a.city === b.city && an && bn && an !== bn) return false;
   return a.name === b.name && d <= SAME_SPOT_M;
 }
 const SAME_NAME_M = 60;
@@ -614,7 +617,7 @@ export async function sameSpot(stop) {
       if (!best || meters(stop.lat, stop.lng, best.lat, best.lng) > m) groups.set(k, o);
       continue;
     }
-    if (!((stop.no && o.no === stop.no && m <= SAME_NO_M) || mine.has(o.id))) continue;
+    if (!((stopNo(stop.no) && o.no === stop.no && m <= SAME_NO_M) || mine.has(o.id))) continue;
     const k = o.city + "|" + (o.no || o.id);
     const best = groups.get(k);
     if (!best || meters(stop.lat, stop.lng, best.lat, best.lng) > m) groups.set(k, o);

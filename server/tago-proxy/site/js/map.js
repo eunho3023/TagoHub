@@ -231,7 +231,7 @@ async function leafletImpl() {
     },
     dots(ds) {
       dotObjs = reconcile(dotObjs, ds, dotKey,
-        (d) => L.marker([d.lat, d.lng], { icon: L.divIcon({ html: dotEl(d), className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : 0 }).addTo(dotLayer),
+        (d) => L.marker([d.lat, d.lng], { icon: L.divIcon({ html: dotEl(d), className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer),
         (o) => dotLayer.removeLayer(o));
     },
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },

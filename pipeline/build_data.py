@@ -1926,6 +1926,34 @@ def write_sokcho(db, folder=None):
                                "lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?", (s, n, w, e))
 
 
+def fill_route_stop_coords(db_path, fx, limit=600):
+    """
+    노선 정류장 순서(route_stops)에 id·이름은 있는데 좌표가 없고 정류장 표에도 없는 정류장 → TAGO 정류소 이름 검색(getSttnNoList)으로
+    같은 id 를 찾아 좌표·정류장 번호를 넣고 정류장 표에 더함. 전주시 버스정보로 들어온 노선(좌표 없음)의 새 정류장이
+    지도에 안 나왔음 (2026-11-30 완주 삼봉 완주군보건소 JUB305032844·845, 554·559번). 도시 코드가 숫자(TAGO 도시)인 노선만. 넣은 수
+    """
+    db = sqlite3.connect(db_path)
+    rows = db.execute("""SELECT rs.stop_id, MAX(rs.name), MIN(r.city) FROM route_stops rs JOIN routes r ON r.id = rs.route_id
+                         WHERE rs.stop_id IS NOT NULL AND rs.lat IS NULL AND TRIM(COALESCE(rs.name, '')) <> ''
+                           AND rs.stop_id NOT IN (SELECT id FROM stops) AND r.city GLOB '[0-9]*'
+                         GROUP BY rs.stop_id ORDER BY rs.stop_id LIMIT ?""", (limit,)).fetchall()
+    got = 0
+    for sid, nm, city in rows:
+        t = fx.get(f"{STTN}/getSttnNoList", {"_type": "json", "cityCode": city, "nodeNm": nm, "numOfRows": 100, "pageNo": 1},
+                   f"tago/{city}/sttn_name_{sid}.json", 7 * DAY)
+        it = next((x for x in items(t) if str(x.get("nodeid", "")).strip() == sid), None)
+        lat, lng = (to_float(it.get("gpslati")), to_float(it.get("gpslong"))) if it else (None, None)
+        if lat is None or lng is None:
+            continue
+        no = str(it.get("nodeno") or "").strip() or None
+        db.execute("INSERT OR IGNORE INTO stops(id, name, lat, lng, no, city) VALUES(?,?,?,?,?,?)", (sid, str(nm).strip(), lat, lng, no, city))
+        db.execute("UPDATE route_stops SET lat = ?, lng = ? WHERE stop_id = ? AND lat IS NULL", (lat, lng, sid))
+        got += 1
+    db.commit()
+    db.close()
+    return got
+
+
 def add_route_only_stops(db):
     """
     노선 정류장 순서(route_stops)에만 있고 정류장 표(stops)에 없는 정류장을 정류장 표에 넣음 (이름·좌표는 노선 정류장 순서 것,
@@ -2137,6 +2165,11 @@ def main():
     added, stops = write_db(BASE_DB, OUT / "bus_stops.db", tago, gbis, version, kotsa, tsb, complete=complete, served_api=jeonju, tago_cities=cities,
                             gbis_stops=gbis_stops, jeju=jeju, tsb_info=tsb_info, incheon_info=incheon_info,
                             unserved_check=unserved_check, prev_db=prev)
+    # 노선에는 있는데 좌표가 없어 지도에 안 나오던 새 정류장(전주시 자료로 들어온 노선의 완주군보건소 등)을 TAGO 정류소 검색으로 채움
+    try:
+        print(f"좌표 없던 노선 정류장 채움: {fill_route_stop_coords(OUT / 'bus_stops.db', fx)}곳", flush=True)
+    except (Limit, KeyError_) as e:
+        print(f"좌표 없던 노선 정류장: 못 받음 ({type(e).__name__})", flush=True)
     # 포항·원주·세종 (다른 자료로 들어간 노선) 첫차·막차·노선 종류를 TAGO 노선 목록으로 (도시마다 1~2번 호출, 하루 저장)
     try:
         lists = {c: list_all(fx, f"{TAGO}/getRouteNoList", {"_type": "json", "cityCode": c}, f"tago/{c}/routes_all", DAY, 1000) for c in TIME_CITIES}
