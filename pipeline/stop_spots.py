@@ -14,6 +14,9 @@
      자료에 이름만 달리 따로 있는 것 (예: 명동성당.남대문세무서 02001 = 남대문세무서(중) 2001)
   5) 이름이 같고 8m 안인데 한쪽이라도 방면을 모름(노선 자료가 덜 찬 경기·교통안전공단)       — 같은 정류장이 두 번 등록된 것
   6) 이름이 같고 8m 안, 방면이 조금 어긋남(반대 아님)                                         — 같은 정류장이 두 자료에 따로
+이름이 전혀 안 닮은 두 정류장(고현교·윗석계길)은 번호가 같거나 8m 안(같은 자리를 두 기관이 다르게 부름)일 때만 한 묶음에 넣음.
+  닮음: 한쪽 이름이 다른 쪽에 들어 있거나, 흔한 말(정류장·입구·앞·건너·아파트·학교·괄호…)을 뺀 뒤 두 글자 이상 같거나, 한 글자만 다름
+  (삼례터미널·삼례시외버스터미널, 풍기호텔·풍기관광호텔, 죽녹원·죽농원). 묶음끼리 합칠 때도 모든 짝을 봄 (A-B, B-C 로 이어져 A·C 가 묶이지 않게)
 대표: 노선이 가장 많은 것 (같으면 교통안전공단 TS… 아닌 것, 번호 있는 것). 점은 대표 정류장 자리에 찍힘.
 
 실행: python pipeline/stop_spots.py <bus_stops.db>   (build_data.py 가 DB 를 만들 때 부름)
@@ -42,6 +45,28 @@ _NAME = re.compile(r"[\s.·,()\[\]\-_]")
 
 def name_key(n):
     return _NAME.sub("", n or "")
+
+
+# 이름에서 빼고 보는 흔한 말 (이것만 같으면 닮은 이름이 아님)
+_GENERIC = re.compile(r"\(.*?\)|정류장|정류소|버스|입구|건너|맞은편|방면|방향|사거리|삼거리|오거리|교차로|아파트|마을|회관|경로당|"
+                      r"초등학교|중학교|고등학교|학교|시장|종점|기점|회차지|앞|[0-9]+|[a-zA-Z]+")
+
+
+def name_core(n):
+    return name_key(_GENERIC.sub("", n or ""))
+
+
+def alike(a, b):
+    """두 정류장 이름이 닮았는지 (같은 정류장을 다르게 부른 것일 수 있는지)"""
+    ka, kb = name_key(a), name_key(b)
+    if not ka or not kb or ka in kb or kb in ka:
+        return True
+    ca, cb = name_core(a), name_core(b)
+    if not ca or not cb:
+        return True   # 흔한 말뿐이라 알 수 없음
+    if any(ca[i:i + 2] in cb for i in range(len(ca) - 1)):
+        return True
+    return len(ca) == len(cb) and sum(x != y for x, y in zip(ca, cb)) <= 1
 
 
 def meters(a_lat, a_lng, b_lat, b_lng):
@@ -122,6 +147,13 @@ def spots(stops, served, head, routes=None):
         grid[(int(s[2] // CELL), int(s[3] // CELL))].append(i)
     keys = [name_key(s[1]) for s in live]
     nos = [_num(s[4]) for s in live]
+
+    def unlike(i, j):
+        """이름이 전혀 안 닮았고 번호도 다르고 8m 넘게 떨어짐 → 한 묶음에 넣지 않음"""
+        a, b = live[i], live[j]
+        if keys[i] == keys[j] or (nos[i] and nos[i] == nos[j]) or meters(a[2], a[3], b[2], b[3]) <= DUP_M:
+            return False
+        return not alike(a[1], b[1])
     edges = []
     for i, a in enumerate(live):
         gx, gy = int(a[2] // CELL), int(a[3] // CELL)
@@ -151,7 +183,7 @@ def spots(stops, served, head, routes=None):
                     #    따로 있고 노선 자료마다 방향을 조금 다르게 잼 (2026-11-24 잰 것: 34쌍, 예: 봉농리 봉암 건너 4m 92도)
                     if not ok and same_name and ang is not None and ang <= OPPOSITE and d <= DUP_M:
                         ok = True
-                    if ok and not (routes.get(a[0], set()) & routes.get(b[0], set())):
+                    if ok and not (routes.get(a[0], set()) & routes.get(b[0], set())) and not unlike(i, j):
                         edges.append((d, i, j))
     edges.sort()
     parent = list(range(len(live)))
@@ -177,6 +209,9 @@ def spots(stops, served, head, routes=None):
                     break
                 hx, hy = head.get(sx[0]), head.get(sy[0])
                 if hx is not None and hy is not None and angle(hx, hy) > OPPOSITE:
+                    bad = True
+                    break
+                if unlike(x, y):
                     bad = True
                     break
             if bad:

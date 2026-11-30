@@ -92,7 +92,37 @@ def test_slightly_skewed_same_name_close_merged():
     assert "X1" not in sp and "X2" not in sp
 
 
+
+
+def test_unlike_names_not_merged_unless_same_spot_or_number():
+    # 다른 시군 30m 안이라도 이름이 전혀 안 닮으면 따로 (통도사·보광중 28m), 8m 안이면 같은 자리를 다르게 부른 것이라 묶음 (고현교·윗석계길 2m)
+    stops = [("A1", "통도사", 35.0, 127.0, None, "11"), ("B1", "보광중.고등학교", 35.0 + 25 * D, 127.0, None, "22"),
+             ("A2", "고현교", 35.1, 127.0, None, "11"), ("B2", "윗석계길", 35.1 + 2 * D, 127.0, None, "22"),
+             ("A3", "삼례터미널", 35.2, 127.0, None, "11"), ("B3", "삼례시외버스터미널", 35.2 + 14 * D, 127.0, None, "22"),
+             ("A4", "죽녹원", 35.3, 127.0, None, "11"), ("B4", "죽농원", 35.3 + 18 * D, 127.0, None, "22"),
+             ("A5", "그랑프리백화점", 35.4, 127.0, "122000342", "11"), ("B5", "도곡역4번출구", 35.4 + 14 * D, 127.0, "122000342", "22")]
+    h, sp = run(stops, {f"R{i}": [f"A{i}"] for i in range(1, 6)} | {f"S{i}": [f"B{i}"] for i in range(1, 6)})
+    assert sp.get("A1") is None and sp.get("B1") is None
+    for i in (2, 3, 4, 5):
+        assert sp.get(f"A{i}") and sp.get(f"A{i}") == sp.get(f"B{i}"), i
+
+
+def test_unlike_names_not_joined_through_third():
+    # A-B 닮음, B-C 는 안 닮았고 10m, A-C 는 안 닮았고 20m → 한 묶음에 A·C 가 같이 들어가지 않음
+    stops = [("A", "통도사", 35.0, 127.0, None, "11"), ("B", "통도사입구", 35.0 + 10 * D, 127.0, None, "22"),
+             ("C", "보광중.고등학교", 35.0 + 20 * D, 127.0, None, "33")]
+    h, sp = run(stops, {"R": ["A"], "S": ["B"], "T": ["C"]})
+    assert not (sp.get("A") and sp.get("A") == sp.get("C"))
+
+
+def test_alike():
+    assert ss.alike("삼례터미널", "삼례시외버스터미널") and ss.alike("풍기호텔", "풍기관광호텔") and ss.alike("방골", "방곡")
+    assert ss.alike("봉곡동대구은행", "봉곡동대구은행앞") and ss.alike("괴정2리경로당", "괴정2리")
+    assert not ss.alike("고현교", "윗석계길") and not ss.alike("서울아파트", "부산아파트")
+
+
 if __name__ == "__main__":
-    for t in (test_no_route_hidden, test_keep_gyeonggi_and_twins_without_routes, test_other_city_same_dir_far_merged_opposite_not, test_same_city_crowded_merged_unless_same_route, test_same_number_leading_zero_merged, test_unknown_direction_same_name_close_merged, test_slightly_skewed_same_name_close_merged):
-        t(); print("PASS", t.__name__)
+    for name, t in list(globals().items()):
+        if name.startswith("test_"):
+            t(); print("PASS", name)
     print("ALL PASSED")
