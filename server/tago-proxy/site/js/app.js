@@ -18,7 +18,6 @@ import * as more from "./more.js";
 import { Alight } from "./alight.js";
 import * as subway from "./subway.js";
 import * as air from "./air.js";
-import { fixScreen } from "./fix.js";
 import { fixStopsScreen } from "./fixstops.js";
 import { loginScreen } from "./login.js";
 import * as Edits from "./edits.js";
@@ -47,7 +46,8 @@ const SCREENS = {
   subwayline: subway.lineScreen,
   airport: air.airportScreen,
   report: more.reportScreen,
-  fix: fixScreen,
+  // 예전 주소 #/fix/<노선 id>?kind=bus (노선 모양) · ?kind=stop (정류장 위치): 하나로 합친 지도 고치기로 (fixstops.js)
+  fix: (root, p, ctx) => fixStopsScreen(root, p.kind === "stop" ? p : { ...p, route: p.id, id: undefined }, ctx),
   fixstops: fixStopsScreen,
   login: loginScreen,
 };
@@ -315,6 +315,8 @@ export function stopsMap(host, focus) {
         // 정류장을 누르면 바로 정류장 화면 (사용자 요청 2026-11-30: 카드의 "도착 정보" 단추를 한 번 더 누르지 않게).
         // 지도 고치기 중에는 예전처럼 카드(옮기기·묶기)
         if (picked && !Edits.editing()) { const s0 = picked; go("stop", s0.id, { lat: s0.lat, lng: s0.lng }); return; }
+        // 지도 고치기 중 정류장은 하나로 합친 고치기 화면으로 (옮기기·묶기·노선 모양이 한 곳에, 2026-11-30)
+        if (picked) { const s0 = picked; go("fixstops", s0.id, { lat: s0.lat, lng: s0.lng }); return; }
         if (picked) pickMove("stop:" + picked.id, "stop", [picked.id], picked.lat, picked.lng, picked.name);
         busDots = []; busPoll?.now();
         drawBanner(); draw();
