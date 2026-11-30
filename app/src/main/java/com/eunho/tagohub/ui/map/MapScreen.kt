@@ -1876,8 +1876,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approach(m.fraction(tick), focusIdx, segSec) }.sortedBy { it.sec }.take(2)
                 }
                 Text(
-                    "${list[focusIdx].name}까지 · " + if (coming.isEmpty()) "오는 버스 없음"
-                    else coming.mapIndexed { i, a -> (if (i == 0) "" else "다음 ") + com.eunho.tagohub.data.RouteLive.approachText(a) }.joinToString(" / "),
+                    com.eunho.tagohub.data.RouteLive.headline(list[focusIdx].name, coming),
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
