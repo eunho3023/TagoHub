@@ -362,3 +362,20 @@ test("정류장 사이 직선(길찾기 못 한 조각)만 OSRM 길로 바꿈, �
   const r2 = await fillStraights(line, [s0, s1, s2], osrmFar);
   assert.equal(r2.fixed, 0); assert.equal(r2.left, 1); assert.deepEqual(r2.line, line);
 });
+
+test("인천: 자료 조각 공식 길이 정류장과 맞으면 앱 모양보다 먼저, ?only=app 은 404", async () => {
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  const id = "ICB165000306";
+  const line = [[37.45, 126.7], [37.46, 126.7]];
+  const poly = encode(line, 5);
+  const stops = (lng) => ({ no: "1", stops: [[1, "A", "가", 37.451, lng], [2, "B", "나", 37.459, lng]] });
+  const envFor = (lng) => ({ ASSETS: { fetch: async (req) => ({ ok: true, json: async () => (req.url.includes("/shapes/") ? { [id]: poly } : { [id]: stops(lng) }) }) } });
+  const ctx = { waitUntil() {} };
+  const ok = await handleShape(null, new URL("https://x/w/shape/" + id), envFor(126.7001), ctx, async () => ({ ok: false }));
+  assert.deepEqual(await ok.json(), { poly, src: "official" });
+  assert.equal((await handleShape(null, new URL("https://x/w/shape/" + id + "?only=app"), envFor(126.7001), ctx, async () => ({ ok: false }))).status, 404);
+  // 노선이 바뀌어 정류장이 멀면(약 880m) 쓰지 않음
+  const { fileShape } = await import("../src/shape.js");
+  assert.equal(await fileShape(envFor(126.71), id), null);
+  assert.equal(await fileShape(envFor(126.7001), "GGB200000006"), null);
+});

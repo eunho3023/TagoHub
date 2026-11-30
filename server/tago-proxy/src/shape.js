@@ -633,6 +633,21 @@ async function gpsStored(db, id) {
   return row && String(row.sig).endsWith(":g") ? row.poly : null;
 }
 
+/** 자료 조각 shapes/ 의 공식 노선 길을 앱이 올린 모양보다 먼저 쓰는 지역: 인천(ICB, 인천 BIS 링크 + 표준노드링크, 2026-12-01) */
+export const FILE_FIRST = /^ICB\d{9}$/;
+/** 자료 조각 shapes/{묶음}.json 의 공식 노선 길 (정류장 90% 가 100m 안을 지날 때만, 노선이 바뀌었으면 null) */
+export async function fileShape(env, id) {
+  if (!FILE_FIRST.test(id) || !env.ASSETS) return null;
+  try {
+    const r = await env.ASSETS.fetch(new Request(`https://assets.local/data/shapes/${bucket(id)}.json`));
+    if (!r.ok) return null;
+    const poly = (await r.json())[id];
+    if (typeof poly !== "string" || !poly) return null;
+    const stops = await routeStops(env, id).catch(() => null);
+    return !stops || stops.length < 2 || fitsStops(decode(poly, 5), stops, 100, 0.9) ? poly : null;
+  } catch (_) { return null; }
+}
+
 export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   const id = decodeURIComponent(url.pathname.slice("/w/shape/".length));
   // 노선 id 에 "-" 가 든 지역도 있음 (구미 GMB101-110 등)
@@ -643,6 +658,12 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   // 서울·경기 노선은 공식 경로 (앱이 올린 모양보다 먼저)
   const official = await regionOfficial(env, id, fetcher).catch(() => null);
   if (official) return new Response(JSON.stringify({ poly: official, src: "official" }), { headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });
+  // 인천 노선은 자료 조각의 공식 길 (앱이 예전에 카카오로 만들어 올린 모양보다 먼저). ?only=app 이면 404 → 웹이 자료 조각을 씀
+  const fromFile = await fileShape(env, id);
+  if (fromFile) {
+    if (url.searchParams.get("only") === "app") return new Response("official file shape", { status: 404, headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });
+    return new Response(JSON.stringify({ poly: fromFile, src: "official" }), { headers: { ...HEAD, "Cache-Control": "public, max-age=3600" } });
+  }
   // 앱(폰)이 만들어 올린 모양이 있으면 그것 (앱과 웹의 노선 선이 같게, src/appshape.js). 저장해 둔 서버 모양보다 먼저
   // (서울·경기는 앱 모양을 쓰지 않음: 공식 경로를 못 받았으면 아래에서 서버가 만듦)
   const fromApp = env.DB && !OFFICIAL_FIRST.test(id) ? await appShape(env.DB, id).catch(() => null) : null;

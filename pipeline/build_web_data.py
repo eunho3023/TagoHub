@@ -99,8 +99,10 @@ def encode_polyline(pts, precision: int = 5) -> str:
     return "".join(out)
 
 
-def seoul_shapes(path: pathlib.Path) -> dict:
-    """서울 노선 모양 TSV (노선ID \\t 첫 점 \\t 1e-5도 변화량들, 앱 RouteShapes.parse 와 같음) → {SEB+노선ID: [(위도, 경도)...]}"""
+def seoul_shapes(path: pathlib.Path, prefix: str = "SEB") -> dict:
+    """서울 노선 모양 TSV (노선ID \\t 첫 점 \\t 1e-5도 변화량들, 앱 RouteShapes.parse 와 같음) → {SEB+노선ID: [(위도, 경도)...]}.
+    인천(bus_route_shapes_ic.tsv)은 노선ID 자리에 앱 id(ICB…)가 그대로라 prefix=""
+    """
     out = {}
     if not path.exists():
         return out
@@ -119,7 +121,7 @@ def seoul_shapes(path: pathlib.Path) -> dict:
             ln += d[i + 1]
             pts.append((la / 1e5, ln / 1e5))
         if len(pts) >= 2:
-            out["SEB" + c[0]] = pts
+            out[prefix + c[0]] = pts
     return out
 
 
@@ -185,6 +187,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     for b, g in sums.items():
         dump(out / "routesum" / f"{b}.json", g)
     # 노선 실제 경로 (앱과 같은 자료): 경기 GBIS 경로이력(gbis_shapes) + 서울 TBIS 경유노드(assets/bus_route_shapes.tsv)
+    # + 인천 BIS 링크·표준노드링크 도로 모양(assets/bus_route_shapes_ic.tsv, pipeline/build_incheon_shapes.py, 2026-12-01)
     # shapes/{0~1023}.json : {노선 id: polyline(정밀도 5)}. 웹 노선 지도가 OSRM 추정 대신 이것을 먼저 씀
     shapes = defaultdict(dict)
     if "gbis_shapes" in tables:
@@ -192,6 +195,8 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
             if poly:
                 shapes[bucket(rid)][rid] = poly
     for rid, pts in seoul_shapes(assets / "bus_route_shapes.tsv").items():
+        shapes[bucket(rid)][rid] = encode_polyline(pts)
+    for rid, pts in seoul_shapes(assets / "bus_route_shapes_ic.tsv", prefix="").items():
         shapes[bucket(rid)][rid] = encode_polyline(pts)
     for b, g in shapes.items():
         dump(out / "shapes" / f"{b}.json", g)

@@ -2,7 +2,7 @@ package com.eunho.tagohub.data
 
 import android.content.Context
 
-/** 앱 안 서울 노선 모양 (assets/bus_route_shapes.tsv, 서울시 TBIS 경유노드). 서울 API 를 부르지 않고 바로 그린다 */
+/** 앱 안 서울·인천 노선 모양 (assets/bus_route_shapes.tsv 서울시 TBIS 경유노드, bus_route_shapes_ic.tsv 인천). 지역 API 를 부르지 않고 바로 그린다 */
 object RouteShapes {
     private const val FILE = "bus_route_shapes.tsv"
     @Volatile private var cache: Map<String, List<LatLng>>? = null
@@ -37,6 +37,20 @@ object RouteShapes {
             cache ?: runCatching { parse(context.assets.open(FILE).bufferedReader().readText()) }.getOrDefault(emptyMap()).also { cache = it }
         }
         return all[routeId.removePrefix("SEB")]
+    }
+
+    /** 인천 노선 모양 (assets/bus_route_shapes_ic.tsv, 인천 BIS 링크 + 국가교통정보센터 표준노드링크 도로 모양, 2026-12-01). 줄 첫 칸이 앱 id(ICB…) */
+    private const val INCHEON_FILE = "bus_route_shapes_ic.tsv"
+    @Volatile private var incheonCache: Map<String, List<LatLng>>? = null
+
+    fun isIncheon(routeId: String) = routeId.startsWith("ICB")
+
+    fun incheon(context: Context, routeId: String): List<LatLng>? {
+        if (!isIncheon(routeId)) return null
+        val all = incheonCache ?: synchronized(this) {
+            incheonCache ?: runCatching { parse(context.assets.open(INCHEON_FILE).bufferedReader().readText()) }.getOrDefault(emptyMap()).also { incheonCache = it }
+        }
+        return all[routeId]
     }
 }
 
