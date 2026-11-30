@@ -54,6 +54,8 @@ class VWorldCanvas(
     private val density = res.displayMetrics.density
     private val main = Handler(Looper.getMainLooper())
     private val icons = MarkerBitmaps(density, kakao = false)
+    // 브이월드 키: init 에서 처음 지도 그림을 고를 때 바로 쓰므로 init 보다 위에 (아래에 두면 그때 아직 null 이라 앱이 켜지자마자 튕김)
+    private val vworldKey = BuildConfig.VWORLD_KEY.replace(Regex("[^A-Za-z0-9-]"), "")
     private val mapView: MapView
 
     override val view get() = mapView
@@ -198,7 +200,6 @@ class VWorldCanvas(
 
     // ───────────────────────── 지도 그림 ─────────────────────────
 
-    private val vworldKey = BuildConfig.VWORLD_KEY.replace(Regex("[^A-Za-z0-9-]"), "")
 
     private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/")) {
         override fun getTileURLString(index: Long): String =
