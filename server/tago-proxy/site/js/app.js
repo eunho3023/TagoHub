@@ -8,7 +8,7 @@ import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js"
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
-import { stopsIn, cityName, stopRoutes, towardOf, positions, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
+import { stopsIn, stopRoutes, positions, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
@@ -111,7 +111,6 @@ function startSide(focus) {
   sideCleanup = stopsMap(side, focus && focus.lat ? { id: parse().id, lat: +focus.lat, lng: +focus.lng } : null);
 }
 
-const towardMemo = new Map();
 // 지하철역 점 (data/files/subway_stations.tsv, 이 브라우저에 저장). 줌 12부터
 const STATION_ZOOM = 12;
 let stationsP = null;
@@ -213,7 +212,6 @@ export function stopsMap(host, focus) {
   let info = null, cardSeq = 0;
   /** 관리자: 정류장 카드에 붙는 "묶기·노선 고치기" (지도 고치기 중, fixstops.js) */
   let infoFix = "";
-  const fixBtn = (go2) => (Edits.editing() ? `<button class="link" ${act(go2)}>묶기·노선 고치기</button>` : "");
   // 지도 고치기 중: 정류장·역·자전거·주차장·편의시설 점을 누르고 → 지도에서 새 자리를 누르면 옮김. 옮긴 것은 모았다가 "저장하기"로 한 번에.
   // (예전엔 점마다 "위치 고치기" 화면으로 가서 하나씩 저장하거나, "정류장 한꺼번에" 화면으로 따로 가야 했음)
   /** 옮겼지만 아직 저장 안 한 점: 키 → {kind, ids, orig, to, name} */
@@ -327,17 +325,10 @@ export function stopsMap(host, focus) {
     if (info) {
       card.style.display = "flex";
       card.innerHTML = info + infoFix + undo;
-    } else if (picked && picked.name) {
-      card.style.display = "flex";
-      card.innerHTML = `<div><b>${esc(picked.name)}</b><small>${picked.no ? "정류장 번호 " + esc(picked.no) : ""}</small></div><button class="link" ${act(busNow)}>↻ 버스 새로고침</button>` +
-        fixBtn(() => go("fixstops", picked.id, { lat: picked.lat, lng: picked.lng })) + undo;
-      // 시군 이름과 방면(지나는 노선의 다음 정류장)을 받는 대로 채움
-      const p0 = picked, info = { c: null, t: null };
-      const fill = () => { const sm = card.querySelector("small"); if (sm && picked === p0) sm.textContent = [info.c, p0.no ? "정류장 번호 " + p0.no : null, info.t ? info.t + " 방면" : null].filter(Boolean).join(" · "); };
-      cityName(p0.city).then((c) => { info.c = c; fill(); });
-      if (!towardMemo.has(p0.id)) towardMemo.set(p0.id, stopRoutes(p0).then((rs) => towardOf(p0, rs)).catch(() => null));
-      towardMemo.get(p0.id).then((t) => { info.t = t; fill(); });
-    } else card.style.display = "none";
+    } else {
+      // 고른 정류장 카드(이름 + "버스 새로고침")는 넓은 화면에서 옆 정류장 화면과 겹쳐 지움 (사용자 요청 2026-11-30). 새로고침은 정류장 화면에
+      card.style.display = "none";
+    }
   };
   const load = () => {
     clearTimeout(timer);
@@ -355,9 +346,7 @@ export function stopsMap(host, focus) {
       if (alive && !picked?.name) busPoll?.now();
     }, 300);
   };
-  let busPoll = null, busAsked = 0;
-  /** 버스 새로고침 단추: 바로 다시 받음 (3초 안에 여러 번 누르면 한 번만) */
-  const busNow = () => { if (Date.now() - busAsked < 3000) return; busAsked = Date.now(); busPoll?.now(); };
+  let busPoll = null;
   traffic = trafficLayer(() => { if (alive) draw(); });
   const off = MapView.onIdle(load);
   // 누가 정류장 위치를 고치면 바로 다시 (지도는 그대로)

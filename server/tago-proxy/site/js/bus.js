@@ -123,7 +123,9 @@ export function stopScreen(root, p) {
       const pl = plans.get(r.id);
       if (pl && pl.alightOnly) {
         const na = pl.sum ? B.nextPlanned(pl, day, sn.h * 60 + sn.mi) : null;
-        return `<span class="muted">종점 · 내리는 곳</span><small>${na ? `다음 도착 예상 ${esc(B.clockText(na.at))}` : "여기서는 타지 않아요"}</small>`;
+        // 몇 분 뒤 도착하는지 먼저 (사용자 요청 2026-11-30), 아래에 종점·예상 시각
+        if (na) return `<span class="muted">${esc(na.wait <= 0 ? "곧 도착" : B.waitText(na.wait) + " 후 도착")}</span><small>종점 · 내리는 곳 · 예상 ${esc(B.clockText(na.at))}</small>`;
+        return `<span class="muted">종점 · 내리는 곳</span><small>여기서는 타지 않아요</small>`;
       }
       const np = live && live.state === "ok" ? B.nextPlanned(pl, day, sn.h * 60 + sn.mi) : null;
       if (np) return `<span class="muted">시간표 ${esc(B.clockText(np.at))}</span><small>${esc(np.wait <= 0 ? "곧" : B.waitText(np.wait) + " 후")} · 이 정류장 예상</small>`;
@@ -613,7 +615,8 @@ export function routeScreen(root, p, ctx) {
       drawn = sideM && simp ? offsetRight(simp, twoWayMask(simp).map((t) => (t ? sideM : 0))) : linesOf;
     }
     // 레이어(소통 선)는 노선 선 아래에. 같은 선은 지도가 그대로 둠 (map.js)
-    MapView.lines([...(traffic ? traffic.lines() : []), { pts: drawn, color, width: LINE_W }]);
+    // 길 모양을 아직 못 받았으면(서버가 처음 만드는 중) 정류장을 곧게 이은 선은 가는 점선으로, 화살표 없이 (진짜 길처럼 보였음, 2026-11-30 구례 1-1)
+    MapView.lines([...(traffic ? traffic.lines() : []), road ? { pts: drawn, color, width: LINE_W } : { pts: drawn, color, width: 3, dash: true }]);
     const z = MapView.zoom(), z0 = z;
     // 다른 정류장·지하철역 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
     const mine = new Set(r.stops.map((s) => s.id && B.legacyId(s.id)).filter(Boolean));
@@ -621,7 +624,7 @@ export function routeScreen(root, p, ctx) {
       ...near.stations.map((g, i) => { const at = stationAt(g); return { id: "ost:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 7, label: z0 >= 14 ? g.name + "역" : null }; }),
       ...near.stops.filter((s) => !mine.has(B.legacyId(s.id))).map((s) => ({ id: "os:" + s.id, lat: s.lat, lng: s.lng, color: BUS_STOP_COLOR, ring: "#fff", r: 7, bus: true })),
     ], MapView.metersPerPx());
-    const dots = [...others, ...(traffic ? traffic.dots() : []), ...lineArrows(drawn)];
+    const dots = [...others, ...(traffic ? traffic.dots() : []), ...(road ? lineArrows(drawn) : [])];
     // 정류장·버스 점은 도로 선 위에 (선을 받은 뒤)
     if (road && snapped?.road !== road) { snapped = { road, full: snapStopsFull(r.stops, road), cum: roadCum(road) }; }
     // 지도 고치기로 손으로 옮긴 정류장은 고친 자리 그대로 (앱 RoutePin.fixed; 선 위로 붙이면 고친 것이 안 보였음)
