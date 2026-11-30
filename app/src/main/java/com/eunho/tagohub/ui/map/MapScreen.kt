@@ -262,7 +262,7 @@ fun MapScreen(
     var mapFailed by remember { mutableStateOf(false) }
     val osm: MapEngine = remember(mapAttempt) {
         mapFailed = false
-        // 2026-11-30: 웹과 같은 브이월드 지도 (VWorldCanvas). 예전 카카오맵(KakaoCanvas)은 남겨 둠
+        // 2026-11-30: 웹과 같은 브이월드 지도 (VWorldCanvas). 예전 카카오맵 구현은 2026-12-01 지움
         VWorldCanvas(context, vm)
     }
     DisposableEffect(osm, lifecycle) {

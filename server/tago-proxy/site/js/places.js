@@ -1,4 +1,4 @@
-// 길찾기 (카카오): 장소 찾기 /w/kakao/place(11월 23일부터 공공기관 /w/pub/place), 대중교통 /w/kakao/transit, 자동차 /w/kakao/car(카카오모빌리티), 도보·자전거 /w/kakao/walk·bicycle.
+// 길찾기 (카카오): 장소 찾기는 공공기관 /w/pub/place (2026-12-01부터 카카오 예비 없음), 대중교통 /w/kakao/transit, 자동차 /w/kakao/car(카카오모빌리티), 도보·자전거 /w/kakao/walk·bicycle.
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";

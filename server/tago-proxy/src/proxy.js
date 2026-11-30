@@ -261,38 +261,18 @@ export function seoulArrivalUrl(name, key) {
   return `http://swopenapi.seoul.go.kr/api/subway/${encodeURIComponent(key.trim())}/json/realtimeStationArrival/0/60/${encodeURIComponent(name)}`;
 }
 
-// ── 웹 버전 카카오 (장소 찾기·대중교통 길찾기) ─────────────────────────────────
+// ── 웹 버전 카카오 (길찾기만: 장소 찾기·주유소는 2026-12-01부터 공공기관 /w/pub 만) ─────────────────────────────────
 const COORD = /^-?\d{1,3}(\.\d{1,17})?$/; // 웹 화면은 Double 그대로(소수 14자리 안팎) 보냄, 묻기 전에 5자리로 자름
 const round5 = (v) => Number(v).toFixed(5);
 
 /**
- * "/w/kakao/place?q=&x=&y=" → 장소 찾기, "/w/kakao/transit?sx=&sy=&ex=&ey=" → 대중교통 길찾기,
+ * "/w/kakao/transit?sx=&sy=&ex=&ey=" → 대중교통 길찾기,
  * "/w/kakao/walk|bicycle?sx=&sy=&ex=&ey=" → 도보·자전거 (앱 KakaoExtra.ride 와 같은 주소),
  * "/w/kakao/car?sx=&sy=&ex=&ey=&via=경도,위도|…" → 자동차 (카카오모빌리티, 경유지 5곳까지, 앱 KakaoExtra.drive 와 같은 값).
  * 좌표는 소수 5자리로 맞춰(약 1m) 같은 요청끼리 저장을 같이 씀. 허락하지 않으면 null → { url, cacheKey, ttl }
  */
 export function kakaoWebRequest(pathname, search) {
   const p = new URLSearchParams(search);
-  if (pathname === "/w/kakao/place") {
-    const q = (p.get("q") || "").trim();
-    if (!q || q.length > 40 || /[<>{}\\]/.test(q)) return null;
-    const x = p.get("x"), y = p.get("y");
-    const near = x && y && COORD.test(x) && COORD.test(y) ? `&x=${round5(x)}&y=${round5(y)}&sort=accuracy` : "";
-    const qs = `query=${encodeURIComponent(q)}&size=15${near}`;
-    return { url: "https://dapi.kakao.com/v2/local/search/keyword.json?" + qs, cacheKey: "place?" + qs, ttl: 86400 };
-  }
-  // 지도 화면 안 주유소 (카카오 장소 분류 OL7, 웹 지도 주유소 층). 칸(rect)은 화면이 0.02도 칸으로 맞춰 보내 여러 사람이 같은 저장을 씀
-  if (pathname === "/w/kakao/category") {
-    if (p.get("code") !== "OL7") return null;
-    const r = (p.get("rect") || "").split(",");
-    if (r.length !== 4 || !r.every((v) => COORD.test(v))) return null;
-    const [x1, y1, x2, y2] = r.map(Number);
-    if (!(x2 > x1 && y2 > y1) || x2 - x1 > 0.05 || y2 - y1 > 0.05) return null;
-    const page = p.get("page") || "1";
-    if (!/^[1-3]$/.test(page)) return null;
-    const qs = `category_group_code=OL7&rect=${r.map(round5).join(",")}&page=${page}&size=15`;
-    return { url: "https://dapi.kakao.com/v2/local/search/category.json?" + qs, cacheKey: "category?" + qs, ttl: 86400 };
-  }
   if (pathname === "/w/kakao/transit") {
     const v = ["sx", "sy", "ex", "ey"].map((k) => p.get(k));
     if (v.some((s) => !s || !COORD.test(s))) return null;

@@ -922,19 +922,29 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun findNearby(code: String, label: String) {
         val p = picked.value ?: return
-        viewModelScope.launch { nearby.value = label to com.eunho.tagohub.data.KakaoExtra.category(code, p.lat, p.lng) }
+        viewModelScope.launch { nearby.value = label to nearbyPlaces(code, p.lat, p.lng) }
+    }
+
+    /** 주변 지하철역(SW8)은 앱에 든 역 자료로 (2026-12-01, 카카오 대신), 나머지는 [com.eunho.tagohub.data.KakaoExtra.category] */
+    private suspend fun nearbyPlaces(code: String, lat: Double, lng: Double): List<com.eunho.tagohub.data.Place2> {
+        if (code != "SW8") return com.eunho.tagohub.data.KakaoExtra.category(code, lat, lng)
+        return withContext(Dispatchers.Default) {
+            index?.nearbyGroups(lat, lng, 1500.0, 15).orEmpty().map { (g, m) ->
+                com.eunho.tagohub.data.Place2(g.name, g.displayLines.joinToString(" · "), g.lat, g.lng, category = "지하철역", distance = m.toInt())
+            }
+        }
     }
 
     /** 지도를 만지거나 움직이면 검색창 키보드를 내림 */
     val hideKeyboard = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     fun onMapTouched() { hideKeyboard.tryEmit(Unit) }
 
-    /** 검색창의 장소 검색 (카카오 키워드 검색 — REST 키 필요) */
+    /** 검색창의 장소 검색 (공공기관 브이월드, 타볼까 서버를 거침) */
     suspend fun searchPlaces(q: String): List<com.eunho.tagohub.data.Place2> {
         // 카카오 장소 검색은 초성을 못 알아듣고 엉뚱한 결과만 줌 → 초성이 섞인 말은 지하철역·정류소 등 앱 안 자료로만 찾음
         if (q.isBlank() || Chosung.hasInitials(q)) return emptyList()
         val near = me?.let { LatLng(it.first, it.second) } ?: lastView?.let { LatLng(it.first, it.second) }
-        // 주소처럼 보이면(숫자가 있으면) 주소 검색 결과를 앞에 (카카오 주소로 좌표 변환)
+        // 주소처럼 보이면(숫자가 있으면) 주소 검색 결과를 앞에 (브이월드 주소로 좌표 변환)
         val addr = if (q.any(Char::isDigit)) com.eunho.tagohub.data.KakaoExtra.address(q) else emptyList()
         return addr + com.eunho.tagohub.data.PlaceSearch.search(q, near)
     }
@@ -945,7 +955,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun nearbyCategory(code: String, here: Pair<Double, Double>?): List<com.eunho.tagohub.data.Place2>? {
         val (lat, lng) = me ?: here ?: lastView?.let { it.first to it.second } ?: return null
-        return com.eunho.tagohub.data.KakaoExtra.category(code, lat, lng).sortedBy { it.distance ?: Int.MAX_VALUE }
+        return nearbyPlaces(code, lat, lng).sortedBy { it.distance ?: Int.MAX_VALUE }
     }
 
     /** 검색 결과의 장소를 누름 → 지도 이동 + 출발·경유·도착·정보 카드 */
@@ -1500,26 +1510,6 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onMapMode(m: String) { mode.value = m }
     fun onMapProblem(message: String) { mapFailure.value = message }
-
-    /** 카카오맵 인증 실패: 안내를 띄우고, REST 호출로 원인을 점검해 카카오가 보낸 이유까지 덧붙인다 */
-    fun onKakaoFailed(reason: String, packageName: String, keyHash: String?) {
-        if (!com.eunho.tagohub.core.DevMode.on) {
-            // 키 해시·패키지명 등록 안내는 개발자용: 사용자에게는 다시 시도만 안내
-            android.util.Log.w("TagoKakao", "지도 오류: $reason")
-            mapFailure.value = "지도를 불러오지 못했어요. 잠시 뒤 새로고침 버튼을 눌러 주세요."
-            return
-        }
-        mapFailure.value = "$reason\n\n원인 점검 중…"
-        viewModelScope.launch {
-            val nativeAsRest = com.eunho.tagohub.data.KakaoProbe.probe(com.eunho.tagohub.BuildConfig.KAKAO_NATIVE_KEY)
-            val restKey = com.eunho.tagohub.BuildConfig.KAKAO_REST_KEY.trim()
-            val rest = if (restKey.isNotEmpty() && restKey != com.eunho.tagohub.BuildConfig.KAKAO_NATIVE_KEY.trim())
-                com.eunho.tagohub.data.KakaoProbe.probe(restKey) else null
-            val d = com.eunho.tagohub.data.KakaoDiag.diagnose(packageName, keyHash, nativeAsRest, rest)
-            android.util.Log.w("TagoKakao", "점검: $d")
-            mapFailure.value = "$reason\n\n[원인 점검] $d"
-        }
-    }
 
     /** 지도 축척 막대가 250m 이하(500m 에서는 안 보임)일 때만 지하철 열차 모형을 그림 */
     @Volatile private var lastTrainsVisible = false

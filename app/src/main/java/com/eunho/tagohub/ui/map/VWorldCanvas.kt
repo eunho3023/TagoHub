@@ -43,7 +43,7 @@ import kotlin.math.roundToInt
  * 브이월드(국토교통부 공간정보 오픈플랫폼) 지도 — 웹(tabolkka.pages.dev)과 같은 지도 그림 (사용자 요청 2026-11-30, 예전엔 카카오맵).
  * 그리는 도구는 osmdroid, 그림은 브이월드 WMTS(기본 Base, 위성 Satellite + 글자 Hybrid). 키가 없거나 그림이 안 오면 OpenStreetMap.
  * 카카오맵은 지도 안에 정류장·역 아이콘(POI)이 있었지만 브이월드 그림에는 없어서, 정류장(StopPin)·지하철역(StationPin)을 직접 그림.
- * MapCanvas 는 KakaoCanvas 와 같게 구현 (ViewModel 은 그대로).
+ * MapCanvas 는 예전 카카오맵 구현과 같게 구현 (ViewModel 은 그대로).
  */
 class VWorldCanvas(
     ctx: Context,

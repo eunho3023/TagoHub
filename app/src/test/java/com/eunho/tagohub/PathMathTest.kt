@@ -3,7 +3,6 @@ package com.eunho.tagohub
 import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.PathMath
-import com.eunho.tagohub.data.MapErrors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,13 +35,5 @@ class PathMathTest {
     fun metersPerPixel() {
         val mpp = PathMath.metersPerPixel(LatLng(35.80, 127.10), LatLng(35.80, 127.11), 1000)
         assertTrue(mpp in 0.85..0.95) // 약 905m / 1000px
-    }
-
-    /** 카카오 개발자 포럼에 올라온 실제 로그 문구 */
-    @Test
-    fun kakaoAuthErrorCode() {
-        assertEquals(401, MapErrors.kakaoCode("com.kakao.vectormap.MapAuthException: MapAuthException(401): Unauthorized"))
-        assertEquals(-2, MapErrors.kakaoCode("MapAuthException(-2): connect fail"))
-        assertEquals(null, MapErrors.kakaoCode("RenderViewException: no gl"))
     }
 }

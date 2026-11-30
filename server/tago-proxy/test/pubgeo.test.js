@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, kakaoPlaces, pubRequest, handlePub, sdscStores, STORE_CATS } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -53,9 +53,11 @@ test("오피넷 주유소: 위도·경도로 바꾸고 가까운 순, 상표 이
   assert.deepEqual(opinetStations({}), []);
 });
 
-test("카카오 결과도 같은 모양", () => {
-  assert.deepEqual(kakaoPlaces({ documents: [{ place_name: "스타벅스 강남R점", road_address_name: "서울 강남구 강남대로 390", x: "127.0286", y: "37.4979", category_name: "음식점 > 카페 > 스타벅스" }] }),
-    [{ name: "스타벅스 강남R점", address: "서울 강남구 강남대로 390", lat: 37.4979, lng: 127.0286, category: "스타벅스" }]);
+test("띄어 쓴 검색어: 붙인 말·가장 긴 낱말로 다시, 나머지 낱말이 든 곳만", () => {
+  assert.deepEqual(retryQueries("스타벅스 강남"), ["스타벅스강남", "스타벅스"]);
+  assert.deepEqual(retryQueries("서울역"), []);
+  const ps = [{ name: "스타벅스 강남R점", address: "서울 강남구 강남대로 390" }, { name: "스타벅스 종로점", address: "서울 종로구 종로 1" }];
+  assert.deepEqual(matchAllWords(ps, "스타벅스 강남").map((p) => p.name), ["스타벅스 강남R점"]);
 });
 
 test("요청 검사: 이상한 값은 null, 주유소는 500m 칸·반경으로 맞춤", () => {
@@ -80,14 +82,21 @@ function fakeFetch(routes) {
 }
 const ctx = { waitUntil() {} };
 
-test("장소: 브이월드가 못 찾으면 카카오로 한 번 더 (키는 헤더로)", async () => {
-  const f = fakeFetch([["api.vworld.kr", { response: { status: "NOT_FOUND" } }], ["dapi.kakao.com", { documents: [{ place_name: "스타벅스 강남R점", x: "127.0286", y: "37.4979" }] }]]);
-  const res = await handlePub(new Request("https://x/w/pub/place?q=스타벅스 강남"), new URL("https://x/w/pub/place?q=" + encodeURIComponent("스타벅스 강남")), { VWORLD_KEY: "vk", KAKAO_REST_KEY: "kk" }, ctx, { fetcher: f });
+test("장소: 브이월드가 띄어 쓴 말을 못 찾으면 브이월드에 나눠서 다시 (카카오에는 묻지 않음)", async () => {
+  const calls = [];
+  const f = async (u) => {
+    calls.push(String(u));
+    const q = new URL(String(u)).searchParams.get("query");
+    const body = q === "스타벅스" ? vw([item("스타벅스 종로점", "음식점 > 카페", 126.98, 37.57, "서울 종로구 종로 1"), item("스타벅스 강남R점", "음식점 > 카페", 127.0286, 37.4979, "서울 강남구 강남대로 390")])
+      : { response: { status: "NOT_FOUND" } };
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const res = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/place?q=" + encodeURIComponent("스타벅스 강남")), { VWORLD_KEY: "vk", KAKAO_REST_KEY: "kk" }, ctx, { fetcher: f });
   const j = await res.json();
-  assert.equal(j.src, "kakao");
-  assert.equal(j.places[0].name, "스타벅스 강남R점");
-  assert.equal(f.calls[1].init.headers.Authorization, "KakaoAK kk");
-  assert.ok(f.calls[0].u.includes("key=vk") && f.calls[0].u.includes("type=place"));
+  assert.equal(j.src, "vworld");
+  assert.deepEqual(j.places.map((p) => p.name), ["스타벅스 강남R점"]);
+  assert.equal(calls.length, 3);
+  assert.ok(calls.every((u) => u.includes("api.vworld.kr") && u.includes("key=vk")));
 });
 
 test("장소: 브이월드가 찾으면 카카오에 묻지 않음", async () => {
@@ -108,13 +117,15 @@ test("주유소: 오피넷에 KATEC 좌표로 묻고, 키가 없으면 500", asy
   assert.equal(miss.status, 500);
 });
 
-test("장소: 브이월드가 오류면 카카오 결과는 5분만 저장 (브이월드가 돌아오면 바로)", async () => {
-  const f = fakeFetch([["dapi.kakao.com", { documents: [{ place_name: "서울역", x: "126.97", y: "37.55" }] }]]);
+test("장소: 브이월드가 오류면 빈 결과를 5분만 저장 (카카오에는 묻지 않음)", async () => {
+  const f = fakeFetch([]);
   const res = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/place?q=서울역"), { VWORLD_KEY: "vk", KAKAO_REST_KEY: "kk" }, ctx, { fetcher: f });
   const j = await res.json();
-  assert.equal(j.src, "kakao");
+  assert.equal(j.src, "vworld");
+  assert.deepEqual(j.places, []);
   assert.equal(j.short, undefined);
   assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+  assert.ok(f.calls.every((c) => !c.u.includes("kakao")));
 });
 
 const store = (nm, br, lat, lon, scls, sname) => ({ bizesNm: nm, brchNm: br, lat, lon, indsSclsCd: scls, indsSclsNm: sname, rdnmAdr: "도로 " + nm });

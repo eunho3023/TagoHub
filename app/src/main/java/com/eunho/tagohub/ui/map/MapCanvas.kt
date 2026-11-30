@@ -8,7 +8,7 @@ enum class BaseMap(val label: String) {
     Satellite("위성지도"),
 }
 
-/** ViewModel → 지도. 구현은 KakaoCanvas (카카오맵 SDK v2). 색은 ARGB Int. */
+/** ViewModel → 지도. 구현은 VWorldCanvas (브이월드 지도, 2026-11-30부터. 예전 카카오맵 구현은 2026-12-01 지움). 색은 ARGB Int. */
 data class StopPin(val id: String, val name: String, val lat: Double, val lng: Double, val selected: Boolean)
 /** [fixed]: 지도 고치기로 손으로 옮긴 정류장 — 노선 선 위로 붙이지 않고 고친 자리 그대로 */
 data class RoutePin(val id: String, val name: String, val lat: Double, val lng: Double, val focus: Boolean, val part: Int = 0, val fixed: Boolean = false)

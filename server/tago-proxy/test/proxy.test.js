@@ -155,12 +155,8 @@ test("웹 서울 지하철: 역 이름만", () => {
 
 import { kakaoWebRequest } from "../src/proxy.js";
 
-test("웹 카카오: 장소 찾기·길찾기만, 좌표는 소수 5자리", () => {
-  const a = kakaoWebRequest("/w/kakao/place", "?q=" + encodeURIComponent("대전역") + "&x=127.4345678&y=36.33&key=evil");
-  assert.equal(a.url, "https://dapi.kakao.com/v2/local/search/keyword.json?query=%EB%8C%80%EC%A0%84%EC%97%AD&size=15&x=127.43457&y=36.33000&sort=accuracy");
-  assert.equal(a.ttl, 86400);
-  assert.equal(kakaoWebRequest("/w/kakao/place", "?q="), null);
-  assert.equal(kakaoWebRequest("/w/kakao/place", "?q=" + "가".repeat(41)), null);
+test("웹 카카오: 길찾기만 (장소 찾기는 2026-12-01부터 공공기관만), 좌표는 소수 5자리", () => {
+  assert.equal(kakaoWebRequest("/w/kakao/place", "?q=" + encodeURIComponent("대전역")), null);
   const t = kakaoWebRequest("/w/kakao/transit", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2");
   assert.equal(t.url, "https://dapi.kakao.com/v2/routing/publictraffic?start_x=127.10000&start_y=36.10000&end_x=127.20000&end_y=36.20000");
   assert.equal(kakaoWebRequest("/w/kakao/transit", "?sx=126.97068121721812&sy=37.5546788388674&ex=127.0276&ey=37.4979").url,
@@ -348,13 +344,8 @@ test("웹 CCTV 목록: 고속도로·국도 파일만, XML 을 [이름, 위도, 
   assert.deepEqual(cctvRows(xml), [["[경부선] 판교", 37.40671, 127.097, "http://a.kr/1/x+y=="]]);
 });
 
-test("웹 주유소: 카카오 장소 분류는 주유소(OL7)와 좁은 칸만", () => {
-  const r = kakaoWebRequest2("/w/kakao/category", "?code=OL7&rect=127.02,37.5,127.04,37.52&page=2");
-  assert.ok(r.url.includes("category_group_code=OL7&rect=127.02000,37.50000,127.04000,37.52000&page=2&size=15"));
-  assert.equal(r.ttl, 86400);
-  assert.equal(kakaoWebRequest2("/w/kakao/category", "?code=FD6&rect=127.02,37.5,127.04,37.52"), null);
-  assert.equal(kakaoWebRequest2("/w/kakao/category", "?code=OL7&rect=126,37,127,38"), null);
-  assert.equal(kakaoWebRequest2("/w/kakao/category", "?code=OL7&rect=127.02,37.5,127.04,37.52&page=4"), null);
+test("웹 주유소: 카카오 장소 분류는 안 씀 (오피넷, 2026-12-01)", () => {
+  assert.equal(kakaoWebRequest2("/w/kakao/category", "?code=OL7&rect=127.02,37.5,127.04,37.52&page=2"), null);
 });
 
 test("웹 여객선 운항: 날짜만 받고 JSON 으로", () => {

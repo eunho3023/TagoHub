@@ -94,10 +94,11 @@ export const CHECKS = [
     ok: (b) => b.trim().startsWith("[") || b.trim().startsWith("{"),
   },
   {
-    name: "kakao", label: "카카오 장소 검색",
-    url: (e) => e.KAKAO_REST_KEY && `https://dapi.kakao.com/v2/local/search/keyword.json?query=${encodeURIComponent("서울역")}&size=1`,
+    // 2026-12-01부터 카카오는 길찾기·은행 찾기만 → 실제로 쓰는 도보 길찾기로 확인 (서울역 앞 짧은 길)
+    name: "kakao", label: "카카오 길찾기",
+    url: (e) => e.KAKAO_REST_KEY && "https://dapi.kakao.com/v2/routing/walk?start_x=126.97070&start_y=37.55470&end_x=126.97270&end_y=37.55600",
     init: (e) => ({ headers: { Authorization: "KakaoAK " + (e.KAKAO_REST_KEY || "").trim() } }),
-    ok: (b) => /"documents"/.test(b),
+    ok: (b) => /"status"/.test(b) && /"route"/.test(b),
   },
   {
     // 장소·주소 검색, 좌표 → 주소 (src/pubgeo.js, 11월 30일부터 카카오 대신)
