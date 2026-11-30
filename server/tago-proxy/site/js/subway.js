@@ -5,6 +5,7 @@ import { go, isWide } from "./nav.js";
 import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
 import { adjacency, placeTrain, TRAIN_STATUS, edgePath } from "./trainpos.js";
+import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
 
 // ── 자료 ──
 export async function searchStations(q) {
@@ -156,9 +157,40 @@ export function subwaySearch(root, chipsHtml) {
 }
 
 // ── 역 화면 ──
+// ── 이전 역 · 다음 역 (앱 역 화면의 노선 띠와 같게) ──
+// 수도권: data/files/subway_lines.json 의 역 차례·이음(갈래·2호선 순환까지). 그 밖(부산·대구·광주·대전·인천 등):
+// 철도공단 역 코드 표(kric_subway_station_codes.tsv)의 같은 운영기관·노선 역을 코드 차례로 잇되, 좌표(subway_stations.tsv)로
+// NEIGHBOR_GAP_M 보다 먼 이음은 끊고(다대포 연장처럼 번호가 뒤에 붙은 구간) 끊긴 쪽은 가장 가까운 역으로
+let kricP = null;
+const kricTable = () => (kricP ||= Promise.all([cachedText("data/files/kric_subway_station_codes.tsv"), cachedText("data/files/subway_stations.tsv")])
+  .then(([a, b]) => parseKric(a, b)).catch((e) => { kricP = null; throw e; }));
+// 띠 색: 서울·수도권은 subwayColor, 부산·대구·광주·대전은 그 도시 노선 색 (역 ID 의 운영기관 글자로)
+const CITY_LINE_COLOR = { BS: { 1: "#F06A00", 2: "#81BF48", 3: "#BB8C00", 4: "#217DCB" }, DG: { 1: "#D93F5C", 2: "#00AA80", 3: "#FFB100" }, GJ: { 1: "#009088" }, DJ: { 1: "#007448" } };
+function stripColor(s) {
+  const byCity = CITY_LINE_COLOR[s.id.slice(3, 5)], no = (/(\d)호선/.exec(s.line || "") || [])[1];
+  return (byCity && byCity[no]) || (byCity ? "#4B5563" : subwayColor(s.line) || "#4B5563");
+}
+async function neighborsOf(s) {
+  const lid = lineIdOf(s);
+  if (lid) {
+    const L = (await subwayLines().catch(() => ({})))[lid];
+    const got = L && lineNeighbors(L, s.name);
+    if (got) return got;
+  }
+  return kricNeighbors(await kricTable(), s);
+}
+/** 이웃 역 이름 → 같은 운영기관·노선의 역 화면으로 (역 ID 는 역 찾기로) */
+async function openNeighbor(s, name) {
+  const list = await searchStations(name).catch(() => []);
+  const ln = lineNorm(s.line || ""), op = s.id.slice(0, 5);
+  const hit = list.find((x) => x.id.slice(0, 5) === op && lineNorm(x.line) === ln) || list.find((x) => lineNorm(x.line) === ln) || list[0];
+  if (hit) go("subway", hit.id, { name: hit.name, line: hit.line });
+}
+
 export function stationScreen(root, p) {
   const s = { id: p.id, name: p.name || "역", line: p.line || "" };
   Recent.addStation(s);
+  let nb = null;
   let alive = true, tab = 0, day = dayCode(isoDay()), all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][isoDay() - 1];
   const realtime = !!lineIdOf(s);
   const timers = [];
@@ -182,10 +214,17 @@ export function stationScreen(root, p) {
       return `<div class="row"><span class="grow"><b>${esc((a.dest ? a.dest + "행" : a.lineText) + (a.express ? " (급행)" : "") + (a.last ? " · 막차" : ""))}</b><small>${esc(a.upDown)}</small></span><b class="eta ${soon ? "soon" : ""}">${esc(right)}</b></div>`;
     }).join("")}</div>`;
   }
+  // 노선 띠: ‹ 이전 역 [ 이 역 ] 다음 역 › (누르면 그 역으로)
+  function stripHtml() {
+    if (!nb) return "";
+    const side = (n, cls, text) => (n ? `<button class="${cls}" ${act(() => openNeighbor(s, n))}>${esc(text)}</button>` : `<span class="${cls}"></span>`);
+    return `<div class="stnstrip" style="--c:${stripColor(s)}">${side(nb.prev, "prev", "‹ " + nb.prev)}<b class="here">${esc(stationNorm(s.name))}</b>${side(nb.next, "next", nb.next + " ›")}</div>`;
+  }
+  neighborsOf(s).then((v) => { nb = v; if (alive && v) draw(); }).catch(() => {});
   async function draw() {
     if (!alive) return;
     let h = header(s.name, s.line, { back: true, star: { on: Favorites.hasStation(s), toggle: () => { Favorites.toggleStation(s); draw(); } } }) +
-      chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
+      stripHtml() + chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
     if (tab === 1) {
       h += segs([["W", "평일"], ["S", "토요일"], ["U", "일요일"]], congDay, (k) => (congDay = k));
       root.innerHTML = h + `<div id="c">${note("혼잡도를 불러오는 중...")}</div>`;
