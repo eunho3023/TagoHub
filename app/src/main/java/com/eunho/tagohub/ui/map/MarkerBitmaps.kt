@@ -11,13 +11,15 @@ import android.graphics.RectF
  * 카카오맵 라벨용 그림 (기기 픽셀로 그림 → 라벨에서 setApplyDpScale(false)).
  * 정류장 표지판·역 사각형·노선 정류장 점·차량 원·내 위치·길찾기 표시점.
  */
-class MarkerBitmaps(private val density: Float) {
+/** [kakao]: 카카오 라벨용(premultiplied 아님). 브이월드 지도(osmdroid)는 안드로이드 Canvas 로 그려서 premultiplied 그대로여야 함 */
+class MarkerBitmaps(private val density: Float, private val kakao: Boolean = true) {
     /**
      * 카카오맵 2.13.0 부터 비트맵이 premultiplied 가 아니어야 알파(투명) 영역이 제대로 적용된다 (공식 변경 내역).
      * Canvas 로는 premultiplied 비트맵에만 그릴 수 있어서, 다 그린 뒤 픽셀(getPixels 는 premultiply 를 푼 값)을
      * premultiplied=false 비트맵으로 옮긴다.
      */
     private fun forKakao(b: Bitmap): Bitmap {
+        if (!kakao) return b
         val w = b.width
         val h = b.height
         val px = IntArray(w * h)
