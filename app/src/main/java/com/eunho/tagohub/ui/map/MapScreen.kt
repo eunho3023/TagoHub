@@ -1830,7 +1830,9 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             list.firstOrNull { it.nodeId == d.focusNodeId && it.lat != null && it.lng != null }?.let { s ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${s.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    AlightButton(com.eunho.tagohub.guidance.AlightAlert.Target(s.name, s.lat!!, s.lng!!, false, d.routeNo))
+                    // 노선 차례대로 이 정류장까지 (남은 정거장·진행 막대, 탄 곳은 처음 잡힌 정류장)
+                    val upTo = com.eunho.tagohub.data.AlightProgress.slice(list.map { r -> r.lat?.let { la -> r.lng?.let { com.eunho.tagohub.data.LatLng(la, it) } } }, list.indexOf(s))
+                    AlightButton(com.eunho.tagohub.guidance.AlightAlert.Target(s.name, s.lat!!, s.lng!!, false, d.routeNo, upTo))
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3061,9 +3063,15 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                 val alight = remember(leg) {
                     val la = leg.alightLat
                     val ln = leg.alightLng
-                    if (la != null && ln != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, la, ln, leg.subway, leg.routeNo)
+                    // 탄 곳~내릴 곳 정류장 (앱 정류장 자료에 노선 순번이 있을 때만: 남은 정거장·진행 막대)
+                    val legStops = if (leg.subway || leg.fromSeq >= leg.toSeq) emptyList() else runCatching {
+                        com.eunho.tagohub.data.StopDb.peek()?.routeStops(leg.routeId).orEmpty()
+                            .filter { it.ord in leg.fromSeq..leg.toSeq && it.lat != null && it.lng != null }
+                            .map { com.eunho.tagohub.data.LatLng(it.lat!!, it.lng!!) }
+                    }.getOrDefault(emptyList())
+                    if (la != null && ln != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, la, ln, leg.subway, leg.routeNo, legStops)
                     else com.eunho.tagohub.data.StopDb.peek()?.byId(leg.alightStopId)?.let { s ->
-                        if (s.lat != null && s.lng != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, s.lat!!, s.lng!!, leg.subway, leg.routeNo) else null
+                        if (s.lat != null && s.lng != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, s.lat!!, s.lng!!, leg.subway, leg.routeNo, legStops) else null
                     }
                 }
                 alight?.let { AlightButton(it, Modifier.padding(start = 58.dp, bottom = 6.dp)) }

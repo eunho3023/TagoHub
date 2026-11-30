@@ -80,6 +80,7 @@ internal fun AlightStatusCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val target by AlightAlert.target.collectAsStateWithLifecycle()
     val distance by AlightAlert.distance.collectAsStateWithLifecycle()
+    val stopsLeft by AlightAlert.stopsLeft.collectAsStateWithLifecycle()
     val note by AlightAlert.note.collectAsStateWithLifecycle()
     val t = target ?: return
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp), shadowElevation = 4.dp, color = MaterialTheme.colorScheme.surface) {
@@ -87,7 +88,8 @@ internal fun AlightStatusCard(modifier: Modifier = Modifier) {
             Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
                 Text(
-                    "${t.name}${if (t.subway) "역" else ""} 하차 알림" + (distance?.let { " · ${NavText.short(it)} 남음" } ?: " · 위치 확인 중"),
+                    "${t.name}${if (t.subway) "역" else ""} 하차 알림" + (stopsLeft?.let { if (it <= 0) " · 이번에 내려요" else " · ${it}정거장 남음" } ?: "") +
+                        (distance?.let { " · ${NavText.short(it)} 남음" } ?: " · 위치 확인 중"),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,

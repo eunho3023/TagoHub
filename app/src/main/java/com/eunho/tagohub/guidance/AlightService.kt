@@ -44,6 +44,7 @@ import kotlinx.coroutines.launch
 class AlightService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var tracker: AlightTracker? = null
+    private var progress: com.eunho.tagohub.data.AlightProgress? = null
     private var voice: GuidanceVoice? = null
     private var locationManager: LocationManager? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -83,8 +84,9 @@ class AlightService : Service() {
         }
         val t = AlightTracker(target.name, target.lat, target.lng, target.subway)
         tracker = t
+        progress = com.eunho.tagohub.data.AlightProgress(target.stops, if (target.subway) 600.0 else com.eunho.tagohub.data.AlightProgress.NEAR_M)
         try {
-            val first = ongoingNotification("${t.label} 하차 알림", "위치를 확인하는 중…")
+            val first = ongoingNotification("${t.label} 하차 알림", "위치를 확인하는 중…", null, null)
             if (Build.VERSION.SDK_INT >= 29) startForeground(ONGOING_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(ONGOING_ID, first)
         } catch (e: Exception) {
@@ -130,7 +132,9 @@ class AlightService : Service() {
         if (AlightAlert.note.value?.startsWith("위치 신호") == true) AlightAlert.note.value = null
         val u = t.update(loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0)
         AlightAlert.distance.value = u.distanceM
-        updateOngoing(t.label, u.distanceM, u.stage)
+        val left = progress?.update(loc.latitude, loc.longitude)
+        AlightAlert.stopsLeft.value = left
+        updateOngoing(t.label, u.distanceM, u.stage, left, progress?.bar)
         u.speak?.let { text ->
             voice?.speak(text)
             alertNotification(text)
@@ -145,19 +149,30 @@ class AlightService : Service() {
         }
     }
 
-    private fun updateOngoing(label: String, distance: Double, stage: AlightStage) {
+    private fun updateOngoing(label: String, distance: Double, stage: AlightStage, left: Int?, bar: Pair<Int, Int>?) {
         val now = System.currentTimeMillis()
         if (now - lastNotifyAt < 3000L) return
         lastNotifyAt = now
+        // 남은 정거장을 알면 제목에 크게 ("문정 정류장까지 3정거장"), 아래에 거리
+        val title = when {
+            stage == AlightStage.Now || left == 0 -> "$label · 이번에 내리세요"
+            left != null -> "${label}까지 ${left}정거장"
+            else -> "$label 하차 알림"
+        }
         val text = when (stage) {
             AlightStage.Passed -> "지나쳤습니다"
             AlightStage.Now -> "지금 내리세요"
             else -> "남은 거리 ${NavText.short(distance)}"
         }
-        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(ONGOING_ID, ongoingNotification("$label 하차 알림", text))
+        val chip = if (stage == AlightStage.Passed) "지나침" else com.eunho.tagohub.data.AlightProgress.chip(left) ?: NavText.short(distance)
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(ONGOING_ID, ongoingNotification(title, text, chip, bar))
     }
 
-    private fun ongoingNotification(title: String, text: String): Notification {
+    /**
+     * 진행 중 알림. 2026-12-01: 알림창 맨 아래 "조용한 알림"으로 접혀 잘 안 보였음 → 보통 중요도 채널(소리·진동 없음),
+     * 진행 막대(탄 곳 → 내릴 곳), 안드로이드 16 실시간 업데이트(잠금 화면 위·상태 표시줄 칩 "3정거장")
+     */
+    private fun ongoingNotification(title: String, text: String, chip: String?, bar: Pair<Int, Int>?): Notification {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -168,7 +183,7 @@ class AlightService : Service() {
             Intent(this, AlightService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return NotificationCompat.Builder(this, ONGOING_CHANNEL)
+        val b = NotificationCompat.Builder(this, ONGOING_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(title)
             .setContentText(text)
@@ -176,10 +191,14 @@ class AlightService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(open)
             .addAction(0, "알림 끄기", stop)
-            .build()
+            .setRequestPromotedOngoing(true)
+        bar?.let { (max, done) -> b.setProgress(max, done.coerceIn(0, max), false) }
+        chip?.let { b.setShortCriticalText(it) }
+        return b.build()
     }
 
     /** 화면 위에 잠깐 떠서 눈에도 띄는 알림 (소리·진동은 직접 냄) */
@@ -217,10 +236,14 @@ class AlightService : Service() {
 
     private fun createChannels() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        // 예전 낮은 중요도 채널은 지움 (채널 중요도는 만든 뒤 바꿀 수 없어 새 이름으로)
+        nm.deleteNotificationChannel(OLD_ONGOING_CHANNEL)
         if (nm.getNotificationChannel(ONGOING_CHANNEL) == null) {
-            nm.createNotificationChannel(NotificationChannel(ONGOING_CHANNEL, "하차 알림 진행", NotificationManager.IMPORTANCE_LOW).apply {
-                description = "하차 알림이 켜져 있는 동안 내릴 곳까지 남은 거리를 보여줍니다."
+            nm.createNotificationChannel(NotificationChannel(ONGOING_CHANNEL, "하차 알림 진행", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "하차 알림이 켜져 있는 동안 내릴 곳까지 남은 정거장·거리를 보여줍니다."
                 setSound(null, null)
+                enableVibration(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             })
         }
         if (nm.getNotificationChannel(ALERT_CHANNEL) == null) {
@@ -239,13 +262,15 @@ class AlightService : Service() {
         scope.cancel()
         AlightAlert.target.value = null
         AlightAlert.distance.value = null
+        AlightAlert.stopsLeft.value = null
         super.onDestroy()
     }
 
     companion object {
         const val ACTION_START = "com.eunho.tagohub.guidance.ALIGHT_START"
         const val ACTION_STOP = "com.eunho.tagohub.guidance.ALIGHT_STOP"
-        private const val ONGOING_CHANNEL = "alight_ongoing"
+        private const val OLD_ONGOING_CHANNEL = "alight_ongoing"
+        private const val ONGOING_CHANNEL = "alight_live"
         private const val ALERT_CHANNEL = "alight_alert"
         private const val ONGOING_ID = 4102
         private const val ALERT_ID = 4103
