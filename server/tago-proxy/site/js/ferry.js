@@ -3,7 +3,7 @@
 import { getText, esc, ymd, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note } from "./ui.js";
 import { clock } from "./subway.js";
-import { tripList, duration, RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, pickTop, bindDate, fullSido, sidoMatch } from "./trips.js";
+import { tripList, duration, RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, pickTop, bindDate, fullSido, sidoMatch, pickRows } from "./trips.js";
 
 let dataP = null;
 /** {ports: Map(코드 → {code, name, sido}), lines: {키 → {name, fwd, rev, stops: [[코드, 정박]]}}, places: 고를 수 있는 항구} */
@@ -104,15 +104,15 @@ export function ferryScreen(root, chipsHtml) {
       if (!data) { root.innerHTML = top + note(failed ? "항구 목록을 받지 못했어요. " + tryLater() : "항구 목록을 불러오는 중..."); return; }
       const q = ferry.q.replace(/\s/g, ""), other = ferry.editing === "arr" ? ferry.dep : ferry.arr;
       const ok = other ? connected(data.lines, other.code) : null;
-      const shown = data.places.filter((x) => (!ok || ok.has(x.code)) && (!q || x.name.includes(q) || sidoMatch(x.sido, q)))
-        .sort((a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length).slice(0, 120);
+      const shown = data.places.filter((x) => (!ok || ok.has(x.code)) && (!q || x.name.includes(q) || sidoMatch(x.sido, q)));
+      const rank = (a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length;
       root.innerHTML = top + `<div class="searchbox"><input id="q" type="search" placeholder="${ferry.editing === "dep" ? "출발" : "도착"} 항구 이름" value="${esc(ferry.q)}" autocomplete="off"></div>
         ${other ? note(`${other.name}에서 배로 갈 수 있는 항구만 보여요`) : ""}
-        <div class="list">${shown.map((x) => `<button class="row" ${act(() => {
+        <div class="list">${pickRows(shown, q, (x) => x.sido, rank, (x) => `<button class="row" ${act(() => {
           if (ferry.editing === "dep") { ferry.dep = x; if (ferry.arr && !connected(data.lines, x.code).has(ferry.arr.code)) ferry.arr = null; ferry.editing = ferry.arr ? null : "arr"; }
           else { ferry.arr = x; ferry.editing = null; }
           ferry.q = ""; ferry.editing ? draw() : redraw();
-        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(x.sido)}</small></span></button>`).join("")}</div>`;
+        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(x.sido)}</small></span></button>`)}</div>`;
       const inp = root.querySelector("#q");
       inp.focus({ preventScroll: true });
       inp.oninput = () => { ferry.q = inp.value; const pos = inp.selectionStart; draw(); const i2 = root.querySelector("#q"); i2.focus(); i2.setSelectionRange(pos, pos); };
