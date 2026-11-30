@@ -70,6 +70,11 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .bar-star.on { color: #ffc83d; }
 .bar-act { background: rgba(255,255,255,.15); border-radius: 10px; padding: 6px 12px; font-weight: 700; font-size: 14px; white-space: nowrap; }
 
+/* 역 화면 노선 띠: ‹ 이전 역 [ 이 역 ] 다음 역 › (앱과 같은 모양) */
+.stnstrip { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin: 6px 16px 2px; min-height: 40px; border-radius: 999px; background: var(--c); color: #fff; padding: 0 14px; gap: 8px; flex: none; }
+.stnstrip button { background: none; border: 0; color: #fff; font: inherit; font-weight: 700; padding: 10px 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stnstrip .prev { text-align: left; } .stnstrip .next { text-align: right; }
+.stnstrip .here { background: var(--surface); color: var(--text); border: 3px solid var(--c); border-radius: 999px; padding: 4px 14px; white-space: nowrap; }
 .chips { display: flex; gap: 8px; overflow-x: auto; padding: 8px 16px; background: var(--surface); flex: none; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 /* 가로로 넘기기 (ui.js): 가려진 쪽 끝을 흐리게, 마우스로 끄는 동안 글자 선택 안 되게 */
