@@ -268,3 +268,14 @@ test("한 점으로 묶인 다른 이름 정류장은 이름을 함께 (삼례�
   assert.equal(joinNames({ name: "길안" }, [{ name: "길안정류장" }]), "길안");
   assert.equal(joinNames({ name: "가" }, [{ name: "나" }, { name: "다" }, { name: "라" }]), "가 · 나 · 다");
 });
+
+test("노선 화면 머리줄은 정류장 화면과 같은 도착 예정 시간으로 (2026-11-30)", async () => {
+  const { officialHeadline, OFFICIAL_MAX_AGE_SEC } = await import("../site/js/busdata.js");
+  const a = (prevStops, arrSeconds, extra = {}) => ({ routeId: "R", routeNo: "6211", prevStops, arrSeconds, ...extra });
+  const name = "신당동떡볶이타운.중구여성플라자";
+  assert.equal(officialHeadline(name, [a(5, 660), a(2, 164)], 0), `${name}까지 · 2정류장 전 · 2분 44초 / 다음 5정류장 전 · 11분`);
+  assert.equal(officialHeadline(name, [a(0, 0), a(5, 660)], 0), `${name} 도착 / 다음 5정류장 전 · 11분`);
+  assert.equal(officialHeadline(name, [a(3, 240, { estimated: true })], 0), null);
+  assert.equal(officialHeadline(name, [a(2, 164)], OFFICIAL_MAX_AGE_SEC + 1), null);
+  assert.equal(officialHeadline(name, [], 0), null);
+});

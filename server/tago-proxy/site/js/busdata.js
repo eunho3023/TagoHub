@@ -1425,6 +1425,27 @@ export function timeText(sec) {
   if (sec < 180) return `${Math.floor(sec / 60)}분 ${String(sec % 60).padStart(2, "0")}초`;
   return Math.floor(sec / 60) + "분";
 }
+/** 정류장 화면 도착 예정 정보를 이만큼(초) 넘게 못 새로 받았으면 노선 화면 머리줄에 안 씀 (앱 RouteLive.OFFICIAL_MAX_AGE_SEC) */
+export const OFFICIAL_MAX_AGE_SEC = 120;
+/**
+ * 노선 화면 머리줄을 정류장 화면과 같은 도착 예정 정보로 (앱 RouteLive.officialHeadline 과 같음, 사용자 요청 2026-11-30):
+ * "○○까지 · 2정류장 전 · 2분 44초 / 다음 5정류장 전 · 11분", 서 있으면 "○○ 도착 / 다음 …".
+ * 위치 어림(estimated)·배차 어림(scheduled)·지나간 버스는 빼고, 쓸 것이 없거나 오래됐으면 null (버스 위치 어림으로)
+ */
+export function officialHeadline(name, list, elapsed) {
+  if (elapsed > OFFICIAL_MAX_AGE_SEC) return null;
+  const live = (list || []).filter((a) => !a.estimated && !a.scheduled && a.arrSeconds != null && !passed(a, elapsed))
+    .sort((x, y) => x.arrSeconds - y.arrSeconds).slice(0, 2);
+  if (!live.length) return null;
+  const part = (a) => {
+    const sec = Math.max(0, a.arrSeconds - elapsed);
+    if (a.waiting) return "출발 대기";
+    if (a.prevStops === 0 && sec <= 30) return "도착";
+    return [a.prevStops > 0 ? a.prevStops + "정류장 전" : null, timeText(sec)].filter(Boolean).join(" · ");
+  };
+  const first = part(live[0]), rest = live.slice(1).map((a) => " / 다음 " + part(a)).join("");
+  return first === "도착" || first === "출발 대기" ? `${name} ${first}${rest}` : `${name}까지 · ${first}${rest}`;
+}
 export function arrivalParts(a, elapsed = 0) {
   const sec = a.arrSeconds == null ? null : Math.max(0, a.arrSeconds - elapsed);
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;

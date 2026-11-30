@@ -1872,11 +1872,22 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val liveTick by produceState(System.currentTimeMillis(), motions) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
             if (focusIdx >= 0) {
                 val tick by produceState(System.currentTimeMillis(), motions) { while (true) { delay(5000); value = System.currentTimeMillis() } }
+                val fromStop by vm.selected.collectAsStateWithLifecycle()
+                val stopRows = fromStop?.rows?.collectAsStateWithLifecycle()?.value
+                val stopUpdated = fromStop?.updated?.collectAsStateWithLifecycle()?.value
+                val officialLine = run {
+                    val s = fromStop ?: return@run null
+                    if (s.stop.nodeId != list[focusIdx].nodeId) return@run null
+                    val row = (stopRows as? com.eunho.tagohub.core.Load.Ok)?.value?.firstOrNull { it.routeId == d.routeId } ?: return@run null
+                    val elapsed = stopUpdated?.let { java.time.Duration.between(it, liveTick.let { java.time.LocalTime.now() }).seconds.toInt().coerceAtLeast(0) } ?: return@run null
+                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed)
+                }
                 val coming = remember(motions, focusIdx, tick) {
                     motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approach(m.fraction(tick), focusIdx, segSec) }.sortedBy { it.sec }.take(2)
                 }
                 Text(
-                    com.eunho.tagohub.data.RouteLive.headline(list[focusIdx].name, coming),
+                    // 정류장 화면에서 연 그 정류장이면 정류장 화면과 같은 도착 예정 정보로 (없거나 오래됐으면 버스 위치 어림)
+                    officialLine ?: com.eunho.tagohub.data.RouteLive.headline(list[focusIdx].name, coming),
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
