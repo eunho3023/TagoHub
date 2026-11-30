@@ -214,12 +214,16 @@ export function stationScreen(root, p) {
     if (liveFailed) return h + note("실시간 도착을 받지 못했어요. " + tryLater());
     if (live === undefined) return h + note("실시간 도착을 불러오는 중...");
     if (!live || !live.length) return h + note("지금 실시간 도착 정보가 없어요");
+    // 버스처럼 방면(상행·하행·내선·외선)마다 한 줄: 먼저 오는 열차는 크게, 그다음 열차는 "다음 8분" (행선지가 다르면 함께) (사용자 요청 2026-11-30)
     const by = new Map();
     live.forEach((a) => { if (!by.has(a.upDown)) by.set(a.upDown, []); if (by.get(a.upDown).length < 2) by.get(a.upDown).push(a); });
-    return h + `<div class="list">${[...by.values()].flat().map((a) => {
+    const when = (a) => (a.seconds >= 60 && !a.text.endsWith("전역") ? Math.floor(a.seconds / 60) + "분" : a.text);
+    const title = (a) => (a.dest ? a.dest + "행" : a.lineText) + (a.express ? " (급행)" : "");
+    return h + `<div class="list">${[...by].map(([dir, [a, b]]) => {
       const soon = ["진입", "도착", "전역 출발", "전역 진입", "전역 도착"].includes(a.text) || (a.seconds ?? 1e9) <= 180;
-      const right = a.seconds >= 60 && !a.text.endsWith("전역") ? Math.floor(a.seconds / 60) + "분" : a.text;
-      return `<div class="row"><span class="grow"><b>${esc((a.dest ? a.dest + "행" : a.lineText) + (a.express ? " (급행)" : "") + (a.last ? " · 막차" : ""))}</b><small>${esc(a.upDown)}</small></span><b class="eta ${soon ? "soon" : ""}">${esc(right)}</b></div>`;
+      const next = b ? `<small>다음 ${esc(when(b) + (title(b) !== title(a) ? " · " + title(b) : "") + (b.last ? " · 막차" : ""))}</small>` : "";
+      return `<div class="row"><span class="grow"><b>${esc(title(a))}</b><small>${esc(dir || "")}</small></span>` +
+        `<span class="right"><b class="eta ${soon ? "soon" : ""}">${esc(when(a))}</b>${a.last ? `<small class="eta soon">막차</small>` : ""}${next}</span></div>`;
     }).join("")}</div>`;
   }
   // 노선 바꾸기 (여러 노선 역): 지금 노선은 칠한 단추
