@@ -1,6 +1,6 @@
 import unittest
 
-from fetch_city_times import clock_list, parse_cheonan_html, parse_jecheon
+from fetch_city_times import clock_list, parse_cheonan_html, parse_jecheon, miryang_lines, parse_miryang, JECHEON
 
 
 class CheonanTimesTest(unittest.TestCase):
@@ -26,6 +26,24 @@ class JecheonTimesTest(unittest.TestCase):
         # 방학 시각만 있으면 그것
         self.assertEqual(parse_jecheon([{"DEPARTURE_TIME": "06:50", "BUS_DAY_TYPE": "VAC_WEEKDAY"}])["weekday"], [410])
         self.assertIsNone(parse_jecheon([]))
+
+    def test_address_kept(self):
+        # PR 565 에서 주소 줄이 같이 지워져 받기가 늘 실패했음
+        self.assertTrue(JECHEON.startswith("https://its.jecheon.go.kr/"))
+
+
+class MiryangTimesTest(unittest.TestCase):
+    def test_lines(self):
+        html = "<a href=\"javascript:ShowTimeTable('1', '100', 'A');\">평일</a><a href=\"javascript:ShowTimeTable('1', '100', 'C');\">주말</a>" \
+               "<a href=\"javascript:ShowTimeTable('804', '삼남1', 'K');\">장날</a>"
+        self.assertEqual(miryang_lines(html), {"1": {"A", "C"}, "804": {"K"}})
+
+    def test_parse(self):
+        p = lambda xs: "".join(f"<p style='x'>{x}</p>" for x in xs)
+        html = f"<table><thead><tr><th>순번</th><th>기점출발</th><th>회차지출발</th></tr></thead><tbody><tr>" \
+               f"<td style='a'>{p(['1', '2'])}</td><td style='b'>{p(['06:40 (밀양역출발)', '11:40'])}</td><td>{p(['07:10', '12:10'])}</td></tr></tbody></table>"
+        self.assertEqual(parse_miryang(html), [400, 700])
+        self.assertEqual(parse_miryang("<table></table>"), [])
 
 
 if __name__ == "__main__":

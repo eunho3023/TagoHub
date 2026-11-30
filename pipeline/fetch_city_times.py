@@ -3,6 +3,7 @@
 천안(its.cheonan.go.kr)·구미(bis.gumi.go.kr) 버스정보시스템은 클라우드 서버에서 오는 요청을 받지 않아,
 (안동 bus.andong.go.kr·거제 bis.geoje.go.kr 도 여기서: 거제는 옛 암호 방식·양식 요청이라 서버에서 받기 어려움, 2026-11-24)
 (제천 its.jecheon.go.kr 운행시간표도 여기서 7일마다, 2026-11-26)
+(밀양 bis.miryang.go.kr 노선별 시간표도 여기서 7일마다, 2026-11-30)
 deploy.ps1 을 실행하는 컴퓨터에서 받아 웹 자료 조각(public/data/times/<지역>.json)으로 같이 올림.
 형식: {노선 9자리: {"weekday": [분...], "sat": [...], "holi": [...], "exact"?: true, "source": "..."}}
 exact: 빈 요일 칸은 그날 운행 없음 (없으면 웹이 토·일 빈 칸을 평일 시각으로 채움)
@@ -21,6 +22,8 @@ import urllib.request
 UA = {"User-Agent": "Mozilla/5.0 (compatible; TagoHub/1.0)", "Accept-Language": "ko-KR,ko;q=0.9"}
 CHEONAN = "https://its.cheonan.go.kr"
 GUMI = "https://bis.gumi.go.kr"
+JECHEON = "https://its.jecheon.go.kr/bis/"
+MIRYANG = "https://bis.miryang.go.kr/"
 
 
 def _req(url, data=None, timeout=20):
@@ -181,6 +184,49 @@ def jecheon_all():
     return got, len(routes)
 
 
+def _req_kr(url, data=None, timeout=20):
+    """EUC-KR(CP949) 페이지 (밀양 버스정보시스템). POST 는 빈 본문이라도 길이를 보내야 받음 (안 보내면 411)"""
+    body = urllib.parse.urlencode(data).encode() if data is not None else None
+    req = urllib.request.Request(url, data=body, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read().decode("cp949", "replace")
+
+
+def miryang_lines(html):
+    """밀양 노선별 시간표 목록(board/bus_location.asp) → {노선 id: 시간표 종류 집합} (A 평일, C 주말, E 공휴일, K 장날)"""
+    out = {}
+    for lid, kind in re.findall(r"ShowTimeTable\('(\d+)',\s*'[^']*',\s*'([A-Z])'\)", html):
+        out.setdefault(lid, set()).add(kind)
+    return out
+
+
+def parse_miryang(html):
+    """밀양 시간표 표(bus_map/ajax/timetable.asp): 칸 셋(순번·기점출발·회차지출발)에 시각이 <p> 로 → 기점 출발 시각 [분]"""
+    tds = re.findall(r"<td[^>]*>(.*?)</td>", html, re.S)
+    return clock_list(re.findall(r"<p[^>]*>(.*?)</p>", tds[1], re.S)) if len(tds) >= 2 else []
+
+
+def miryang_all():
+    """밀양 시내·농어촌버스: 노선 id 가 TAGO(MYB+id)와 같음. 평일(A)·주말(C)·공휴일(E) 기점 출발. 장날(K)은 날을 몰라 안 씀.
+    평일 시간표만 있는 노선은 토·일 칸을 비워 둠 (웹이 평일 시각으로 채움: 매일 같은 시각인 농어촌 노선이 많음)"""
+    lines = miryang_lines(_req_kr(MIRYANG + "board/bus_location.asp?pageSize=1000"))
+    got = {}
+    for lid, kinds in lines.items():
+        t = {}
+        for kind, key in (("A", "weekday"), ("C", "sat"), ("E", "holi")):
+            if kind not in kinds:
+                continue
+            try:
+                t[key] = parse_miryang(_req_kr(MIRYANG + f"bus_map/ajax/timetable.asp?line_id={lid}&line_type={kind}", {}))
+            except Exception:
+                pass
+            time.sleep(0.2)
+        if t.get("weekday") or t.get("sat"):
+            sat = t.get("sat") or []
+            got[lid] = {"weekday": t.get("weekday") or sat, "sat": sat, "holi": t.get("holi") or sat, "source": "밀양시 버스정보시스템 노선별 시간표"}
+    return got, len(lines)
+
+
 def sokcho_all():
     """속초 시내·마을버스: 속초시 버스정보시스템 배차시간표를 옮긴 파일(pipeline/static_routes/sokcho/deps.csv)에서"""
     sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -198,7 +244,7 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(a.out) / "times"
     dest.mkdir(parents=True, exist_ok=True)
-    for area, name, fetch_all in (("cheonan", "천안", cheonan_all), ("gumi", "구미", gumi_all), ("andong", "안동", andong_all), ("geoje", "거제", geoje_all), ("gangneung", "강릉", gangneung_all), ("sokcho", "속초", sokcho_all), ("jecheon", "제천", jecheon_all)):
+    for area, name, fetch_all in (("cheonan", "천안", cheonan_all), ("gumi", "구미", gumi_all), ("andong", "안동", andong_all), ("geoje", "거제", geoje_all), ("gangneung", "강릉", gangneung_all), ("sokcho", "속초", sokcho_all), ("jecheon", "제천", jecheon_all), ("miryang", "밀양", miryang_all)):
         kept = CACHE / f"{area}.json"
         # 강릉은 저장소 파일이라 늘 새로 만듦
         age = (time.time() - kept.stat().st_mtime) / 86400 if kept.exists() and area not in ("gangneung", "sokcho") else None
