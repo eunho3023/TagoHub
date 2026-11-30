@@ -686,7 +686,9 @@ export function routeScreen(root, p, ctx) {
         .sort((x, y) => x.m - y.m).slice(0, 2);
       // 기점(첫 정류장)에 서 있는 버스는 출발을 기다리는 중: "도착"이 아니라 "출발 대기"
       const txt = (a) => (a.n === 0 ? (fi === 0 ? "출발 대기" : "도착") : `${a.n}정류장 전 · ${a.m < 1 ? "곧 도착" : Math.ceil(a.m) + "분 후"}`);
-      come = `${r.stops[fi].name}까지 · ` + (near.length ? near.map((a, k) => (k ? "다음 " : "") + txt(a)).join(" / ") : "오는 버스 없음");
+      // 먼저 오는 버스가 이 정류장에 서 있으면 "○○ 도착 / 다음 …" ("까지"가 아니라, 사용자 요청 2026-11-30)
+      const rest = near.slice(1).map((a) => " / 다음 " + txt(a)).join("");
+      come = !near.length ? `${r.stops[fi].name}까지 · 오는 버스 없음` : near[0].n === 0 ? `${r.stops[fi].name} ${txt(near[0])}${rest}` : `${r.stops[fi].name}까지 · ${txt(near[0])}${rest}`;
     }
     // 버스 몰림·빈 구간 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)
     let spacing = "";

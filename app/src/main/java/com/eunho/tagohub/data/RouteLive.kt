@@ -56,6 +56,17 @@ object RouteLive {
         return "${a.stops}정류장 전 · $time"
     }
 
+    /**
+     * 노선 화면 머리줄: 먼저 오는 버스가 그 정류장에 서 있으면 "효자현대아파트 도착 / 다음 24정류장 전 · 38분 후",
+     * 기점에서 기다리면 "○○ 출발 대기 / …", 아니면 "○○까지 · 3정류장 전 · 4분 후 / 다음 …" (사용자 요청 2026-11-30: 정차 중인데 "까지"로 보였음)
+     */
+    fun headline(name: String, coming: List<Approach>): String {
+        if (coming.isEmpty()) return "${name}까지 · 오는 버스 없음"
+        val first = coming.first()
+        val rest = coming.drop(1).joinToString("") { " / 다음 " + approachText(it) }
+        return if (first.waiting || first.stops <= 0) "$name ${approachText(first)}$rest" else "${name}까지 · ${approachText(first)}$rest"
+    }
+
     /** 이 정류장 반경 안은 정차 중으로 봄 */
     const val AT_STOP_M = 60.0
 

@@ -17,6 +17,16 @@ class RouteLiveTest {
     }
 
     @Test
+    fun headlineSaysArrivedWhenTheFirstBusIsAtTheStop() {
+        val at = RouteLive.Approach(0, 0.0)
+        val far = RouteLive.Approach(24, 38 * 60.0)
+        assertEquals("효자현대아파트 도착 / 다음 24정류장 전 · 38분 후", RouteLive.headline("효자현대아파트", listOf(at, far)))
+        assertEquals("효자현대아파트까지 · 24정류장 전 · 38분 후", RouteLive.headline("효자현대아파트", listOf(far)))
+        assertEquals("기점 출발 대기", RouteLive.headline("기점", listOf(RouteLive.Approach(0, 0.0, waiting = true))))
+        assertEquals("효자현대아파트까지 · 오는 버스 없음", RouteLive.headline("효자현대아파트", emptyList()))
+    }
+
+    @Test
     fun textMatchesTheArrivalScreenWording() {
         assertEquals("7정류장 전 · 약 9분", RouteLive.text(7, 9))
         assertEquals("3정류장 전", RouteLive.text(3, null))
