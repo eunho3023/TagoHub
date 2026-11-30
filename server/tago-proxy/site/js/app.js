@@ -5,7 +5,7 @@ import { thinDots } from "./mapdiff.js";
 import { go, isWide, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
-import { pickPlace, KAKAO_ROUTING } from "./places.js";
+import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
 import { stopsIn, cityName, stopRoutes, towardOf, positions, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
@@ -384,7 +384,6 @@ pickCard.style.zIndex = "650";
 for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "contextmenu", "click"]) pickCard.addEventListener(ev, (e) => e.stopPropagation());
 let pickSeq = 0;
 MapView.onContext((ll) => {
-  if (!KAKAO_ROUTING) return;
   const my = ++pickSeq;
   const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"

@@ -10,14 +10,14 @@ import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
-import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, GAS_ON, gasIn, gasDots, gasCard } from "./roadlayers.js";
+import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
 
 const SEOUL = { s: 37.41, n: 37.72, w: 126.76, e: 127.19 };
 const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 ("1")
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"], ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
-  ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", GAS_ON() ? "" : "11월 30일부터"],
+  ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
   // 주변 가게 (소상공인 상가정보): 많이 확대했을 때 지도 가운데 근처 15곳
   ...Object.entries(STORE_KINDS).map(([k, v]) => ["st:" + k, v.name, "상가정보 · 지도 가운데 근처"]),

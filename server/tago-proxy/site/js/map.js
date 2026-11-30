@@ -1,11 +1,10 @@
-// 지도 하나 (화면 전체에서 같은 지도를 옮겨 씀). 11월 23일부터(core.js PUB_FROM): 그리는 도구는 Leaflet(타볼까가 직접 줌, site/vendor),
+// 지도 하나 (화면 전체에서 같은 지도를 옮겨 씀). 그리는 도구는 Leaflet(타볼까가 직접 줌, site/vendor),
 // 지도 그림은 브이월드(국토교통부), 브이월드 키가 없거나 그림이 안 오면 OpenStreetMap.
-// 그 전까지는 카카오 지도(키·도메인이 안 맞으면 Leaflet + OpenStreetMap). 확대 단계는 웹 지도 기준 z (카카오 레벨 = 20 - z).
+// 관리자가 "지도 고치기" 중일 때만 카카오 지도 (kakaoImpl). 확대 단계는 웹 지도 기준 z (카카오 레벨 = 20 - z).
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
 import { reconcile, dotKey, lineKey } from "./mapdiff.js";
-import { PUB_ON } from "./core.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -170,7 +169,7 @@ function osmSet(L) {
  */
 function tileSet(L) {
   const key = (window.TAGOHUB_VWORLD_KEY || "").replace(/[^A-Za-z0-9-]/g, "");
-  if (!key || !PUB_ON()) return osmSet(L);
+  if (!key) return osmSet(L);
   const url = (layer, ext) => `https://api.vworld.kr/req/wmts/1.0.0/${key}/${layer}/{z}/{y}/{x}.${ext}`;
   const opt = { minZoom: 6, maxZoom: 19, attribution: "© 브이월드(국토교통부)" };
   return {
@@ -278,7 +277,7 @@ const editingMap = () => { try { return sessionStorage.getItem("tagohub.editing"
 const ready = (async () => {
   // 크기가 생긴 뒤에 지도를 만듦
   while (!el.isConnected || el.clientWidth === 0) await new Promise((r) => setTimeout(r, 100));
-  if (PUB_ON() && !editingMap()) impl = await leafletImpl();
+  if (!editingMap()) impl = await leafletImpl();
   else try { impl = await kakaoImpl(); } catch (e) { el.innerHTML = ""; impl = await leafletImpl(); }
   new ResizeObserver(() => impl.relayout()).observe(el);
   el.appendChild(locBtn);
