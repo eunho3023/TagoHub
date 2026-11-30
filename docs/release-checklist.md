@@ -3,7 +3,11 @@
 코드로 할 수 있는 것은 이미 해 두었고(아래 ✅), 나머지는 **계정·약관·서명 키처럼 직접 하셔야 하는 일**입니다(⬜).
 이 문서는 정리용이며 법률 자문이 아닙니다. 정책 요건은 자주 바뀌므로 Play Console 의 정책 센터 안내가 최종 기준입니다.
 
-## 1. 서명 키 (⬜ 직접)
+## 1. 서명 키 (✅ 2026-11-30 만듦 · ⬜ 백업은 직접)
+
+업로드 열쇠는 `C:\Users\gidrl\TagoHub-release-key\` 에 있습니다(`tabolkka-upload.jks`, 별칭 `tabolkka`, 비밀번호가 든 `keystore.properties` 사본).
+저장소 루트의 `keystore.properties` 가 이 열쇠를 가리켜서 `./gradlew :app:bundleRelease` 가 서명된 AAB 를 만듭니다.
+**이 폴더를 USB·클라우드 등에 꼭 백업하세요.** 아래는 처음 만들 때 쓴 방법(참고용)입니다.
 
 배포용 앱은 내 서명 키로 서명해야 하고, **이 키를 잃어버리면 같은 앱을 업데이트할 수 없습니다.** 안전한 곳에 백업하세요(저장소에 올리지 않음).
 
@@ -74,4 +78,5 @@ keytool -exportcert -alias tagohub -keystore tagohub-release.jks | openssl sha1 
 - **계정·데이터 삭제**: 앱 안 경로는 설정 → 계정 → "내 데이터 삭제"로 만들었습니다(✅, 기기에서는 시험 못 함). Play 에는 **웹 삭제 안내 주소**도 넣어야 하므로 처리방침 페이지를 공개한 주소를 쓰세요.
 - **Firestore 규칙 게시**: `firestore.rules` 의 `/reports` 규칙을 Firebase 에 게시해야 앱 제보가 전송됩니다.
 - **구글 로그인 릴리스 SHA-1**: Firebase 콘솔의 Android 앱에 릴리스(Play 앱 서명) 인증서 SHA-1 을 등록해야 릴리스에서 구글 로그인이 됩니다.
-- **앱 이름**: 아직 "TAGO 교통"(국토교통부 서비스 이름과 같음). 새 이름이 정해지면 `strings.xml` 의 `app_name` 과 스토어 등록 정보를 함께 바꿉니다.
+- **앱 이름**: ✅ "타볼까"로 바꿈(`strings.xml` 의 `app_name`). 스토어 등록 정보도 같은 이름으로 씁니다.
+- **개인정보 처리방침 주소**: ✅ https://tabolkka.pages.dev/legal/privacy (Play Console 의 처리방침 주소와 "계정·데이터 삭제 웹 안내 주소"에 같이 넣음. 5항에 삭제 방법이 있음)
