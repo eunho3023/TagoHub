@@ -70,6 +70,7 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .bar-star.on { color: #ffc83d; }
 .bar-act { background: rgba(255,255,255,.15); border-radius: 10px; padding: 6px 12px; font-weight: 700; font-size: 14px; white-space: nowrap; }
 
+.segs.linesw { padding-bottom: 0; overflow-x: auto; }
 /* 역 화면 노선 띠: ‹ 이전 역 [ 이 역 ] 다음 역 › (앱과 같은 모양) */
 .stnstrip { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin: 6px 16px 2px; min-height: 40px; border-radius: 999px; background: var(--c); color: #fff; padding: 0 14px; gap: 8px; flex: none; }
 .stnstrip button { background: none; border: 0; color: #fff; font: inherit; font-weight: 700; padding: 10px 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

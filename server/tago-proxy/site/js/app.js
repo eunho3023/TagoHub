@@ -132,7 +132,8 @@ export const stationAt = (g) => stationPos(g, Edits.stationFix);
 export async function openStation(g, line) {
   try {
     const row = pickSearchRow(await subway.searchStations(g.name), g.name, line);
-    if (row) return go("subway", row.id, { name: row.name, line: row.line });
+    // 여러 노선이 서는 역이면 역 화면 위에서 노선을 바꿀 수 있게 노선 목록도 넘김
+    if (row) return go("subway", row.id, { name: row.name, line: row.line, lines: g.lines && g.lines.length > 1 ? g.lines.join("|") : null });
   } catch (e) { /* 아래 */ }
   alert("역 정보를 받지 못했어요. 잠시 뒤 다시 해 주세요.");
 }
@@ -289,6 +290,9 @@ export function stopsMap(host, focus) {
         if (d.id.startsWith("sub:")) {
           const g = stations[+d.id.slice(4)];
           if (!g) return;
+          // 역도 정류장처럼 누르면 바로 역 화면 (사용자 요청 2026-11-30: 노선 단추를 한 번 더 누르지 않게, 첫 노선 → 화면 위에서 노선 바꾸기).
+          // 지도 고치기 중에는 예전처럼 카드(옮기기)
+          if (!Edits.editing()) { openStation(g, g.lines[0]); return; }
           picked = null;
           info = `<div><b>${esc(g.name)}역</b><small>${esc(g.lines.join(" · "))}</small></div><div class="flexrow" style="flex-wrap:wrap">${g.lines.map((l) =>
             `<button class="btn" ${act(() => openStation(g, l))}>${esc(l)}</button>`).join("")}</div>`;

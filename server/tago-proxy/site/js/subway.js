@@ -6,6 +6,7 @@ import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
 import { adjacency, placeTrain, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
+import { pickSearchRow } from "./stations.js";
 
 // ── 자료 ──
 export async function searchStations(q) {
@@ -187,8 +188,15 @@ async function openNeighbor(s, name) {
   if (hit) go("subway", hit.id, { name: hit.name, line: hit.line });
 }
 
+/** 여러 노선이 서는 역: 같은 역의 다른 노선 화면으로 (지도에서 역을 눌러 바로 연 경우) */
+async function openLine(s, lines, line) {
+  const row = pickSearchRow(await searchStations(s.name).catch(() => []), s.name, line);
+  if (row) go("subway", row.id, { name: row.name, line: row.line, lines: lines.join("|") });
+}
+
 export function stationScreen(root, p) {
   const s = { id: p.id, name: p.name || "역", line: p.line || "" };
+  const lines = (p.lines || "").split("|").filter(Boolean);
   Recent.addStation(s);
   let nb = null;
   let alive = true, tab = 0, day = dayCode(isoDay()), all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][isoDay() - 1];
@@ -214,6 +222,12 @@ export function stationScreen(root, p) {
       return `<div class="row"><span class="grow"><b>${esc((a.dest ? a.dest + "행" : a.lineText) + (a.express ? " (급행)" : "") + (a.last ? " · 막차" : ""))}</b><small>${esc(a.upDown)}</small></span><b class="eta ${soon ? "soon" : ""}">${esc(right)}</b></div>`;
     }).join("")}</div>`;
   }
+  // 노선 바꾸기 (여러 노선 역): 지금 노선은 칠한 단추
+  function lineSwitch() {
+    if (lines.length < 2) return "";
+    const mine = lineNorm(s.line);
+    return `<div class="segs linesw">${lines.map((l) => `<button class="${lineNorm(l) === mine || lineNorm(l).endsWith(mine) || mine.endsWith(lineNorm(l)) ? "on" : ""}" ${act(() => openLine(s, lines, l))}>${esc(l)}</button>`).join("")}</div>`;
+  }
   // 노선 띠: ‹ 이전 역 [ 이 역 ] 다음 역 › (누르면 그 역으로)
   function stripHtml() {
     if (!nb) return "";
@@ -224,7 +238,7 @@ export function stationScreen(root, p) {
   async function draw() {
     if (!alive) return;
     let h = header(s.name, s.line, { back: true, star: { on: Favorites.hasStation(s), toggle: () => { Favorites.toggleStation(s); draw(); } } }) +
-      stripHtml() + chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
+      lineSwitch() + stripHtml() + chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
     if (tab === 1) {
       h += segs([["W", "평일"], ["S", "토요일"], ["U", "일요일"]], congDay, (k) => (congDay = k));
       root.innerHTML = h + `<div id="c">${note("혼잡도를 불러오는 중...")}</div>`;
