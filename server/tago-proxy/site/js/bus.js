@@ -661,7 +661,8 @@ export function routeScreen(root, p, ctx) {
       const idx = seq != null ? r.stops.findIndex((s) => s.seq === seq) : [...B.busAtStops(r.stops, pos?.buses || []).entries()].find(([, l]) => l.some((b) => "b:" + b.vehicleNo === d.id))?.[0];
       root.querySelector(`[data-i="${idx}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
-    if (!fitted && pts.length) { MapView.fit(pts); fitted = true; }
+    // 맞추기 전에 표시: fit 이 moveend 를 바로 부르면 drawMap 이 다시 불려 끝없이 맞추던 것(호출 스택 넘침)을 막음
+    if (!fitted && pts.length) { fitted = true; MapView.fit(pts); }
   };
   const drawList = () => {
     if (!r || !alive) return;
