@@ -1,7 +1,8 @@
 // 기차(서버에 올린 한국철도공사 시간표 + 국토교통부 종류·요금)와 고속·시외버스(국토교통부) 시간표.
 // 앱 TimetablePane 처럼: 출발·도착은 빈칸에서 시작(직접 고른 것만), 아래 날짜와 "시간표 조회" 버튼, 그 아래 최근 조회.
 // 조회하면 구간 요약·수정, 날짜 막대(전날·다음날·달력), 편 목록.
-import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, storeGet, storeSet, tryLater } from "./core.js";
+import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, storeGet, storeSet, tryLater, distText } from "./core.js";
+import { locate } from "./geo.js";
 import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 
@@ -27,19 +28,52 @@ export function fullSido(s) {
 /** 검색: 정식 이름과 줄인 이름(충남·전남·경북…) 둘 다로 찾게 */
 const SHORT = { 충청북도: "충북", 충청남도: "충남", 경상북도: "경북", 경상남도: "경남", 전북특별자치도: "전북 전라북도", 전남광주통합특별시: "전남 광주 전라남도" };
 export const sidoMatch = (full, q) => !q || full.includes(q) || (SHORT[full] || "").includes(q);
+// ── 고르기 목록 차례: 가나다순(시·도별) · 가까운순(내 위치에서) — 기차·고속시외·여객선·항공 같이 씀 ──
+const SORT_KEY = "tagohub.pickSort";
+let sortMode = (() => { try { return localStorage.getItem(SORT_KEY) === "near" ? "near" : "name"; } catch (e) { return "name"; } })();
+/** 내 위치 [위도, 경도] (가까운순을 처음 고를 때 한 번 받음), "wait" 받는 중, "fail" 못 받음 */
+let here = null;
+const meters = (a, b) => {
+  const r = Math.PI / 180, x = (b[1] - a[1]) * r * Math.cos((a[0] + b[0]) / 2 * r), y = (b[0] - a[0]) * r;
+  return Math.hypot(x, y) * 6371000;
+};
+/** 지금 가까운순으로 볼 수 있으면 내 위치, 아니면 null */
+const nearFrom = () => (sortMode === "near" && Array.isArray(here) ? here : null);
+function askHere(redraw) {
+  if (Array.isArray(here) || here === "wait") return;
+  here = "wait";
+  locate().then((p) => { here = [p[0], p[1]]; }, () => { here = "fail"; }).then(redraw);
+}
+/** 가나다순·가까운순 단추 (+ 위치 안내). redraw: 목록 다시 그리기 */
+export function sortBar(redraw) {
+  if (sortMode === "near") askHere(redraw);
+  const set = (m) => { sortMode = m; try { localStorage.setItem(SORT_KEY, m); } catch (e) { /* 못 씀 */ } if (m === "near" && here === "fail") here = null; redraw(); };
+  return `<div class="seg">${[["name", "가나다순"], ["near", "가까운순"]].map(([m, l]) => `<button class="${sortMode === m ? "on" : ""}" ${act(() => set(m))}>${l}</button>`).join("")}</div>` +
+    (sortMode !== "near" ? "" : here === "wait" ? note("내 위치를 받는 중이에요. 받기 전에는 가나다순으로 보여요.") :
+      here === "fail" ? note("내 위치를 받지 못해 가나다순으로 보여요. 위치 권한을 확인해 주세요.") : "");
+}
+/** 고르기 줄의 작은 글자: 시·도 (가까운순이면 거리도) */
+export const pickSub = (region, d) => [region, d != null ? distText(d) : null].filter(Boolean).join(" · ");
+
 /**
- * 고르기 목록 줄들: 검색어가 없으면 모두를 시·도별로 (SIDO 차례, 이름 가나다), 있으면 맞는 것 모두를 rank 차례로.
+ * 고르기 목록 줄들: 가까운순(내 위치를 받았을 때)이면 posOf 좌표가 있는 것을 거리 차례로(row 두 번째 값이 거리 m).
+ * 가나다순이면 검색어가 없을 때 모두를 시·도별로 (SIDO 차례, 이름 가나다), 있으면 맞는 것 모두를 rank 차례로.
  * 예전엔 검색어 없이 열면 짧은 이름 차례로 80곳까지만 보여 서울·수원·동대구 같은 큰 역과 터미널이 빠졌음 (2026-11-30)
  */
-export function pickRows(items, q, regionOf, rank, row) {
-  if (q) return [...items].sort(rank).map(row).join("");
+export function pickRows(items, q, regionOf, rank, row, posOf) {
+  const me = posOf && nearFrom();
+  if (me) {
+    const withD = items.map((x) => { const p = posOf(x); return [x, p && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? meters(me, p) : Infinity]; });
+    return withD.sort((a, b) => a[1] - b[1] || a[0].name.localeCompare(b[0].name, "ko")).map(([x, d]) => row(x, Number.isFinite(d) ? d : null)).join("");
+  }
+  if (q) return [...items].sort(rank).map((x) => row(x, null)).join("");
   const order = SIDO.map(([, n]) => n), at = (r) => { const i = order.indexOf(r); return i < 0 ? order.length : i; };
   const sorted = [...items].sort((a, b) => at(regionOf(a)) - at(regionOf(b)) || String(regionOf(a)).localeCompare(String(regionOf(b)), "ko") || a.name.localeCompare(b.name, "ko"));
   let last = null, out = "";
   for (const x of sorted) {
     const r = regionOf(x) || "기타";
     if (r !== last) { out += `</div>${sectionHead(r)}<div class="list">`; last = r; }
-    out += row(x);
+    out += row(x, null);
   }
   return out;
 }
@@ -134,7 +168,7 @@ function trainStations() {
   if (!stationsP) stationsP = Promise.all([trains(), cachedText("data/files/train_stations.tsv")]).then(([tr, t]) => {
     const known = new Set(tr.flatMap((x) => x.keys)), seen = new Set();
     return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NAT"))
-      .map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]) })).filter((s) => known.has(norm(s.name)) && !seen.has(norm(s.name)) && seen.add(norm(s.name)));
+      .map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((s) => known.has(norm(s.name)) && !seen.has(norm(s.name)) && seen.add(norm(s.name)));
   });
   return stationsP;
 }
@@ -265,12 +299,12 @@ export function trainScreen(root, chipsHtml) {
       const shown = stations.filter((s) => !q || norm(s.name).includes(q) || sidoMatch(s.region, q));
       const rank = (a, b) => (norm(a.name).startsWith(q) ? 0 : 1) - (norm(b.name).startsWith(q) ? 0 : 1) || a.name.length - b.name.length;
       root.innerHTML = h + pickTop(train, train.dep, train.arr, redraw) + `<div class="searchbox"><input id="q" type="search" placeholder="${train.editing === "dep" ? "출발역" : "도착역"} 이름" value="${esc(train.q)}" autocomplete="off"></div>
-        <div class="list">${pickRows(shown, q, (s) => s.region, rank, (s) => `<button class="row" ${act(() => {
+        ${sortBar(draw)}<div class="list">${pickRows(shown, q, (s) => s.region, rank, (s, d) => `<button class="row" ${act(() => {
           train[train.editing] = s.name;
           // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
           train.editing = train.editing === "dep" && !train.arr ? "arr" : null; train.q = "";
           if (train.editing) draw(); else redraw();
-        })}><span class="grow"><b>${esc(s.name)}</b><small>${esc(s.region)}</small></span></button>`)}</div>`;
+        })}><span class="grow"><b>${esc(s.name)}</b><small>${esc(pickSub(s.region, d))}</small></span></button>`, (s) => [s.lat, s.lng])}</div>`;
       const inp = root.querySelector("#q");
       inp.focus({ preventScroll: true });
       inp.oninput = () => { train.q = inp.value; const pos = inp.selectionStart; draw(); const i2 = root.querySelector("#q"); i2.focus(); i2.setSelectionRange(pos, pos); };
@@ -302,7 +336,7 @@ let termP = null;
 function terminals() {
   if (!termP) termP = cachedText("data/files/coach_terminals.tsv").then((t) => {
     const seen = new Set();
-    return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]) })).filter((x) => !seen.has(x.id) && seen.add(x.id));
+    return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((x) => !seen.has(x.id) && seen.add(x.id));
   });
   return termP;
 }
@@ -346,11 +380,11 @@ export function coachScreen(root, chipsHtml) {
         .filter((x) => !q || x.name.replace(/ /g, "").includes(q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other));
       const rank = (a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
       root.innerHTML = h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw) + `<div class="searchbox"><input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름" value="${esc(coach.q)}" autocomplete="off"></div>
-        <div class="list">${pickRows(shown, q, (x) => x.region, rank, (x) => `<button class="row" ${act(() => {
+        ${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
           if (coach.editing === "dep") { coach.dep = x; if (coach.arr && express(coach.arr) !== express(x)) coach.arr = null; coach.editing = coach.arr ? null : "arr"; }
           else { coach.arr = x; coach.editing = null; }
           coach.q = ""; extra = []; coach.editing ? draw() : redraw();
-        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(x.region)}</small></span><small class="blue">${express(x) ? "고속" : "시외"}</small></button>`)}</div>`;
+        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(pickSub(x.region, d))}</small></span><small class="blue">${express(x) ? "고속" : "시외"}</small></button>`, (x) => [x.lat, x.lng])}</div>`;
       const inp = root.querySelector("#q");
       inp.focus({ preventScroll: true });
       inp.oninput = () => {
