@@ -3,13 +3,13 @@
 import { getText, esc, ymd, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note } from "./ui.js";
 import { clock } from "./subway.js";
-import { tripList, duration, RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, pickTop, bindDate, fullSido, sidoMatch, pickRows } from "./trips.js";
+import { tripList, duration, RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, pickTop, bindDate, fullSido, sidoMatch, pickRows, sortBar, pickSub } from "./trips.js";
 
 let dataP = null;
 /** {ports: Map(코드 → {code, name, sido}), lines: {키 → {name, fwd, rev, stops: [[코드, 정박]]}}, places: 고를 수 있는 항구} */
 function ferryData() {
   if (!dataP) dataP = Promise.all([cachedText("data/files/ferry_ports.json"), cachedText("data/files/ferry_lines.json")]).then(([p, l]) => {
-    const ports = new Map((JSON.parse(p) || []).filter((r) => r[0] && r[1]).map((r) => [r[0], { code: r[0], name: r[1], sido: fullSido(r[4] || "") }]));
+    const ports = new Map((JSON.parse(p) || []).filter((r) => r[0] && r[1]).map((r) => [r[0], { code: r[0], name: r[1], sido: fullSido(r[4] || ""), lat: +r[2], lng: +r[3] }]));
     const lines = {};
     for (const [k, v] of Object.entries(JSON.parse(l) || {})) lines[k] = { name: v.n || "", fwd: v.f || 0, rev: v.r || 0, stops: (v.s || []).map((s) => [s[0], s[1] || "YY"]) };
     const used = new Set(Object.values(lines).flatMap((x) => x.stops.map((s) => s[0])));
@@ -108,11 +108,11 @@ export function ferryScreen(root, chipsHtml) {
       const rank = (a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length;
       root.innerHTML = top + `<div class="searchbox"><input id="q" type="search" placeholder="${ferry.editing === "dep" ? "출발" : "도착"} 항구 이름" value="${esc(ferry.q)}" autocomplete="off"></div>
         ${other ? note(`${other.name}에서 배로 갈 수 있는 항구만 보여요`) : ""}
-        <div class="list">${pickRows(shown, q, (x) => x.sido, rank, (x) => `<button class="row" ${act(() => {
+        ${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.sido, rank, (x, d) => `<button class="row" ${act(() => {
           if (ferry.editing === "dep") { ferry.dep = x; if (ferry.arr && !connected(data.lines, x.code).has(ferry.arr.code)) ferry.arr = null; ferry.editing = ferry.arr ? null : "arr"; }
           else { ferry.arr = x; ferry.editing = null; }
           ferry.q = ""; ferry.editing ? draw() : redraw();
-        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(x.sido)}</small></span></button>`)}</div>`;
+        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(pickSub(x.sido, d))}</small></span></button>`, (x) => [x.lat, x.lng])}</div>`;
       const inp = root.querySelector("#q");
       inp.focus({ preventScroll: true });
       inp.oninput = () => { ferry.q = inp.value; const pos = inp.selectionStart; draw(); const i2 = root.querySelector("#q"); i2.focus(); i2.setSelectionRange(pos, pos); };

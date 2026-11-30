@@ -3,11 +3,10 @@ import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, c
 import { act, header, note, sectionHead, chips } from "./ui.js";
 import { go } from "./nav.js";
 import { clock } from "./subway.js";
-import { RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, bindDate } from "./trips.js";
+import { RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, bindDate, pickRows, sortBar, pickSub } from "./trips.js";
 
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const WEEK = "월화수목금토일";
-const PREFERRED = ["GMP", "CJU", "PUS", "TAE", "CJJ", "KWJ", "MWX", "YNY", "USN", "RSU", "HIN", "KPO", "KUV", "WJU", "ICN"];
 export const ICN = "ICN";
 const LOT_AIRPORT = { GMP: "김포", PUS: "김해", CJU: "제주", TAE: "대구", KWJ: "광주", RSU: "여수", USN: "울산", KUV: "군산", WJU: "원주", CJJ: "청주", MWX: "무안", HIN: "사천", YNY: "양양" };
 
@@ -123,6 +122,11 @@ const levelColor = (l) => ({ 1: "#2E9E5B", 2: "#3B7DDD", 3: "#F08C00", 4: "#D726
 const KR_AIRPORTS = { GMP: "김포", CJU: "제주", PUS: "김해", TAE: "대구", CJJ: "청주", KWJ: "광주", YNY: "양양", USN: "울산", RSU: "여수",
   HIN: "사천", KPO: "포항경주", KUV: "군산", WJU: "원주", MWX: "무안", ICN: "인천" };
 
+// 국내 공항 자리 [위도, 경도] (가까운순 고르기용)
+const AIRPORT_POS = { GMP: [37.5583, 126.7906], CJU: [33.5113, 126.4930], PUS: [35.1795, 128.9382], TAE: [35.8941, 128.6589], CJJ: [36.7166, 127.4991],
+  KWJ: [35.1264, 126.8089], YNY: [38.0613, 128.6692], USN: [35.5935, 129.3518], RSU: [34.8423, 127.6169], HIN: [35.0886, 128.0703],
+  KPO: [35.9879, 129.4204], KUV: [35.9038, 126.6158], WJU: [37.4381, 127.9604], MWX: [34.9914, 126.3828], ICN: [37.4602, 126.4407] };
+
 // ── 국내선 시간표 화면 (대중교통 → 항공) ──
 // 앱처럼 출발·도착은 빈칸에서 시작 (예전엔 김포→제주가 미리 들어가 있었음), 아래 날짜와 "시간표 조회" 버튼
 const air = blank();
@@ -149,13 +153,15 @@ export function airScreen(root, chipsHtml) {
     if (!data) { root.innerHTML = h + note("시간표를 불러오는 중..."); return; }
     if (air.editing) {
       const box = (k, title) => `<button class="pbox ${air.editing === k ? "on" : ""} ${air[k] ? "" : "empty"}" ${act(() => { air.editing = k; draw(); })}><small>${title}</small><b>${esc(air[k] ? name(air[k]) : title + " 고르기")}</b></button>`;
-      const codes = [...new Set(data.rows.filter((r) => !r.intl).flatMap((r) => [r.dep, r.arr]))].sort((a, b) => (PREFERRED.indexOf(a) + 100) % 100 - (PREFERRED.indexOf(b) + 100) % 100);
-      root.innerHTML = h + `<div class="searchtop"><div class="pboxes">${box("dep", "출발")}<span class="swap"></span>${box("arr", "도착")}</div></div><div class="list">${codes.map((c) => `<button class="row" ${act(() => {
+      // 가나다순(공항 이름) · 가까운순 (trips.js sortBar). 한 목록이라 시·도 머리 없이
+      const codes = [...new Set(data.rows.filter((r) => !r.intl).flatMap((r) => [r.dep, r.arr]))].map((c) => ({ code: c, name: name(c) }));
+      const byName = (a, b) => a.name.localeCompare(b.name, "ko");
+      root.innerHTML = h + `<div class="searchtop"><div class="pboxes">${box("dep", "출발")}<span class="swap"></span>${box("arr", "도착")}</div></div>${sortBar(draw)}<div class="list">${pickRows(codes, "-", () => "", byName, ({ code: c }, d) => `<button class="row" ${act(() => {
         air[air.editing] = c;
         // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
         air.editing = air.editing === "dep" && !air.arr ? "arr" : null;
         draw();
-      })}><b class="grow">${esc(name(c))}</b><small>${c}</small></button>`).join("")}</div>`;
+      })}><span class="grow"><b>${esc(name(c))}</b>${d != null ? `<small>${esc(pickSub("", d))}</small>` : ""}</span><small>${c}</small></button>`, (x) => AIRPORT_POS[x.code])}</div>`;
       return;
     }
     if (!air.searched) {
