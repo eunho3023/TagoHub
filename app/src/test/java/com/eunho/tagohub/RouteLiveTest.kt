@@ -17,6 +17,20 @@ class RouteLiveTest {
     }
 
     @Test
+    fun officialHeadlineUsesTheStopScreenArrivals() {
+        fun a(prev: Int?, sec: Int?, est: Boolean = false) = com.eunho.tagohub.data.BusArrival("R", "6211", null, null, prev, sec, estimated = est)
+        val name = "신당동떡볶이타운.중구여성플라자"
+        // 정류장 화면과 같은 남은 초에서 지난 시간만큼 줄여서
+        assertEquals("${name}까지 · 2정류장 전 · 2분 44초 / 다음 5정류장 전 · 11분", RouteLive.officialHeadline(name, listOf(a(5, 660), a(2, 164)), 0))
+        assertEquals("${name}까지 · 2정류장 전 · 2분 34초", RouteLive.officialHeadline(name, listOf(a(2, 164)), 10))
+        assertEquals("$name 도착 / 다음 5정류장 전 · 11분", RouteLive.officialHeadline(name, listOf(a(0, 0), a(5, 660)), 0))
+        // 위치로 어림한 값만 있거나, 너무 오래됐으면 null (버스 위치 어림으로)
+        assertNull(RouteLive.officialHeadline(name, listOf(a(3, 240, est = true)), 0))
+        assertNull(RouteLive.officialHeadline(name, listOf(a(2, 164)), RouteLive.OFFICIAL_MAX_AGE_SEC + 1))
+        assertNull(RouteLive.officialHeadline(name, emptyList(), 0))
+    }
+
+    @Test
     fun headlineSaysArrivedWhenTheFirstBusIsAtTheStop() {
         val at = RouteLive.Approach(0, 0.0)
         val far = RouteLive.Approach(24, 38 * 60.0)

@@ -328,6 +328,7 @@ export function stopScreen(root, p) {
         if (fixed) { live = { ...got, list: fixed }; draw(); return true; }
       }
       live = got; draw();
+      if (got.state === "ok") STOP_LIVE.set(B.legacyId(stop.id), { stop, list: got.list, at: Date.now() });
       if (refine) refine.then((fixed) => { if (alive && live === got && fixed !== got.list) { live = { ...got, list: fixed }; draw(); } });
       return got.state !== "failed";
     };
@@ -521,6 +522,8 @@ export const busLabel = (b) => [str0(b.vehicleNo), b.kind].filter(Boolean).join(
 export const busCaption = (b) => [b.kind, str0(b.vehicleNo)].filter(Boolean).join(" · ") || null;
 const str0 = (v) => (v == null ? "" : String(v).trim());
 
+/** 정류장 화면이 마지막으로 받은 도착 (정류장 id → {stop, list, at}): 그 정류장에서 연 노선 화면 머리줄을 같은 시간으로 */
+const STOP_LIVE = new Map();
 export function routeScreen(root, p, ctx) {
   let r = null, pos = null, road = null, snapped = null, alive = true, fitted = false, focusSeq = null, linesOf = null, refreshing = false;
   // 화면에 그린 노선 선 (도로 선을 진행 방향 오른쪽으로 비킨 것)과 그때의 m/px·비킨 거리(m)
@@ -690,6 +693,13 @@ export function routeScreen(root, p, ctx) {
       const rest = near.slice(1).map((a) => " / 다음 " + txt(a)).join("");
       come = !near.length ? `${r.stops[fi].name}까지 · 오는 버스 없음` : near[0].n === 0 ? `${r.stops[fi].name} ${txt(near[0])}${rest}` : `${r.stops[fi].name}까지 · ${txt(near[0])}${rest}`;
     }
+    // 정류장 화면에서 연 그 정류장이면 정류장 화면과 같은 도착 예정 시간으로 (없거나 2분 넘게 못 받았으면 위 버스 위치 어림)
+    const saved = fi >= 0 && STOP_LIVE.get(B.legacyId(p.from));
+    if (saved) {
+      const mine = saved.list.filter((a) => (a.routeId ? B.legacyId(a.routeId) === B.legacyId(r.id || p.id) : a.routeNo === (p.no || r.no)));
+      const official = B.officialHeadline(r.stops[fi].name, mine, Math.floor((Date.now() - saved.at) / 1000));
+      if (official) come = official;
+    }
     // 버스 몰림·빈 구간 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)
     let spacing = "";
     if ((pos?.buses || []).length >= 2) {
@@ -804,6 +814,9 @@ export function routeScreen(root, p, ctx) {
     // 버스 위치는 10초마다 받고(livePoll: 다른 앱에서 돌아오면 바로, 못 받으면 2·4·6초 뒤 다시), 새 좌표로 옮기는 동안 1초마다 다시 그림.
     // 다시 묻는 동안은 받은 지 2분이 안 된 위치를 그대로 둠 (예전엔 한 번 실패하면 버스가 다 사라지고 "받지 못했어요")
     async function tick({ lastTry = true } = {}) {
+      // 정류장에서 연 노선: 그 정류장 도착 예정도 같이 새로 (머리줄을 정류장 화면과 같은 시간으로)
+      const from = p.from && STOP_LIVE.get(B.legacyId(p.from));
+      if (from) B.arrivals(from.stop).then((g) => { if (g.state === "ok") { STOP_LIVE.set(B.legacyId(p.from), { stop: from.stop, list: g.list, at: Date.now() }); if (alive) drawList(); } }).catch(() => {});
       const got = await B.positions(r);
       if (!alive) return;
       if (got.state === "failed" && !lastTry && fresh(pos)) return false;

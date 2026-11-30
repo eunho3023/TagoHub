@@ -67,6 +67,32 @@ object RouteLive {
         return if (first.waiting || first.stops <= 0) "$name ${approachText(first)}$rest" else "${name}까지 · ${approachText(first)}$rest"
     }
 
+    /** 정류장 화면의 도착 예정 정보를 이만큼(초) 넘게 못 새로 받았으면 노선 화면 머리줄에 쓰지 않음 (버스 위치 어림으로) */
+    const val OFFICIAL_MAX_AGE_SEC = 120
+
+    /**
+     * 노선 화면 머리줄을 정류장 화면과 같은 도착 예정 정보(서울시·경기도·TAGO 도착 API 의 남은 초·정류장 수)로:
+     * "신당동떡볶이타운.중구여성플라자까지 · 2정류장 전 · 2분 44초 / 다음 6정류장 전 · 11분" (사용자 요청 2026-11-30:
+     * 정류장 화면은 2분 44초인데 노선 화면은 버스 위치로 어림해 4분으로 달랐음).
+     * 위치로 어림한 값([BusArrival.estimated])·배차 어림([BusArrival.scheduled])·이미 지나간 버스는 빼고, 쓸 것이 없거나
+     * 받은 지 [OFFICIAL_MAX_AGE_SEC] 가 넘었으면 null (그러면 [headline] 의 버스 위치 어림)
+     */
+    fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int): String? {
+        if (elapsedSec > OFFICIAL_MAX_AGE_SEC) return null
+        val live = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) }
+            .sortedBy { it.arrSeconds }.take(2)
+        if (live.isEmpty()) return null
+        fun part(a: BusArrival): String {
+            val sec = (a.arrSeconds!! - elapsedSec).coerceAtLeast(0)
+            if (a.waiting) return "출발 대기"
+            if (a.prevStops == 0 && sec <= 30) return "도착"
+            return listOfNotNull(a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, ArrivalText.time(sec)).joinToString(" · ")
+        }
+        val first = part(live[0])
+        val rest = live.drop(1).joinToString("") { " / 다음 " + part(it) }
+        return if (first == "도착" || first == "출발 대기") "$name $first$rest" else "${name}까지 · $first$rest"
+    }
+
     /** 이 정류장 반경 안은 정차 중으로 봄 */
     const val AT_STOP_M = 60.0
 
