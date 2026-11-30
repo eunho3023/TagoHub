@@ -209,6 +209,11 @@ test("완주 고산북부권은 시간표를 옮기지 않고 원본(완주군�
   assert.ok(at[0].url.startsWith("https://www.wjss.or.kr/") && at[0].label.includes("완주"));
   assert.deepEqual(outsideTimes(35.82, 127.15), []);   // 전주 시내
   assert.deepEqual(outsideTimes(null, null), []);
+  // 영덕은 정류장 도시 코드로만 (CC 저작자표시-비영리-변경금지, 2026-11-30). 이웃 청송(37330)·포항 정류장엔 안 붙음
+  const yd = outsideTimes(36.41, 129.36, "37350");
+  assert.equal(yd.length, 1);
+  assert.ok(yd[0].url.startsWith("https://www.yd.go.kr/") && yd[0].label.includes("영덕"));
+  assert.deepEqual(outsideTimes(36.39, 129.16, "37330"), []);
   // WNB 노선 시간표 조각(data/times/wanju.json)은 더 묻지 않음
   const asked = [];
   const realFetch = globalThis.fetch;

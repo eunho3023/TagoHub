@@ -351,7 +351,7 @@ export function stopScreen(root, p) {
 const DAY_NAMES = ["월", "화", "수", "목", "금", "토", "일"];
 const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
 /** 우리가 옮기지 못하는 시간표(완주 고산북부권 등)는 원본 사이트로 (busdata.js OUTSIDE_TIMES) */
-const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng) : []).map((x) => `<a class="link pad" href="${esc(x.url)}" target="_blank" rel="noopener">🔗 ${esc(x.label)}</a>`).join("");
+const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.city) : []).map((x) => `<a class="link pad" href="${esc(x.url)}" target="_blank" rel="noopener">🔗 ${esc(x.label)}</a>`).join("");
 
 export function stopTable(root, p) {
   let alive = true, day = isoDay(), log = null, sums = null, failed = false, stop = known.get(p.id);

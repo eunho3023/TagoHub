@@ -1005,9 +1005,12 @@ const FILE_ONLY_AREAS = new Set(["andong", "geoje", "gangneung", "sokcho", "jech
  */
 export const OUTSIDE_TIMES = [
   { box: [35.95, 36.20, 127.10, 127.45], label: "완주 고산북부권 마을버스 시간표 (완주군시설관리공단)", url: "https://www.wjss.or.kr/index.do?contentsSid=262" },
+  // 영덕군 시내버스 운행시간표 (영덕군 누리집, CC 저작자표시-비영리-변경금지라 옮기지 않음)
+  { city: "37350", label: "영덕 시내버스 운행시간표 (영덕군)", url: "https://www.yd.go.kr/?p=32933" },
 ];
-/** 이 자리 정류장에 붙일 원본 시간표 링크들 */
-export const outsideTimes = (lat, lng) => (lat == null || lng == null ? [] : OUTSIDE_TIMES.filter(({ box: [s, n, w, e] }) => lat >= s && lat <= n && lng >= w && lng <= e));
+/** 이 정류장에 붙일 원본 시간표 링크들: box 는 자리 사각형, city 는 정류장 도시 코드(이웃 군과 겹치지 않게) */
+export const outsideTimes = (lat, lng, city) => OUTSIDE_TIMES.filter((x) => (x.city ? x.city === city :
+  lat != null && lng != null && lat >= x.box[0] && lat <= x.box[1] && lng >= x.box[2] && lng <= x.box[3]));
 /**
  * 노선의 공식 배차시간표 {weekday, sat, holi:[분], source, tables?} — 지자체 버스정보 사이트(서버 하루 저장) 또는 배포 때 받은 자료 조각. 없으면 null
  */
