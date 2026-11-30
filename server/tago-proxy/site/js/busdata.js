@@ -114,6 +114,20 @@ export function spotGroups(stops) {
   list.forEach((x, i) => { const r = root(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(x); });
   return [...groups.values()];
 }
+/**
+ * 한 점으로 묶인 정류장 이름을 하나로 ("삼례터미널 · 삼례시외버스터미널"). 이름이 다른데 한 점이면 서는 버스·방면이 같게 보여서
+ * 이름도 함께 보여 줌 (2026-11-30). 자기 이름이 먼저, 띄어쓰기·점만 다른 이름이나 다른 이름 안에 든 이름은 빼고, 셋까지
+ */
+export function joinNames(stop, mates = []) {
+  const out = [], keys = [];
+  for (const s of [stop, ...mates]) {
+    const n = String(s?.name ?? "").trim(), k = nameKey(n);
+    if (!k || keys.some((o) => o.includes(k) || k.includes(o))) continue;
+    out.push(n); keys.push(k);
+    if (out.length >= 3) break;
+  }
+  return out.join(" · ");
+}
 /** 그 지역 시내버스 정류장인지 (교통안전공단 TS… 아님. 지도에는 노선 있는 것과 전주·제주 정류장만 들어옴) */
 const localStop = (x) => (x.city.startsWith("TS") ? 0 : 1);
 /** 노선이 많은 것, 같으면 교통안전공단(TS…) 아닌 것 먼저 */
@@ -127,6 +141,18 @@ function mergeSameSpot(stops) {
   return out;
 }
 
+/** 자료에서 한 점으로 묶인 정류장(spot 이 같음)은 하나만 (대표 먼저), 다른 이름은 also 에 ("삼례" 검색에 삼례터미널·삼례시외버스터미널이 따로 나왔음) */
+function oneBySpot(stops) {
+  const out = [], at = new Map();
+  for (const s of [...stops].sort((a, b) => (b.spot === b.id ? 1 : 0) - (a.spot === a.id ? 1 : 0) || byRoutes(a, b))) {
+    const o = s.spot ? at.get(s.spot) : null;
+    if (!o) { out.push(s); if (s.spot) at.set(s.spot, s); continue; }
+    (o.mates ||= []).push(s);
+  }
+  for (const s of out) if (s.mates) { const n = joinNames(s, s.mates); if (n !== s.name) s.also = n; delete s.mates; }
+  return out;
+}
+
 /** 이름에 검색어가 든 정류장 (이름이 검색어로 시작하는 것 먼저) */
 export async function searchStops(query, limit = 60) {
   const q = query.trim();
@@ -134,7 +160,7 @@ export async function searchStops(query, limit = 60) {
   await Edits.ready();
   const rows = parseStops(await cached(`data/names/${q.codePointAt(0).toString(16)}.json`).catch(() => []));
   const key = q.replace(/ /g, "");
-  return mergeSameSpot(rows.filter((s) => s.name.replace(/ /g, "").includes(key)))
+  return oneBySpot(mergeSameSpot(rows.filter((s) => s.name.replace(/ /g, "").includes(key))))
     .sort((a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length || (a.name < b.name ? -1 : 1))
     .slice(0, limit);
 }
