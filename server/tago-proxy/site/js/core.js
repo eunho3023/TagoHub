@@ -140,7 +140,10 @@ let dataBuilt = "";
 const dataChecked = (async () => {
   try { if (self.caches) caches.delete("tagohub-data-v1"); } catch (e) { /* 못 지움 */ }
   try {
-    const m = await getJson("data/manifest.json", { t: Math.floor(Date.now() / 600000) });
+    // 브라우저가 판 번호 파일을 들고 있지 않게 (2026-12-01: 배포 뒤에도 예전 판 번호를 받아 예전 노선 모양을 계속 그렸음)
+    const res = await fetch("data/manifest.json?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) return;
+    const m = await res.json();
     const built = String(m.built ?? m.dbVersion ?? "");
     if (!built) return;
     dataBuilt = built;
@@ -160,11 +163,12 @@ export function cached(path) {
   if (!memo.has(path)) {
     const persist = path.startsWith("data/") && path !== "data/manifest.json";
     const load = async () => {
+      // 판 번호를 먼저 확인한 뒤 저장본을 씀 (예전엔 확인 전에 저장본을 먼저 꺼내, 새 자료가 나와도 그 화면엔 예전 자료가 나왔음)
+      if (persist) await dataChecked;
       if (persist) {
         const have = await cacheGet(path, DATA_STORE);
         if (have !== undefined) return have;
       }
-      if (persist) await dataChecked;
       const v = await getJson(path, persist && dataBuilt ? { b: dataBuilt } : undefined);
       if (persist) cachePut(path, v, DATA_STORE);
       return v;
@@ -182,9 +186,9 @@ export function cachedText(path) {
   const k = "text:" + path;
   if (!memo.has(k)) {
     const load = async () => {
+      await dataChecked;
       const have = await cacheGet(path, DATA_STORE);
       if (typeof have === "string") return have;
-      await dataChecked;
       const t = await getText(path, dataBuilt ? { b: dataBuilt } : undefined);
       cachePut(path, t, DATA_STORE);
       return t;
