@@ -57,4 +57,17 @@ class OriginWaitTest {
         val b = mergeStopRows(listOf(BusArrival("R3", "2", null, null, 3, 200, atStop = "평화동종점")), listOf(loop), nowMin = 600, stopName = "평화삼성강남아파트").single().arrivals
         assertTrue(b[0].departing)
     }
+
+    /** 기점에 선 버스: 노선 출발 시각표로 "12분 후 출발" */
+    @Test fun departureFromTimetable() {
+        val now = 21 * 3600 + 28 * 60   // 21:28:00
+        assertEquals(12 * 60, OriginWait.nextDeparture(listOf(21 * 60 + 10, 21 * 60 + 40, 22 * 60 + 10), now))
+        assertEquals(0, OriginWait.nextDeparture(listOf(21 * 60 + 27), now))           // 1분 전 출발 시각: 지금 출발하는 중
+        assertEquals(null, OriginWait.nextDeparture(listOf(20 * 60), now))             // 막차가 떠남
+        assertEquals("12분 후 출발", OriginWait.departText(720))
+        assertEquals("곧 출발", OriginWait.departText(20))
+        assertEquals("1시간 5분 후 출발", OriginWait.departText(3900))
+        val a = BusArrival("R2", "2001", null, "저상버스", 5, 1032, atStop = "평화동종점", departing = true, departInSec = 720)
+        assertEquals("10분 후 출발 · 5정류장 전 · 저상", ArrivalText.line(a, elapsedSec = 120))
+    }
 }

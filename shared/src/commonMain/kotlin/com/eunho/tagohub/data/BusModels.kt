@@ -71,6 +71,8 @@ data class BusArrival(
      * 출발 시각을 모르는 채 바로 출발할 것처럼 센 값이라 시간은 보이지 않고 "기점 출발 전"으로 ([OriginWait.markDeparting])
      */
     val departing: Boolean = false,
+    /** [departing] 버스의 다음 기점 출발까지 남은 초 (받은 때 기준, 노선 출발 시각표로). 모르면 null → "기점 출발 전" */
+    val departInSec: Int? = null,
 )
 
 data class RouteStop(
