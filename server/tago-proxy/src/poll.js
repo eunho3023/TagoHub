@@ -17,6 +17,8 @@ async function ensure(db) {
   if (ready) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS route_interest (route_id TEXT PRIMARY KEY, city TEXT, score REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS poll_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID").run();
+  // 관심도 높은 순으로 몇 개만 볼 때 표 전체(1,800줄)를 훑지 않게. 예전엔 매분 이 질의 하나가 하루 D1 읽기 190만 줄 (2026-12-02, 한도 500만)
+  await db.prepare("CREATE INDEX IF NOT EXISTS route_interest_score ON route_interest (score DESC)").run();
   ready = true;
 }
 
@@ -95,6 +97,8 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
   // 관심도는 하루에 한 번(새벽 4시) 반으로 줄여 요즘 보는 노선을 앞으로
   if (hour === 4 && minute === 0) {
     await db.prepare("UPDATE route_interest SET score = score / 2").run();
+    // 7일 넘게 아무도 안 본 노선은 지움 (어차피 고르지 않음, 표가 커지면 읽기가 늘어남)
+    await db.prepare("DELETE FROM route_interest WHERE at <= ?").bind(nowMs - KEEP_MS).run();
     await pruneMeta(db, nowMs);
     await pruneUse(db, nowMs).catch(() => null);
   }
