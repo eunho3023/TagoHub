@@ -196,9 +196,19 @@ class AlightService : Service() {
             .setContentIntent(open)
             .addAction(0, "알림 끄기", stop)
             .setRequestPromotedOngoing(true)
-        bar?.let { (max, done) -> b.setProgress(max, done.coerceIn(0, max), false) }
+        // 진행 막대: 안드로이드 16 진행 상황 중심 알림(ProgressStyle) — 정거장마다 한 칸, 내릴 곳에 점. 예전 버전은 보통 진행 막대
+        bar?.let { (max, done) -> b.setStyle(progressStyle(max, done.coerceIn(0, max))) }
         chip?.let { b.setShortCriticalText(it) }
         return b.build()
+    }
+
+    /** 탄 곳 → 내릴 곳 진행 막대: 정거장이 40개 이하면 정거장마다 한 칸(칸 사이가 정류장), 내릴 곳에 점 */
+    private fun progressStyle(max: Int, done: Int): NotificationCompat.ProgressStyle {
+        val s = NotificationCompat.ProgressStyle().setStyledByProgress(true).setProgress(done)
+        if (max in 1..40) repeat(max) { s.addProgressSegment(NotificationCompat.ProgressStyle.Segment(1)) }
+        else s.addProgressSegment(NotificationCompat.ProgressStyle.Segment(max.coerceAtLeast(1)))
+        s.addProgressPoint(NotificationCompat.ProgressStyle.Point(max.coerceAtLeast(1)))
+        return s
     }
 
     /** 화면 위에 잠깐 떠서 눈에도 띄는 알림 (소리·진동은 직접 냄) */

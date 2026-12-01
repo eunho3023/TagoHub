@@ -99,7 +99,8 @@ class MainActivity : ComponentActivity() {
         }
         com.eunho.tagohub.data.IdAccount.init()
         takeEmailLink(intent)
-        setContent { TagoTheme { MainScreen() } }
+        // 첫 화면을 다 그리면 시스템에 알림 (앱 시작 시간 측정, developer.android.com/quality/technical 의 reportFullyDrawn)
+        setContent { TagoTheme { androidx.activity.compose.ReportDrawn(); MainScreen() } }
     }
 
     override fun onNewIntent(intent: Intent) {
