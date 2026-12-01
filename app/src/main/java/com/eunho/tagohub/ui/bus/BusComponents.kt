@@ -156,9 +156,10 @@ internal fun StopRouteItem(
 ) {
     // API 가 "정류장 도착"을 계속 주는 지역(전주 등)은 버스가 떠난 뒤에도 몇 분씩 남는다.
     // 도착 예정 시각이 1분 넘게 지난 "도착"만 화면에서 숨긴다 (값을 새로 만들지는 않음).
+    // 전주처럼 버스가 있는 정류장을 주는 곳은 "1개 전"도: 도착 예정이 1분 넘게 지났는데 아직 한 정류장 앞이면 이미 지나간 것 (자료가 1~2분 늦음)
     val row = row0.copy(arrivals = row0.arrivals.filterNot { a ->
         val sec = a.arrSeconds
-        !a.waiting && a.prevStops == 0 && sec != null && sec + STALE_ARRIVED_SEC < elapsedSec
+        !a.waiting && !a.departing && (a.prevStops == 0 || (a.prevStops == 1 && a.atStop != null)) && sec != null && sec + STALE_ARRIVED_SEC < elapsedSec
     })
     val cs = MaterialTheme.colorScheme
     val variant = cs.onSurfaceVariant
@@ -183,11 +184,13 @@ internal fun StopRouteItem(
                     Spacer(Modifier.width(6.dp))
                 }
                 val ends = listOfNotNull(row.startName, row.endName).joinToString("-")
+                // 번호는 늘 다 보이게 따로 (예전엔 번호·기종점을 한 글로 잘라서, 오른쪽 글이 길면 번호까지 ".." 만 보였음 2026-12-01)
                 Text(
-                    androidx.compose.ui.text.buildAnnotatedString {
-                        withStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.ExtraBold)) { append(row.routeNo) }
-                        if (ends.isNotEmpty()) append("($ends)")
-                    },
+                    row.routeNo, color = cs.onSurface, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1, softWrap = false,
+                )
+                if (ends.isNotEmpty()) Text(
+                    "($ends)", Modifier.weight(1f, fill = false),
                     color = cs.onSurface, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -199,15 +202,15 @@ internal fun StopRouteItem(
             if (sub != null) Text(sub, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(10.dp))
-        // 오른쪽: 첫 차·다음 차를 한 줄씩 "4분 17초 (6개 전)"
-        Column(horizontalAlignment = Alignment.End) {
+        // 오른쪽: 첫 차·다음 차를 한 줄씩 "4분 17초 (6개 전)". 너비를 묶어 긴 글("내일 09:10 · 하루 1번 · …")은 두 줄로 (왼쪽 번호 자리를 밀어내지 않게)
+        Column(Modifier.widthIn(max = 168.dp), horizontalAlignment = Alignment.End) {
             val first = row.arrivals.getOrNull(0)
             val second = row.arrivals.getOrNull(1)
             // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
             val noLive = if (first == null) com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, java.time.LocalTime.now().let { it.hour * 60 + it.minute }) else null
             if (first == null) {
                 Text(noLive?.main ?: if (row.ended) "운행종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
-                noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 1) }
+                noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
             } else {
                 for ((i, a) in listOf(first, second).withIndex()) {
                     if (a == null) {
@@ -219,7 +222,7 @@ internal fun StopRouteItem(
                         Text(
                             compactArrival(value),
                             style = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum),
-                            color = if (a.estimated || a.scheduled) variant else live,
+                            color = if (a.estimated || a.scheduled || a.departing) variant else live,
                             fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Medium,
                             textAlign = androidx.compose.ui.text.style.TextAlign.End,
                             maxLines = 1,

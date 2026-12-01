@@ -39,4 +39,22 @@ class OriginWaitTest {
         assertEquals("간선버스", rows.first { it.routeId == "R1" }.routeType)
         assertEquals("마을버스", rows.first { it.routeId == "R2" }.routeType)
     }
+
+    /** 전주시 API: 기점(평화동종점)에 서 있는 버스도 "5정류장 전 · 312초"로 줌 → 시간 없이 "기점 출발 전" */
+    @Test fun busStillAtOriginShowsDepartingWithoutTime() {
+        val route = BusRoute("R2", "2001", null, "평화동종점", "송천동종점", null, null, null, null, null)
+        val list = listOf(
+            BusArrival("R2", "2001", null, "저상버스", 5, 312, atStop = "평화동종점"),
+            BusArrival("R2", "2001", null, null, 2, 120, atStop = "평화그린1차아파트"),
+        )
+        val a = mergeStopRows(list, listOf(route), nowMin = 600, stopName = "평화삼성강남아파트").single().arrivals
+        assertTrue(a[0].departing)
+        assertFalse(a[1].departing)
+        assertEquals("기점 출발 전 · 5정류장 전 · 저상", ArrivalText.line(a[0], elapsedSec = 100))
+        assertFalse(PassedBus.passed(a[0], elapsedSec = 1000))
+        // 순환 노선(기점 = 종점)도 기점에 서 있으면 출발 전
+        val loop = BusRoute("R3", "2", null, "평화동종점", "평화동종점", null, null, null, null, null)
+        val b = mergeStopRows(listOf(BusArrival("R3", "2", null, null, 3, 200, atStop = "평화동종점")), listOf(loop), nowMin = 600, stopName = "평화삼성강남아파트").single().arrivals
+        assertTrue(b[0].departing)
+    }
 }
