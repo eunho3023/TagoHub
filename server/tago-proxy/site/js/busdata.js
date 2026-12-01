@@ -523,8 +523,8 @@ async function shapeNet(routeId, city, stops, no, { noEdit = false } = {}) {
     if (pts.length >= 2 && (!stops || fitsStops(pts, stops, 100, 0.9))) return pts;
   } catch (e) { /* 서버에서 */ }
   try {
-    // v=11(예전에 직선으로 저장된 모양을 다시 만든 것, 브라우저가 하루 저장한 예전 응답을 쓰지 않게. v=10: 회차에서 끊어 다시 만든 모양): 노선 번호를 주면 서버가 카카오 경로(앱과 같은 방법)로. 골목으로 돌아 들어가지 않게 다시 만든 모양 (브라우저에 저장된 예전 모양을 쓰지 않게)
-    const poly = (await getJson("w/shape/" + legacyId(routeId), /^\d+$/.test(city || "") ? { city, v: 11, no: no || undefined } : { v: 11, no: no || undefined })).poly;
+    // v=12: 정류장이 바뀐 노선을 서버가 다시 만든 모양 (브라우저가 하루 들고 있던 예전 응답을 쓰지 않게, 2026-12-01). v=11(예전에 직선으로 저장된 모양을 다시 만든 것, 브라우저가 하루 저장한 예전 응답을 쓰지 않게. v=10: 회차에서 끊어 다시 만든 모양): 노선 번호를 주면 서버가 카카오 경로(앱과 같은 방법)로. 골목으로 돌아 들어가지 않게 다시 만든 모양 (브라우저에 저장된 예전 모양을 쓰지 않게)
+    const poly = (await getJson("w/shape/" + legacyId(routeId), /^\d+$/.test(city || "") ? { city, v: 12, no: no || undefined } : { v: 12, no: no || undefined })).poly;
     const pts = decodePolyline(String(poly), 5);
     return pts.length >= 2 ? pts : null;
   } catch (e) { return null; }
