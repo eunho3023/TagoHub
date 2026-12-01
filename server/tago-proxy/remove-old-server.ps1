@@ -7,4 +7,4 @@ if (-not $env:CLOUDFLARE_API_TOKEN) {
     $sec = Read-Host 'Cloudflare API 토큰을 붙여 넣고 Enter (화면에는 안 보여요)' -AsSecureString
     $env:CLOUDFLARE_API_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
 }
-& npx --yes wrangler@4.45.0 delete --name tagohub-proxy
+& npx --yes wrangler@4.163.0 delete --name tagohub-proxy

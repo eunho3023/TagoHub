@@ -49,7 +49,7 @@ Write-Host '준비: 지난 운행 기록 데이터베이스(D1, 이름 tagohub-l
 $d1Err = Join-Path $env:TEMP 'tagohub-d1.err'
 # 데이터베이스 목록 (못 받으면 $null, 하나도 없으면 빈 목록). 화면 안내 줄이 섞여도 끝의 JSON 만 읽음
 function D1List {
-    $raw = (& npx --yes wrangler@4.45.0 d1 list --json 2>$d1Err | Out-String)
+    $raw = (& npx --yes wrangler@4.163.0 d1 list --json 2>$d1Err | Out-String)
     $m = [regex]::Match($raw, '(?s)(?:^|\n)\s*(\[.*\])\s*$')
     if (-not $m.Success) { $script:d1Why = $raw + (Get-Content $d1Err -Raw -ErrorAction SilentlyContinue); return $null }
     try { $parsed = ConvertFrom-Json $m.Groups[1].Value } catch { $script:d1Why = $raw; return $null }
@@ -63,7 +63,7 @@ if ($null -ne $dbs) {
     $db = FindLog $dbs
     if (-not $db) {
         Write-Host '  처음이라 새로 만드는 중...'
-        $made = (& npx --yes wrangler@4.45.0 d1 create tagohub-log 2>&1 | Out-String)
+        $made = (& npx --yes wrangler@4.163.0 d1 create tagohub-log 2>&1 | Out-String)
         $again = D1List
         if ($null -ne $again) { $db = FindLog $again }
         if (-not $db) { $d1Why = $made }
@@ -133,7 +133,7 @@ $pagesProject = 'tabolkka'
 $pagesUrl = "https://$pagesProject.pages.dev"
 $pagesRoot = Join-Path $PSScriptRoot 'pages'
 Push-Location $pagesRoot
-$null = (& npx --yes wrangler@4.45.0 pages project create $pagesProject --production-branch main 2>&1 | Out-String)
+$null = (& npx --yes wrangler@4.163.0 pages project create $pagesProject --production-branch main 2>&1 | Out-String)
 Pop-Location
 # 비밀 값은 모아 뒀다가 아래에서 한 번에 올림 (값은 화면에 쓰지 않음).
 # 예전엔 하나씩 15번 따로 올려서 이 단계만 25분쯤 걸렸음 (2026-12-01)
@@ -227,7 +227,7 @@ if ($SkipSecrets) {
     try {
         [IO.File]::WriteAllText($tmp, $secretJson, (New-Object Text.UTF8Encoding $false))
         Push-Location $pagesRoot
-        $sout = (& npx --yes wrangler@4.45.0 pages secret bulk $tmp --project-name $pagesProject 2>&1 | Out-String)
+        $sout = (& npx --yes wrangler@4.163.0 pages secret bulk $tmp --project-name $pagesProject 2>&1 | Out-String)
         $sok = $LASTEXITCODE -eq 0
         Pop-Location
     } finally {
@@ -264,7 +264,7 @@ $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompati
 if ($db -and $db.uuid) { $ptoml += "`n[[d1_databases]]`nbinding = `"DB`"`ndatabase_name = `"tagohub-log`"`ndatabase_id = `"$($db.uuid)`"`n" }
 [IO.File]::WriteAllText((Join-Path $pagesRoot 'wrangler.toml'), $ptoml, (New-Object Text.UTF8Encoding $false))
 Push-Location $pagesRoot
-$pout = (& npx --yes wrangler@4.45.0 pages deploy dist --project-name $pagesProject --branch main --commit-dirty=true 2>&1 | Out-String)
+$pout = (& npx --yes wrangler@4.163.0 pages deploy dist --project-name $pagesProject --branch main --commit-dirty=true 2>&1 | Out-String)
 Pop-Location
 Write-Host $pout
 if ($pout -match 'Authentication error|10000') { Write-Host '  Pages 권한이 없어요: Cloudflare API 토큰에 "Cloudflare Pages: Edit" 권한을 더한 뒤 다시 실행해 주세요' }
