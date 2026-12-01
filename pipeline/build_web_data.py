@@ -238,11 +238,18 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 (out / "files").mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out / "files" / f.name)
                 copied += 1
-    version = dict(db.execute("SELECT k, v FROM meta").fetchall()).get("version") if "meta" in tables else None
+    meta = dict(db.execute("SELECT k, v FROM meta").fetchall()) if "meta" in tables else {}
+    version = meta.get("version")
+    try:
+        changes = json.loads(meta.get("route_changes") or "{}")
+    except ValueError:
+        changes = {}
     db.close()
     manifest = {"built": int(time.time()), "dbVersion": version, "tiles": len(tiles), "names": len(names), "hiddenStops": hidden,
                 "spots": len(set(spot.values())),
-                "routeBuckets": len(groups), "files": copied, "buckets": BUCKETS}
+                "routeBuckets": len(groups), "files": copied, "buckets": BUCKETS,
+                # 지난주 DB 와 견준 지역별 노선 바뀜 (build_data.route_changes) → 서버 /w/health
+                "routeChanges": changes}
     dump(out / "manifest.json", manifest)
     total = sum(1 for _ in out.rglob("*") if _.is_file())
     if total > 19000:

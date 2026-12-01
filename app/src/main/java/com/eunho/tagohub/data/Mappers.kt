@@ -9,6 +9,12 @@ object Mappers {
 
     fun city(r: Row) = City(r.text("citycode"), r.text("cityname"))
 
+    /**
+     * 화면에 보일 노선 번호: 포항 TAGO 는 "206(기본)", "206(기본-자명경유)" 처럼 줌 → "206", "206(자명경유)"
+     * (웹 busdata.js cleanNo, 자료 build_data.clean_no 와 같음, 2026-12-01)
+     */
+    fun routeNo(raw: String): String = raw.replace("(기본)", "").replace("(기본-", "(").trim()
+
     // ── 시내버스 ──
     fun busStop(r: Row, fallbackCity: String? = null) = BusStop(
         cityCode = r.str("citycode") ?: fallbackCity.orEmpty(),
@@ -21,7 +27,7 @@ object Mappers {
 
     fun busRoute(r: Row) = BusRoute(
         routeId = r.text("routeid"),
-        routeNo = r.text("routeno"),
+        routeNo = routeNo(r.text("routeno")),
         routeType = r.str("routetp"),
         startName = r.str("startnodenm"),
         endName = r.str("endnodenm"),
@@ -34,7 +40,7 @@ object Mappers {
 
     fun busArrival(r: Row) = BusArrival(
         routeId = r.text("routeid"),
-        routeNo = r.text("routeno"),
+        routeNo = routeNo(r.text("routeno")),
         routeType = r.str("routetp"),
         vehicleType = r.str("vehicletp"),
         prevStops = r.int("arrprevstationcnt"),

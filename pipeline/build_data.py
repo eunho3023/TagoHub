@@ -176,6 +176,11 @@ FILL_CITIES = []
 NOT_ROUTE = re.compile(r"^(고장|공차)")
 
 
+def clean_no(no):
+    """화면에 보일 노선 번호: 포항 TAGO "206(기본)" → "206", "206(기본-자명경유)" → "206(자명경유)" (앱 Mappers.routeNo, 웹 cleanNo 와 같음)"""
+    return str(no or "").replace("(기본)", "").replace("(기본-", "(").strip()
+
+
 def route_key(no):
     """노선 번호 맞대기용: 빈칸·끝의 '번' 을 뺌 ('51번' = '51')"""
     return re.sub(r"\s+", "", str(no or "")).removesuffix("번").upper()
@@ -1692,7 +1697,7 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
             first = rows[0][2] if rows else None
             last = rows[-1][2] if rows else None
             db.execute("INSERT OR REPLACE INTO routes(id,no,start_name,end_name,start_node,end_node,city,region,rtype,realtime) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                       (rid, str(it.get("routeno", "")).strip(), it.get("startnodenm"), it.get("endnodenm"), first, last, code, region,
+                       (rid, clean_no(it.get("routeno", "")), it.get("startnodenm"), it.get("endnodenm"), first, last, code, region,
                         it.get("routetp"), "tago"))
             # 첫차·막차: 노선 정보(getRouteInfoIem)가 있으면 그것, 없으면 노선 목록에 같이 오는 값 (실제 응답에 있음)
             info = r.get("info") or {}
@@ -1827,6 +1832,45 @@ def fetch_prev_db(dest):
     except Exception as e:
         print(f"지난번 정류장 DB 를 받지 못함: {type(e).__name__}: {str(e)[:120]}", flush=True)
         return None
+
+
+# 노선 바뀜을 셀 때 지역 이름 (routes 표에 없는 경기 노선)
+CHANGE_REGION = {"GGB": "경기"}
+
+
+def route_changes(prev_db, out_db):
+    """지난번 DB 와 이번 DB 의 노선 정류장 순서를 견줘 지역마다 {"routes": 이번 노선 수, "changed": 순서 바뀜, "added": 새 노선, "removed": 없어진 노선}.
+    이번 경기처럼 몇 달 동안 옛 순서로 남는 일을 /w/health 에서 바로 보게 (2026-12-01). 지난 DB 가 없으면 {}"""
+    if not prev_db or not pathlib.Path(prev_db).exists():
+        return {}
+
+    def load(path):
+        c = sqlite3.connect(path)
+        region = dict(c.execute("SELECT id, coalesce(region, city) FROM routes"))
+        seq = {}
+        for rid, sid in c.execute("SELECT route_id, stop_id FROM route_stops ORDER BY route_id, seq"):
+            seq.setdefault(rid, []).append(sid)
+        c.close()
+        return region, seq
+
+    old_region, old = load(prev_db)
+    new_region, new = load(out_db)
+
+    def where(rid):
+        return new_region.get(rid) or old_region.get(rid) or CHANGE_REGION.get(rid[:3]) or rid[:3]
+
+    out = {}
+    for rid in set(old) | set(new):
+        r = out.setdefault(where(rid), {"routes": 0, "changed": 0, "added": 0, "removed": 0})
+        if rid in new:
+            r["routes"] += 1
+        if rid not in old:
+            r["added"] += 1
+        elif rid not in new:
+            r["removed"] += 1
+        elif old[rid] != new[rid]:
+            r["changed"] += 1
+    return dict(sorted(out.items()))
 
 
 def carry_jeonju(db, prev_db):
@@ -2329,7 +2373,9 @@ def main():
     seoul = fetch_seoul(fx)
     print(f"TAGO 도시 목록: {len(cities)}곳", flush=True)
     # 전주를 다 받지 못했으면 지난번에 올린 DB 에서 전주 노선을 가져옴
-    prev = None if (jeonju and len(jeonju) > 1 and jeonju[1]) else fetch_prev_db(OUT / "prev_bus_stops.db")
+    # 지난번 DB: 전주를 다 못 받았을 때 옮겨 쓰고, 노선 바뀜을 셈 (route_changes)
+    prev_path = fetch_prev_db(OUT / "prev_bus_stops.db")
+    prev = None if (jeonju and len(jeonju) > 1 and jeonju[1]) else prev_path
     added, stops = write_db(BASE_DB, OUT / "bus_stops.db", tago, gbis, version, kotsa, tsb, complete=complete, served_api=jeonju, tago_cities=cities,
                             gbis_stops=gbis_stops, jeju=jeju, tsb_info=tsb_info, incheon_info=incheon_info,
                             unserved_check=unserved_check, prev_db=prev, incheon_bis=incheon_bis,
@@ -2350,6 +2396,14 @@ def main():
     print(f"지자체 자료 첫차·막차 채움: 양산 {ys}개, 제주 {jj}개", flush=True)
     city = fill_city_times(OUT / "bus_stops.db")
     print("시청 버스정보 첫차·막차 채움: " + ", ".join(f"{k} {v}개" for k, v in city.items()), flush=True)
+    changes = route_changes(prev_path, OUT / "bus_stops.db")
+    if changes:
+        cdb = sqlite3.connect(OUT / "bus_stops.db")
+        cdb.execute("INSERT OR REPLACE INTO meta(k, v) VALUES('route_changes', ?)", (json.dumps(changes, ensure_ascii=False),))
+        cdb.commit()
+        cdb.close()
+        big = {k: v for k, v in changes.items() if v["changed"] + v["added"] + v["removed"]}
+        print("노선 바뀜 (지난번 DB 와 견줌): " + (", ".join(f"{k} 순서 {v['changed']}·새 {v['added']}·없어짐 {v['removed']}" for k, v in big.items()) or "없음"), flush=True)
     m = package(OUT / "bus_stops.db", version, complete, added, report)
     print(f"완료: 버전 {version}, TAGO 노선 {added}개(정류장 {stops}), 경기 번호부 {len(gbis)}개, 호출 {fx.calls}, 서버 바쁨 {fx.busy_hits}번, 완료 여부 {complete}")
     print(json.dumps(m, ensure_ascii=False))

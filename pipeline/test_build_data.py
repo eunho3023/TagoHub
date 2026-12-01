@@ -1032,7 +1032,32 @@ def test_seoul_and_gyeonggi_refresh():
         db.close()
 
 
+def test_clean_no():
+    assert [bd.clean_no(x) for x in ["206(기본)", "206(기본-자명경유)", "219(행복주택경유)", "용흥1(기본)", 5, None]] == ["206", "206(자명경유)", "219(행복주택경유)", "용흥1", "5", ""]
+
+
+def test_route_changes():
+    """지난번 DB 와 이번 DB 의 노선 정류장 순서 견주기 (지역별 바뀜·새·없어짐)"""
+    with tempfile.TemporaryDirectory() as d:
+        def mk(name, routes, stops):
+            p = pathlib.Path(d) / name
+            c = sqlite3.connect(p)
+            c.execute("CREATE TABLE routes(id TEXT, city TEXT, region TEXT)")
+            c.execute("CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT)")
+            c.executemany("INSERT INTO routes VALUES(?,?,?)", routes)
+            c.executemany("INSERT INTO route_stops VALUES(?,?,?)", stops)
+            c.commit(); c.close()
+            return p
+        old = mk("old.db", [("A", "21", "부산"), ("B", "21", "부산"), ("C", "21", "부산")],
+                 [("A", 1, "x"), ("A", 2, "y"), ("B", 1, "x"), ("C", 1, "z"), ("GGB1", 1, "g"), ("GGB2", 1, "g")])
+        new = mk("new.db", [("A", "21", "부산"), ("B", "21", "부산"), ("D", "21", "부산")],
+                 [("A", 1, "y"), ("A", 2, "x"), ("B", 1, "x"), ("D", 1, "z"), ("GGB1", 1, "g")])
+        assert bd.route_changes(old, new) == {"경기": {"routes": 1, "changed": 0, "added": 0, "removed": 1},
+                                              "부산": {"routes": 3, "changed": 1, "added": 1, "removed": 1}}
+        assert bd.route_changes(None, new) == {}
+
+
 if __name__ == "__main__":
-    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh):
+    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh, test_clean_no, test_route_changes):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")
