@@ -118,6 +118,12 @@ def encode_polyline(pts, precision: int = 5) -> str:
     return "".join(out)
 
 
+def clean_no(no):
+    """화면에 보일 노선 번호: 포항 TAGO "206(기본)" → "206", "206(기본-자명경유)" → "206(자명경유)" (build_data.clean_no 와 같음,
+    이미 만든 DB 에 남은 것도 웹 자료에서 바로 떼려고)"""
+    return str(no or "").replace("(기본)", "").replace("(기본-", "(").strip()
+
+
 def seoul_shapes(path: pathlib.Path, prefix: str = "SEB") -> dict:
     """서울 노선 모양 TSV (노선ID \\t 첫 점 \\t 1e-5도 변화량들, 앱 RouteShapes.parse 와 같음) → {SEB+노선ID: [(위도, 경도)...]}.
     인천(bus_route_shapes_ic.tsv)은 노선ID 자리에 앱 id(ICB…)가 그대로라 prefix=""
@@ -188,6 +194,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     groups, by_no = defaultdict(dict), defaultdict(lambda: defaultdict(list))
     for rid, no, start, end, city, region, rtype, rt in db.execute(
             "SELECT id, no, start_name, end_name, city, region, rtype, realtime FROM routes"):
+        no = clean_no(no)
         groups[bucket(rid)][rid] = {"no": no, "start": start, "end": end, "city": city, "region": region, "rtype": rtype,
                                     "realtime": rt, "info": info.get(rid), "stops": stops_of.get(rid, [])}
         by_no[city][no].append(rid)

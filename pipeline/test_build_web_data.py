@@ -104,7 +104,11 @@ def test_release_db_retries_and_never_falls_back():
             bw.fetch_release_db = orig
 
 
+def test_clean_no():
+    assert [bw.clean_no(x) for x in ["206(기본)", "206(기본-자명경유)", "5", None]] == ["206", "206(자명경유)", "5", ""]
+
+
 if __name__ == "__main__":
-    for t in (test_bucket_and_tile_match_app, test_encode_polyline, test_build_small_db, test_release_db_retries_and_never_falls_back):
+    for t in (test_bucket_and_tile_match_app, test_encode_polyline, test_build_small_db, test_release_db_retries_and_never_falls_back, test_clean_no):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")
