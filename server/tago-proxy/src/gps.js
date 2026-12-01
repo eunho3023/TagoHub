@@ -13,6 +13,7 @@ async function ensureGps(db) {
   if (ready) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS gps_cells (route_id TEXT NOT NULL, cell TEXT NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, ord INTEGER, n INTEGER NOT NULL, PRIMARY KEY (route_id, cell)) WITHOUT ROWID").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS gps_routes (route_id TEXT PRIMARY KEY, city TEXT, cells INTEGER NOT NULL DEFAULT 0, built INTEGER NOT NULL DEFAULT 0, tried INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID").run();
+  await db.prepare("CREATE INDEX IF NOT EXISTS gps_routes_tried ON gps_routes (tried)").run();
   ready = true;
 }
 
@@ -146,11 +147,19 @@ export function gpsShape(points, base, stops = []) {
  * 예약 작업: 점이 충분히 쌓인(만든 뒤 30% 넘게 늘어난) 노선 하나 → {id, city} 또는 null.
  * 사람들이 보는 노선(route_interest, src/poll.js) 먼저: 모으는 노선이 전국 수천 개라 아무 노선이나 고르면 차례가 오지 않음
  */
-export async function nextGpsRoute(db) {
+export async function nextGpsRoute(db, nowMs = Date.now()) {
   await ensureGps(db);
   try {
-    const hot = await db.prepare("SELECT g.route_id FROM gps_routes g JOIN route_interest i ON i.route_id = g.route_id ORDER BY g.tried ASC, i.score DESC LIMIT 10").all();
-    const ids = (hot.results || []).map((r) => r.route_id);
+    // 관심도 높은 노선 30개(색인으로) → 그중 GPS 칸이 있는 것을 덜 해 본 순으로 10개.
+    // 예전엔 두 표를 이어 전부 정렬해 매분 1,300줄씩 읽었음 (하루 84만 줄, 2026-12-02)
+    const top = ((await db.prepare("SELECT route_id, score FROM route_interest WHERE at > ? ORDER BY score DESC LIMIT 30").bind(nowMs - 7 * 86400000).all()).results || []);
+    const rank = new Map(top.map((r, i) => [r.route_id, i]));
+    let ids = [];
+    if (top.length) {
+      const q0 = top.map(() => "?").join(",");
+      const got = ((await db.prepare(`SELECT route_id, tried FROM gps_routes WHERE route_id IN (${q0})`).bind(...top.map((r) => r.route_id)).all()).results || []);
+      ids = got.sort((a, b) => a.tried - b.tried || rank.get(a.route_id) - rank.get(b.route_id)).slice(0, 10).map((r) => r.route_id);
+    }
     if (ids.length) {
       const q = ids.map(() => "?").join(",");
       await db.prepare(`UPDATE gps_routes SET cells = (SELECT COUNT(*) FROM gps_cells c WHERE c.route_id = gps_routes.route_id) WHERE route_id IN (${q})`).bind(...ids).run();
@@ -158,6 +167,8 @@ export async function nextGpsRoute(db) {
       if (pick) return pick;
     }
   } catch (_) { /* 관심 노선 표가 아직 없음 */ }
+  // 관심 노선 밖은 10분에 한 번만 (칸 세기·전체 고르기가 매분 1,400줄씩 읽었음, 하루 100만 줄)
+  if (Math.floor(nowMs / 60000) % 10 !== 0) return null;
   await db.prepare("UPDATE gps_routes SET cells = (SELECT COUNT(*) FROM gps_cells c WHERE c.route_id = gps_routes.route_id) WHERE route_id IN (SELECT route_id FROM gps_routes ORDER BY tried ASC LIMIT 20)").run();
   return db.prepare("SELECT route_id, city, cells FROM gps_routes WHERE cells >= 30 AND cells > built * 1.3 ORDER BY tried ASC, cells DESC LIMIT 1").first();
 }
