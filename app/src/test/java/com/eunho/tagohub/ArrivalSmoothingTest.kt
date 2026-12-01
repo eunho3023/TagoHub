@@ -196,4 +196,18 @@ class ObservedScheduleTest {
         assertEquals("약 10분 · 지난 기록 기준", com.eunho.tagohub.data.ArrivalText.line(a))
         assertEquals("약 10분 · 배차 기준", com.eunho.tagohub.data.ArrivalText.line(a.copy(fromLog = false)))
     }
+
+    /** 전주처럼 버스가 다음 정류장에 닿을 때까지 같은 값을 주면, 다 줄어든 값을 처음 값으로 되돌리지 않음 (0 아래로 이어 셈) */
+    @Test
+    fun busKeepsCountingWhenServerRepeatsSamePosition() {
+        val p = BusArrival("A", "2", null, null, 1, 95, atStop = "평화그린2차아파트")
+        // 95초로 받고 120초가 흐름 → 서버는 여전히 같은 정류장·95초 → -25초 (예전엔 95초로 돌아가 "곧 도착 (1개 전)"이 계속 남음)
+        assertEquals(-25, ArrivalSmoothing.bus(listOf(p), 120, listOf(p))[0].arrSeconds)
+        // 버스가 다음 정류장으로 움직였으면 서버 값
+        val moved = p.copy(prevStops = 0, arrSeconds = 20, atStop = "평화동도미소드림아파트")
+        assertEquals(20, ArrivalSmoothing.bus(listOf(p), 120, listOf(moved))[0].arrSeconds)
+        // 버스 정류장을 주지 않는 곳(TAGO 등)은 예전처럼 서버 값
+        val tago = BusArrival("B", "B", null, null, 1, 95)
+        assertEquals(95, ArrivalSmoothing.bus(listOf(tago), 120, listOf(tago))[0].arrSeconds)
+    }
 }

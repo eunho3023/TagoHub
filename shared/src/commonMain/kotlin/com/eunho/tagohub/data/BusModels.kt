@@ -66,6 +66,11 @@ data class BusArrival(
     val crowd: String? = null,
     /** 기점에 서서 출발 시각을 기다리는 버스 (도착정보는 "0정류장 전"으로 줌, [OriginWait]) */
     val waiting: Boolean = false,
+    /**
+     * 이 정류장이 아닌 노선 기점에 아직 서 있는 버스 (전주시 API: 버스가 있는 정류장이 기점인데 "5정류장 전 · 312초"처럼 줌).
+     * 출발 시각을 모르는 채 바로 출발할 것처럼 센 값이라 시간은 보이지 않고 "기점 출발 전"으로 ([OriginWait.markDeparting])
+     */
+    val departing: Boolean = false,
 )
 
 data class RouteStop(

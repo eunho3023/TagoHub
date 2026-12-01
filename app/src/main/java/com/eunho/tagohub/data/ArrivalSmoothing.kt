@@ -32,6 +32,10 @@ object ArrivalSmoothing {
             val k = used.merge(n.routeId, 1, Int::plus)!! - 1
             val p = old[n.routeId]?.getOrNull(k) ?: continue
             val shown = (p.arrSeconds ?: continue) - elapsedSec
+            // 전주처럼 버스가 다음 정류장에 닿을 때까지 같은 값(같은 정류장·남은 정류장 수)을 주는 곳: 다 줄어든 값을 처음 값으로
+            // 되돌리지 않고 0 아래로도 이어 셈 → 떠난 버스를 뺄 수 있음. 예전엔 다른 노선 값이 바뀔 때마다 이 버스가 "1분 35초"로
+            // 돌아가 "곧 도착 (1개 전)"이 몇 분씩 남았음 (2026-12-01 전주 평화삼성강남아파트·전북대 소나무한의원)
+            if (shown <= 0 && n.atStop != null && n.atStop == p.atStop && n.prevStops == p.prevStops) { out[i] = n.copy(arrSeconds = shown); continue }
             if (keepShown(shown, sec, p.prevStops, n.prevStops)) out[i] = n.copy(arrSeconds = shown)
         }
         return out

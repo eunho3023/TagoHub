@@ -16,6 +16,7 @@ object ArrivalText {
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
         val sec = a.arrSeconds?.minus(elapsedSec)?.coerceAtLeast(0)
         if (a.waiting) return listOfNotNull("출발 대기", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+        if (a.departing) return listOfNotNull("기점 출발 전", a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
         // 이번 정류장이면(0정류장 전) 이미 와 있는 것: "곧 도착 · 이번 정류장" 대신 한 마디로
         if (a.prevStops == 0 && (sec == null || sec <= 30)) {
             return listOfNotNull("정류장 도착", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
@@ -60,7 +61,7 @@ object PassedBus {
      * 멀리 있던 버스(정류장 수가 많음)는 예측이 틀렸을 수 있어서 서버가 다시 알려줄 때까지 둔다.
      */
     fun passed(a: BusArrival, elapsedSec: Int): Boolean {
-        if (a.waiting) return false   // 기점에서 출발을 기다리는 버스는 시간이 지나도 그대로 있음
+        if (a.waiting || a.departing) return false   // 기점에서 출발을 기다리는 버스는 시간이 지나도 그대로 있음
         val sec = a.arrSeconds ?: return false
         return sec - elapsedSec < -GRACE_SEC && (a.prevStops == null || a.prevStops!! <= 1)
     }
@@ -106,6 +107,18 @@ object OriginWait {
     }
 
     fun mark(stopName: String?, startName: String?, endName: String?, arrivals: List<BusArrival>): List<BusArrival> =
-        if (!atOrigin(stopName, startName, endName)) arrivals
-        else arrivals.map { if (it.prevStops == 0 && !it.estimated && !it.scheduled) it.copy(waiting = true) else it }
+        markDeparting(startName, if (!atOrigin(stopName, startName, endName)) arrivals
+        else arrivals.map { if (it.prevStops == 0 && !it.estimated && !it.scheduled) it.copy(waiting = true) else it })
+
+    /**
+     * 버스가 지금 있는 정류장([BusArrival.atStop], 전주시 API)이 노선 기점이고 이 정류장보다 앞이면 아직 출발 전.
+     * 전주시 API 는 기점에 서 있는 버스도 "5정류장 전 · 312초"처럼 바로 출발할 것처럼 줘서, 출발 전인데 몇 분 뒤 온다고 보였음 (2026-12-01 3001·2001)
+     */
+    fun markDeparting(startName: String?, arrivals: List<BusArrival>): List<BusArrival> {
+        val a = norm(startName)
+        if (a.isEmpty()) return arrivals
+        return arrivals.map { x ->
+            if (!x.waiting && !x.estimated && !x.scheduled && (x.prevStops ?: 0) > 0 && norm(x.atStop) == a) x.copy(departing = true) else x
+        }
+    }
 }
