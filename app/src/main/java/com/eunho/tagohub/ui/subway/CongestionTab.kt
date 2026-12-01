@@ -109,7 +109,7 @@ internal fun CongestionTab(d: StationDetail) {
                 CongestionBars(s.values, if (isToday) nowSlot else -1)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     listOf("06", "09", "12", "15", "18", "21", "24").forEach {
-                        Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

@@ -156,7 +156,7 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .rtimes summary { cursor: pointer; color: var(--muted, #666); }
 .rtimes .tt { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .rtimes .tt .past { opacity: .4; }
-.badge.rtype { font-size: 11px; padding: 1px 5px; margin-right: 4px; }
+.badge.rtype { font-size: 12px; padding: 1px 5px; margin-right: 4px; }  /* 글자 12px 이상 (안드로이드 디자인 가이드와 같게) */
 /* 노선 선 위 진행 방향 화살표 (bus.js lineArrows) */
 .mline-arrow { position: absolute; width: 12px; height: 12px; line-height: 0; transform: translate(-50%, -50%); pointer-events: none; }
 .mdot-label { position: absolute; top: -9px; white-space: nowrap; font: 600 11px var(--font); color: #fff; border-radius: 6px; padding: 1px 5px; }
@@ -340,7 +340,7 @@ textarea:focus { border-color: var(--primary); }
 .layermenu .seg { margin: 0 0 4px; }
 .layerrow { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
 .layerrow input { width: 18px; height: 18px; accent-color: var(--primary); flex: none; }
-.layerrow small { display: block; color: var(--muted); font-size: 11px; }
+.layerrow small { display: block; color: var(--muted); font-size: 12px; }
 
 /* CCTV 영상 창 (roadlayers.js playCctv) */
 .cctvmodal { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }

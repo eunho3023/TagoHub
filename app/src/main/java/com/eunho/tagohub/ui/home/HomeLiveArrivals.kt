@@ -333,7 +333,7 @@ private fun LiveRow(st: LiveStopRow, route: RouteEta, live: Color, onStop: (BusS
                 val where = if (st.meters >= 1000) "%.1fkm".format(st.meters / 1000.0) else "${st.meters}m"
                 Text(
                     listOfNotNull(where, st.stop.nodeNo).joinToString(" · "),
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = BoardColor.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
