@@ -696,7 +696,8 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   const useKakao = !!(routeNo && (env.KAKAO_REST_KEY || "").trim());
   // v7b: 회차에서 끊어 다시 만든 모양을 받게 (예전 응답은 하루 동안 남아 있음)
   // v7c: 예전 방식으로 직선이 든 모양을 하루 동안 저장해 두던 응답을 쓰지 않게 (STRAIGHT_FIX_AT, 여수 365-5)
-  const key = new Request(`https://cache.tagohub/shape/v7c${useKakao ? "k" : ""}/${id}`);
+  // v7d: 정류장이 바뀐 노선(movedStops)을 다시 만들게, 하루 동안 저장해 두던 예전 응답을 쓰지 않음 (2026-12-01 인천 47번: 5시간 전 응답이 그대로 나갔음)
+  const key = new Request(`https://cache.tagohub/shape/v7d${useKakao ? "k" : ""}/${id}`);
   const hit = await cache.match(key);
   if (hit) return hit;
 
@@ -761,7 +762,7 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
       }
     }
   }
-  const res = new Response(JSON.stringify({ poly }), { headers: { ...HEAD, "Cache-Control": "public, max-age=" + (partial ? 600 : 86400) } });
+  const res = new Response(JSON.stringify({ poly }), { headers: { ...HEAD, "Cache-Control": "public, max-age=" + (partial ? 600 : 3600) } });
   ctx.waitUntil(cache.put(key, res.clone()));
   return res;
 }
