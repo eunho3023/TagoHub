@@ -666,7 +666,7 @@ def test_fill_only_missing_routes():
     tago, complete = bd.fetch_tago(fx, [["32020", "강원특별자치도 원주시"]], have)
     assert complete and set(tago["32020"]["routes"]) == {"WJB2"}
     assert [p["routeId"] for op, p in fx.urls if op == "getRouteAcctoThrghSttnList"] == ["WJB2"]   # 건너뛴 노선은 정류장도 안 받음
-    assert [c for c, _ in bd.FILL_CITIES] == ["32020", "12"]
+    assert bd.FILL_CITIES == []                                    # 2026-12-01 부터 포항·원주·세종은 TAGO 전체 (tago_targets)
 
 
 def test_resolve_times():
@@ -974,7 +974,65 @@ def test_fill_route_stop_coords():
     assert db.execute("SELECT COUNT(*) FROM stops WHERE id = 'JUB305032999'").fetchone() == (0,)
 
 
+def test_seoul_and_gyeonggi_refresh():
+    """서울: 서울시 노선 정류장 순서로 바꾸고 없어진 노선은 지움(한강버스는 남김), 경기: 번호부를 다 받았으면 없어진 노선을 지움,
+    포항·원주·세종: TAGO 노선을 받으면 옛 다른 자료 노선을 지움 (2026-12-01 정류장 순서 전국 점검)"""
+    db0 = sqlite3.connect(BASE)
+    seb = [r[0] for r in db0.execute("SELECT id FROM routes WHERE id LIKE 'SEB%' AND rtype NOT IN ('한강', '관광') ORDER BY id LIMIT 2")]
+    han = db0.execute("SELECT id FROM routes WHERE id LIKE 'SEB%' AND rtype = '한강' LIMIT 1").fetchone()
+    ggb = [r[0] for r in db0.execute("SELECT DISTINCT route_id FROM route_stops WHERE route_id LIKE 'GGB%' ORDER BY route_id LIMIT 2")]
+    wj = db0.execute("SELECT id FROM routes WHERE city = '32020' AND realtime = 'resolve' LIMIT 1").fetchone()[0]
+    sstop = db0.execute("SELECT id FROM stops WHERE id LIKE 'SEB%' LIMIT 1").fetchone()[0]
+    db0.close()
+    keep = seb[0][3:]
+    # 서울 응답: 노선 하나만 살아 있음 (목록 500개 넘어야 '다 받음' 이라 가짜 노선을 채움)
+    lst = [{"busRouteId": keep, "busRouteNm": "새번호", "routeType": "4", "stStationNm": "가", "edStationNm": "나"}]
+    lst += [{"busRouteId": f"19999{i:04d}", "busRouteNm": str(i), "routeType": "3"} for i in range(520)]
+    lst += [{"busRouteId": "241000001", "busRouteNm": "경기", "routeType": "8"}]
+    stops = [{"station": sstop[3:], "seq": "1", "stationNm": "x"}, {"station": "199000001", "seq": "2", "stationNm": "새 정류장", "gpsY": "37.5", "gpsX": "127.0"}]
+    with tempfile.TemporaryDirectory() as d:
+        old = bd.CACHE
+        bd.CACHE = pathlib.Path(d)
+        try:
+            class F:
+                asked = []
+                def get(self, url, params, cache_file, max_age):
+                    if url == bd.SEOUL_ROUTES:
+                        return json.dumps({"msgHeader": {"headerCd": "0"}, "msgBody": {"itemList": lst}})
+                    F.asked.append(params["busRouteId"])
+                    if params["busRouteId"] == keep:
+                        return json.dumps({"msgHeader": {"headerCd": "0"}, "msgBody": {"itemList": stops}})
+                    return json.dumps({"msgHeader": {"headerCd": "4"}, "msgBody": {"itemList": None}})
+            seoul = bd.fetch_seoul(F())
+        finally:
+            bd.CACHE = old
+        assert len(seoul[1]) == 521 and set(seoul[0]) == {keep} and "241000001" not in F.asked   # 경기 노선은 묻지 않음
+        assert bd.result_code(json.dumps({"msgHeader": {"headerCd": "0"}})) == "00" and bd.result_code(json.dumps({"msgHeader": {"headerCd": "4"}})) == "4"
+        st = {"complete": None}
+        class G:
+            def get(self, url, params, cache_file, max_age):
+                rows = [{"routeId": ggb[0][3:], "routeName": "1", "startStationName": "a", "endStationName": "b"}]
+                rows += [{"routeId": f"9{params['keyword']}{i:07d}", "routeName": str(i)} for i in range(120)]
+                return json.dumps({"response": {"msgHeader": {"resultCode": 0}, "msgBody": {"busRouteList": rows}}})
+        gbis = bd.fetch_gbis(G(), st)
+        assert st["complete"] and len(gbis) == 1201
+        wjr = {"WJB_NEW": {"route": {"routeno": "13", "startnodenm": "a", "endnodenm": "b"}, "stops": [], "info": None}}
+        out = pathlib.Path(d) / "bus_stops.db"
+        bd.write_db(BASE, out, {"32020": {"name": "강원특별자치도 원주시", "routes": wjr}}, gbis, "202612010000", seoul=seoul, gbis_complete=True)
+        db = sqlite3.connect(out)
+        assert db.execute("SELECT no, start_name, realtime FROM routes WHERE id = ?", (seb[0],)).fetchone() == ("새번호", "가", "none")
+        assert db.execute("SELECT stop_id FROM route_stops WHERE route_id = ? ORDER BY seq", (seb[0],)).fetchall() == [(sstop,), ("SEB199000001",)]
+        assert db.execute("SELECT COUNT(*) FROM routes WHERE id = ?", (seb[1],)).fetchone() == (0,)         # 서울 목록에 없는 노선
+        if han:
+            assert db.execute("SELECT COUNT(*) FROM routes WHERE id = ?", han).fetchone() == (1,)          # 한강버스는 남김
+        assert db.execute("SELECT COUNT(*) FROM route_stops WHERE route_id = ?", (ggb[0],)).fetchone()[0] > 0
+        assert db.execute("SELECT COUNT(*) FROM route_stops WHERE route_id = ?", (ggb[1],)).fetchone() == (0,)   # 없어진 경기 노선
+        assert db.execute("SELECT COUNT(*) FROM gbis_routes WHERE id = ?", (ggb[1],)).fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM routes WHERE id = ?", (wj,)).fetchone() == (0,)             # 원주 옛 자료 노선
+        db.close()
+
+
 if __name__ == "__main__":
-    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords):
+    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")
