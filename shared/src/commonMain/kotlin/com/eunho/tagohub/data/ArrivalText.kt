@@ -16,7 +16,11 @@ object ArrivalText {
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
         val sec = a.arrSeconds?.minus(elapsedSec)?.coerceAtLeast(0)
         if (a.waiting) return listOfNotNull("출발 대기", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
-        if (a.departing) return listOfNotNull("기점 출발 전", a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+        if (a.departing) {
+            // 출발 시각을 알면 "12분 후 출발", 모르면 "기점 출발 전" (2026-12-01 사용자: 기점 출발 시간 보고 몇 분 후 출발이라고)
+            val head = a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "기점 출발 전"
+            return listOfNotNull(head, a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+        }
         // 이번 정류장이면(0정류장 전) 이미 와 있는 것: "곧 도착 · 이번 정류장" 대신 한 마디로
         if (a.prevStops == 0 && (sec == null || sec <= 30)) {
             return listOfNotNull("정류장 도착", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
@@ -114,6 +118,17 @@ object OriginWait {
      * 버스가 지금 있는 정류장([BusArrival.atStop], 전주시 API)이 노선 기점이고 이 정류장보다 앞이면 아직 출발 전.
      * 전주시 API 는 기점에 서 있는 버스도 "5정류장 전 · 312초"처럼 바로 출발할 것처럼 줘서, 출발 전인데 몇 분 뒤 온다고 보였음 (2026-12-01 3001·2001)
      */
+    /** 남은 초 → "곧 출발" / "12분 후 출발" / "1시간 5분 후 출발" */
+    fun departText(sec: Int): String {
+        if (sec <= 30) return "곧 출발"
+        val m = (sec + 59) / 60
+        return if (m < 60) "${m}분 후 출발" else "${m / 60}시간${if (m % 60 > 0) " ${m % 60}분" else ""} 후 출발"
+    }
+
+    /** 출발 시각(하루 중 분) 목록에서 지금([nowSec], 하루 중 초) 다음 출발까지 남은 초. 2분 안에 지난 출발은 지금 출발하는 것(0). 없으면 null */
+    fun nextDeparture(startMinutes: List<Int>, nowSec: Int): Int? =
+        startMinutes.sorted().firstOrNull { it * 60 >= nowSec - 120 }?.let { (it * 60 - nowSec).coerceAtLeast(0) }
+
     fun markDeparting(startName: String?, arrivals: List<BusArrival>): List<BusArrival> {
         val a = norm(startName)
         if (a.isEmpty()) return arrivals

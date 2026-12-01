@@ -488,7 +488,10 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
         )
     }
     // 위치 확인은 아래 다른 정류장 조회와 함께 돌림
-    val fixedJob = (arr as? TagoResult.Success)?.let { s -> CoroutineScope(currentCoroutineContext()).async { runCatching { dropPassedByPosition(repo, d, s.data) }.getOrDefault(s.data) } }
+    val fixedJob = (arr as? TagoResult.Success)?.let { s -> CoroutineScope(currentCoroutineContext()).async {
+        val fixed = runCatching { dropPassedByPosition(repo, d, s.data) }.getOrDefault(s.data)
+        runCatching { jeonjuDepartures(d, fixed) }.getOrDefault(fixed)
+    } }
 
     var applyFixed: (suspend () -> Unit)? = null
     when (arr) {
@@ -502,7 +505,12 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
                 // 새로고침해도 남은 시간이 거꾸로 늘지 않게 (화면에서 이미 줄어든 값을 유지)
                 applyFixed = {
                     val elapsed = d.updated.value?.let { java.time.Duration.between(it, LocalTime.now()).seconds.toInt().coerceIn(0, 600) } ?: 0
-                    d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(d.lastArrivals, elapsed, fixedJob?.await() ?: arr.data)
+                    // 기점 출발까지 남은 초는 지금 기준으로 셌으므로, "받은 시각"을 그대로 두는 경우(서버 정보가 그대로)엔 그만큼 더해 둠
+                    val keepBase = unchanged && d.updated.value != null
+                    val got = (fixedJob?.await() ?: arr.data).map { a ->
+                        if (keepBase && a.departInSec != null) a.copy(departInSec = a.departInSec!! + elapsed, arrSeconds = a.arrSeconds?.plus(elapsed)) else a
+                    }
+                    d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(d.lastArrivals, elapsed, got)
                     // 서버 정보가 그대로면 "받은 시각"을 그대로 둠: 새로고침할 때마다 시각을 지금으로 바꾸면 남은 초가 도로 늘어나 보임
                     if (!unchanged || d.updated.value == null) d.updated.value = LocalTime.now()
                 }
@@ -963,6 +971,28 @@ internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<
  * 노선당 위치 조회가 한 번 늘어나므로 14초 동안 결과를 재사용한다. 해당하는 노선은 모두 봄 (예전엔 한도를 아끼려고 5개까지만)
  * (버스 위치는 30~60초마다 바뀜). 위치를 못 받거나 정류장이 노선에 여러 번 나오면 판단하지 않고 그대로 둔다.
  */
+/**
+ * 전주: 노선 기점에 아직 서 있는 버스([com.eunho.tagohub.data.OriginWait.markDeparting])에 다음 기점 출발까지 남은 초를 붙임
+ * (전주시 노선 운행별 출발 시각, 주말은 주말 시각표). 도착 예정은 출발 시각 + 전주시가 준 소요 시간으로 (목록 순서도 그대로 맞음).
+ * 2026-12-01 사용자: "기점에서 출발하는 버스는 기점 출발 시간 보고 몇 분 후 출발이라고 띄워"
+ */
+private suspend fun jeonjuDepartures(d: BusDest.Stop, list: List<BusArrival>): List<BusArrival> {
+    if (list.none { com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) && it.atStop != null }) return list
+    val starts = d.lastRoutes.orEmpty().associate { it.routeId to it.startName }
+    val nowSec = LocalTime.now().toSecondOfDay()
+    val day = com.eunho.tagohub.data.DayKind.today()
+    return list.map { a ->
+        if (!com.eunho.tagohub.data.Jeonju.isJeonju(a.routeId)) return@map a
+        val m = com.eunho.tagohub.data.OriginWait.markDeparting(starts[a.routeId], listOf(a)).first()
+        if (!m.departing) return@map a
+        val courses = (Graph.jeonju.courses(a.routeId) as? TagoResult.Success)?.data.orEmpty()
+        val schedule = if (day != com.eunho.tagohub.data.DayKind.Weekday) (Graph.jeonju.schedule(a.routeId) as? TagoResult.Success)?.data else null
+        val mins = com.eunho.tagohub.data.JeonjuTimetable.startsFor(day, courses, schedule).map { it.minute }
+        val wait = com.eunho.tagohub.data.OriginWait.nextDeparture(mins, nowSec) ?: return@map m
+        m.copy(departInSec = wait, arrSeconds = wait + (a.arrSeconds ?: 0))
+    }
+}
+
 private suspend fun dropPassedByPosition(repo: TagoRepository, d: BusDest.Stop, list: List<BusArrival>): List<BusArrival> {
     val firsts = list.filter { !it.scheduled && (it.prevStops ?: Int.MAX_VALUE) <= PassedByPosition.APPROACH_STOPS }
         .groupBy { it.routeId }.values.map { g -> g.minBy { it.arrSeconds ?: Int.MAX_VALUE } }
