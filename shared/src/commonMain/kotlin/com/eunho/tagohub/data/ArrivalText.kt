@@ -25,8 +25,10 @@ object ArrivalText {
         if (a.prevStops == 0 && (sec == null || sec <= 30)) {
             return listOfNotNull("정류장 도착", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
         }
+        // 예상 시간이 다 줄었는데 아직 두 정류장 넘게 남음(전주 "곧 도착 (2개 전)", 2026-12-01 영상): "곧 도착" 대신 "잠시 후"
+        val late = sec != null && sec <= 30 && (a.prevStops ?: 0) >= 2
         return listOfNotNull(
-            if (a.estimated && sec != null && sec > 30) "약 ${((sec + 30) / 60).coerceAtLeast(1)}분" else time(sec),
+            if (late) "잠시 후" else if (a.estimated && sec != null && sec > 30) "약 ${((sec + 30) / 60).coerceAtLeast(1)}분" else time(sec),
             a.prevStops?.let { if (it <= 0) "이번 정류장" else "${it}정류장 전" } ?: if (a.scheduled) (if (a.fromLog) "지난 기록 기준" else "배차 기준") else null,
             a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" },
             a.crowd,

@@ -70,4 +70,11 @@ class OriginWaitTest {
         val a = BusArrival("R2", "2001", null, "저상버스", 5, 1032, atStop = "평화동종점", departing = true, departInSec = 720)
         assertEquals("10분 후 출발 · 5정류장 전 · 저상", ArrivalText.line(a, elapsedSec = 120))
     }
+
+    /** 예상 시간이 다 줄었는데 두 정류장 넘게 남으면 "곧 도착" 이 아니라 "잠시 후" */
+    @Test fun lateBusFarAwayIsNotArrivingSoon() {
+        assertEquals("잠시 후 · 2정류장 전", ArrivalText.line(BusArrival("R", "110", null, null, 2, 100), elapsedSec = 90))
+        assertEquals("곧 도착 · 1정류장 전", ArrivalText.line(BusArrival("R", "110", null, null, 1, 100), elapsedSec = 90))
+        assertEquals("1분 10초 · 2정류장 전", ArrivalText.line(BusArrival("R", "110", null, null, 2, 100), elapsedSec = 30))
+    }
 }
