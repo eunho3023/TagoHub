@@ -683,7 +683,7 @@ private fun TrainTrack(rows: List<SubwayArrival>, now: LocalDateTime, here: Stri
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.width(76.dp)) {
                         Text(a.current ?: "위치 확인 중", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(a.dest?.let { "${it}행" } ?: a.lineText, fontSize = 11.sp, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(a.dest?.let { "${it}행" } ?: a.lineText, fontSize = 12.sp, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box(Modifier.size(12.dp).background(color, androidx.compose.foundation.shape.CircleShape))
                     Box(Modifier.weight(1f).height(4.dp).background(color.copy(alpha = 0.45f)))
