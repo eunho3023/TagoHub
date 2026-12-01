@@ -13,4 +13,12 @@ class AppShapesTest {
         assertEquals("_p~iF~ps|U_ulLnnqC_mqNvxq`@", AppShapes.encode(pts))
         assertEquals(pts, Polyline.decode(AppShapes.encode(pts), 5))
     }
+
+    /** 자료 조각 묶음 번호가 웹·서버·pipeline/build_web_data.py 와 같음 (같은 파일을 읽게) */
+    @Test fun bucketMatchesWebData() {
+        assertEquals(243, AppShapes.bucket("BSB5200017000"))
+        assertEquals(512, AppShapes.bucket("ICB168000033"))
+        assertEquals(86, AppShapes.bucket("TSB316000042"))
+        assertEquals(789, AppShapes.bucket("가"))
+    }
 }

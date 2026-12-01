@@ -45,6 +45,37 @@ object AppShapes {
         }
     }
 
+    /**
+     * 서버 자료 조각(data/shapes/{묶음}.json)의 공공 자료 노선 길 (2026-12-01, 웹과 같은 선):
+     * 국가교통정보센터 표준노드링크로 정류장 사이를 이은 전국 노선 길 (pipeline/build_national_shapes.py, 자료 새로고침 때마다).
+     * 서울·경기·전주는 공식 경로 API 가 따로 있어 묻지 않음. 없거나 못 받으면 null (그 노선은 지금처럼 카카오로)
+     */
+    suspend fun publicShape(routeId: String): List<LatLng>? {
+        if (routeId.startsWith("SEB") || routeId.startsWith("GGB") || routeId.startsWith("JUB")) return null
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return null
+        val id = TagoIds.legacy(routeId)
+        val b = bucket(id)
+        val shapes = buckets[b] ?: withContext(Dispatchers.IO) {
+            runCatching {
+                client.newCall(Request.Builder().url("$base/data/shapes/$b.json").build()).execute().use { r ->
+                    if (!r.isSuccessful) null else JSONObject(r.body.string())
+                }
+            }.getOrNull()
+        }?.also { buckets[b] = it } ?: return null
+        return shapes.optString(id).takeIf { it.isNotEmpty() }?.let { Polyline.decode(it, 5) }?.takeIf { it.size >= 2 }
+    }
+    private val buckets = java.util.concurrent.ConcurrentHashMap<Int, JSONObject>()
+
+    /** 자료 조각 묶음 번호 (pipeline/build_web_data.py bucket, 웹 busdata.js 와 같음: FNV-1a 32비트 % 1024) */
+    fun bucket(id: String): Int {
+        var h = 0x811c9dc5L
+        for (b in id.toByteArray(Charsets.UTF_8)) {
+            h = h xor (b.toLong() and 0xff)
+            h = (h * 0x01000193L) and 0xffffffffL
+        }
+        return (h % 1024).toInt()
+    }
+
     /** 점 → 폴리라인 글자 (정밀도 5, 웹·서버와 같음) */
     fun encode(pts: List<LatLng>): String {
         val sb = StringBuilder()
