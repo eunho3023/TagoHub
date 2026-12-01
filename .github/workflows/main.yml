@@ -80,6 +80,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python pipeline/test_build_web_data.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python pipeline/test_build_national_shapes.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python pipeline/test_stop_spots.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -104,6 +106,21 @@ jobs:
           python pipeline/build_data.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: 전국 노선 길 만들기 (표준노드링크)
+        # 서울·경기·전주·인천·대구 밖 노선을 국가교통정보센터 표준노드링크로 정류장 사이를 이어 미리 만듦 (2026-12-01).
+        # 표준노드링크(약 250MB, 매달)는 _work\tagohub-cache\NODELINKDATA.zip 에 둠. 없거나 실패하면 지난 것 그대로 (그 노선은 서버가 카카오로)
+        continue-on-error: true
+        timeout-minutes: 120
+        run: |
+          $zip = Join-Path (Split-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) -Parent) "tagohub-cache\NODELINKDATA.zip"
+          if (Test-Path $zip) {
+            python pipeline/build_national_shapes.py --nodelink $zip --db pipeline/out/bus_stops.db --out pipeline/out/bus_route_shapes_kr.tsv
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python -c "import gzip,shutil; shutil.copyfileobj(open('pipeline/out/bus_route_shapes_kr.tsv','rb'), gzip.open('pipeline/out/bus_route_shapes_kr.tsv.gz','wb'))"
+          } else {
+            Write-Host "No NODELINKDATA.zip at $zip - national route shapes left as before"
+          }
+
       - name: Release(data-latest)에 올리기
         env:
           GH_TOKEN: ${{ github.token }}
@@ -115,4 +132,5 @@ jobs:
           }
           gh release upload data-latest pipeline/out/bus_stops.db.gz pipeline/out/manifest.json --clobber
           if ($LASTEXITCODE -ne 0) { Write-Host "Release upload failed (check GitHub CLI install)"; exit 1 }
+          if (Test-Path pipeline/out/bus_route_shapes_kr.tsv.gz) { gh release upload data-latest pipeline/out/bus_route_shapes_kr.tsv.gz --clobber }
           Get-Content pipeline/out/manifest.json

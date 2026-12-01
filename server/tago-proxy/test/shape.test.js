@@ -381,4 +381,7 @@ test("인천: 자료 조각 공식 길이 정류장과 맞으면 앱 모양보�
   // 대구(DGB…)도 같은 방식
   const { FILE_FIRST } = await import("../src/shape.js");
   assert.ok(FILE_FIRST.test("DGB3000650005") && FILE_FIRST.test("ICB165000306") && !FILE_FIRST.test("SEB100100118"));
+  // 전국 노선(조각에 있을 때만 씀), 서울·경기·전주는 공식 경로가 먼저라 빼고
+  assert.ok(FILE_FIRST.test("TSB316000042") && FILE_FIRST.test("GMB10-230") && FILE_FIRST.test("BSB5200017000"));
+  assert.ok(!FILE_FIRST.test("GGB200000013") && !FILE_FIRST.test("JUB305001001") && !FILE_FIRST.test("../x"));
 });
