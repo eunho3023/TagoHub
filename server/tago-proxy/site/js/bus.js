@@ -88,7 +88,7 @@ function mergeRows(sums, arrivals, stopName, infos) {
   for (const [k, l] of byId) if (!knownIds.has(k) && !rows.some((r) => r.arr.some((a) => a.routeId === k))) rows.push({ id: k, no: l[0].routeNo, type: l[0].routeType, sum: null, arr: l });
   rows.forEach((r) => { r.city = r.arr.find((a) => a.city)?.city || r.sum?.city || null; });
   // 노선 기점 정류장이면 서 있는 버스는 "출발 대기" (기점·종점은 자료 파일 노선 요약, 없으면 받아 둔 노선 정보)
-  rows.forEach((r) => { const s = r.sum?.start ? r.sum : infos?.get(r.id); if (s) r.arr = B.markWaiting(stopName, s.start, s.end, r.arr); });
+  rows.forEach((r) => { const s = r.sum?.start ? r.sum : infos?.get(r.id); if (s) r.arr = B.markDeparting(s.start, B.markWaiting(stopName, s.start, s.end, r.arr)); });
   rows.forEach((r) => r.arr.sort((a, b) => (a.arrSeconds ?? 1e9) - (b.arrSeconds ?? 1e9)));
   return rows.sort((x, y) => (x.arr.length ? 0 : 1) - (y.arr.length ? 0 : 1) || (x.arr[0]?.arrSeconds ?? 1e9) - (y.arr[0]?.arrSeconds ?? 1e9) || naturalCompare(x.no, y.no));
 }
@@ -295,14 +295,20 @@ export function stopScreen(root, p) {
         draw();
       }).catch(() => {});
     };
+    // 새로 받은 도착: 같은 자리 버스는 남은 시간을 이어 세고(carryArrivals), 기점에 선 버스는 출발 시각표로 (withDepartures)
+    const startOf = (id) => (sums || []).find((s) => s.id === id)?.start || infos.get(id)?.start || null;
+    const prep = async (g) => (g && g.state === "ok" && g.list?.length
+      ? { ...g, list: await B.withDepartures(B.carryArrivals(live, g.list, g.at), startOf).catch(() => B.carryArrivals(live, g.list, g.at)) } : g);
     const tick = async ({ lastTry = true } = {}) => {
       const my = ++tickSeq;
       // 처음 열 때만: 지역 도착(전주시 등)이 3초 안에 안 오면 TAGO 를 먼저 보여 주고, 지역 도착이 오면 바꿈
-      let got = await B.arrivals(stop, { quickMs: live?.state === "ok" ? null : QUICK_LOCAL_MS });
+      let got = await prep(await B.arrivals(stop, { quickMs: live?.state === "ok" ? null : QUICK_LOCAL_MS }));
       if (!alive) return;
       if (got.state !== "failed" || lastTry) explain(got);
-      got.later?.then(async (g2) => {
-        if (!alive || my !== tickSeq || g2.state !== "ok") return;
+      got.later?.then(async (g0) => {
+        if (!alive || my !== tickSeq || g0.state !== "ok") return;
+        const g2 = await prep(g0);
+        if (!alive || my !== tickSeq) return;
         live = g2; draw();
         const fixed = g2.list.length ? await B.refineArrivals(stop, g2.list) : g2.list;
         if (alive && live === g2 && fixed !== g2.list) { live = { ...g2, list: fixed }; draw(); }
@@ -315,7 +321,7 @@ export function stopScreen(root, p) {
       if (got.state === "ok" && !got.list.length && live?.list?.length) {
         await new Promise((r) => setTimeout(r, 3000));
         if (!alive) return;
-        const again = await B.arrivals(stop);
+        const again = await prep(await B.arrivals(stop));
         if (!alive) return;
         if (again.state === "ok" && again.list.length) got = again;
       }
