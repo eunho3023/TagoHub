@@ -34,7 +34,10 @@ def test_route_lines_keeps_stops_without_roads():
 
 
 class FakeRoads:
-    def between(self, a, c):
+    def off_road(self, p, q):
+        return 0.0
+
+    def between(self, a, c, factor=1.25, slack=60.0, dev=0.3):
         # N1→N2 는 조금 굽은 도로
         if a == COORDS["N1"] and c == COORDS["N2"]:
             return [COORDS["N1"], (37.5005, 126.70005), COORDS["N2"]]
