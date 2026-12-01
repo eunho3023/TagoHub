@@ -308,6 +308,50 @@ def read_csv(raw: bytes):
     return list(csv.DictReader(io.StringIO(text)))
 
 
+def bis_route_stops(node_rows, link_rows):
+    """인천 BIS 노드현황·링크현황 → ({노선아이디: [(정류소 노드아이디, 상하행 '0'|'1'), ...]}, {노드아이디: (이름, 위도, 경도)})
+
+    링크순번 차례로 논리링크 시작 노드(마지막은 끝 노드)를 따라가며 정류소(노드정류소구분 2)만, 같은 정류소가 잇달면 하나.
+    상행 → '0', 하행 → '1' (앱 정류장 순서의 updown 과 같은 뜻). 2026-12-01: 앱 안 옛 인천 정류장 파일 대신 (47번이 바뀐 길을 몰랐음)
+    """
+    stops = {}
+    for r in node_rows:
+        if str(r.get("노드정류소구분", "")).strip() != "2":
+            continue
+        try:
+            x, y = float(r["X좌표"]), float(r["Y좌표"])
+        except (KeyError, ValueError):
+            continue
+        if not (100_000 < x < 300_000 and 350_000 < y < 600_000):
+            continue
+        la, ln = to_wgs84(x, y)
+        stops[r["노드아이디"].strip()] = (str(r.get("노드명칭", "")).strip() or "정류장", la, ln)
+    per = {}
+    for r in link_rows:
+        rid = str(r.get("노선아이디", "")).strip()
+        try:
+            seq = int(r["링크순번"])
+        except (KeyError, ValueError):
+            continue
+        if rid:
+            per.setdefault(rid, []).append((seq, r))
+    out = {}
+    for rid, lst in per.items():
+        lst.sort(key=lambda t: t[0])
+        seq = []
+        for i, (_, r) in enumerate(lst):
+            ud = "1" if "하" in str(r.get("상하행구분", "")) else "0"
+            nodes = [str(r.get("논리링크시작노드아이디", "")).strip()]
+            if i == len(lst) - 1:
+                nodes.append(str(r.get("논리링크종료노드아이디", "")).strip())
+            for nid in nodes:
+                if nid in stops and (not seq or seq[-1][0] != nid):
+                    seq.append((nid, ud))
+        if len(seq) >= 2:
+            out[rid] = seq
+    return out, stops
+
+
 def node_coords(rows):
     """노드현황 → {노드아이디: (위도, 경도)}. 좌표가 없거나 인천 밖이면 뺌"""
     out = {}
@@ -442,6 +486,11 @@ def main(argv=None):
         if la is not None and ln is not None:
             stops.setdefault(rid, []).append((la, ln))
     db.close()
+    # 자료 새로고침이 인천 정류장 순서를 인천시 자료로 바꾸므로(build_data.write_incheon_bis_stops) 맞음 검사도 그 순서로
+    bis, bis_stops = bis_route_stops(read_csv(node_raw), read_csv(link_raw))
+    for rid, seq in bis.items():
+        if "ICB" + rid in routes:
+            stops["ICB" + rid] = [bis_stops[n][1:] for n, _ in seq]
     link_rows = read_csv(link_raw)
     roads = None
     if a.nodelink:

@@ -1494,8 +1494,48 @@ def fetch_jeonju_served(get=None):
     return served, ok, data
 
 
+def fetch_incheon_bis():
+    """인천시 버스정보관리시스템 노드현황·링크현황(공공데이터포털, 키 없이) → build_incheon_shapes.bis_route_stops 결과. 못 받으면 None"""
+    try:
+        import build_incheon_shapes as ic
+        node = ic.read_csv(ic.fetch(ic.NODE_PK))
+        link = ic.read_csv(ic.fetch(ic.LINK_PK))
+        got = ic.bis_route_stops(node, link)
+        print(f"인천시 노선 정류장 순서: 노선 {len(got[0])}개, 정류소 {len(got[1])}곳", flush=True)
+        return got
+    except Exception as e:   # 포털이 바쁘거나 형식이 바뀜: 옛 순서 그대로
+        print(f"인천시 노선 정류장 순서: 못 받음 ({type(e).__name__}: {e}) — 앱 안 옛 순서 그대로", flush=True)
+        return None
+
+
+def write_incheon_bis_stops(db, bis, known):
+    """인천 노선(ICB+노선아이디) 정류장 순서를 인천시 자료로 바꿈. 정류장 표에 없는 정류소는 이름·좌표를 순서 행에. 바꾼 노선 수"""
+    if not bis:
+        return 0
+    seqs, stops = bis
+    n = 0
+    for (rid,) in db.execute("SELECT id FROM routes WHERE id LIKE 'ICB%'").fetchall():
+        seq = seqs.get(rid[3:])
+        if not seq or len(seq) < 2:
+            continue
+        rows = []
+        for k, (nid, ud) in enumerate(seq, 1):
+            sid = "ICB" + nid
+            if sid in known:
+                rows.append((rid, k, sid, "", None, None, ud))
+            else:
+                name, la, ln = stops[nid]
+                rows.append((rid, k, sid, name, round(la, 6), round(ln, 6), ud))
+        db.execute("DELETE FROM route_stops WHERE route_id = ?", (rid,))
+        db.executemany("INSERT OR REPLACE INTO route_stops VALUES(?,?,?,?,?,?,?)", rows)
+        db.execute("UPDATE routes SET start_node = ?, end_node = ? WHERE id = ?", (rows[0][2], rows[-1][2], rid))
+        n += 1
+    print(f"인천 노선 정류장 순서를 인천시 자료로: {n}개 노선", flush=True)
+    return n
+
+
 def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=None, complete=False, served_api=None, tago_cities=(),
-             gbis_stops=None, jeju=None, tsb_info=None, unserved_check=None, incheon_info=None, prev_db=None):
+             gbis_stops=None, jeju=None, tsb_info=None, unserved_check=None, incheon_info=None, prev_db=None, incheon_bis=None):
     shutil.copyfile(base_db, out_db)
     db = sqlite3.connect(out_db)
     db.execute("CREATE TABLE IF NOT EXISTS route_info(id TEXT PRIMARY KEY, first TEXT, last TEXT, interval INTEGER, int_sat INTEGER, int_sun INTEGER) WITHOUT ROWID")
@@ -1589,6 +1629,8 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
         db.execute("INSERT OR REPLACE INTO route_info VALUES(?,?,?,?,?,?)", (rid, first, last, gap("weekday"), gap("sat"), gap("sun")))
     write_tsb_info(db, tsb_info or {})
     write_incheon_info(db, incheon_info or {})
+    # 인천 정류장 순서: 앱 안 옛 파일 대신 인천시 버스정보 자료 (2026-12-01, 47번이 바뀐 길을 몰랐음)
+    write_incheon_bis_stops(db, incheon_bis, known)
     tidy_routes(db)
     # 노선 자료가 DB 에 없는 지역(전주): 그 지역 API 로 모은 노선이 서는 정류장의 이름도 지금 이름으로
     api_served, api_ok, api_routes = (tuple(served_api) + ({},))[:3] if served_api else ({}, False, {})
@@ -2153,6 +2195,7 @@ def main():
     print(f"교통안전공단 노선 정류장 순서: {len(tsb)}개 노선", flush=True)
     tsb_info = fetch_tsb_info(fx, BASE_DB)
     incheon_info = fetch_incheon_info(fx, BASE_DB)
+    incheon_bis = fetch_incheon_bis()
     jeonju = fetch_jeonju_served()
     cities = fetch_tago_cities(fx)
     gbis_stops = fetch_gbis_stops(fx, BASE_DB, gbis)
@@ -2166,7 +2209,7 @@ def main():
     prev = None if (jeonju and len(jeonju) > 1 and jeonju[1]) else fetch_prev_db(OUT / "prev_bus_stops.db")
     added, stops = write_db(BASE_DB, OUT / "bus_stops.db", tago, gbis, version, kotsa, tsb, complete=complete, served_api=jeonju, tago_cities=cities,
                             gbis_stops=gbis_stops, jeju=jeju, tsb_info=tsb_info, incheon_info=incheon_info,
-                            unserved_check=unserved_check, prev_db=prev)
+                            unserved_check=unserved_check, prev_db=prev, incheon_bis=incheon_bis)
     # 노선에는 있는데 좌표가 없어 지도에 안 나오던 새 정류장(전주시 자료로 들어온 노선의 완주군보건소 등)을 TAGO 정류소 검색으로 채움
     try:
         print(f"좌표 없던 노선 정류장 채움: {fill_route_stop_coords(OUT / 'bus_stops.db', fx)}곳", flush=True)
