@@ -25,6 +25,11 @@ OUT = HERE / "out"                        # 만드는 중인 DB (올리지 않�
 TAGO = "https://apis.data.go.kr/1613000/BusRouteInfoInqireService"
 GBIS = "https://apis.data.go.kr/6410000/busrouteservice/v2/getBusRouteListv2"
 GBIS_STOPS = "https://apis.data.go.kr/6410000/busrouteservice/v2/getBusRouteStationListv2"
+# 서울 버스 노선 목록·노선 정류장 (공공데이터포털 키 그대로). 예전엔 서울 노선이 앱 안 10월 DB 그대로라 바뀐 노선을 몰랐음 (2026-12-01 표본 5%)
+SEOUL_ROUTES = "http://ws.bus.go.kr/api/rest/busRouteInfo/getBusRouteList"
+SEOUL_STOPS = "http://ws.bus.go.kr/api/rest/busRouteInfo/getStaionByRoute"
+# 서울 routeType → 노선 종류 (앱 DB 의 서울 노선과 같은 이름). 7 인천·8 경기는 그 지역 자료로 들어옴
+SEOUL_TYPES = {"1": "공항", "2": "마을", "3": "간선", "4": "지선", "5": "순환", "6": "광역", "10": "관광", "14": "한강", "15": "심야"}
 # 노선 DB 에 같이 넣는 앱 파일 (pipeline/build_api_files.py·build_subway_schedule.py --out 이 만듦). 앱은 앱 안 파일보다 이것을 먼저 씀
 FILES_DIR = OUT / "files"
 FILES = ("subway_schedule.tsv", "ex_places.json", "air_routes.json", "ulsan_crossroads.json", "ferry_ports.json", "ferry_lines.json", "parking_live.json", "subway_fast_exit.json")
@@ -107,7 +112,12 @@ def result_code(text):
     저장하지 않았음 → 경기 노선 1,700여 개를 매주 처음부터 다시 받다 하루 한도(1,000번)에 걸려 끝내 다 못 받았음 (2026-11-23)
     """
     try:
-        resp = json.loads(text).get("response", {}) or {}
+        j = json.loads(text)
+        # 서울 버스 (ws.bus.go.kr): 맨 위 msgHeader.headerCd (0 = 정상, 4 = 결과 없음)
+        if isinstance(j, dict) and "response" not in j and isinstance(j.get("msgHeader"), dict):
+            cd = str(j["msgHeader"].get("headerCd", ""))
+            return "00" if cd == "0" else cd or None
+        resp = j.get("response", {}) or {}
         code = (resp.get("header") or {}).get("resultCode")
         if code is None:
             code = (resp.get("msgHeader") or {}).get("resultCode")
@@ -159,7 +169,9 @@ def region_name(name):
 # 다른 자료(교통안전공단 등, realtime 'resolve')로 노선이 이미 들어 있지만 TAGO 에만 있는 노선이 있는 지역:
 # 전부 넣으면 같은 노선이 두 번 보이므로, 번호가 없는 노선만 TAGO 에서 채움 (2026-11-24 잰 것: 원주 공영·통학 등 44개 번호,
 # 세종 집현1·조치원 DRT). 포항은 번호 표기만 다르고(구룡포 = 구룡포1·2, 206(기본) = 206) 빠진 노선이 없어 넣지 않음
-FILL_CITIES = [["32020", "강원특별자치도 원주시"], ["12", "세종특별자치시"]]
+# 2026-12-01: 다른 자료 노선(FPH·FWJ·FSJ)이 옛 정류장 순서라(원주 표본 15개 중 14개 다름) 세 도시 모두 TAGO 전체로 바꿈
+# (tago_targets.json 에 넣고, TAGO 노선을 받으면 그 도시의 'resolve' 노선은 지움). 그래서 여기는 비어 있음
+FILL_CITIES = []
 # TAGO 가 노선처럼 내주지만 실제 노선이 아닌 것 (원주: 고장 난 차·빈 차)
 NOT_ROUTE = re.compile(r"^(고장|공차)")
 
@@ -845,9 +857,11 @@ def fetch_tago(fx, targets, have=None):
     return data, complete
 
 
-def fetch_gbis(fx):
-    """경기 노선 번호부: [(routeId, routeName, start, end)]"""
+def fetch_gbis(fx, status=None):
+    """경기 노선 번호부: [(routeId, routeName, start, end)]. status(dict)를 주면 status["complete"] = 검색어 10개를 모두 받았는지
+    (다 받았을 때만 없어진 노선을 지움: 2026-12-01 DB 의 경기 노선 6,848개 중 3,817개가 이미 없어진 노선이었음)"""
     out = {}
+    ok = 0
     try:
         for kw in "0123456789":
             t = fx.get(GBIS, {"format": "json", "keyword": kw}, f"gbis/routes_{kw}.json", DAY)
@@ -855,6 +869,8 @@ def fetch_gbis(fx):
                 rows = json.loads(t or "{}").get("response", {}).get("msgBody", {}).get("busRouteList", [])
             except ValueError:
                 rows = []
+            if rows:
+                ok += 1
             if isinstance(rows, dict):
                 rows = [rows]
             for r in rows:
@@ -863,26 +879,33 @@ def fetch_gbis(fx):
                     out[rid] = (rid, str(r.get("routeName", "")).strip(), r.get("startStationName"), r.get("endStationName"))
     except Limit:
         print("경기 번호부: 호출 한도", flush=True)
+    if status is not None:
+        status["complete"] = ok == 10 and len(out) >= 1000
     return list(out.values())
 
 
 def fetch_gbis_stops(fx, base_db, gbis_routes):
-    """경기: 정류장 순서가 DB 에 없는 노선의 노선 정류장 목록을 모두 받음 {GGB 노선 id: [행]} (받은 것은 30일 저장). 하루 한도면 받은 데까지"""
+    """경기: 노선 정류장 목록 {GGB 노선 id: [행]}. 예전엔 DB 에 없는 노선만 받아서 있던 노선은 10월 그대로였음
+    (2026-12-01 표본: 남은 노선 80개 중 50개 순서가 다름) → 모든 노선을 7일마다 새로. 저장본이 없거나 오래된 노선부터 묻고,
+    하루 한도(1,000번)에 걸리면 나머지는 저장본(오래된 것도), 저장본도 없으면 앱 DB 그대로 (매주 1,000개씩 돌아가며 새로)"""
     db = sqlite3.connect(base_db)
     have = {r[0] for r in db.execute("SELECT DISTINCT route_id FROM route_stops WHERE route_id LIKE 'GGB%'")}
     db.close()
+
+    def age(rid):
+        f = CACHE / f"gbis/stops_{rid}.json"
+        return f.stat().st_mtime if f.exists() else 0
+
     out, new, limited, stale = {}, 0, False, 0
-    for rid, *_ in gbis_routes:
+    for rid, *_ in sorted(gbis_routes, key=lambda r: age(r[0])):
         gid = "GGB" + rid
-        if gid in have:
-            continue
         cache = f"gbis/stops_{rid}.json"
         t = None
         if not limited:
             if not (CACHE / cache).exists():
                 new += 1
             try:
-                t = fx.get(GBIS_STOPS, {"format": "json", "routeId": rid}, cache, 30 * DAY)
+                t = fx.get(GBIS_STOPS, {"format": "json", "routeId": rid}, cache, 7 * DAY)
             except Limit:
                 limited = True
                 print("경기 노선 정류장 순서: 호출 한도 — 남은 노선은 저장해 둔 것(30일 넘은 것도)으로", flush=True)
@@ -900,6 +923,100 @@ def fetch_gbis_stops(fx, base_db, gbis_routes):
             out[gid] = rows
     print(f"경기 노선 정류장 순서: {len(out)}개 노선 (새로 받음 {new}, 저장본 {stale}, 이미 있던 노선 {len(have)})", flush=True)
     return out
+
+
+def fetch_seoul(fx):
+    """서울 노선 목록과 노선마다 정류장 순서 → ({서울 노선 id: (목록 행, [정류장 행])}, 목록을 다 받았으면 지금 있는 노선 id 모음, 아니면 None).
+    목록은 하루, 정류장은 7일 저장. 오래된 것부터 묻고 한도면 나머지는 저장본(없으면 앱 DB 그대로)"""
+    try:
+        t = fx.get(SEOUL_ROUTES, {"strSrch": "", "resultType": "json"}, "seoul/routes.json", DAY)
+        rows = (json.loads(t or "{}").get("msgBody") or {}).get("itemList") or []
+    except (Limit, ValueError, AttributeError):
+        rows = []
+    # 서울 노선만 (id 가 1 로 시작, 7 인천·8 경기 빼고): 경기·인천 노선도 서울 정류장을 지나면 이 목록에 나옴
+    routes = {str(r["busRouteId"]): r for r in rows
+              if str(r.get("busRouteId", "")).startswith("1") and str(r.get("routeType")) not in ("7", "8")}
+    alive = {"SEB" + rid for rid in routes} if len(routes) >= 500 else None
+
+    def age(rid):
+        f = CACHE / f"seoul/stops_{rid}.json"
+        return f.stat().st_mtime if f.exists() else 0
+
+    out, limited, stale = {}, False, 0
+    for rid in sorted(routes, key=age):
+        cache = f"seoul/stops_{rid}.json"
+        t = None
+        if not limited:
+            try:
+                t = fx.get(SEOUL_STOPS, {"busRouteId": rid, "resultType": "json"}, cache, 7 * DAY)
+            except Limit:
+                limited = True
+                print("서울 노선 정류장 순서: 호출 한도 — 남은 노선은 저장본으로", flush=True)
+        if t is None and (CACHE / cache).exists():
+            t = (CACHE / cache).read_text(encoding="utf-8")
+            stale += 1
+        try:
+            st = (json.loads(t or "{}").get("msgBody") or {}).get("itemList") or []
+        except (ValueError, AttributeError):
+            st = []
+        if isinstance(st, dict):
+            st = [st]
+        if st:
+            out[rid] = (routes[rid], st)
+    print(f"서울 노선 정류장 순서: 목록 {len(routes)}개 중 {len(out)}개 (저장본 {stale})", flush=True)
+    return out, alive
+
+
+def write_seoul(db, seoul, known):
+    """서울 노선 정류장 순서·기점·종점을 서울시 자료로 바꾸고, 목록을 다 받았으면 없어진 노선을 지움 (realtime 'none' 은 그대로)"""
+    routes, alive = seoul or ({}, None)
+    if not routes:
+        return 0
+    for rid, (r, st) in routes.items():
+        gid = "SEB" + rid
+        st = sorted((s for s in st if s.get("station")), key=lambda s: to_int(s.get("seq")) or 0)
+        rows = []
+        for i, s in enumerate(st):
+            sid = "SEB" + str(s["station"])
+            seq = to_int(s.get("seq")) or i + 1
+            if sid in known:
+                rows.append((gid, seq, sid, "", None, None, None))
+            else:
+                rows.append((gid, seq, sid, str(s.get("stationNm", "")).strip() or "정류장", to_float(s.get("gpsY")), to_float(s.get("gpsX")), None))
+        db.execute("DELETE FROM route_stops WHERE route_id = ?", (gid,))
+        db.executemany("INSERT OR REPLACE INTO route_stops VALUES(?,?,?,?,?,?,?)", rows)
+        old = db.execute("SELECT rtype FROM routes WHERE id = ?", (gid,)).fetchone()
+        rtype = (old[0] if old and old[0] else None) or SEOUL_TYPES.get(str(r.get("routeType")))
+        db.execute("INSERT OR REPLACE INTO routes(id,no,start_name,end_name,start_node,end_node,city,region,rtype,realtime) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                   (gid, str(r.get("busRouteNm", "")).strip(), (r.get("stStationNm") or "").strip() or None, (r.get("edStationNm") or "").strip() or None,
+                    rows[0][2] if rows else None, rows[-1][2] if rows else None, "11", "서울", rtype, "none"))
+    gone = 0
+    if alive:
+        # 지울지는 정류장까지 받은 노선이 아니라 목록 전체로 (한도로 정류장을 못 받은 노선은 앱 DB 그대로 남김)
+        keep = alive
+        # 한강버스·관광버스는 서울 버스 노선 목록에 없어도 남김 (목록에 원래 안 나오는 것)
+        dead = [rid for (rid, rt) in db.execute("SELECT id, rtype FROM routes WHERE id LIKE 'SEB%'") if rid not in keep and rt not in ("한강", "관광")]
+        for rid in dead:
+            db.execute("DELETE FROM route_stops WHERE route_id = ?", (rid,))
+            db.execute("DELETE FROM route_info WHERE id = ?", (rid,))
+            db.execute("DELETE FROM routes WHERE id = ?", (rid,))
+        gone = len(dead)
+    print(f"서울 노선 {len(routes)}개 정류장 순서를 서울시 자료로, 없어진 노선 {gone}개 지움", flush=True)
+    return len(routes)
+
+
+def drop_dead_gbis(db, gbis_routes, complete):
+    """경기 번호부를 다 받았으면 번호부에 없는(없어진) 경기 노선을 번호부·정류장 순서에서 지움"""
+    if not complete or not gbis_routes:
+        return 0
+    keep = {"GGB" + rid for rid, *_ in gbis_routes}
+    dead = {rid for (rid,) in db.execute("SELECT id FROM gbis_routes")} | {rid for (rid,) in db.execute("SELECT DISTINCT route_id FROM route_stops WHERE route_id LIKE 'GGB%'")}
+    dead -= keep
+    for rid in dead:
+        db.execute("DELETE FROM gbis_routes WHERE id = ?", (rid,))
+        db.execute("DELETE FROM route_stops WHERE route_id = ?", (rid,))
+    print(f"경기: 없어진 노선 {len(dead)}개 지움", flush=True)
+    return len(dead)
 
 
 def write_gbis_stops(db, stops, known):
@@ -1535,7 +1652,8 @@ def write_incheon_bis_stops(db, bis, known):
 
 
 def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=None, complete=False, served_api=None, tago_cities=(),
-             gbis_stops=None, jeju=None, tsb_info=None, unserved_check=None, incheon_info=None, prev_db=None, incheon_bis=None):
+             gbis_stops=None, jeju=None, tsb_info=None, unserved_check=None, incheon_info=None, prev_db=None, incheon_bis=None,
+             seoul=None, gbis_complete=False):
     shutil.copyfile(base_db, out_db)
     db = sqlite3.connect(out_db)
     db.execute("CREATE TABLE IF NOT EXISTS route_info(id TEXT PRIMARY KEY, first TEXT, last TEXT, interval INTEGER, int_sat INTEGER, int_sun INTEGER) WITHOUT ROWID")
@@ -1551,7 +1669,8 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
     for code, c in tago.items():
         if not c["routes"]:
             continue
-        old = [r[0] for r in db.execute("SELECT id FROM routes WHERE city = ? AND realtime = 'tago' AND id NOT LIKE 'TSB%'", (code,))]
+        # 포항·원주·세종의 다른 자료 노선(realtime 'resolve', 옛 정류장 순서)도 TAGO 로 바꿈 (2026-12-01)
+        old = [r[0] for r in db.execute("SELECT id FROM routes WHERE city = ? AND realtime IN ('tago', 'resolve') AND id NOT LIKE 'TSB%'", (code,))]
         for rid in old:
             db.execute("DELETE FROM route_stops WHERE route_id = ?", (rid,))
             db.execute("DELETE FROM route_info WHERE id = ?", (rid,))
@@ -1642,6 +1761,7 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
     if jeju_ok and jeju_routes:
         added_routes += write_jeju(db, jeju_routes, known)
     write_gbis_stops(db, gbis_stops or {}, known)
+    write_seoul(db, seoul, known)
     # 노선 API 가 없는 강릉: 공공데이터포털 노선 파일 (정류장 정리보다 먼저)
     write_gangneung(db)
     # 완주 고산북부권 마을버스는 공공누리 제4유형이라 넣지 않음 (웹은 원본 링크, 2026-11-27)
@@ -1666,6 +1786,7 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
     write_files(db, FILES_DIR)
     for rid, no, s, e in gbis_routes:
         db.execute("INSERT OR REPLACE INTO gbis_routes(id,no,start_name,end_name) VALUES(?,?,?,?)", ("GGB" + rid, no, s, e))
+    drop_dead_gbis(db, gbis_routes, gbis_complete)
     # 노선 없는 정류장 숨기기 + 같은 방면에 쪼개진 정류장 한 점으로 (stop_hidden·stop_spot 표, 앱·웹이 읽음)
     import stop_spots
     h, n, g = stop_spots.apply(db)
@@ -2182,7 +2303,8 @@ def main():
         tago, complete = fetch_tago(fx, targets + fill, existing_routes(BASE_DB, [c for c, _ in fill]))
     except KeyError_ as e:
         sys.exit(KEY_HELP.format(code=e))
-    gbis = fetch_gbis(fx)
+    gbis_status = {}
+    gbis = fetch_gbis(fx, gbis_status)
     kotsa = fetch_kotsa(fx)
     report = compare(kotsa, fetch_tago_lists(fx, kotsa_cities(BASE_DB))) if kotsa else {}
     if report:
@@ -2204,12 +2326,14 @@ def main():
     new_used |= {"GGB" + str(r.get("stationId", "")).split(".")[0] for lst in gbis_stops.values() for r in lst}
     unserved_check = fetch_unserved_check(fx, BASE_DB, new_used)
     jeju = fetch_jeju()
+    seoul = fetch_seoul(fx)
     print(f"TAGO 도시 목록: {len(cities)}곳", flush=True)
     # 전주를 다 받지 못했으면 지난번에 올린 DB 에서 전주 노선을 가져옴
     prev = None if (jeonju and len(jeonju) > 1 and jeonju[1]) else fetch_prev_db(OUT / "prev_bus_stops.db")
     added, stops = write_db(BASE_DB, OUT / "bus_stops.db", tago, gbis, version, kotsa, tsb, complete=complete, served_api=jeonju, tago_cities=cities,
                             gbis_stops=gbis_stops, jeju=jeju, tsb_info=tsb_info, incheon_info=incheon_info,
-                            unserved_check=unserved_check, prev_db=prev, incheon_bis=incheon_bis)
+                            unserved_check=unserved_check, prev_db=prev, incheon_bis=incheon_bis,
+                            seoul=seoul, gbis_complete=gbis_status.get("complete", False))
     # 노선에는 있는데 좌표가 없어 지도에 안 나오던 새 정류장(전주시 자료로 들어온 노선의 완주군보건소 등)을 TAGO 정류소 검색으로 채움
     try:
         print(f"좌표 없던 노선 정류장 채움: {fill_route_stop_coords(OUT / 'bus_stops.db', fx)}곳", flush=True)
