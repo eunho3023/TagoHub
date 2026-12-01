@@ -18,7 +18,7 @@ class ArrivalTextTest {
         assertEquals("43초 · 1정류장 전", ArrivalText.line(BusArrival("r", "5", null, "일반차량", 1, 43)))
         assertEquals("정류장 도착", ArrivalText.line(BusArrival("r", "5", null, null, 0, 20)))   // 0정류장 전 = 이미 와 있음
         assertEquals("정보없음", ArrivalText.line(BusArrival("r", "5", null, null, null, null)))
-        assertEquals("곧 도착 · 15정류장 전 · 저상", ArrivalText.line(guide, elapsedSec = 900))       // 시간이 지나면 0 에서 멈춤 (10초마다 새로 받음)
+        assertEquals("잠시 후 · 15정류장 전 · 저상", ArrivalText.line(guide, elapsedSec = 900))       // 시간이 다 줄었는데 아직 멀면 "곧 도착" 이 아니라 "잠시 후" (2026-12-01)
         assertEquals("2분 05초", Fmt.arrival(125))
     }
 
