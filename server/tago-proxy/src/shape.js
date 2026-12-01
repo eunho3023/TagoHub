@@ -794,8 +794,13 @@ export async function shapeCron(env, fetcher = fetch, now = Date.now()) {
   if (!env.DB) return null;
   await ensureTable(env.DB);
   await ensureQueue(env.DB);
+  // 사람들이 연 노선 중 정류장이 바뀌었거나 직선이 섞인 것(줄 prio 2)은 버스 자리·직선 고치기보다 먼저.
+  // 예전엔 그 둘이 할 일이 있는 동안 줄이 돌지 않아, 정류장이 바뀐 인천 47번이 20분 넘게 예전 선이었음 (2026-12-01)
+  const urgent = await env.DB.prepare("SELECT route_id FROM shape_queue WHERE prio >= 2 LIMIT 1").first().catch(() => null);
   // 2분에 한 번: 실제 버스 GPS 가 충분히 쌓인 노선 하나(사람들이 보는 노선 먼저)를 그 길로 다시 만듦
-  if (Math.floor(now / 60000) % 2 === 0) {
+  if (urgent) {
+    // 아래 줄에서 바로 만듦
+  } else if (Math.floor(now / 60000) % 2 === 0) {
     const g = await gpsCron(env, fetcher).catch(() => null);
     if (g) return g;
   } else {

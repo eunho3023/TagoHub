@@ -183,6 +183,33 @@ test("예약 작업: 노선 묶음을 줄에 넣고, 1분마다 하나씩 만들
   assert.ok(queue.has("R1"));
 });
 
+test("예약 작업: 정류장이 바뀐 노선(줄 prio 2)은 버스 자리 작업보다 먼저", async () => {
+  const { shapeCron } = await import("../src/shape.js");
+  const asked = [];
+  const queue = new Map([["R9", { route_id: "R9", city: null, no: null, prio: 2, tries: 0 }]]);
+  const db = {
+    prepare: (sql) => {
+      asked.push(sql);
+      const exec = (a) => ({
+        first: async () => {
+          if (sql.startsWith("SELECT route_id FROM shape_queue WHERE prio")) return [...queue.values()].find((j) => j.prio >= 2) || null;
+          if (sql.startsWith("SELECT route_id, city, no, tries FROM shape_queue")) return [...queue.values()][0] || null;
+          if (sql.startsWith("SELECT v FROM shape_meta")) return { v: "12" };
+          return null;
+        },
+        all: async () => ({ results: [] }),
+        run: async () => { if (sql.startsWith("DELETE FROM shape_queue")) queue.delete(a[0]); },
+      });
+      return { bind: (...a) => exec(a), run: async () => {}, first: async () => exec([]).first(), all: async () => exec([]).all() };
+    },
+  };
+  const env = { DB: db, ASSETS: { fetch: async () => ({ ok: false, json: async () => ({}) }) } };
+  // 짝수 분(버스 자리 작업 차례)이어도 줄의 R9 를 먼저 (정류장을 못 받아 줄에서 뺌)
+  const r = await shapeCron(env, async () => ({ ok: false }), 120000);
+  assert.equal(r.id, "R9");
+  assert.ok(!asked.some((s) => s.includes("gps_routes")));
+});
+
 test("지역 공식 노선 모양: 서울·경기·전주", async () => {
   const { officialShape, jeonjuDrawing } = await import("../src/shape.js");
   assert.deepEqual(jeonjuDrawing('<RFC30><code>000</code><list class="object"><vtxx>127.1</vtxx><vtxy>35.8</vtxy></list><list><vtxx>127.2</vtxx><vtxy>35.9</vtxy></list></RFC30>'), [[35.8, 127.1], [35.9, 127.2]]);
