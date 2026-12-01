@@ -4,19 +4,38 @@
 # 다시 실행해도 됨: 앱 토큰은 local.properties 에 있으면 그대로 씀 (앱을 다시 빌드하지 않아도 되게).
 # 키와 토큰은 화면에 보여 주지 않음. 공공데이터포털 키는 local.properties 의 TAGO_SERVICE_KEY 를 그대로 씀.
 # npx 가 경고를 stderr 로 내도 멈추지 않게 (PowerShell 5.1 은 그것을 오류로 봄). 실패는 아래에서 직접 확인
-# -SkipSecrets: 비밀 값은 지난 배포 때 넣은 그대로 두고 화면·자료·서버 코드만 올림 (키가 바뀌지 않았을 때, 약 25분 빠름)
-param([switch]$SkipSecrets)
+# -SkipSecrets: 비밀 값은 지난 배포 때 넣은 그대로 두고 화면·자료·서버 코드만 올림
+#   (2026-12-01 부터는 비밀 값을 한 번에 올리고 바뀌지 않았으면 저절로 건너뛰어서 거의 쓸 일 없음)
+# -ForceSecrets: 바뀐 게 없어도 비밀 값을 다시 올림 (Cloudflare 화면에서 지웠거나 고쳤을 때)
+# -NewToken: 저장해 둔 Cloudflare 토큰을 버리고 새로 붙여 넣음 (토큰을 바꿨을 때)
+# Cloudflare 토큰은 처음 한 번만 붙여 넣으면 이 Windows 계정으로만 풀리게 잠가(DPAPI) %LOCALAPPDATA%\TagoHub\cf-token.dat 에 둠
+param([switch]$SkipSecrets, [switch]$ForceSecrets, [switch]$NewToken)
 $ErrorActionPreference = 'Continue'
 Set-Location $PSScriptRoot
 $props = Join-Path $PSScriptRoot '..\..\local.properties'
 if (-not (Test-Path $props)) { throw 'local.properties 를 찾지 못했어요 (TagoHub 폴더에 있어야 함)' }
 
+# 토큰: 환경 변수 → 저장해 둔 것(이 Windows 계정만 풀 수 있음) → 처음이면 붙여 넣기 (명령으로 치지 않아 기록에 안 남음)
+$stateDir = Join-Path $env:LOCALAPPDATA 'TagoHub'
+if (-not (Test-Path $stateDir)) { New-Item -ItemType Directory $stateDir | Out-Null }
+$tokenFile = Join-Path $stateDir 'cf-token.dat'
+function PlainOf($secure) { return [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)) }
+if ($NewToken -and (Test-Path $tokenFile)) { Remove-Item $tokenFile -Force; Write-Host '저장해 둔 Cloudflare 토큰을 지웠어요. 새 토큰을 붙여 넣어 주세요.' }
+$tokenSaved = $false
+if (-not $env:CLOUDFLARE_API_TOKEN -and (Test-Path $tokenFile)) {
+    try {
+        $env:CLOUDFLARE_API_TOKEN = PlainOf ((Get-Content $tokenFile -Raw).Trim() | ConvertTo-SecureString)
+        $tokenSaved = $true
+        Write-Host '저장해 둔 Cloudflare 토큰을 씀 (바꾸려면 -NewToken)'
+    } catch { Remove-Item $tokenFile -Force -ErrorAction SilentlyContinue }
+}
 if (-not $env:CLOUDFLARE_API_TOKEN) {
-    $sec = Read-Host 'Cloudflare API 토큰을 붙여 넣고 Enter (화면에는 안 보여요)' -AsSecureString
-    $env:CLOUDFLARE_API_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+    $sec = Read-Host 'Cloudflare API 토큰을 붙여 넣고 Enter (화면에는 안 보여요, 다음부터는 묻지 않음)' -AsSecureString
+    $env:CLOUDFLARE_API_TOKEN = PlainOf $sec
 }
 # 붙여 넣을 때 딸려 온 공백·줄바꿈은 뺌 (한 글자라도 더 붙으면 Cloudflare 가 거절함)
 $env:CLOUDFLARE_API_TOKEN = $env:CLOUDFLARE_API_TOKEN.Trim()
+if (-not $env:CLOUDFLARE_API_TOKEN) { Write-Host '토큰이 비어 있어요. 아무것도 올리지 않았어요.' -ForegroundColor Red; exit 1 }
 
 $lines = Get-Content $props -Encoding UTF8
 function Prop([string]$name) {
@@ -59,9 +78,16 @@ if ($db -and $db.uuid) {
     Write-Host '  "Authentication error" 나 권한 이야기가 나오면: API 토큰에 Account - D1 - Edit 권한을 더한 뒤 다시 실행'
     # 토큰 자체가 틀리면(9106) 뒤 단계도 모두 실패하므로 여기서 멈춤
     if ($d1Why -match '9106|Authentication failed \(status: 400\)') {
-        Write-Host '  API 토큰이 맞지 않아요 (Cloudflare 가 거절). 토큰을 다시 복사해서 처음부터 실행해 주세요. 아무것도 올리지 않았어요.' -ForegroundColor Red
+        # 저장해 둔 토큰이 거절되면(지웠거나 바꿈) 버려서 다음 실행 때 새로 묻게
+        Remove-Item $tokenFile -Force -ErrorAction SilentlyContinue
+        Write-Host '  API 토큰이 맞지 않아요 (Cloudflare 가 거절). 저장해 둔 토큰은 지웠어요. 다시 실행해서 새 토큰을 붙여 넣어 주세요. 아무것도 올리지 않았어요.' -ForegroundColor Red
         exit 1
     }
+}
+# 처음 붙여 넣은 토큰이 Cloudflare 에서 통하면 저장 (이 Windows 계정으로만 풀림)
+if (-not $tokenSaved -and $null -ne $dbs) {
+    ($env:CLOUDFLARE_API_TOKEN | ConvertTo-SecureString -AsPlainText -Force | ConvertFrom-SecureString) | Set-Content $tokenFile -Encoding ASCII
+    Write-Host '  Cloudflare 토큰을 저장했어요. 다음부터는 붙여 넣지 않아도 돼요.'
 }
 
 Write-Host '준비: 정류장·노선 자료 조각 만드는 중 (웹·PC 버전용, 최신 DB 를 받아서)...'
@@ -109,15 +135,14 @@ $pagesRoot = Join-Path $PSScriptRoot 'pages'
 Push-Location $pagesRoot
 $null = (& npx --yes wrangler@4.45.0 pages project create $pagesProject --production-branch main 2>&1 | Out-String)
 Pop-Location
-# 비밀 값은 타볼까에 (값은 화면에 쓰지 않음)
+# 비밀 값은 모아 뒀다가 아래에서 한 번에 올림 (값은 화면에 쓰지 않음).
+# 예전엔 하나씩 15번 따로 올려서 이 단계만 25분쯤 걸렸음 (2026-12-01)
+$secrets = [ordered]@{}
 function PutSecret([string]$name, [string]$value) {
-    if (-not $value -or $SkipSecrets) { return }
-    Push-Location $pagesRoot
-    $value | & npx --yes wrangler@4.45.0 pages secret put $name --project-name $pagesProject | Out-Null
-    Pop-Location
+    if ($value) { $script:secrets[$name] = $value }
 }
 
-if ($SkipSecrets) { Write-Host '1/3 비밀 값: 지난 배포 때 넣은 그대로 둠 (-SkipSecrets)' } else { Write-Host '1/3 비밀 값 넣는 중...' }
+Write-Host '1/3 비밀 값 모으는 중...'
 $appToken = Prop 'TAGO_PROXY_TOKEN'
 if (-not $appToken) { $appToken = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 PutSecret 'APP_TOKEN' $appToken
@@ -129,7 +154,7 @@ foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUB
     if (-not $v -and $fallback.ContainsKey($name)) { $v = Prop $fallback[$name] }
     if ($v) {
         PutSecret $name $v
-        Write-Host "  $name 넣음"
+        Write-Host "  $name 준비"
     } else {
         Write-Host "  $name 없음 (건너뜀)"
     }
@@ -184,6 +209,39 @@ if (Test-Path $gs) {
     }
 } else {
     Write-Host '  app/google-services.json 없음 → 웹 제보는 깃허브로'
+}
+
+# 모은 비밀 값을 한 번에 (wrangler pages secret bulk). 지난번에 올린 것과 같으면 건너뜀 (값 대신 지문만 저장)
+$secretJson = $secrets | ConvertTo-Json -Compress
+$sha = [Security.Cryptography.SHA256]::Create()
+$secretHash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($secretJson))) -replace '-', ''
+$hashFile = Join-Path $stateDir 'secrets.sha256'
+$lastHash = if (Test-Path $hashFile) { (Get-Content $hashFile -Raw).Trim() } else { '' }
+if ($SkipSecrets) {
+    Write-Host '  비밀 값: 지난 배포 때 넣은 그대로 둠 (-SkipSecrets)'
+} elseif (-not $ForceSecrets -and $secretHash -eq $lastHash) {
+    Write-Host "  비밀 값 $($secrets.Count)개: 지난번과 같아서 건너뜀 (다시 올리려면 -ForceSecrets)"
+} else {
+    Write-Host "  비밀 값 $($secrets.Count)개 한 번에 올리는 중..."
+    $tmp = Join-Path $stateDir ('secrets-' + [guid]::NewGuid().ToString('N') + '.json')
+    try {
+        [IO.File]::WriteAllText($tmp, $secretJson, (New-Object Text.UTF8Encoding $false))
+        Push-Location $pagesRoot
+        $sout = (& npx --yes wrangler@4.45.0 pages secret bulk $tmp --project-name $pagesProject 2>&1 | Out-String)
+        $sok = $LASTEXITCODE -eq 0
+        Pop-Location
+    } finally {
+        Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    }
+    if ($sok) {
+        Set-Content $hashFile $secretHash -Encoding ASCII
+        Write-Host '  비밀 값 올림'
+    } else {
+        Remove-Item $hashFile -Force -ErrorAction SilentlyContinue
+        Write-Host '  비밀 값을 올리지 못했어요 (다음 실행 때 다시 올림). 이유:' -ForegroundColor Yellow
+        # wrangler 메시지에서 오류 줄만 (값은 들어 있지 않음)
+        ($sout -split "`n" | Where-Object { $_ -match 'ERROR|error|Authentication|permission|code:' } | Select-Object -First 6) | ForEach-Object { Write-Host "    $_" }
+    }
 }
 
 Write-Host '2/3 local.properties 에 서버 주소(타볼까) 적는 중...'
