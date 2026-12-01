@@ -26,6 +26,8 @@ import stop_spots  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "app/src/main/assets"
 RELEASE_DB = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/bus_stops.db.gz"
+# 전국 노선 길 (pipeline/build_national_shapes.py 가 표준노드링크로 만들어 자료 새로고침 때 올림, 2026-12-01)
+RELEASE_KR_SHAPES = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/bus_route_shapes_kr.tsv.gz"
 BUCKETS = 1024
 # 파일 하나가 25MB 를 넘으면 올라가지 않으므로 큰 DB 는 빼고, 나머지 자료 파일만
 SKIP_FILES = {"bus_stops.db"}
@@ -83,6 +85,23 @@ def fetch_release_db(tmp: pathlib.Path, opener=None, sleep=time.sleep, tries=REL
     return None
 
 
+def fetch_release_kr_shapes(tmp: pathlib.Path, opener=None) -> dict:
+    """전국 노선 길 TSV(Release data-latest) → {앱 노선 id: [(위도, 경도)...]}. 못 받으면 {} (그 노선은 서버가 카카오로)"""
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=300))
+    try:
+        req = urllib.request.Request(RELEASE_KR_SHAPES, headers={"User-Agent": "TagoHub-build"})
+        with opener(req) as r:
+            gz = r.read()
+        path = tmp / "bus_route_shapes_kr.tsv"
+        path.write_bytes(gzip.decompress(gz))
+        got = seoul_shapes(path, prefix="")
+        print(f"전국 노선 길: {len(got)}개", flush=True)
+        return got
+    except Exception as e:
+        print(f"전국 노선 길을 받지 못했어요 (서버가 카카오로 만듦): {e}", flush=True)
+        return {}
+
+
 def encode_polyline(pts, precision: int = 5) -> str:
     """[(위도, 경도)...] → Google polyline 문자열"""
     f = 10 ** precision
@@ -125,7 +144,7 @@ def seoul_shapes(path: pathlib.Path, prefix: str = "SEB") -> dict:
     return out
 
 
-def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSETS) -> dict:
+def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSETS, kr_shapes: dict = None) -> dict:
     if out.exists():
         shutil.rmtree(out)
     db = sqlite3.connect(db_path)
@@ -200,6 +219,9 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     for name in ("bus_route_shapes_ic.tsv", "bus_route_shapes_dg.tsv"):   # 인천·대구 (앱 id 그대로)
         for rid, pts in seoul_shapes(assets / name, prefix="").items():
             shapes[bucket(rid)][rid] = encode_polyline(pts)
+    # + 그 밖의 전국 노선: 표준노드링크로 정류장 사이를 이은 길 (위 공식·지역 자료가 있는 노선은 그대로)
+    for rid, pts in (kr_shapes or {}).items():
+        shapes[bucket(rid)].setdefault(rid, encode_polyline(pts))
     for b, g in shapes.items():
         dump(out / "shapes" / f"{b}.json", g)
     cities = {c: n for c, n in db.execute("SELECT code, name FROM cities")}
@@ -232,6 +254,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--db")
     ap.add_argument("--out", default=str(ROOT / "server/tago-proxy/public/data"))
+    ap.add_argument("--kr-shapes", help="전국 노선 길 TSV (없으면 Release data-latest 에서 받음)")
     ap.add_argument("--allow-app-db", action="store_true", help="최신 DB 를 못 받으면 앱 안 옛 DB 로라도 만듦 (배포에는 쓰지 말 것)")
     a = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
@@ -241,7 +264,8 @@ def main(argv=None):
                 print("웹 자료를 만들지 않았어요: 옛 DB 로 만들면 웹 정류장·노선이 예전으로 돌아가요. 잠시 뒤 다시 실행해 주세요.", flush=True)
                 return 2
             db = ASSETS / "bus_stops.db"
-        m = build(db, pathlib.Path(a.out))
+        kr = seoul_shapes(pathlib.Path(a.kr_shapes), prefix="") if a.kr_shapes else fetch_release_kr_shapes(pathlib.Path(tmp))
+        m = build(db, pathlib.Path(a.out), kr_shapes=kr)
     print(f"웹 자료 만듦: 칸 {m['tiles']}개, 이름 {m['names']}개, 노선 묶음 {m['routeBuckets']}개, 자료 파일 {m['files']}개 → {a.out}", flush=True)
     return 0
 

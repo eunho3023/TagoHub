@@ -634,10 +634,12 @@ async function gpsStored(db, id) {
 }
 
 /**
- * 자료 조각 shapes/ 의 공공 자료 노선 길을 앱이 올린 모양보다 먼저 쓰는 지역 (2026-12-01):
- * 인천(ICB, 인천 BIS 링크 + 표준노드링크), 대구(DGB, 대구 버스 도로를 먼저 고른 표준노드링크)
+ * 자료 조각 shapes/ 의 공공 자료 노선 길을 앱이 올린 모양보다 먼저 쓰는 노선 (2026-12-01):
+ * 인천(ICB, 인천 BIS 링크 + 표준노드링크), 대구(DGB, 대구 버스 도로를 먼저 고른 표준노드링크),
+ * 그 밖의 전국 노선(pipeline/build_national_shapes.py, 표준노드링크로 정류장 사이를 이은 길 — 조각에 있는 노선만).
+ * 서울·경기·전주는 공식 경로 API 가 먼저(OFFICIAL_FIRST)
  */
-export const FILE_FIRST = /^(ICB\d{9}|DGB\d{10})$/;
+export const FILE_FIRST = /^(?!SEB|GGB|JUB)[A-Z]{3}[0-9A-Za-z_-]{1,29}$/;
 /** 자료 조각 shapes/{묶음}.json 의 공식 노선 길 (정류장 90% 가 100m 안을 지날 때만, 노선이 바뀌었으면 null) */
 export async function fileShape(env, id) {
   if (!FILE_FIRST.test(id) || !env.ASSETS) return null;
