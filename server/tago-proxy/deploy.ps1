@@ -4,6 +4,8 @@
 # 다시 실행해도 됨: 앱 토큰은 local.properties 에 있으면 그대로 씀 (앱을 다시 빌드하지 않아도 되게).
 # 키와 토큰은 화면에 보여 주지 않음. 공공데이터포털 키는 local.properties 의 TAGO_SERVICE_KEY 를 그대로 씀.
 # npx 가 경고를 stderr 로 내도 멈추지 않게 (PowerShell 5.1 은 그것을 오류로 봄). 실패는 아래에서 직접 확인
+# -SkipSecrets: 비밀 값은 지난 배포 때 넣은 그대로 두고 화면·자료·서버 코드만 올림 (키가 바뀌지 않았을 때, 약 25분 빠름)
+param([switch]$SkipSecrets)
 $ErrorActionPreference = 'Continue'
 Set-Location $PSScriptRoot
 $props = Join-Path $PSScriptRoot '..\..\local.properties'
@@ -109,13 +111,13 @@ $null = (& npx --yes wrangler@4.45.0 pages project create $pagesProject --produc
 Pop-Location
 # 비밀 값은 타볼까에 (값은 화면에 쓰지 않음)
 function PutSecret([string]$name, [string]$value) {
-    if (-not $value) { return }
+    if (-not $value -or $SkipSecrets) { return }
     Push-Location $pagesRoot
     $value | & npx --yes wrangler@4.45.0 pages secret put $name --project-name $pagesProject | Out-Null
     Pop-Location
 }
 
-Write-Host '1/3 비밀 값 넣는 중...'
+if ($SkipSecrets) { Write-Host '1/3 비밀 값: 지난 배포 때 넣은 그대로 둠 (-SkipSecrets)' } else { Write-Host '1/3 비밀 값 넣는 중...' }
 $appToken = Prop 'TAGO_PROXY_TOKEN'
 if (-not $appToken) { $appToken = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') }
 PutSecret 'APP_TOKEN' $appToken
