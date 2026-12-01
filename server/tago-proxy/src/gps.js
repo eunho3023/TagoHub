@@ -31,13 +31,18 @@ export async function recordGps(db, routeId, city, xml) {
   const pts = busPoints(xml);
   if (!pts.length) return 0;
   await ensureGps(db);
+  const cellOf = (p) => `${Math.round(p.lat * CELL)}_${Math.round(p.lng * CELL)}`;
+  // 칸 수는 새로 생긴 칸만큼 더함 (예전엔 예약 작업이 매분 칸을 처음부터 다시 셌음: 많이 보는 노선은 한 번에 4,000줄, 2026-12-02)
+  const cells = [...new Set(pts.map(cellOf))];
+  const had = ((await db.prepare(`SELECT cell FROM gps_cells WHERE route_id = ? AND cell IN (${cells.map(() => "?").join(",")})`).bind(routeId, ...cells).all()).results || []).length;
+  const fresh = Math.max(0, cells.length - had);
   const stmts = pts.map((p) => {
-    const cell = `${Math.round(p.lat * CELL)}_${Math.round(p.lng * CELL)}`;
+    const cell = cellOf(p);
     return db.prepare("INSERT INTO gps_cells (route_id, cell, lat, lng, ord, n) VALUES (?, ?, ?, ?, ?, 1) ON CONFLICT(route_id, cell) DO UPDATE SET n = MIN(n + 1, 1000000), ord = COALESCE(excluded.ord, ord)")
       .bind(routeId, cell, Math.round(p.lat * 1e6) / 1e6, Math.round(p.lng * 1e6) / 1e6, Number.isFinite(p.ord) ? p.ord : null);
   });
-  stmts.push(db.prepare("INSERT INTO gps_routes (route_id, city, cells) VALUES (?, ?, 0) ON CONFLICT(route_id) DO UPDATE SET city = COALESCE(excluded.city, city)")
-    .bind(routeId, /^\d{1,6}$/.test(city || "") ? city : null));
+  stmts.push(db.prepare("INSERT INTO gps_routes (route_id, city, cells) VALUES (?, ?, ?) ON CONFLICT(route_id) DO UPDATE SET city = COALESCE(excluded.city, city), cells = cells + excluded.cells")
+    .bind(routeId, /^\d{1,6}$/.test(city || "") ? city : null, fresh));
   await db.batch(stmts);
   return pts.length;
 }
@@ -162,14 +167,12 @@ export async function nextGpsRoute(db, nowMs = Date.now()) {
     }
     if (ids.length) {
       const q = ids.map(() => "?").join(",");
-      await db.prepare(`UPDATE gps_routes SET cells = (SELECT COUNT(*) FROM gps_cells c WHERE c.route_id = gps_routes.route_id) WHERE route_id IN (${q})`).bind(...ids).run();
       const pick = await db.prepare(`SELECT route_id, city, cells FROM gps_routes WHERE route_id IN (${q}) AND cells >= 30 AND cells > built * 1.3 ORDER BY tried ASC, cells DESC LIMIT 1`).bind(...ids).first();
       if (pick) return pick;
     }
   } catch (_) { /* 관심 노선 표가 아직 없음 */ }
-  // 관심 노선 밖은 10분에 한 번만 (칸 세기·전체 고르기가 매분 1,400줄씩 읽었음, 하루 100만 줄)
+  // 관심 노선 밖은 10분에 한 번만 (전체 고르기가 매분 460줄씩 읽었음)
   if (Math.floor(nowMs / 60000) % 10 !== 0) return null;
-  await db.prepare("UPDATE gps_routes SET cells = (SELECT COUNT(*) FROM gps_cells c WHERE c.route_id = gps_routes.route_id) WHERE route_id IN (SELECT route_id FROM gps_routes ORDER BY tried ASC LIMIT 20)").run();
   return db.prepare("SELECT route_id, city, cells FROM gps_routes WHERE cells >= 30 AND cells > built * 1.3 ORDER BY tried ASC, cells DESC LIMIT 1").first();
 }
 
@@ -179,8 +182,9 @@ export async function gpsPoints(db, id) {
 }
 
 export async function markGps(db, id, cells, built) {
-  await db.prepare("UPDATE gps_routes SET tried = ?, built = CASE WHEN ? THEN ? ELSE built END WHERE route_id = ?")
-    .bind(Math.floor(Date.now() / 1000), built ? 1 : 0, cells, id).run();
+  // 모양을 만들어 볼 때 받은 칸 수로 맞춤 (더해 온 칸 수가 어긋났어도 여기서 바로잡힘)
+  await db.prepare("UPDATE gps_routes SET tried = ?, cells = ?, built = CASE WHEN ? THEN ? ELSE built END WHERE route_id = ?")
+    .bind(Math.floor(Date.now() / 1000), cells, built ? 1 : 0, cells, id).run();
 }
 
 /**

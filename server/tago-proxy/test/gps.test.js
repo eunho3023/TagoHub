@@ -14,9 +14,11 @@ test("버스 위치 응답에서 좌표·순번만 (차량 번호는 버림, 한
 
 test("노선별 약 5m 칸에 더함 (한 번 묶어 쓰기)", async () => {
   const batches = [];
-  const db = { prepare: (sql) => ({ bind: (...a) => ({ sql, a }), run: async () => {} }), batch: async (s) => { batches.push(s); } };
+  const db = { prepare: (sql) => ({ bind: (...a) => ({ sql, a, all: async () => ({ results: [] }) }), run: async () => {} }), batch: async (s) => { batches.push(s); } };
   assert.equal(await recordGps(db, "DGB3000814000", "22", xml), 1);
   const ins = batches[0].find((x) => x.sql.startsWith("INSERT INTO gps_cells"));
+  // 새 칸 하나 → 노선 칸 수에 1 더함 (매분 다시 세지 않음)
+  assert.equal(batches[0].find((x) => x.sql.startsWith("INSERT INTO gps_routes")).a[2], 1);
   assert.deepEqual(ins.a.slice(0, 2), ["DGB3000814000", "716000_2572000"]);
   assert.ok(!JSON.stringify(batches).includes("1234"), "차량 번호는 저장하지 않음");
   assert.equal(await recordGps(db, "bad id!", "22", xml), 0);
