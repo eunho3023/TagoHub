@@ -412,3 +412,21 @@ test("인천: 자료 조각 공식 길이 정류장과 맞으면 앱 모양보�
   assert.ok(FILE_FIRST.test("TSB316000042") && FILE_FIRST.test("GMB10-230") && FILE_FIRST.test("BSB5200017000"));
   assert.ok(!FILE_FIRST.test("GGB200000013") && !FILE_FIRST.test("JUB305001001") && !FILE_FIRST.test("../x"));
 });
+
+test("정류장이 바뀌어 저장 모양이 새 정류장을 안 지나면 열 때 다시 만듦 (movedStops)", async () => {
+  const { movedStops, signature, encode } = await import("../src/shape.js");
+  const line = [[37.50, 126.67], [37.52, 126.67]];
+  const row = (sig) => ({ sig, poly: encode(line, 5) });
+  const onLine = [[37.50, 126.67], [37.51, 126.67], [37.52, 126.67]];
+  // 두 정류장이 선에서 약 350m (인천 47번 루원이편한세상하늘채·신현쇼핑처럼)
+  const moved = [[37.50, 126.67], [37.505, 126.674], [37.51, 126.674], [37.52, 126.67]];
+  assert.equal(movedStops(row("v7:3:old:k"), moved), true);
+  // 서명이 같으면(정류장이 그대로) 다시 만들지 않음
+  assert.equal(movedStops(row(signature(moved) + ":k"), moved), false);
+  // 정류장은 바뀌었어도 새 정류장이 선 위면 그대로
+  assert.equal(movedStops(row("v7:9:old:k"), onLine), false);
+  // 하나만 멀면(터미널 안 정류장 등) 그대로
+  assert.equal(movedStops(row("v7:9:old:k"), [[37.50, 126.67], [37.51, 126.674], [37.52, 126.67]]), false);
+  assert.equal(movedStops(null, moved), false);
+  assert.equal(movedStops(row("v7:3:old:k"), null), false);
+});

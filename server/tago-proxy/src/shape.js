@@ -345,6 +345,20 @@ export function fitsStops(path, stops, maxM = 100, ratio = 0.85) {
   return stops.filter((s) => distToPath(s, path) <= maxM).length >= stops.length * ratio;
 }
 
+/**
+ * 정류장이 바뀌어(서명이 다름) 저장 모양이 새 정류장을 지나지 않음: 100m 넘게 떨어진 정류장이 둘 이상.
+ * 이런 모양은 줄에 넣고 그대로 주면 줄이 밀릴 때 몇 시간 예전 길이 보여서(2026-12-01 인천 47번, 신현쇼핑 342m) 열 때 바로 다시 만듦
+ */
+export function movedStops(row, stops) {
+  if (!row || !row.poly || !stops || stops.length < 2 || String(row.sig || "").startsWith(signature(stops))) return false;
+  let line;
+  try { line = decode(String(row.poly), 5); } catch (_) { return false; }
+  if (line.length < 2) return false;
+  let far = 0;
+  for (const s of stops) if (distToPath(s, line) > 100 && ++far > 1) return true;
+  return false;
+}
+
 /** 정류장 목록이 바뀌면 다시 만들게 하는 표시 */
 export function signature(stops) {
   const f = stops[0], l = stops[stops.length - 1];
@@ -686,6 +700,7 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   const hit = await cache.match(key);
   if (hit) return hit;
 
+  let movedOld = null;
   const getStops = async () => (await routeStops(env, id)) || (await ggRouteStops(env, id, fetcher)) || (await jeonjuRouteStops(env, id, fetcher)) || (await tagoRouteStops(env, id, city, fetcher));
   // 저장해 둔 모양이 있으면 바로 줌: 정류장 목록(전주 버스·TAGO)을 받아 지금 노선과 맞는지 보는 건 뒤에서 하고,
   // 달라졌으면 예약 작업 줄 맨 앞에 넣어 다시 만듦. 예전엔 맞는지 보느라 처음 여는 노선마다 정류장 목록을 기다려
@@ -693,7 +708,10 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   if (env.DB) {
     await ensureTable(env.DB);
     const row = await env.DB.prepare("SELECT sig, poly, made FROM shapes WHERE route_id = ?").bind(id).first().catch(() => null);
-    if (row && row.poly && !staleStraight(row)) {
+    // 정류장이 바뀌어 저장 모양이 새 정류장을 안 지나면 아래에서 지금 다시 만듦 (못 만들면 저장 모양을 그대로)
+    const nowStops = row && row.poly && !String(row.sig).endsWith(":g") ? await routeStops(env, id).catch(() => null) : null;
+    if (movedStops(row, nowStops)) movedOld = row.poly;
+    else if (row && row.poly && !staleStraight(row)) {
       ctx.waitUntil((async () => {
         const st = await getStops().catch(() => null);
         if (!st || st.length < 2) return;
@@ -711,7 +729,7 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   const stops = await getStops();
   if (!stops || stops.length < 2 || stops.length > MAX_STOPS) return new Response("no shape", { status: 404, headers: HEAD });
   const sig = signature(stops) + (useKakao ? ":k" : "");
-  let poly = null, partial = false, old = null;
+  let poly = null, partial = false, old = movedOld;
   if (env.DB) {
     await ensureTable(env.DB);
     const got = await storedShape(env.DB, id, sig);
