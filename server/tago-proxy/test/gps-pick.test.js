@@ -21,7 +21,7 @@ test("GPS 노선 고르기: 관심 노선 먼저(색인으로 몇 줄만), 관�
   db.raw.exec(`CREATE TABLE route_interest (route_id TEXT PRIMARY KEY, city TEXT, score REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;`);
   await nextGpsRoute(db, now);   // 표 만들기
   const cells = (id, n) => { for (let i = 0; i < n; i++) db.raw.prepare("INSERT INTO gps_cells VALUES (?, ?, 37, 127, ?, 1)").run(id, "c" + i, i); };
-  db.raw.prepare("INSERT INTO gps_routes (route_id, city, cells, built, tried) VALUES ('HOT', '21', 0, 0, 5), ('COLD', '21', 0, 0, 0)").run();
+  db.raw.prepare("INSERT INTO gps_routes (route_id, city, cells, built, tried) VALUES ('HOT', '21', 40, 0, 5), ('COLD', '21', 40, 0, 0)").run();
   cells("HOT", 40); cells("COLD", 40);
   db.raw.prepare("INSERT INTO route_interest VALUES ('HOT', '21', 9, ?, 0)").run(now);
   assert.equal((await nextGpsRoute(db, now)).route_id, "HOT");                  // 덜 해 본 COLD 보다 관심 노선

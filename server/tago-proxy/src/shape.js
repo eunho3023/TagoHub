@@ -794,7 +794,9 @@ async function gpsCron(env, fetcher) {
   const sig = signature(stops);
   const row = await env.DB.prepare("SELECT poly FROM shapes WHERE route_id = ?").bind(id).first();
   const base = row?.poly ? decode(row.poly, 5) : stops.map((s) => [s[0], s[1]]);
-  const res = gpsShape(await gpsPoints(env.DB, id), base, stops);
+  const pts = await gpsPoints(env.DB, id);
+  job.cells = pts.length;
+  const res = gpsShape(pts, base, stops);
   if (res.shape && fitsStops(res.shape, stops, 60, 0.85)) {
     const routeNo = await dataRouteNo(env, id);
     const k = routeNo && (env.KAKAO_REST_KEY || "").trim() ? ":k" : "";
