@@ -11,10 +11,12 @@ export const PLACE_KINDS = {
   buslane: { label: "전", color: "#0277bd", zoom: 11 },
   oneway: { label: "일", color: "#c62828", zoom: 16 },
   crosswalk: { label: "횡", color: "#455a64", zoom: 17 },
+  ibk: { label: "기", color: "#0b5bab", zoom: 13 },
 };
 /** 레이어 고르기에 보이는 이름 (topis.js) */
 export const PLACE_NAMES = { toilet: "공중화장실", wheel: "전동휠체어 충전기", drowsy: "졸음쉼터", mobility: "교통약자 이동지원센터", transfer: "환승센터",
-  repair: "자동차 정비소", buslane: "버스전용차로", oneway: "일방통행", crosswalk: "횡단보도" };
+  repair: "자동차 정비소", buslane: "버스전용차로", oneway: "일방통행", crosswalk: "횡단보도",
+  ibk: "기업은행 지점" };   // ibk: 기업은행_영업점 정보조회 + 브이월드 좌표 (pipeline/build_ibk_branches.py, 2026-12-02)
 /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
 export const PLACE_MAX = 120;
 const MAX_TILES = 12;

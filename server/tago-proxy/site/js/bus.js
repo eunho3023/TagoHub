@@ -200,6 +200,9 @@ export function stopScreen(root, p) {
   let refresh = null, downNote = null;
   // 막차가 끊겼을 때: 근처 700m 정류장 중 시간표상 아직 다니는 노선이 있는 곳 [{s, m, routes}] (한 번만 찾음)
   let late = null;
+  // 정류장 주변 상권 이름 (상가정보 주요상권, 서버 /w/pub/zone): 한 번만 묻고, 받으면 다시 그림
+  let zone = null;
+  B.stopZone(stop).then((z) => { if (z && z.name) { zone = z; draw(); } }).catch(() => {});
   const loadLate = async () => {
     late = "loading";
     const now = B.kstMinute();
@@ -244,7 +247,7 @@ export function stopScreen(root, p) {
     else if (live.partial && downNote) status = downNote + ". 일부 도착이 빠졌을 수 있어요.";
     else if (!rows.length) status = "이 정류장에 서는 버스 정보가 없어요";
     else if (!arr.length) status = "지금 도착 예정인 버스가 없어요";
-    const sub = [city, stop.no ? "정류장 번호 " + stop.no : null, toward ? toward + " 방면" : null].filter(Boolean).join(" · ");
+    const sub = [city, stop.no ? "정류장 번호 " + stop.no : null, toward ? toward + " 방면" : null, zone ? zone.name + (zone.inside ? " 상권" : " 상권 근처") : null].filter(Boolean).join(" · ");
     // 이 정류장 노선이 다 끊겼으면(첫차·막차를 아는 노선 모두 운행 시간 밖) 근처에서 아직 다니는 노선
     const ended = both && live?.state === "ok" && !arr.length && B.allEnded(rows.map((r) => (r.sum && r.sum.last ? r.sum : infos.get(r.id))).filter(Boolean), B.kstMinute());
     if (ended && late == null) loadLate();
