@@ -30,7 +30,28 @@ export function storesAt(kind, b) {
 export function storeDots(list) {
   return (list || []).map((x) => ({ id: "st:" + x.id, lat: x.lat, lng: x.lng, color: STORE_KINDS[x.kind].color, ring: "#fff", r: 8, label: STORE_KINDS[x.kind].label }));
 }
-export function storeCard(x) {
+const bldgMemo = new Map();
+/** 같은 건물 가게 [{name, category, floor}] (서버 /w/pub/building, 건물마다 한 번) */
+export function buildingStores(key) {
+  if (!key) return Promise.resolve([]);
+  if (!bldgMemo.has(key)) {
+    if (bldgMemo.size > 200) bldgMemo.clear();
+    bldgMemo.set(key, getJson("w/pub/building", { key }).then((r) => r.places || []).catch(() => { bldgMemo.delete(key); return []; }));
+  }
+  return bldgMemo.get(key);
+}
+/** 가게 카드. fill(html) 을 주면 같은 건물 가게를 받아 아래에 붙여 다시 그림 */
+export function storeCard(x, fill = null) {
   const sub = [x.category || STORE_KINDS[x.kind].name, x.address].filter(Boolean).join(" · ");
-  return `<div><b>${esc(x.name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}<small>소상공인시장진흥공단 상가정보${x.dist != null ? " · 지도 가운데에서 " + distText(x.dist) : ""}</small></div>`;
+  const head = `<b>${esc(x.name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}`;
+  const foot = `<small>소상공인시장진흥공단 상가정보${x.dist != null ? " · 지도 가운데에서 " + distText(x.dist) : ""}</small>`;
+  if (fill && x.bldg) {
+    buildingStores(x.bldg).then((list) => {
+      const others = list.filter((s) => s.name !== x.name);
+      if (!others.length) return;
+      const shown = others.slice(0, 12).map((s) => (s.floor ? s.floor + "층 " : "") + s.name + (s.category ? " (" + s.category + ")" : ""));
+      fill(`<div>${head}<small>같은 건물${x.building ? " " + esc(x.building) : ""} 가게 ${others.length}곳: ${esc(shown.join(" · "))}${others.length > 12 ? " 외" : ""}</small>${foot}</div>`);
+    });
+  }
+  return `<div>${head}${foot}</div>`;
 }

@@ -287,7 +287,7 @@ export function trafficLayer(onChange) {
       }
       if (id.startsWith("st:")) {
         const x = (stores[id.slice(3).split(":")[0]] || []).find((v) => "st:" + v.id === id);
-        return x ? storeCard(x) : null;
+        return x ? storeCard(x, fill) : null;
       }
       if (id.startsWith("gas:")) {
         const x = gases.find((v) => "gas:" + v.id === id);

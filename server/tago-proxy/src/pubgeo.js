@@ -10,6 +10,8 @@ import { encodeKey } from "./proxy.js";
 const VWORLD = "https://api.vworld.kr/req/";
 const OPINET = "https://www.opinet.co.kr/api/aroundAll.do";
 const SDSC = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInRadius";
+const SDSC_ZONE = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeZoneInRadius";
+const SDSC_BLDG = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInBuilding";
 const COORD = /^-?\d{1,3}(\.\d{1,17})?$/;
 const HEADERS = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" };
 
@@ -264,7 +266,79 @@ export function pubRequest(pathname, search) {
       },
     };
   }
+  // 정류장 주변 상권 이름 (상가정보 주요상권 약 1,200곳, 2026-12-02). 정류장 좌표(공개 자료)만 보냄
+  if (pathname === "/w/pub/zone") {
+    const lat = p.get("lat"), lng = p.get("lng");
+    if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
+    const la = (Math.round(+lat * 2000) / 2000).toFixed(4), lo = (Math.round(+lng * 2000) / 2000).toFixed(4);
+    return {
+      cacheKey: `zone?lat=${la}&lng=${lo}`, ttl: 7 * 86400,
+      async run(env, get) {
+        const qs = new URLSearchParams({ radius: "500", cx: lo, cy: la, type: "json" });
+        return sdscZone(await get(`${SDSC_ZONE}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), +la, +lo) || { none: true };   // 상권 밖 (시골 정류장 대부분): 빈 답도 오래 저장
+      },
+    };
+  }
+  // 같은 건물 가게 (가게 점을 누르면, 건물관리번호로)
+  if (pathname === "/w/pub/building") {
+    const key = p.get("key") || "";
+    if (!/^\d{10,30}$/.test(key)) return null;
+    return {
+      cacheKey: `bldg?key=${key}`, ttl: 86400,
+      async run(env, get) {
+        const qs = new URLSearchParams({ key, type: "json", numOfRows: "300", pageNo: "1" });
+        return { places: sdscBuilding(await get(`${SDSC_BLDG}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`)) };
+      },
+    };
+  }
   return null;
+}
+
+/** "POLYGON ((x y, x y, …))" → [[lat, lng]] (바깥 고리만) */
+function polygonOf(s) {
+  const m = /\(\(([^()]+)\)/.exec(String(s || ""));
+  if (!m) return [];
+  return m[1].split(",").map((q) => q.trim().split(/\s+/).map(Number)).filter((v) => v.length >= 2 && v.every(Number.isFinite)).map(([x, y]) => [y, x]);
+}
+function inside(lat, lng, poly) {
+  let hit = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [ai, oi] = poly[i], [aj, oj] = poly[j];
+    if ((ai > lat) !== (aj > lat) && lng < ((oj - oi) * (lat - ai)) / (aj - ai) + oi) hit = !hit;
+  }
+  return hit;
+}
+/**
+ * 주요상권 반경 응답 → 이 자리가 들어간 상권 {name, no, inside: true}, 없으면 200m 안 가장 가까운 상권 {…, inside: false, dist}, 그것도 없으면 null.
+ * (상권은 역 출구·대학가 같은 이름: "강남역9번 출구")
+ */
+export function sdscZone(body, lat, lng) {
+  const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
+  let best = null;
+  for (const it of items) {
+    const name = String(it.mainTrarNm || "").trim(), poly = polygonOf(it.coords);
+    if (!name || poly.length < 3) continue;
+    if (inside(lat, lng, poly)) return { name, no: String(it.trarNo || ""), inside: true };
+    const d = Math.min(...poly.map(([a, o]) => meters(lat, lng, a, o)));
+    if (d <= 200 && (!best || d < best.dist)) best = { name, no: String(it.trarNo || ""), inside: false, dist: Math.round(d) };
+  }
+  return best;
+}
+/** 건물 안 가게 응답 → [{name, category, floor}] (층 낮은 순, 같은 이름은 하나) */
+export function sdscBuilding(body) {
+  const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
+  const seen = new Set(), out = [];
+  for (const it of items) {
+    const nm = String(it.bizesNm || "").trim(), br = String(it.brchNm || "").trim();
+    if (!nm) continue;
+    const name = br ? `${nm} ${br}` : nm;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const f = String(it.flrNo || "").trim();
+    out.push({ name, category: String(it.indsSclsNm || "").trim() || null, floor: f || null });
+  }
+  const fl = (f) => (f == null ? 0.5 : /^B|지하/i.test(f) ? -parseInt(f.replace(/\D/g, "") || "1", 10) : parseInt(f, 10) || 0.5);
+  return out.sort((a, b) => fl(a.floor) - fl(b.floor));
 }
 
 /**
@@ -299,13 +373,14 @@ export function sdscStores(body, lat, lng, keep = null, bad = null, need = null)
     const name = br ? `${nm} ${br}` : nm, k = storeKey(name);
     if (out.some((p) => p.k === k && meters(p.lat, p.lng, la, lo) < 30)) continue;
     out.push({ k, name, address: it.rdnmAdr || it.lnoAdr || null, lat: la, lng: lo,
-      category: String(it.indsSclsNm || "").trim() || null, dist: Math.round(meters(lat, lng, la, lo)) });
+      category: String(it.indsSclsNm || "").trim() || null, dist: Math.round(meters(lat, lng, la, lo)),
+      bldg: /^\d{10,30}$/.test(String(it.bldMngNo || "")) ? String(it.bldMngNo) : null, building: String(it.bldNm || "").trim() || null });
   }
   return out.sort((a, b) => a.dist - b.dist).map(({ k, ...p }) => p);
 }
 
 /** 키 이름 (없으면 그 요청은 500) */
-const NEEDS = { "/w/pub/place": "VWORLD_KEY", "/w/pub/address": "VWORLD_KEY", "/w/pub/where": "VWORLD_KEY", "/w/pub/gas": "OPINET_KEY", "/w/pub/store": "DATA_GO_KR_KEY" };
+const NEEDS = { "/w/pub/place": "VWORLD_KEY", "/w/pub/address": "VWORLD_KEY", "/w/pub/where": "VWORLD_KEY", "/w/pub/gas": "OPINET_KEY", "/w/pub/store": "DATA_GO_KR_KEY", "/w/pub/zone": "DATA_GO_KR_KEY", "/w/pub/building": "DATA_GO_KR_KEY" };
 
 /** GET /w/pub/... (src/index.js). limit: 저장에 없을 때만 주소마다 분당 제한 */
 export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit = null } = {}) {
@@ -329,7 +404,7 @@ export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit
     delete data.short;
     const out = new Response(JSON.stringify(data), { headers: { ...HEADERS, "Cache-Control": "public, max-age=" + (short ? 300 : job.ttl), "X-Cache": "MISS" } });
     // 빈 결과는 짧게 (공공기관이 잠깐 안 될 때 하루 동안 빈 답이 나가지 않게)
-    const empty = Array.isArray(data.places) ? !data.places.length : Array.isArray(data.stations) ? !data.stations.length : !data.name;
+    const empty = Array.isArray(data.places) ? !data.places.length : Array.isArray(data.stations) ? !data.stations.length : !data.name && !data.none;
     if (cache) {
       const keep = out.clone();
       if (empty || short) keep.headers.set("Cache-Control", "public, max-age=300");

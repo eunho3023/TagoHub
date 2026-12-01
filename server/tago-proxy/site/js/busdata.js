@@ -4,6 +4,17 @@ import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cac
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
 
+const zoneMemo = new Map();
+/** 정류장 주변 상권 {name, inside} 또는 null (상가정보 주요상권, 서버 /w/pub/zone, 정류장마다 한 번) */
+export function stopZone(stop) {
+  if (!stop || !Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) return Promise.resolve(null);
+  const k = stop.lat.toFixed(4) + "," + stop.lng.toFixed(4);
+  if (!zoneMemo.has(k)) {
+    if (zoneMemo.size > 300) zoneMemo.clear();
+    zoneMemo.set(k, getJson("w/pub/zone", { lat: stop.lat.toFixed(5), lng: stop.lng.toFixed(5) }).then((r) => (r && r.name ? r : null)).catch(() => { zoneMemo.delete(k); return null; }));
+  }
+  return zoneMemo.get(k);
+}
 /** 화면에 보일 노선 번호: 포항 TAGO "206(기본)" → "206", "206(기본-자명경유)" → "206(자명경유)" (앱 Mappers.routeNo 와 같음) */
 export const cleanNo = (s) => String(s ?? "").replace(/\(기본\)/g, "").replace(/\(기본-/g, "(").trim();
 

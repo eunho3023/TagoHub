@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -168,4 +168,35 @@ test("상가정보 요청: 분류·좌표 검사, 50m 칸, 가까운 반경부�
   assert.deepEqual(seen.map((u) => new URL(u).searchParams.get("radius")), ["300", "800"]);
   assert.ok(seen[0].includes("serviceKey=a%2Fb%2Bc") && seen[0].includes("indsSclsCd=G20405") && seen[0].startsWith("https://apis.data.go.kr/B553077/"));
   assert.equal((await handlePub(new Request(url), url, {}, { waitUntil() {} }, { fetcher })).status, 500);   // 키 없음
+});
+
+test("상권 이름: 자리가 들어간 상권, 없으면 200m 안 가장 가까운 상권, 그것도 없으면 null (상가정보 주요상권)", () => {
+  const sq = (x, y, d) => `POLYGON ((${x - d} ${y - d}, ${x + d} ${y - d}, ${x + d} ${y + d}, ${x - d} ${y + d}, ${x - d} ${y - d}))`;
+  const body = { body: { items: [
+    { trarNo: "1", mainTrarNm: "강남역9번 출구", coords: sq(127.0276, 37.4979, 0.001) },
+    { trarNo: "2", mainTrarNm: "역삼역2번 출구", coords: sq(127.0366, 37.5006, 0.001) },
+  ] } };
+  assert.deepEqual(sdscZone(body, 37.4979, 127.0276), { name: "강남역9번 출구", no: "1", inside: true });
+  const n = sdscZone(body, 37.4979, 127.0300);      // 상권 밖 약 120m
+  assert.equal(n.name, "강남역9번 출구"); assert.equal(n.inside, false); assert.ok(n.dist > 50 && n.dist <= 200);
+  assert.equal(sdscZone(body, 37.51, 127.06), null);
+  assert.equal(sdscZone({ body: { items: [] } }, 37.5, 127), null);
+});
+
+test("같은 건물 가게: 층 낮은 순(지하 먼저), 지점명 붙이고 같은 이름은 하나", () => {
+  const body = { body: { items: [
+    { bizesNm: "스타벅스", brchNm: "강남역점", indsSclsNm: "카페", flrNo: "2" },
+    { bizesNm: "오!맛난집", indsSclsNm: "김밥/만두/분식", flrNo: "B1" },
+    { bizesNm: "스타벅스", brchNm: "강남역점", indsSclsNm: "카페", flrNo: "2" },
+    { bizesNm: "온리프의원", indsSclsNm: "피부/비뇨기과 의원", flrNo: "" },
+  ] } };
+  assert.deepEqual(sdscBuilding(body).map((s) => s.name), ["오!맛난집", "온리프의원", "스타벅스 강남역점"]);
+  assert.equal(sdscBuilding(body)[2].floor, "2");
+});
+
+test("상권·건물 요청 모양: 좌표·건물관리번호만, 잘못된 값은 거절", () => {
+  assert.equal(pubRequest("/w/pub/zone", "?lat=37.49791&lng=127.02762").cacheKey, "zone?lat=37.4980&lng=127.0275");
+  assert.equal(pubRequest("/w/pub/zone", "?lat=abc&lng=127"), null);
+  assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg?key=1165010800113180008019994");
+  assert.equal(pubRequest("/w/pub/building", "?key=../x"), null);
 });
