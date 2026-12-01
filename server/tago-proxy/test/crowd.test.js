@@ -9,7 +9,7 @@ globalThis.window = noop;
 // edits.js 가 불러올 때 거는 주기 확인(setInterval)이 테스트를 끝나지 못하게 붙잡지 않게
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { crowdSeoul, crowdGyeonggi, arrivalParts, atOrigin, markWaiting, passed, jeonjuType, jeonjuNo, inService, kstMinute } = await import("../site/js/busdata.js");
+const { crowdSeoul, crowdGyeonggi, arrivalParts, atOrigin, markWaiting, passed, jeonjuType, jeonjuNo, inService, kstMinute, markDeparting, nextDeparture, departText, carryArrivals } = await import("../site/js/busdata.js");
 
 test("혼잡·빈자리: 서울 congestion·isFullFlag, 경기 crowded·remainSeatCnt (앱 Crowd 와 같게)", () => {
   assert.equal(crowdSeoul(3, 0), "여유");
@@ -281,4 +281,27 @@ test("노선 화면 머리줄은 정류장 화면과 같은 도착 예정 시간
   assert.equal(officialHeadline(name, [a(3, 240, { estimated: true })], 0), null);
   assert.equal(officialHeadline(name, [a(2, 164)], OFFICIAL_MAX_AGE_SEC + 1), null);
   assert.equal(officialHeadline(name, [], 0), null);
+});
+
+test("전주 도착: 같은 자리 버스는 남은 시간을 이어 세고, 기점에 선 버스는 출발 시각표로, 멀면 '잠시 후' (앱과 같음, 2026-12-01)", () => {
+  // 같은 정류장·같은 정류장 수로 다시 와도(95초) 다 줄어든 값을 되돌리지 않음 → 지나간 버스로 빠짐
+  const at = 1_000_000;
+  const prev = { state: "ok", at, list: [{ routeId: "JUB1", prevStops: 1, arrSeconds: 95, atStop: "평화그린2차아파트" }] };
+  const again = carryArrivals(prev, [{ routeId: "JUB1", prevStops: 1, arrSeconds: 95, atStop: "평화그린2차아파트" }], at + 120_000);
+  assert.equal(again[0].arrSeconds, -25);
+  assert.equal(passed(again[0], 0), true);
+  // 다음 정류장으로 움직였으면 새 값
+  assert.equal(carryArrivals(prev, [{ routeId: "JUB1", prevStops: 0, arrSeconds: 20, atStop: "평화동도미소드림아파트" }], at + 120_000)[0].arrSeconds, 20);
+  // 기점에 선 버스
+  const d = markDeparting("평화동종점", [{ routeId: "JUB2", prevStops: 5, arrSeconds: 312, atStop: "평화동종점", vehicleType: "저상버스" }])[0];
+  assert.equal(d.departing, true);
+  assert.equal(arrivalParts(d, 0).join(" · "), "기점 출발 전 · 5정류장 전 · 저상");
+  assert.equal(arrivalParts({ ...d, departInSec: 720 }, 120).join(" · "), "10분 후 출발 · 5정류장 전 · 저상");
+  assert.equal(passed({ ...d, arrSeconds: 10 }, 1000), false);
+  assert.equal(nextDeparture([21 * 60 + 10, 21 * 60 + 40], 21 * 3600 + 28 * 60), 720);
+  assert.equal(nextDeparture([20 * 60], 21 * 3600), null);
+  assert.equal(departText(20), "곧 출발");
+  // 예상 시간이 다 줄었는데 두 정류장 넘게 남으면
+  assert.equal(arrivalParts({ prevStops: 2, arrSeconds: 100 }, 90)[0], "잠시 후");
+  assert.equal(arrivalParts({ prevStops: 1, arrSeconds: 100 }, 90)[0], "곧 도착");
 });
