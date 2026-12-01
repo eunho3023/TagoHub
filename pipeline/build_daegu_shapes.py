@@ -89,8 +89,8 @@ class BusRoads:
 
 
 def route_line(stops, roads):
-    """정류장 차례대로 도로로 이은 선과, 도로로 이은 칸의 몫"""
-    pts, matched = [], 0
+    """정류장 차례대로 도로로 이은 선과, 도로로 이은 칸의 몫, 도로를 못 찾아 직선으로 남은 가장 긴 조각(m)"""
+    pts, matched, gap = [], 0, 0.0
     for a, b in zip(stops, stops[1:]):
         # 먼저 빠듯하게, 못 찾으면 조금 넉넉하게 (버스 도로가 크게 돌아가는 곳: 버스 도로가 아니면 3배 멀게 치므로 골목으로는 잘 안 샘)
         seg = (roads.between(a, b, factor=1.4, slack=80.0, dev=0.35) or roads.between(a, b, factor=1.8, slack=150.0, dev=0.5)) if ic.meters(a, b) > 30 else [a, b]
@@ -98,11 +98,13 @@ def route_line(stops, roads):
             matched += 1
         elif ic.meters(a, b) <= 30:
             matched += 1
+        else:
+            gap = max(gap, roads.off_road(a, b))
         seg = seg or [a, b]
         for p in seg:
             if not pts or ic.meters(pts[-1], p) > 1:
                 pts.append(p)
-    return pts, (matched / max(1, len(stops) - 1))
+    return pts, (matched / max(1, len(stops) - 1)), gap
 
 
 def daegu_lines(folder=None):
@@ -139,8 +141,9 @@ def main(argv=None):
         if len(stops) < 2:
             continue
         tried += 1
-        line, share = route_line(stops, roads)
-        if share >= MATCHED_SHARE and ic.fits(line, stops, 40, 0.95):
+        line, share, gap = route_line(stops, roads)
+        # 직선으로 남은 조각이 길면(공원·단지를 가로지름) 쓰지 않음 → 카카오 모양
+        if share >= MATCHED_SHARE and gap <= ic.MAX_GAP_M and ic.fits(line, stops, 40, 0.95):
             ok[rid] = line
     pathlib.Path(a.out).write_text("".join(ic.tsv_line(rid, pts) + "\n" for rid, pts in sorted(ok.items())), encoding="utf-8")
     print(f"대구 노선 길: 정류장 있는 노선 {tried}개 중 저장 {len(ok)}개 → {a.out}")

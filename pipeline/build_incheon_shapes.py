@@ -190,6 +190,18 @@ class Roads:
                         best[li] = (d, li, off, pt, si)
         return sorted(best.values())[:k]
 
+    def off_road(self, p, q, step=15.0, lim=25.0):
+        """p→q 직선 중 표준 도로에서 lim 넘게 떨어진 길이(m): 곧은 도로 위 직선은 0, 공원·단지를 가로지르면 큼"""
+        n = max(1, int(meters(p, q) / step))
+        off = 0
+        for k in range(n + 1):
+            t = k / n
+            pt = (p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t)
+            s = self.snaps(pt, k=1)
+            if not s or s[0][0] > lim:
+                off += 1
+        return off * meters(p, q) / (n + 1)
+
     def _tree(self, start, limit):
         """start 노드에서 limit m 안 가장 짧은 길 (거리, 앞 링크)"""
         key = (start, int(limit))
@@ -310,10 +322,16 @@ def node_coords(rows):
     return out
 
 
-def route_lines(link_rows, coords, routes=None, roads=None):
+# 도로 모양을 못 찾아 직선으로 남은 조각 중 도로 밖(공원·아파트 단지)을 지나는 길이가 이보다 길면 그 노선은 쓰지 않음
+# (2026-12-01: 1번이 가정동 공원·아파트를 300m 넘게 가로질렀음 → 카카오 모양으로 둠). 곧은 도로 위 직선은 괜찮음
+MAX_GAP_M = 60.0
+
+
+def route_lines(link_rows, coords, routes=None, roads=None, gaps=None):
     """링크현황 → {ICB+노선아이디: [(위도, 경도)...]}: 링크순번 차례로 논리링크 시작·끝 노드(없으면 링크 시작·끝 노드),
     1m 안 겹친 점은 하나. routes 가 있으면 그 노선만.
-    roads([Roads])가 있으면 같은 링크가 이어지는 줄을 묶어, 그 링크 시작·끝 교차로 사이 실제 도로 모양을 정류소 사이만 잘라 씀"""
+    roads([Roads])가 있으면 같은 링크가 이어지는 줄을 묶어, 그 링크 시작·끝 교차로 사이 실제 도로 모양을 정류소 사이만 잘라 씀
+    (빠듯하게 못 찾으면 넉넉하게 한 번 더). gaps(dict)를 주면 노선마다 도로를 못 찾아 직선으로 남은 가장 긴 조각(m)을 적음"""
     per = {}
     for r in link_rows:
         rid = r.get("노선아이디", "").strip()
@@ -344,10 +362,13 @@ def route_lines(link_rows, coords, routes=None, roads=None):
                 runs.append([lid, [a, b], fa, fb])
         pts = []
         for lid, mids, fa, fb in runs:
-            g = roads.between(fa, fb) if roads else None
+            g = (roads.between(fa, fb) or roads.between(fa, fb, factor=1.8, slack=150.0, dev=0.5)) if roads else None
             a, b = mids[0], mids[-1]
             # 도로 모양이 있으면 첫 점~끝 점 사이를 도로로, 없으면 정류소를 하나하나 지나는 직선
             seg = cut(g, a, b) if g and a and b else mids
+            if gaps is not None and roads and not (g and a and b):
+                ms = [p for p in mids if p]
+                gaps[key] = max([gaps.get(key, 0.0)] + [roads.off_road(p, q) for p, q in zip(ms, ms[1:])])
             for p in seg:
                 if p and (not pts or meters(pts[-1], p) > 1):
                     pts.append(p)
@@ -426,11 +447,14 @@ def main(argv=None):
     if a.nodelink:
         roads = Roads(a.nodelink)
         print(f"표준노드링크 도로망: 인천 근처 노드 {len(roads.nodes)}개, 링크 {len(roads.links)}개")
-    lines = route_lines(link_rows, coords, routes, roads)
+    gaps = {}
+    lines = route_lines(link_rows, coords, routes, roads, gaps if roads else None)
     if roads:
         got = sum(1 for v in roads.cache.values() if v)
         print(f"도로 모양을 찾은 링크 {got}개 / {len(roads.cache)}개 (나머지는 교차로 사이 직선)")
-    ok = {rid: pts for rid, pts in lines.items() if fits(pts, stops.get(rid, []))}
+    ok = {rid: pts for rid, pts in lines.items() if fits(pts, stops.get(rid, [])) and gaps.get(rid, 0.0) <= MAX_GAP_M}
+    if roads:
+        print(f"도로 밖을 {MAX_GAP_M:.0f}m 넘게 가로지르는 직선이 있는 노선 {sum(1 for v in gaps.values() if v > MAX_GAP_M)}개는 뺌 (카카오 모양으로)")
     pathlib.Path(a.out).write_text("".join(tsv_line(rid, pts) + "\n" for rid, pts in sorted(ok.items())), encoding="utf-8")
     print(f"인천 노선 길: 노드 {len(coords)}개, 앱 인천 노선 {len(routes)}개 중 링크 있음 {len(lines)}개, "
           f"정류장과 맞음 {len(ok)}개 → {a.out}")
