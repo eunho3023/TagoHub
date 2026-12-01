@@ -284,10 +284,32 @@ export async function extraChecks(env, now = Date.now()) {
     const ago = now - cron.v, ok = ago < 10 * 60 * 1000;
     out.push({ name: "cron", label: "예약 작업 (1분마다)", ok, msg: ok ? "" : `${min(ago)}분째 안 돎 · 노트북 중계 확인 필요`, ms: null, at: cron.v, lastOk: cron.v, failSince: ok ? null : cron.v });
   }
+  // 이번 주 노선 자료: 지난주보다 정류장 순서가 바뀐·새로 생긴·없어진 노선 (자료 갱신 build_data.route_changes → 웹 자료 manifest).
+  // 정보만 보여 줌. 한 지역에서 노선 30% 넘게 한꺼번에 없어지면 자료가 잘못 받아진 것일 수 있어 고장으로
+  const ch = await routeChangesCheck(env).catch(() => null);
+  if (ch) out.push(ch);
   // 오늘 하루 한도를 넘은 서비스 (실제 요청에서 알아본 것)
   const rows = (await env.DB.prepare("SELECT svc, at, first FROM api_quota WHERE at >= ?").bind(kstMidnight(now)).all().catch(() => null))?.results || [];
   for (const r of rows) out.push({ name: "quota:" + r.svc, label: (QUOTA_LABELS[r.svc] || r.svc) + " 하루 한도", ok: false, msg: "오늘 하루 요청 한도 초과 · 밤 12시에 풀려요", ms: null, at: r.at, lastOk: null, failSince: r.first });
   return out;
+}
+
+/** 웹 자료 manifest.json 의 routeChanges → 상태 줄 하나 (없으면 null) */
+export async function routeChangesCheck(env) {
+  if (!env.ASSETS) return null;
+  const r = await env.ASSETS.fetch(new Request("https://assets.local/data/manifest.json"));
+  if (!r.ok) return null;
+  const m = await r.json();
+  const ch = m.routeChanges || {};
+  const moved = Object.entries(ch).filter(([, v]) => v.changed + v.added + v.removed > 0)
+    .sort((a, b) => (b[1].changed + b[1].added + b[1].removed) - (a[1].changed + a[1].added + a[1].removed));
+  if (!Object.keys(ch).length) return null;
+  const odd = moved.filter(([, v]) => v.removed > 20 && v.removed > 0.3 * (v.routes + v.removed));
+  const parts = moved.slice(0, 6).map(([k, v]) => `${k} ${[v.changed && `순서 ${v.changed}`, v.added && `새 ${v.added}`, v.removed && `없어짐 ${v.removed}`].filter(Boolean).join("·")}`);
+  const at = m.built ? m.built * 1000 : null;
+  return { name: "route_changes", label: "이번 주 노선 바뀜 (지난주와 견줌)", ok: odd.length === 0, info: true, changes: ch,
+    msg: (odd.length ? `확인 필요: ${odd.map(([k]) => k).join("·")} 노선이 한꺼번에 많이 없어짐 · ` : "") + (parts.join(", ") || "바뀐 노선 없음"),
+    ms: null, at, lastOk: odd.length ? null : at, failSince: odd.length ? at : null };
 }
 
 /** /w/health */

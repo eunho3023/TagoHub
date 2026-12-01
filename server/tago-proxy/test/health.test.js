@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reason, checkOne, healthCron, healthDue, handleHealth, CHECKS, HEALTH_EVERY_MS, quotaService, noteQuota, clearQuota, extraChecks, kstMidnight, _resetQuotaMemo } from "../src/health.js";
+import { reason, checkOne, healthCron, healthDue, handleHealth, CHECKS, HEALTH_EVERY_MS, quotaService, noteQuota, clearQuota, extraChecks, kstMidnight, _resetQuotaMemo, routeChangesCheck } from "../src/health.js";
 
 test("고장 이유: 키 문제·한도 초과·제공처 오류를 사람이 읽을 말로", () => {
   assert.equal(reason(401, "Unauthorized"), "인증 실패 (키 확인 필요: HTTP 401)");
@@ -161,4 +161,16 @@ test("한도 초과로 적은 서비스가 다시 정상으로 답하면 그 줄
   assert.deepEqual(await names(now + 8 * 60000), ["quota:1613000/BusRouteInfoInqireService"]);
   // 기관 주소가 아니면 아무것도 안 함
   assert.equal(await clearQuota(env, "https://dapi.kakao.com/v2/local", now + 9 * 60000), false);
+});
+
+test("이번 주 노선 바뀜: 웹 자료 manifest 의 routeChanges 를 한 줄로, 한꺼번에 많이 없어지면 확인 필요", async () => {
+  const env = (ch) => ({ ASSETS: { fetch: async () => new Response(JSON.stringify({ built: 1000, routeChanges: ch })) } });
+  const a = await routeChangesCheck(env({ 서울: { routes: 720, changed: 12, added: 3, removed: 2 }, 부산: { routes: 300, changed: 0, added: 0, removed: 0 } }));
+  assert.equal(a.ok, true);
+  assert.equal(a.msg, "서울 순서 12·새 3·없어짐 2");
+  const b = await routeChangesCheck(env({ 경기: { routes: 3000, changed: 900, added: 2, removed: 3800 } }));
+  assert.equal(b.ok, false);
+  assert.match(b.msg, /^확인 필요: 경기/);
+  assert.equal(await routeChangesCheck(env({})), null);
+  assert.equal(await routeChangesCheck({}), null);
 });

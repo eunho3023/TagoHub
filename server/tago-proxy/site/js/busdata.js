@@ -4,6 +4,9 @@ import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cac
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
 
+/** 화면에 보일 노선 번호: 포항 TAGO "206(기본)" → "206", "206(기본-자명경유)" → "206(자명경유)" (앱 Mappers.routeNo 와 같음) */
+export const cleanNo = (s) => String(s ?? "").replace(/\(기본\)/g, "").replace(/\(기본-/g, "(").trim();
+
 // ── 자료 조각 주소 (pipeline/build_web_data.py 와 같게) ──
 function bucket(id) {
   let h = 0x811c9dc5;
@@ -362,7 +365,7 @@ async function tagoRoute(id, city) {
     .sort((a, b) => a.seq - b.seq);
   if (!stops.length) return null;
   const clockOf = (t) => (t && /^\d{3,4}$/.test(t) ? t.padStart(4, "0").replace(/(\d\d)(\d\d)/, "$1:$2") : null);
-  const no = info.routeno ? String(info.routeno) : "노선";
+  const no = info.routeno ? cleanNo(info.routeno) : "노선";
   const sum = { id, no, start: str(info.startnodenm), end: str(info.endnodenm), type: str(info.routetp), first: clockOf(info.startvehicletime), last: clockOf(info.endvehicletime),
     interval: int(info.intervaltime), intervalSat: int(info.intervalsattime), intervalSun: int(info.intervalsuntime) };
   return { id: currentId(id), no, start: sum.start, end: sum.end, city, region: null, type: sum.type, sum, stops };
@@ -475,7 +478,7 @@ async function liveStopRoutes(stop, same) {
   }
   for (const [city, node] of (await targets(stop)).tago) {
     jobs.push(getText("w/dg/1613000/BusSttnInfoInqireService/getSttnThrghRouteList", { cityCode: city, nodeid: currentId(node) }).then((x) => xmlRows(x).map((r) => ({
-      id: String(r.routeid || ""), no: String(r.routeno ?? ""), start: str(r.startnodenm), end: str(r.endnodenm), type: str(r.routetp), city,
+      id: String(r.routeid || ""), no: cleanNo(r.routeno), start: str(r.startnodenm), end: str(r.endnodenm), type: str(r.routetp), city,
     }))));
   }
   const res = await Promise.allSettled(jobs);
@@ -704,7 +707,7 @@ async function targets(stop) {
 
 async function tagoArrivals(city, node) {
   const rows = xmlRows(await getText("w/dg/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList", { cityCode: city, nodeId: currentId(node) }));
-  return rows.map((r) => ({ routeId: r.routeid || "", routeNo: r.routeno || "", routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city }));
+  return rows.map((r) => ({ routeId: r.routeid || "", routeNo: cleanNo(r.routeno), routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city }));
 }
 
 /** 정류장 실시간 도착: {state: "ok"|"unsupported"|"failed", list, at} */
@@ -889,7 +892,7 @@ export function routeInfo(id, city) {
     const r = xmlRows(await getText("w/dg/1613000/BusRouteInfoInqireService/getRouteInfoIem", { cityCode: city, routeId: currentId(id) }))[0];
     if (!r) return null;
     const clockOf = (t) => (t && /^\d{3,4}$/.test(t) ? t.padStart(4, "0").replace(/(\d\d)(\d\d)/, "$1:$2") : null);
-    return { id, no: str(r.routeno), start: str(r.startnodenm), end: str(r.endnodenm), type: str(r.routetp), first: clockOf(r.startvehicletime), last: clockOf(r.endvehicletime),
+    return { id, no: cleanNo(r.routeno) || null, start: str(r.startnodenm), end: str(r.endnodenm), type: str(r.routetp), first: clockOf(r.startvehicletime), last: clockOf(r.endvehicletime),
       interval: int(r.intervaltime), intervalSat: int(r.intervalsattime), intervalSun: int(r.intervalsuntime) };
   });
 }
