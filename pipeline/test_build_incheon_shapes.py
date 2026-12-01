@@ -67,6 +67,32 @@ def test_tsv_line_round_trip():
     assert b.tsv_line("ICB1", pts) == "ICB1\t37.45000,126.70000\t10,-20"
 
 
+def test_bis_route_stops_and_write():
+    import sqlite3
+    import build_data as bd
+    node = [
+        {"노드아이디": "1690000001", "노드명칭": "교차로", "노드정류소구분": "0", "X좌표": "175322", "Y좌표": "444369"},
+        {"노드아이디": "169000010", "노드명칭": "가정역", "노드정류소구분": "2", "X좌표": "175322", "Y좌표": "444369"},
+        {"노드아이디": "169000011", "노드명칭": "신현쇼핑", "노드정류소구분": "2", "X좌표": "175400", "Y좌표": "444200"},
+        {"노드아이디": "169000012", "노드명칭": "새 정류소", "노드정류소구분": "2", "X좌표": "175500", "Y좌표": "444100"},
+    ]
+    head = ["노선아이디", "링크순번", "논리링크시작노드아이디", "논리링크종료노드아이디", "상하행구분"]
+    link = [dict(zip(head, r)) for r in [("168000033", "1", "169000010", "1690000001", "상행"), ("168000033", "2", "1690000001", "169000011", "상행"),
+                                         ("168000033", "3", "169000011", "169000012", "하행")]]
+    seqs, stops = b.bis_route_stops(node, link)
+    assert seqs["168000033"] == [("169000010", "0"), ("169000011", "1"), ("169000012", "1")]
+    db = sqlite3.connect(":memory:")
+    db.executescript("""CREATE TABLE routes(id TEXT PRIMARY KEY, start_node TEXT, end_node TEXT);
+        CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT, name TEXT, lat REAL, lng REAL, updown TEXT, PRIMARY KEY(route_id, seq));
+        INSERT INTO routes VALUES('ICB168000033', NULL, NULL);
+        INSERT INTO route_stops VALUES('ICB168000033', 1, 'ICB000', '', NULL, NULL, '0');""")
+    assert bd.write_incheon_bis_stops(db, (seqs, stops), {"ICB169000010", "ICB169000011"}) == 1
+    rows = db.execute("SELECT seq, stop_id, name, updown FROM route_stops ORDER BY seq").fetchall()
+    assert rows == [(1, "ICB169000010", "", "0"), (2, "ICB169000011", "", "1"), (3, "ICB169000012", "새 정류소", "1")]
+    assert db.execute("SELECT start_node, end_node FROM routes").fetchone() == ("ICB169000010", "ICB169000012")
+    assert bd.write_incheon_bis_stops(db, None, set()) == 0
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
