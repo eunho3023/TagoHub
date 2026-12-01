@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bucket, build, buildKakao, chunks, decode, encode, fitsStops, handleShape, kakaoRidePath, removeDetours, signature, tagoStops, stopStraights, fillStraights } from "../src/shape.js";
+import { bucket, build, buildKakao, chunks, decode, encode, fitsStops, handleShape, kakaoRidePath, removeDetours, signature, tagoStops, stopStraights, fillStraights, kakaoGaps } from "../src/shape.js";
 
 test("노선 묶음 번호는 앱·자료 만들기와 같음", () => {
   assert.equal(bucket("BSB5200111000"), 992);
@@ -173,13 +173,13 @@ test("예약 작업: 노선 묶음을 줄에 넣고, 1분마다 하나씩 만들
   assert.equal(r2.saved, true);
   assert.ok(shapes.get("R1").sig.startsWith("v7:"));
   assert.ok(!queue.has("R1"));
-  assert.equal(meta.get("ver"), "12");
+  assert.equal(meta.get("ver"), "13");
   // 모양 만드는 방식이 바뀌면(판) 노선 묶음을 처음부터 다시 훑고, 지금 방식이 아닌(v8) 모양은 다시 만듦
   meta.set("bucket", "1024"); meta.set("ver", "8");
   shapes.set("R1", { sig: "v8:2:36.0000,127.0000:36.0100,127.0000:k", poly: "x" });
   const r3 = await shapeCron(env, osrm);
   assert.equal(r3.bucket, 0);
-  assert.equal(meta.get("ver"), "12");
+  assert.equal(meta.get("ver"), "13");
   assert.ok(queue.has("R1"));
 });
 
@@ -194,7 +194,7 @@ test("예약 작업: 정류장이 바뀐 노선(줄 prio 2)은 버스 자리 작
         first: async () => {
           if (sql.startsWith("SELECT route_id FROM shape_queue WHERE prio")) return [...queue.values()].find((j) => j.prio >= 2) || null;
           if (sql.startsWith("SELECT route_id, city, no, tries FROM shape_queue")) return [...queue.values()][0] || null;
-          if (sql.startsWith("SELECT v FROM shape_meta")) return { v: "12" };
+          if (sql.startsWith("SELECT v FROM shape_meta")) return { v: "13" };
           return null;
         },
         all: async () => ({ results: [] }),
@@ -429,4 +429,18 @@ test("정류장이 바뀌어 저장 모양이 새 정류장을 안 지나면 열
   assert.equal(movedStops(row("v7:9:old:k"), [[37.50, 126.67], [37.51, 126.674], [37.52, 126.67]]), false);
   assert.equal(movedStops(null, moved), false);
   assert.equal(movedStops(row("v7:3:old:k"), null), false);
+});
+
+test("카카오 모양: 길찾기가 끊긴 자리에서 정류장까지 곧게 이은 1km 넘는 직선도 고칠 대상 (공식 모양은 아님, 임실 2026-12-02)", async () => {
+  const s0 = [35.60, 127.28], mid = [35.6005, 127.29], s1 = [35.65, 127.30];   // mid 는 정류장 아님, mid→s1 약 5.6km
+  const line = [s0, mid, s1];
+  assert.deepEqual(stopStraights(line, [s0, s1]), []);                  // 예전 규칙: 양쪽 다 정류장일 때만
+  assert.deepEqual(stopStraights(line, [s0, s1], true), [1]);           // 한쪽 끝만 정류장이어도
+  assert.equal(kakaoGaps("abc:k"), true);
+  assert.equal(kakaoGaps("abc:k:o"), true);
+  assert.equal(kakaoGaps("abc"), false);
+  const osrm = async () => ({ ok: true, json: async () => ({ code: "Ok", routes: [{ geometry: encode([mid, [35.62, 127.295], s1], 6) }] }) });
+  const r = await fillStraights(line, [s0, s1], osrm, 20, true);
+  assert.equal(r.fixed, 1);
+  assert.equal(r.line.length, 4);
 });

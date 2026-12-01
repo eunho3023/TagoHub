@@ -597,17 +597,28 @@ export function longStraight(poly) {
  * 긴 노선은 요청 하나의 바깥 요청(45번)을 다 써서 뒤쪽 구간이 직선이 되고, 다섯 번 다시 해도 같아 그대로 저장되곤 했음
  * (2026-11-25 광주 1003 김대중컨벤션센터역 → 세하동 2.6km 직선, 길은 3.2km 있음)
  */
-export function stopStraights(line, stops) {
+export function stopStraights(line, stops, gaps = false) {
   const near = (p) => stops.some((q) => meters(p, q) <= 5);
   const out = [];
-  for (let i = 1; i < line.length; i++) if (meters(line[i - 1], line[i]) > STRAIGHT_M && near(line[i - 1]) && near(line[i])) out.push(i - 1);
+  for (let i = 1; i < line.length; i++) {
+    const d = meters(line[i - 1], line[i]);
+    const a = near(line[i - 1]), b = near(line[i]);
+    if ((d > STRAIGHT_M && a && b) || (gaps && d > GAP_M && (a || b))) out.push(i - 1);
+  }
   return out;
 }
+/**
+ * 카카오로 만든 모양(sig 에 ":k")은 길찾기가 중간에 끊긴 자리에서 다음 정류장까지 곧게 이은 조각도 고침: 한쪽 끝만 정류장인 [GAP_M] 넘는 직선.
+ * (2026-12-02 임실 임실-군청 7.3km·8.0km, 강진-동계 3.9km 직선 — 한쪽 끝이 정류장에서 100~600m 떨어져 위 규칙에 안 걸렸음)
+ * 공식 노선 모양에는 쓰지 않음 (공식 모양을 OSRM 으로 다시 잇지 않음)
+ */
+const GAP_M = 1000;
+export const kakaoGaps = (sig) => String(sig || "").includes(":k");
 /** 그런 조각을 두 정류장 사이 OSRM 길로 바꿈 (돌아가는 길은 안 씀: 직선의 1.8배 + 250m 안, removeDetours 와 같은 기준). {line, fixed, left} */
-export async function fillStraights(line, stops, fetcher, max = 20) {
+export async function fillStraights(line, stops, fetcher, max = 20, gaps = false) {
   const out = line.slice();
   let fixed = 0, tried = 0;
-  for (const i of stopStraights(line, stops).reverse()) {
+  for (const i of stopStraights(line, stops, gaps).reverse()) {
     if (tried++ >= max) break;
     const a = line[i], b = line[i + 1], d = meters(a, b);
     const o = await osrmPath([a, b], fetcher);
@@ -615,7 +626,7 @@ export async function fillStraights(line, stops, fetcher, max = 20) {
     out.splice(i, 2, a, ...o.slice(1, -1), b);
     fixed++;
   }
-  return { line: out, fixed, left: stopStraights(out, stops).length };
+  return { line: out, fixed, left: stopStraights(out, stops, gaps).length };
 }
 const noteFix = (db, id, city) => db.prepare("INSERT OR IGNORE INTO shape_fix (route_id, city, at) VALUES (?, ?, ?)").bind(id, /^\d{1,6}$/.test(city || "") ? city : null, Math.floor(Date.now() / 1000)).run();
 /** 예약 작업: 저장된 모양 하나의 정류장 사이 직선을 길로 (한 번에 20곳, 바깥 요청은 새로 45번) */
@@ -630,7 +641,7 @@ async function straightFixCron(env, fetcher) {
   if (!stops || stops.length < 2) { await done(); return { id, fix: "no stops" }; }
   let used = 0;
   const limited = async (u, o) => (++used > SUBREQ_BUDGET ? { ok: false } : fetcher(u, o));
-  const r = await fillStraights(decode(row.poly, 5), stops, limited);
+  const r = await fillStraights(decode(row.poly, 5), stops, limited, 20, kakaoGaps(row.sig));
   if (r.fixed) await env.DB.prepare("UPDATE shapes SET poly = ? WHERE route_id = ? AND sig = ?").bind(encode(r.line, 5), id, row.sig).run();
   // 다 고쳤거나 이번에 하나도 못 고쳤으면(그 구간은 길이 없음) 줄에서 뺌. 남았으면 다음 차례에 이어서
   if (!r.left || !r.fixed) await done();
@@ -717,7 +728,7 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
         const st = await getStops().catch(() => null);
         if (!st || st.length < 2) return;
         const want = signature(st) + (useKakao ? ":k" : "");
-        if (!String(row.sig).endsWith(":g") && stopStraights(decode(row.poly, 5), st).length) { await ensureQueue(env.DB); await noteFix(env.DB, id, city); }
+        if (!String(row.sig).endsWith(":g") && stopStraights(decode(row.poly, 5), st, kakaoGaps(row.sig)).length) { await ensureQueue(env.DB); await noteFix(env.DB, id, city); }
         if (row.sig === want || row.sig === want + ":g") return;
         await enqueue(env.DB, id, city, routeNo, row.sig === want + ":o" ? 1 : 2);
       })().catch(() => {}));
@@ -799,7 +810,7 @@ async function gpsCron(env, fetcher) {
 // 사람들이 연 노선(직선이 섞였던 것)이 먼저, 그다음 자료 조각의 모든 노선을 묶음 차례로 줄에 넣음
 const MAX_TRIES = 5;
 /** 모양 만드는 방식의 판 (바뀌면 예약 작업이 모든 노선 묶음을 다시 훑음) */
-const SHAPE_VER = "12"; // "11": 예전 방식으로 만든 긴 직선 모양을 다시 만듦 (STRAIGHT_FIX_AT). "12": 정류장 사이 직선이 든 저장 모양을 고칠 줄에 (stopStraights)
+const SHAPE_VER = "13"; // "13": 카카오 모양의 한쪽 끝만 정류장인 1km 넘는 직선도 고칠 줄에 (kakaoGaps, 임실). "11": 예전 방식으로 만든 긴 직선 모양을 다시 만듦 (STRAIGHT_FIX_AT). "12": 정류장 사이 직선이 든 저장 모양을 고칠 줄에 (stopStraights)
 /** 자료 조각 노선 정류장([순번, id, 이름, 위도, 경도, …])에 회차가 있고, 저장 모양에 500m 넘는 직선 조각이 있음 */
 export function turnStraight(stops, poly) {
   const pts = (stops || []).filter((s) => s[3] != null && s[4] != null).map((s) => [s[3], s[4]]);
@@ -857,7 +868,7 @@ export async function shapeCron(env, fetcher = fetch, now = Date.now()) {
         const pts = (rt.stops || []).filter((q) => q[3] != null && q[4] != null).map((q) => [q[3], q[4]]);
         let line = null;
         try { line = decode(String(has.poly || ""), 5); } catch (_) { line = null; }
-        if (line && pts.length && stopStraights(line, pts).length) await noteFix(env.DB, rid, rt.city);
+        if (line && pts.length && stopStraights(line, pts, kakaoGaps(has.sig)).length) await noteFix(env.DB, rid, rt.city);
       }
       if (has && !String(has.sig).endsWith(":g") && (turnStraight(rt.stops, has.poly) || staleStraight(has))) {
         await env.DB.prepare("DELETE FROM shapes WHERE route_id = ?").bind(rid).run();
