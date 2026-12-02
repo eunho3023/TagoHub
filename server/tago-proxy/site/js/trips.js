@@ -5,6 +5,7 @@ import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, 
 import { locate } from "./geo.js";
 import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
+import { hasInitials, choIndexOf } from "./busdata.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -27,6 +28,10 @@ export function fullSido(s) {
 }
 /** 검색: 정식 이름과 줄인 이름(충남·전남·경북…) 둘 다로 찾게 */
 const SHORT = { 충청북도: "충북", 충청남도: "충남", 경상북도: "경북", 경상남도: "경남", 전북특별자치도: "전북 전라북도", 전남광주통합특별시: "전남 광주 전라남도" };
+/** 이름에 검색어가 드는지 (띄어쓰기 무시, 초성 "ㅅㅇ" 도) */
+export const nameHit = (name, q) => !q || String(name).replace(/\s/g, "").includes(q) || (hasInitials(q) && choIndexOf(name, q) >= 0);
+/** 이름이 검색어로 시작하는지 (초성도) */
+export const nameStarts = (name, q) => String(name).startsWith(q) || (hasInitials(q) && choIndexOf(name, q) === 0);
 export const sidoMatch = (full, q) => !q || full.includes(q) || (SHORT[full] || "").includes(q);
 // ── 고르기 목록 차례: 가나다순(시·도별) · 가까운순(내 위치에서) — 기차·고속시외·여객선·항공 같이 씀 ──
 const SORT_KEY = "tagohub.pickSort";
@@ -138,6 +143,19 @@ export function resultTop(st, depName, arrName, max, redraw) {
   return `<div class="searchtop"><div class="toolrow routehead"><b class="grow">${esc(depName)} → ${esc(arrName)}</b><button class="pillbtn" ${act(() => { st.searched = false; redraw(); })}>수정</button></div>${dateBar(st, max, redraw)}</div>`;
 }
 /** 고르는 중 위: 출발·도착 칸만 */
+/**
+ * 고르기 화면 그리기: 검색칸이 이미 있고 같은 칸(출발/도착)을 고르는 중이면 검색칸은 그대로 두고 아래 목록만 바꿈.
+ * 예전엔 글자를 칠 때마다 검색칸까지 새로 그려서 폰 한글 키보드에서 글자가 안 지워지거나 겹쳤음 (2026-12-02).
+ * 새로 그렸으면 검색칸을 돌려줌 (부르는 쪽이 oninput 을 걺), 목록만 바꿨으면 null
+ */
+export function drawPicker(root, st, top, inputHtml, below) {
+  const key = String(st.editing), box = root.querySelector(".searchbox[data-pick]"), inp = root.querySelector("#q"), rest = root.querySelector("#pickbelow");
+  if (box && box.dataset.pick === key && inp && rest && inp.value === (st.q || "")) { rest.innerHTML = below; return null; }
+  root.innerHTML = top + `<div class="searchbox" data-pick="${esc(key)}">${inputHtml}</div><div id="pickbelow">${below}</div>`;
+  const q = root.querySelector("#q");
+  q?.focus({ preventScroll: true });
+  return q;
+}
 export const pickTop = (st, depName, arrName, redraw) => `<div class="searchtop">${boxes(st, depName, arrName, redraw)}</div>`;
 /** 처음 상태: 아무것도 고르지 않음 (예전엔 기차 서울→부산·항공 김포→제주가 미리 들어가 있었음) */
 export const blank = () => ({ dep: null, arr: null, day: 0, editing: null, q: "", searched: false });
@@ -296,18 +314,16 @@ export function trainScreen(root, chipsHtml) {
     let h = header("타볼까", "기차 시간표") + chipsHtml;
     if (train.editing) {
       const q = norm(train.q);
-      const shown = stations.filter((s) => !q || norm(s.name).includes(q) || sidoMatch(s.region, q));
-      const rank = (a, b) => (norm(a.name).startsWith(q) ? 0 : 1) - (norm(b.name).startsWith(q) ? 0 : 1) || a.name.length - b.name.length;
-      root.innerHTML = h + pickTop(train, train.dep, train.arr, redraw) + `<div class="searchbox"><input id="q" type="search" placeholder="${train.editing === "dep" ? "출발역" : "도착역"} 이름" value="${esc(train.q)}" autocomplete="off"></div>
-        ${sortBar(draw)}<div class="list">${pickRows(shown, q, (s) => s.region, rank, (s, d) => `<button class="row" ${act(() => {
+      const shown = stations.filter((s) => !q || norm(s.name).includes(q) || nameHit(s.name, q) || sidoMatch(s.region, q));
+      const rank = (a, b) => (nameStarts(norm(a.name), q) ? 0 : 1) - (nameStarts(norm(b.name), q) ? 0 : 1) || a.name.length - b.name.length;
+      const inp = drawPicker(root, train, h + pickTop(train, train.dep, train.arr, redraw), `<input id="q" type="search" placeholder="${train.editing === "dep" ? "출발역" : "도착역"} 이름·초성" value="${esc(train.q)}" autocomplete="off">`,
+        `${sortBar(draw)}<div class="list">${pickRows(shown, q, (s) => s.region, rank, (s, d) => `<button class="row" ${act(() => {
           train[train.editing] = s.name;
           // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
           train.editing = train.editing === "dep" && !train.arr ? "arr" : null; train.q = "";
           if (train.editing) draw(); else redraw();
-        })}><span class="grow"><b>${esc(s.name)}</b><small>${esc(pickSub(s.region, d))}</small></span></button>`, (s) => [s.lat, s.lng])}</div>`;
-      const inp = root.querySelector("#q");
-      inp.focus({ preventScroll: true });
-      inp.oninput = () => { train.q = inp.value; const pos = inp.selectionStart; draw(); const i2 = root.querySelector("#q"); i2.focus(); i2.setSelectionRange(pos, pos); };
+        })}><span class="grow"><b>${esc(s.name)}</b><small>${esc(pickSub(s.region, d))}</small></span></button>`, (s) => [s.lat, s.lng])}</div>`);
+      if (inp) inp.oninput = () => { train.q = inp.value; draw(); };
       return;
     }
     if (!train.searched) {
@@ -377,20 +393,18 @@ export function coachScreen(root, chipsHtml) {
     if (coach.editing) {
       const q = coach.q.replace(/ /g, ""), other = coach.editing === "arr" ? coach.dep : coach.arr, seen = new Set();
       const shown = [...list, ...extra].filter((x) => !seen.has(x.id) && seen.add(x.id))
-        .filter((x) => !q || x.name.replace(/ /g, "").includes(q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other));
-      const rank = (a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
-      root.innerHTML = h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw) + `<div class="searchbox"><input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름" value="${esc(coach.q)}" autocomplete="off"></div>
-        ${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
+        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other));
+      const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
+      const inp = drawPicker(root, coach, h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw), `<input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름·초성" value="${esc(coach.q)}" autocomplete="off">`,
+        `${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
           if (coach.editing === "dep") { coach.dep = x; if (coach.arr && express(coach.arr) !== express(x)) coach.arr = null; coach.editing = coach.arr ? null : "arr"; }
           else { coach.arr = x; coach.editing = null; }
           coach.q = ""; extra = []; coach.editing ? draw() : redraw();
-        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(pickSub(x.region, d))}</small></span><small class="blue">${express(x) ? "고속" : "시외"}</small></button>`, (x) => [x.lat, x.lng])}</div>`;
-      const inp = root.querySelector("#q");
-      inp.focus({ preventScroll: true });
-      inp.oninput = () => {
-        coach.q = inp.value; const pos = inp.selectionStart; draw(); const i2 = root.querySelector("#q"); i2.focus(); i2.setSelectionRange(pos, pos);
+        })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(pickSub(x.region, d))}</small></span><small class="blue">${express(x) ? "고속" : "시외"}</small></button>`, (x) => [x.lat, x.lng])}</div>`);
+      if (inp) inp.oninput = () => {
+        coach.q = inp.value; draw();
         const my = ++seq, qq = coach.q.trim();
-        if (qq.length >= 2) setTimeout(async () => { if (my !== seq) return; extra = await suburbTerminals(qq); if (my === seq && coach.editing) { const p2 = root.querySelector("#q")?.selectionStart; draw(); const i3 = root.querySelector("#q"); i3?.focus(); i3?.setSelectionRange(p2, p2); } }, 400);
+        if (qq.length >= 2 && !hasInitials(qq)) setTimeout(async () => { if (my !== seq) return; extra = await suburbTerminals(qq); if (my === seq && coach.editing) draw(); }, 400);
       };
       return;
     }
