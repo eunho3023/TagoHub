@@ -83,7 +83,7 @@ export function icon(name, size = 22) {
   return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
 }
 
-/** 위쪽 남색 머리띠 */
+/** 위쪽 머리띠 (흰 바탕, 아래 가는 선) */
 export function header(title, sub, { back = false, action = null, star = null } = {}) {
   return `<header class="bar">
     ${back ? `<button class="bar-back" ${act(() => history.back())} aria-label="뒤로">${icon("back", 24)}</button>` : ""}
@@ -93,7 +93,7 @@ export function header(title, sub, { back = false, action = null, star = null } 
   </header>`;
 }
 
-/** 알약 모양 칩 줄 [{label, on, run}] */
+/** 칩 줄 [{label, on, run}] */
 export function chips(list) {
   return `<div class="chips">${list.map((c) => `<button class="chip ${c.on ? "on" : ""}" ${act(c.run)}>${esc(c.label)}</button>`).join("")}</div>`;
 }

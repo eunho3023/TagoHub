@@ -188,7 +188,7 @@ export function directionsScreen(root, p, ctx) {
     if (dir.editing && picking) { drawPick(html); return; }
     if (dir.editing) {
       html += `<div class="searchbox"><input id="pq" type="search" placeholder="${dir.editing === "from" ? "출발" : dir.editing === "via" ? "경유지" : "도착"} 장소·주소·역 이름" value="${esc(dir.q)}" autocomplete="off"></div>` +
-        `<button class="link pad" ${act(() => { picking = true; pickAt = null; pickName = null; draw(); })}>🗺️ 지도에서 고르기</button><div id="pl"></div>`;
+        `<button class="link pad" ${act(() => { picking = true; pickAt = null; pickName = null; draw(); })}>지도에서 고르기</button><div id="pl"></div>`;
       root.innerHTML = html;
       const inp = bindInput(root, "#pq", (v) => { dir.q = v; places(); }, 400);
       inp?.focus({ preventScroll: true });

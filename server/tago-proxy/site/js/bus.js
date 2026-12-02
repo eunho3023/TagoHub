@@ -140,7 +140,7 @@ export function stopScreen(root, p) {
     const last = lastSoon(r);
     // 다음 저상버스: 먼저 오는 차가 저상이 아니면 그 뒤 저상버스 (차 종류를 주는 지역만)
     const nl = B.LowFloor.on() ? null : B.nextLow(r.arr, elapsed);
-    const low = nl ? `♿ 다음 저상 ${B.arrivalParts(nl, elapsed)[0]}` : nl === false ? `♿ 오는 ${r.arr.filter((a) => !B.passed(a, elapsed)).length}대 중 저상 없음` : null;
+    const low = nl ? `다음 저상 ${B.arrivalParts(nl, elapsed)[0]}` : nl === false ? `오는 ${r.arr.filter((a) => !B.passed(a, elapsed)).length}대 중 저상 없음` : null;
     return `<b class="eta ${soon ? "soon" : ""}">${esc(parts[0])}</b>${parts.length > 1 ? `<small>${esc(parts.slice(1).join(" · "))}</small>` : ""}` +
       (next ? `<small>다음 ${esc(B.arrivalParts(next, elapsed).join(" · "))}</small>` : "") + (last ? `<small class="eta soon">${esc(last)}</small>` : "") + (low ? `<small>${esc(low)}</small>` : "");
   };
@@ -258,7 +258,7 @@ export function stopScreen(root, p) {
       back: true,
       star: { on: Favorites.hasStop(stop), toggle: () => { Favorites.toggleStop(stop); draw(); } },
       action: isWide() ? null : { label: "위치", run: () => go("map", stop.id, { lat: stop.lat, lng: stop.lng }) },
-    }) + (status ? note(status) : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>🕘 정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>♿ 저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>📍 위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
+    }) + (status ? note(status) : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
       const ends = endsOf(r);
       return `<button class="row route" ${act(() => go("route", r.id, { from: stop.id, city: r.city || (/^\d+$/.test(stop.city) ? stop.city : null), no: r.no, type: r.type }))}>
         <span class="grow">${r.type ? `<span class="badge rtype" style="background:${busColor(r.type)}">${esc(String(r.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(r.type)}">${esc(r.no)}</span><small>${esc(ends)}</small></span>
@@ -361,7 +361,7 @@ export function stopScreen(root, p) {
 const DAY_NAMES = ["월", "화", "수", "목", "금", "토", "일"];
 const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
 /** 우리가 옮기지 못하는 시간표(완주 고산북부권 등)는 원본 사이트로 (busdata.js OUTSIDE_TIMES) */
-const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.city) : []).map((x) => `<a class="link pad" href="${esc(x.url)}" target="_blank" rel="noopener">🔗 ${esc(x.label)}</a>`).join("");
+const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.city) : []).map((x) => `<a class="link pad" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)} ›</a>`).join("");
 
 export function stopTable(root, p) {
   let alive = true, day = isoDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
@@ -773,7 +773,7 @@ export function routeScreen(root, p, ctx) {
     // 도착 알림: 정류장에서 들어왔을 때만 (그 정류장에 이 노선 버스가 5분·90초 안으로 오면 알림)
     const fromStop = p.from ? known.get(p.from) : null, arriveBtn = root.querySelector("#rarrive");
     const route0 = { id: r.id, no: r.no !== "노선" ? r.no : p.no || r.no };
-    paintArrive = () => { if (!arriveBtn || !fromStop) return; arriveBtn.hidden = false; arriveBtn.textContent = Arrive.isTarget(fromStop.id, route0) ? "🔕 도착 알림 끄기" : "🔔 도착 알림"; };
+    paintArrive = () => { if (!arriveBtn || !fromStop) return; arriveBtn.hidden = false; arriveBtn.textContent = Arrive.isTarget(fromStop.id, route0) ? "도착 알림 끄기" : "도착 알림 켜기"; };
     arriveBtn?.addEventListener("click", () => { if (Arrive.isTarget(fromStop.id, route0)) Arrive.stop(); else Arrive.start(fromStop, route0); paintArrive(); });
     let tickNow = () => {};
     // 새로고침: 누르자마자 "다시 받는 중"으로 바꾸고(받지 못했어요가 그대로 남아 안 눌린 것 같았음) 받는 대로 그림
