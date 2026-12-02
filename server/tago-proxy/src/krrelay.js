@@ -30,6 +30,25 @@ function same(a, b) {
   return d === 0;
 }
 
+// D1 이 막혀도(하루 읽기 한도 초과) 중계 주소를 잃지 않게 Cloudflare 임시 저장에도 둠. 예전엔 D1 이 막히자 중계를 못 찾아
+// Cloudflare 에서 바로 물었고, 거기서 막히는 공영자전거·울산 버스·브이월드가 5시간 동안 실패했음 (2026-12-02 03시~09시)
+const SPARE = "https://cache.tagohub/kr-relay";
+async function spareGet() {
+  try {
+    const c = typeof caches !== "undefined" ? caches.default : null;
+    const r = c && await c.match(new Request(SPARE));
+    if (!r) return null;
+    const o = await r.json();
+    return o && o.url && Date.now() - o.at < STALE_MS ? o : null;
+  } catch (_) { return null; }
+}
+async function spareSet(url, at) {
+  try {
+    const c = typeof caches !== "undefined" ? caches.default : null;
+    if (c) await c.put(new Request(SPARE), new Response(JSON.stringify({ url, at }), { headers: { "Cache-Control": "public, max-age=1800" } }));
+  } catch (_) { /* 임시 저장이 없는 곳(시험) */ }
+}
+
 async function table(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS kr_relay (id INTEGER PRIMARY KEY, url TEXT NOT NULL, at INTEGER NOT NULL)").run();
 }
@@ -39,7 +58,7 @@ export async function handleRelay(request, url, env) {
   const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
   if (!env.DB) return json({ error: "no db" }, 500);
   if (url.pathname === "/w/relay/status") {
-    const r = await currentRow(env).catch(() => null);
+    const r = await currentRow(env).catch(() => spareGet());
     return json({ on: !!r, at: r ? r.at : null });
   }
   if (url.pathname !== "/w/relay/register" || request.method !== "POST") return json({ error: "not allowed" }, 404);
@@ -47,9 +66,11 @@ export async function handleRelay(request, url, env) {
   const body = await request.json().catch(() => ({}));
   const u = String(body.url || "").replace(/\/$/, "");
   if (!TUNNEL.test(u)) return json({ error: "bad url" }, 400);
-  await table(env.DB);
-  await env.DB.prepare("INSERT INTO kr_relay (id, url, at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET url = excluded.url, at = excluded.at").bind(u, Date.now()).run();
-  memo = { at: Date.now(), url: u };
+  const now = Date.now();
+  await spareSet(u, now);
+  // D1 이 막혀도 알림은 받음 (임시 저장에 둔 것으로 씀)
+  await table(env.DB).then(() => env.DB.prepare("INSERT INTO kr_relay (id, url, at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET url = excluded.url, at = excluded.at").bind(u, now).run()).catch(() => null);
+  memo = { at: now, url: u };
   downUntil = 0;
   return json({ ok: true });
 }
@@ -64,7 +85,7 @@ async function currentRow(env) {
 export async function relayUrl(env) {
   if (!env.DB || !env.RELAY_KEY) return null;
   if (Date.now() - memo.at < 30000) return memo.url;
-  const r = await currentRow(env).catch(() => null);
+  const r = await currentRow(env).catch(() => spareGet());
   memo = { at: Date.now(), url: r ? r.url : null };
   return memo.url;
 }
