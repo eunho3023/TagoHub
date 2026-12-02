@@ -167,13 +167,56 @@ function oneBySpot(stops) {
   return out;
 }
 
-/** 이름에 검색어가 든 정류장 (이름이 검색어로 시작하는 것 먼저) */
+// ── 초성 검색 ("ㄱㄴㅇ" → 강남역, "강ㄴ" 처럼 섞어도, 2026-12-02. 앱 core/Chosung 과 같은 방식) ──
+const CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ";
+/** 글자의 초성 번호 (초성 낱자면 그 번호), 한글이 아니면 -1 */
+const choIndex = (c) => {
+  const i = CHO.indexOf(c);
+  if (i >= 0) return i;
+  const n = c.charCodeAt(0) - 0xac00;
+  return n >= 0 && n < 11172 ? Math.floor(n / 588) : -1;
+};
+/** 검색어에 초성 낱자(ㄱ~ㅎ)가 있는지 */
+export const hasInitials = (q) => [...String(q || "")].some((c) => CHO.includes(c));
+/** 이름(띄어쓰기 무시)에서 검색어가 맞는 첫 자리, 없으면 -1. 검색어의 초성 낱자는 그 초성으로 시작하는 글자와 맞음 */
+export function choIndexOf(name, q) {
+  const n = [...String(name || "").replace(/ /g, "")], k = [...String(q || "").replace(/ /g, "")];
+  if (!k.length) return -1;
+  outer: for (let i = 0; i + k.length <= n.length; i++) {
+    for (let j = 0; j < k.length; j++) {
+      const a = n[i + j], b = k[j];
+      if (a === b) continue;
+      if (CHO.includes(b) && choIndex(a) === CHO.indexOf(b) && !CHO.includes(a)) continue;
+      continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+/** 초성 검색 파일 (앞 두 글자의 초성, pipeline/build_web_data.py cho_keys 와 같음). 두 글자가 안 되면 null */
+export function choFile(q) {
+  const k = [...String(q || "").replace(/ /g, "")];
+  if (k.length < 2) return null;
+  const a = choIndex(k[0]), b = choIndex(k[1]);
+  return a < 0 || b < 0 ? null : `data/names/cho/${a}_${b}.json`;
+}
+
+/** 이름에 검색어가 든 정류장 (이름이 검색어로 시작하는 것 먼저). 초성("ㄱㄴㅇ")도 */
 export async function searchStops(query, limit = 60) {
   const q = query.trim();
   if (!q) return [];
   await Edits.ready();
-  const rows = parseStops(await cached(`data/names/${q.codePointAt(0).toString(16)}.json`).catch(() => []));
   const key = q.replace(/ /g, "");
+  if (hasInitials(key)) {
+    const file = choFile(key);
+    if (!file) return [];
+    const rows = parseStops(await cached(file).catch(() => []));
+    const at = new Map(rows.map((s) => [s, choIndexOf(s.name, key)]));
+    return oneBySpot(mergeSameSpot(rows.filter((s) => at.get(s) >= 0)))
+      .sort((a, b) => ((at.get(a) ?? choIndexOf(a.name, key)) === 0 ? 0 : 1) - ((at.get(b) ?? choIndexOf(b.name, key)) === 0 ? 0 : 1) || a.name.length - b.name.length || (a.name < b.name ? -1 : 1))
+      .slice(0, limit);
+  }
+  const rows = parseStops(await cached(`data/names/${q.codePointAt(0).toString(16)}.json`).catch(() => []));
   return oneBySpot(mergeSameSpot(rows.filter((s) => s.name.replace(/ /g, "").includes(key))))
     .sort((a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length || (a.name < b.name ? -1 : 1))
     .slice(0, limit);

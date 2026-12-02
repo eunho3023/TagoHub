@@ -53,6 +53,28 @@ def words(name: str):
     return out
 
 
+CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+
+
+def cho_index(ch: str):
+    """한글 글자의 초성 번호 (0~18), 초성 낱자(ㄱ)면 그 번호, 아니면 None"""
+    if ch in CHO:
+        return CHO.index(ch)
+    n = ord(ch) - 0xAC00
+    return n // 588 if 0 <= n < 11172 else None
+
+
+def cho_keys(name: str):
+    """초성 검색 파일 이름들: 낱말 앞 두 글자의 초성 ("강남역" → "0_2"). 웹 busdata.js choFile 과 같음"""
+    out = set()
+    for w in name.replace(".", " ").replace("(", " ").replace(")", " ").split():
+        if len(w) >= 2:
+            a, b = cho_index(w[0]), cho_index(w[1])
+            if a is not None and b is not None:
+                out.add(f"{a}_{b}")
+    return out
+
+
 def dump(path: pathlib.Path, obj):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -159,7 +181,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     for rid, sid in db.execute("SELECT DISTINCT route_id, stop_id FROM route_stops WHERE stop_id IS NOT NULL"):
         stop_routes[sid].append(rid)
 
-    tiles, names = defaultdict(list), defaultdict(list)
+    tiles, names, chos = defaultdict(list), defaultdict(list), defaultdict(list)
     stops = db.execute("SELECT id, name, lat, lng, no, city FROM stops").fetchall()
     # 정류장 정리 (노선 없는 정류장·한 점으로 묶기): DB 에 표가 있으면 그것, 없으면(옛 DB) 여기서 계산
     if {"stop_hidden", "stop_spot"} <= tables:
@@ -177,10 +199,15 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         # 검색도 지도와 같게: 숨긴 정류장만 빼고 (예전 closed() 는 노선 자료가 덜 찬 경기 정류장까지 뺐음)
         for ch in words(name):
             names[f"{ord(ch):x}"].append(row)
+        # 초성 검색 ("ㄱㄴㅇ" → 강남역, 2026-12-02): 낱말 앞 두 글자 초성마다
+        for k in cho_keys(name):
+            chos[k].append(row)
     for k, rows in tiles.items():
         dump(out / "tiles" / f"{k}.json", rows)
     for k, rows in names.items():
         dump(out / "names" / f"{k}.json", rows)
+    for k, rows in chos.items():
+        dump(out / "names" / "cho" / f"{k}.json", rows)
 
     info = {}
     if "route_info" in tables:

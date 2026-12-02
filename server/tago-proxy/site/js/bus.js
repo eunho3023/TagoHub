@@ -38,7 +38,7 @@ function stopLine(s, sub) {
 const search = { q: "", result: [] };
 export function busSearch(root, chipsHtml) {
   root.innerHTML = header("타볼까", "버스 정류장 실시간 도착", { action: { label: "지도", run: () => go("map") } }) + chipsHtml +
-    `<div class="searchbox"><input id="q" type="search" placeholder="정류장 이름" value="${esc(search.q)}" autocomplete="off"></div><div id="out"></div>`;
+    `<div class="searchbox"><input id="q" type="search" placeholder="정류장 이름·초성" value="${esc(search.q)}" autocomplete="off"></div><div id="out"></div>`;
   const out = root.querySelector("#out");
   let seq = 0;
   const draw = async () => {
