@@ -19,6 +19,7 @@ import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
 import { noteUse, useReport } from "./usage.js";
 import { upstreamFetch, handleRelay } from "./krrelay.js";
+import { countingDb, flushReads } from "./d1count.js";
 
 /** 서버 코드가 받는 길 (나머지는 화면·자료 파일). pages/_routes.json 과 같음 */
 export const API_PREFIXES = ["/health", "/w/", "/log/", "/appshape/", "/h/", "/dg/"];
@@ -51,6 +52,9 @@ function sameText(a, b) {
 
 export default {
   async fetch(request, env, ctx) {
+    // D1 읽은 줄 수 세기 (src/d1count.js → /w/health "서버 저장소 오늘 읽기")
+    const rawDb = env && env.DB;
+    if (rawDb && !rawDb.__counted) env = { ...env, DB: countingDb(rawDb) };
     try {
       return await route(request, env, ctx);
     } catch (e) {
@@ -58,6 +62,8 @@ export default {
       const why = String((e && e.message) || e).slice(0, 160);
       return new Response(JSON.stringify({ error: /D1|limit|exceeded|SQLITE/i.test(why) ? "storage" : "server", detail: why }),
         { status: 503, headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+    } finally {
+      if (rawDb && ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(flushReads(rawDb).catch(() => 0));
     }
   },
 };
