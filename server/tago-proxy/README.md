@@ -1,7 +1,7 @@
 # 타볼까 서버 (Cloudflare Pages)
 
 화면·자료·서버 코드가 모두 타볼까(https://tabolkka.pages.dev) 한 곳에서 돕니다. 서버 코드(`src/index.js`)는 `pages/functions` 가 그대로 돌립니다.
-예전 서버(Cloudflare Workers `tagohub-proxy`, workers.dev)는 2026-11-22 뺐습니다. Cloudflare 에서 지우려면 `remove-old-server.ps1` 을 한 번 실행합니다.
+예전 서버(Cloudflare Workers `tagohub-proxy`, workers.dev)는 2026-11-22 뺐고 Cloudflare 에서도 지워졌습니다.
 
 - **키 보호**: 공공데이터포털 키를 서버의 비밀 값(`DATA_GO_KR_KEY`)으로 둡니다. 앱·웹에는 키가 들어가지 않습니다.
 - **호출 절약**: 같은 요청을 잠시 저장해 두고 나눠 줍니다(버스 도착·위치 5초, 노선·정류장 목록 하루, 하루 자료는 D1 에도).
