@@ -159,7 +159,7 @@ export function airScreen(root, chipsHtml) {
       const box = (k, title) => `<button class="pbox ${air.editing === k ? "on" : ""} ${air[k] ? "" : "empty"}" ${act(() => { air.editing = k; draw(); })}><small>${title}</small><b>${esc(air[k] ? name(air[k]) : title + " 고르기")}</b></button>`;
       // 가나다순(공항 이름) · 가까운순 (trips.js sortBar). 한 목록이라 시·도 머리 없이
       // 한쪽을 골랐으면 그 공항과 바로 잇는 공항만 (국제선이 들어와 공항이 80곳 넘음)
-      const other = air.editing === "arr" ? air.dep : air.arr;
+      const other = air.editing === "arr" ? air.dep : null;
       const pairs = other ? data.rows.filter((r) => r.dep === other || r.arr === other) : data.rows;
       const codes = [...new Set(pairs.flatMap((r) => [r.dep, r.arr]))].filter((c) => c !== other).map((c) => ({ code: c, name: name(c), area: areaOf(c) }));
       const byName = (a, b) => a.name.localeCompare(b.name, "ko");
@@ -167,6 +167,8 @@ export function airScreen(root, chipsHtml) {
         note(other ? `${name(other)}에서 바로 가는 공항만 보여요` : "인천공항 국제선은 시간표 파일에 없어 아래 '인천공항 운항'에서 실시간으로 볼 수 있어요") +
         `<div class="list">${pickRows(codes, "", (x) => x.area, byName, ({ code: c }, d) => `<button class="row" ${act(() => {
         air[air.editing] = c;
+        // 출발을 바꿨는데 도착과 바로 잇는 편이 없으면 도착을 비움
+        if (air.editing === "dep" && air.arr && !data.rows.some((r) => r.dep === c && r.arr === air.arr)) air.arr = null;
         // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
         air.editing = air.editing === "dep" && !air.arr ? "arr" : null;
         draw();
