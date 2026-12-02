@@ -238,7 +238,7 @@ export function stopsMap(host, focus) {
     if (!on) { moves.clear(); moving = null; return; }
     const hint = saving ? "저장 중..." : editMsg ? editMsg : moving ? `「${moving.name || "고른 점"}」의 새 자리를 지도에서 누르세요`
       : moves.size ? `${moves.size}곳 옮김 · 저장하기를 눌러야 반영돼요` : "점을 누르고 지도에서 새 자리를 누르면 옮겨져요";
-    banner.innerHTML = `<b>✏️ 지도 고치기</b><span class="grow">${esc(hint)}</span>` +
+    banner.innerHTML = `<b>지도 고치기</b><span class="grow">${esc(hint)}</span>` +
       `<button class="btn" ${act(() => saveMoves())} ${saving || !moves.size ? "disabled" : ""}>저장하기${moves.size ? ` (${moves.size})` : ""}</button>` +
       `<button class="link" ${act(() => endEdit())}>끝내기</button>`;
   };
