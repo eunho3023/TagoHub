@@ -8,6 +8,7 @@ import { adjacency, placeTrain, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
 import { pickSearchRow, parseStations } from "./stations.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
+import { directions } from "./subwaydirs.js";
 
 // ── 자료 ──
 let namesP = null;
@@ -31,8 +32,11 @@ export async function searchStations(q) {
   }
   const rows = xmlRows(await getText("w/dg/1613000/SubwayInfo/GetKwrdFndSubwaySttnList", { subwayStationName: name }));
   const seen = new Set();
+  // 이름이 똑같은 역 → 검색어로 시작하는 역 → 나머지 ("시청" 에 김해시청이 서울 시청보다 먼저 나왔음, 2026-12-02)
+  const rank = (s) => { const n = s.name.replace(/역$/, ""); return n === name ? 0 : n.startsWith(name) ? 1 : 2; };
   return rows.map((r) => ({ id: r.subwaystationid, name: r.subwaystationname || r.subwaystationnm || "", line: r.subwayroutename || r.subwayroutenm || "" }))
-    .filter((s) => s.id && !seen.has(s.id) && seen.add(s.id));
+    .filter((s) => s.id && !seen.has(s.id) && seen.add(s.id))
+    .map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
 }
 
 /** "053000" → 하루 중 분 (새벽 0~2시는 24시 뒤로) */
@@ -296,10 +300,12 @@ export function stationScreen(root, p) {
     if (!up || !down) { root.innerHTML = h + note("시간표를 불러오는 중..."); return; }
     const today = day === dayCode(isoDay());
     const t = seoulNow(), nowSec = (t.h * 3600 + t.mi * 60 + new Date().getSeconds()) + (t.h < 3 ? 86400 : 0);
-    for (const [title, deps] of [["상행", up], ["하행", down]]) {
+    // 상행·하행이 섞여 온 노선(김해경전철 등)은 행선지로 다시 나눔 (subwaydirs.js). 2호선은 순환이라 그대로
+    const dirs = directions(up, down, /^2호선$/.test(String(s.line).trim()) && !Object.keys(CITY).some((k) => s.id.startsWith(k)));
+    for (const [title, deps] of dirs) {
       const counts = new Map(); deps.forEach((d) => counts.set(d.end, (counts.get(d.end) || 0) + 1));
       const main = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-      h += sectionHead(title + (main ? ` · ${main} 방면` : ""));
+      h += sectionHead(title.endsWith("방면") ? title : title + (main ? ` · ${main} 방면` : ""));
       const upcoming = today ? deps.filter((d) => d.min * 60 >= nowSec - 30) : deps;
       const shown = all ? deps : upcoming.slice(0, 6);
       if (!shown.length) { h += note(deps.length ? "오늘 운행이 끝났어요" : "시간표가 없어요"); continue; }
