@@ -938,7 +938,7 @@ private fun ItsCctvDialog(cctv: com.eunho.tagohub.data.ItsCctv, onDismiss: () ->
     ) {
         Surface(
             modifier = Modifier.fillMaxWidth(0.92f).widthIn(max = 480.dp),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(12.dp),
             tonalElevation = 6.dp,
         ) {
             // 가로 화면은 세로가 짧아서 아래 버튼이 잘렸음 → 전체화면·닫기를 맨 위로 올리고, 내용은 스크롤, 영상 높이는 화면에 맞춤
@@ -1024,7 +1024,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
             .padding(horizontal = 10.dp, vertical = 8.dp)
             .heightIn(max = maxH),
         shape = RoundedCornerShape(16.dp),
-        shadowElevation = 8.dp,
+        shadowElevation = 2.dp,
     ) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1180,8 +1180,8 @@ private fun PanelSurface(content: @Composable ColumnScope.() -> Unit) {
         Modifier
             .fillMaxWidth()
             .height(heightDp),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        shadowElevation = 10.dp,
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+        shadowElevation = 2.dp,
         color = com.eunho.tagohub.ui.theme.glassColor(),
     ) {
         Column {
@@ -1994,7 +1994,7 @@ private fun StationSearch(vm: MapViewModel) {
         query = ""
         focus.clearFocus()
     }
-    Surface(shape = RoundedCornerShape(24.dp), color = com.eunho.tagohub.ui.theme.glassColor(), shadowElevation = 6.dp) {
+    Surface(shape = RoundedCornerShape(12.dp), color = com.eunho.tagohub.ui.theme.glassColor(), shadowElevation = 2.dp) {
         Column {
             SearchBox(query, { query = it }, "검색하기", onSearch = { results.firstOrNull()?.let { pick(it) } })
             results.forEach { g ->
@@ -2040,7 +2040,7 @@ private fun BusSearchBar(vm: MapViewModel, withStations: Boolean = false) {
         if (!query.any(Char::isDigit)) vm.searchBus(query)
     }
 
-    Surface(shape = RoundedCornerShape(24.dp), color = com.eunho.tagohub.ui.theme.glassColor(), shadowElevation = 6.dp) {
+    Surface(shape = RoundedCornerShape(12.dp), color = com.eunho.tagohub.ui.theme.glassColor(), shadowElevation = 2.dp) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 누르면 전체 화면 검색 (분류·집/회사·최근 기록). 고른 결과는 이 지도에서 열림
@@ -2846,7 +2846,7 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, onClick: () -> U
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.width(250.dp),

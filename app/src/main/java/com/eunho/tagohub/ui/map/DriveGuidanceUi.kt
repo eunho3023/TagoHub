@@ -281,8 +281,8 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
         // 어두운 회색 바: 목적지 이름 아래에 큰 도착 시각과 남은 거리, 오른쪽 ⋮ (내비 앱처럼)
         Surface(
             Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            shadowElevation = 12.dp,
+            shape = RoundedCornerShape(12.dp),
+            shadowElevation = 2.dp,
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
@@ -349,7 +349,7 @@ internal fun SpeedGauge(speedKmh: Int, limitKmh: Int?, modifier: Modifier = Modi
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 8.dp,
+            shadowElevation = 2.dp,
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -377,7 +377,7 @@ internal fun SpeedGauge(speedKmh: Int, limitKmh: Int?, modifier: Modifier = Modi
 /** 더 빠른 경로 제안: "더 빠른 경로 · 12분 단축 (거리 +3.2km)" [변경] [무시] */
 @Composable
 private fun SuggestionCard(s: DriveGuidance.Suggestion) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("더 빠른 경로가 있어요", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
@@ -392,7 +392,7 @@ private fun SuggestionCard(s: DriveGuidance.Suggestion) {
 /** 앞의 결빙구간·톨게이트·전광판: "톨게이트 · 대전톨게이트 · 1.2km" */
 @Composable
 private fun AlertCard(a: com.eunho.tagohub.data.RoadAlertStatus) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 320.dp)) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp, modifier = Modifier.widthIn(max = 320.dp)) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFF00ACC1), modifier = Modifier.size(24.dp))
@@ -407,7 +407,7 @@ private fun AlertCard(a: com.eunho.tagohub.data.RoadAlertStatus) {
 /** 다음 휴게소: "다음 휴게소 서울만남휴게소 · 12.3km" */
 @Composable
 private fun RestCard(r: com.eunho.tagohub.data.RestStatus) {
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 320.dp)) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp, modifier = Modifier.widthIn(max = 320.dp)) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.LocalCafe, contentDescription = null, tint = Color(0xFF2E9B57), modifier = Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
@@ -427,7 +427,7 @@ private fun ZoneCard(z: ZoneStatus) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (z.overspeed) BoardColor.Danger else BoardColor.AmberFill,
-        shadowElevation = 6.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier.widthIn(max = 320.dp),
     ) {
         val ink = if (z.overspeed) Color.White else BoardColor.OnAmber
@@ -463,7 +463,7 @@ private fun ZoneCard(z: ZoneStatus) {
 @Composable
 private fun JunctionArrow(guide: DriveGuide, meters: Double, modifier: Modifier = Modifier) {
     val kind = TurnKind.of(guide)
-    Surface(shape = RoundedCornerShape(26.dp), color = bannerColor(), shadowElevation = 10.dp, modifier = modifier.width(132.dp)) {
+    Surface(shape = RoundedCornerShape(12.dp), color = bannerColor(), shadowElevation = 2.dp, modifier = modifier.width(132.dp)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(kind.icon(), contentDescription = TurnKind.bannerText(guide), tint = Color.White, modifier = Modifier.size(92.dp))
             Text(NavText.short(meters), color = Color.White, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
@@ -485,7 +485,7 @@ private fun SchoolZoneSign(z: ZoneStatus, limit: Int) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (z.overspeed) BoardColor.Danger else Color.White,
-        shadowElevation = 6.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier.widthIn(max = 320.dp),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -519,7 +519,7 @@ private fun TurnBanner(guide: DriveGuide, meters: Double) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = bannerColor(),
-        shadowElevation = 8.dp,
+        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -542,7 +542,7 @@ private fun TurnBanner(guide: DriveGuide, meters: Double) {
 /** 다음 회전 바로 뒤에 이어지는 회전: "이후 600m · 좌회전 · 올림픽대로" 한 줄 */
 @Composable
 private fun AfterBanner(guide: DriveGuide, meters: Double) {
-    Surface(shape = RoundedCornerShape(14.dp), color = subBannerColor(), shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(14.dp), color = subBannerColor(), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(TurnKind.of(guide).icon(), contentDescription = "이어서", tint = Color.White, modifier = Modifier.size(28.dp))
             Spacer(Modifier.width(10.dp))
@@ -563,7 +563,7 @@ private fun StatusBanner(text: String, warn: Boolean = false) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (warn) BoardColor.AmberFill else bannerColor(),
-        shadowElevation = 8.dp,
+        shadowElevation = 2.dp,
     ) {
         Text(
             text,
@@ -849,7 +849,7 @@ private fun AheadSignalCard(info: DriveGuidance.Info?, bearing: Double?) {
     val phases = com.eunho.tagohub.data.AheadSignal.forApproach(s.first.orEmpty(), com.eunho.tagohub.data.AheadSignal.approach(ahead.intersection, i.lat, i.lng))
     if (phases.isEmpty()) return
     val elapsed = (now - s.second).coerceAtLeast(0L).toInt()
-    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 6.dp, modifier = Modifier.widthIn(max = 320.dp)) {
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp, modifier = Modifier.widthIn(max = 320.dp)) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(
                 "${ahead.intersection.name} 신호 · ${NavText.short(ahead.distanceM)}",

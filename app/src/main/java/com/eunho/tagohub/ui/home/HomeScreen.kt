@@ -95,7 +95,7 @@ enum class AppTab(val label: String, val icon: ImageVector) {
 
 @Composable
 fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
         Column {
             Row(Modifier.fillMaxWidth().height(70.dp)) {
                 AppTab.entries.forEach { tab ->
@@ -110,7 +110,7 @@ fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier 
                         Box(
                             Modifier
                                 .size(width = 54.dp, height = 30.dp)
-                                .background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(15.dp)),
+                                .background(Color.Transparent, RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -144,9 +144,9 @@ private class Tile(val label: String, val icon: ImageVector, val light: Color, v
 fun HomeTopCard(modifier: Modifier = Modifier) {
     Surface(
         modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(12.dp),
         color = com.eunho.tagohub.ui.theme.glassColor(),
-        shadowElevation = 6.dp,
+        shadowElevation = 2.dp,
     ) {
         Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp)) {
             BrandHeader(Modifier.riseIn(0), trailing = { WeatherNow() })
@@ -248,8 +248,8 @@ fun HomeSheet(
     Surface(
         Modifier.fillMaxWidth().height(h.dp),
         color = com.eunho.tagohub.ui.theme.glassColor(),
-        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
-        shadowElevation = 14.dp,
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+        shadowElevation = 2.dp,
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             // 손잡이 + 제목: 끌어서 올리고 내림, 누르면 접기 ↔ 중간
