@@ -60,3 +60,6 @@ server/tago-proxy/pages-public/
 
 # 웹 지도 키가 들어가는 파일 (deploy.ps1 이 배포할 때 만듦, 로컬 미리보기용으로 만들어도 올리지 않음)
 server/tago-proxy/site/config.js
+
+# wrangler 가 D1 명령 때 만드는 임시 폴더 (어디서 실행했든)
+.wrangler/

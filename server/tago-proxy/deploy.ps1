@@ -1,6 +1,6 @@
 ﻿# 타볼까 배포 (Cloudflare Pages: 화면·자료·서버 코드). 브라우저 로그인 대신 Cloudflare API 토큰을 씀.
 # 1) 비밀 값(앱 토큰, local.properties 의 API 키들)을 넣고  2) local.properties 에 서버 주소·앱 토큰을 적고  3) 타볼까를 올림.
-# 예전 서버(workers.dev, tagohub-proxy)는 2026-11-22 뺐음: 지우려면 remove-old-server.ps1 을 한 번 실행
+# 예전 서버(workers.dev, tagohub-proxy)는 2026-11-22 뺐고 Cloudflare 에서도 지워짐 (2026-12-02 확인: 오류 1042)
 # 다시 실행해도 됨: 앱 토큰은 local.properties 에 있으면 그대로 씀 (앱을 다시 빌드하지 않아도 되게).
 # 키와 토큰은 화면에 보여 주지 않음. 공공데이터포털 키는 local.properties 의 TAGO_SERVICE_KEY 를 그대로 씀.
 # npx 가 경고를 stderr 로 내도 멈추지 않게 (PowerShell 5.1 은 그것을 오류로 봄). 실패는 아래에서 직접 확인
@@ -263,13 +263,25 @@ Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
 $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompatibility_date = `"2025-10-01`"`n"
 if ($db -and $db.uuid) { $ptoml += "`n[[d1_databases]]`nbinding = `"DB`"`ndatabase_name = `"tagohub-log`"`ndatabase_id = `"$($db.uuid)`"`n" }
 [IO.File]::WriteAllText((Join-Path $pagesRoot 'wrangler.toml'), $ptoml, (New-Object Text.UTF8Encoding $false))
-Push-Location $pagesRoot
-$pout = (& npx --yes wrangler@4.163.0 pages deploy dist --project-name $pagesProject --branch main --commit-dirty=true 2>&1 | Out-String)
-Pop-Location
-Write-Host $pout
+# 올리기: "Deployment complete" 가 안 나오면(Cloudflare 연결이 끊기는 등) 30초 쉬고 두 번 더. 예전엔 실패해도 끝에 "상태: ok" 라고 나왔음
+# (2026-12-02 "Received a malformed response from the API" — 사이트는 예전 판 그대로인데 성공처럼 보였음)
+$deployed = $false
+for ($try = 1; $try -le 3 -and -not $deployed; $try++) {
+    if ($try -gt 1) { Write-Host "  올리기 실패 → 30초 뒤 다시 ($try/3)" -ForegroundColor Yellow; Start-Sleep -Seconds 30 }
+    Push-Location $pagesRoot
+    $pout = (& npx --yes wrangler@4.163.0 pages deploy dist --project-name $pagesProject --branch main --commit-dirty=true 2>&1 | Out-String)
+    Pop-Location
+    Write-Host $pout
+    $deployed = $pout -match 'Deployment complete'
+    if ($pout -match 'Authentication error|10000') { break }
+}
 if ($pout -match 'Authentication error|10000') { Write-Host '  Pages 권한이 없어요: Cloudflare API 토큰에 "Cloudflare Pages: Edit" 권한을 더한 뒤 다시 실행해 주세요' }
 if (-not $vwKey) { Write-Host "  브이월드 키(VWORLD_KEY)가 없어 웹 지도는 OpenStreetMap 으로 나와요" }
 
+if (-not $deployed) {
+    Write-Host "올리지 못했어요. 사이트는 예전 판 그대로예요. 잠시 뒤 다시 실행해 주세요." -ForegroundColor Red
+    exit 1
+}
 Start-Sleep -Seconds 3
 try { $h = (Invoke-WebRequest "$pagesUrl/health" -UseBasicParsing).Content } catch { $h = $_.Exception.Message }
 Write-Host "끝: $pagesUrl (상태: $h)"
