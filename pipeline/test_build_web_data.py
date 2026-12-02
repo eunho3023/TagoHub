@@ -53,6 +53,9 @@ def test_build_small_db():
         assert ["S1", "홍산로전북도교육청.동암고", 35.8235, 127.1478, "30490", "35010", ["R1"], None] in t
         # 낱말마다: "홍산로전북도교육청" 과 "동암고" 둘 다로 찾음
         assert any(r[0] == "S1" for r in json.loads((out / f"names/{ord('동'):x}.json").read_text(encoding="utf-8")))
+        # 초성 검색: "동암고" 의 ㄷㅇ → names/cho/3_11.json, "우전초교" 의 ㅇㅈ → 11_12
+        assert any(r[0] == "S1" for r in json.loads((out / "names/cho/3_11.json").read_text(encoding="utf-8")))
+        assert any(r[0] == "S2" for r in json.loads((out / "names/cho/11_12.json").read_text(encoding="utf-8")))
         r = json.loads((out / f"routes/{bw.bucket('R1')}.json").read_text(encoding="utf-8"))["R1"]
         assert r["no"] == "104" and r["info"] == ["06:00", "23:00", 15, 20, 25]
         assert r["stops"] == [[1, "S1", "홍산로전북도교육청.동암고", 35.8235, 127.1478, "0"], [2, "S2", "우전초교", 35.8241, 127.149, "0"],
