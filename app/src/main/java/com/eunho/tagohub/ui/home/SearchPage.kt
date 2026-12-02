@@ -239,10 +239,16 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
                 )
             }
             else -> items(l, key = { it.name + it.lat + it.lng }) { p ->
+                // 같은 건물 가게 (상가정보 건물관리번호, 서버 /w/pub/building): 화면에 보이는 줄만 물음
+                val same by produceState<String?>(null, p.bldg) {
+                    val others = p.bldg?.let { com.eunho.tagohub.data.PublicGeo.building(it) }.orEmpty().filter { it.name != p.name }
+                    value = if (others.isEmpty()) null else
+                        "같은 건물${p.building?.let { " $it" } ?: ""} 가게 ${others.size}곳: " + others.take(8).joinToString(" · ") { it.label } + if (others.size > 8) " 외" else ""
+                }
                 RecentLine(
                     Icons.Filled.Place, Color(0xFFE53935), p.name,
                     listOfNotNull(p.distance?.let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" }, p.category, p.address).joinToString(" · "),
-                    null, onClick = { onPlace(p) }, onDelete = null,
+                    null, onClick = { onPlace(p) }, onDelete = null, extra = same,
                 )
             }
         }
@@ -343,7 +349,7 @@ private fun RecentList(tab: RecentTab, onTab: (RecentTab) -> Unit, onOpen: (Rece
 }
 
 @Composable
-private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: String?, date: String?, onClick: () -> Unit, onDelete: (() -> Unit)?) {
+private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: String?, date: String?, onClick: () -> Unit, onDelete: (() -> Unit)?, extra: String? = null) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
@@ -352,6 +358,7 @@ private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: Strin
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!sub.isNullOrBlank()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!extra.isNullOrBlank()) Text(extra, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (!date.isNullOrBlank()) Text(date, Modifier.padding(horizontal = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Close, contentDescription = "$title 지우기", modifier = Modifier.size(18.dp)) }

@@ -71,6 +71,7 @@ import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.EvStation
 import androidx.compose.material.icons.filled.Wc
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Hotel
 import androidx.compose.material.icons.filled.TransferWithinAStation
 import androidx.compose.material.icons.filled.Accessible
@@ -629,6 +630,8 @@ private fun MapLayerSheet(
         // 일방통행(시작점·가는 방향), 횡단보도(신호등·음향신호기 등) — 표준데이터
         MapLayerOption(listOf("amenity_oneway"), "일방통행", Icons.Filled.Warning),
         MapLayerOption(listOf("amenity_crosswalk"), "횡단보도", Icons.AutoMirrored.Filled.DirectionsWalk),
+        // 기업은행 지점 (기업은행_영업점 정보조회, data/Amenity.kt)
+        MapLayerOption(listOf("amenity_ibk"), "기업은행", Icons.Filled.AccountBalance),
         MapLayerOption(listOf("ex_flow"), "고속도로 소통", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_congest"), "정체구간", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_burst"), "고속도로 돌발", Icons.Filled.Warning),
@@ -1372,6 +1375,11 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
     val liveNote by d.note.collectAsStateWithLifecycle()
     val others by d.others.collectAsStateWithLifecycle()
     val direction by d.direction.collectAsStateWithLifecycle()
+    // 정류장 주변 상권 이름 (상가정보 주요상권, 서버 /w/pub/zone): "강남역8번 출구 상권 근처"
+    val zone by produceState<String?>(null, d.stop.nodeId) {
+        val la = d.stop.lat; val lo = d.stop.lng
+        value = if (la != null && lo != null) com.eunho.tagohub.data.PublicGeo.zone(la, lo)?.label else null
+    }
     // 같은 자리 다른 시군 정류장까지 번호를 모두: "30690 · 3110313"
     val numbers = (listOf(d.stop) + others).mapNotNull { it.nodeNo }.distinct()
         .mapIndexed { i, no -> if (i == 0 && direction != null) "$no (${direction} 방면)" else no }
@@ -1386,7 +1394,7 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
     PanelSurface {
         PanelHeader(
             title = d.stop.name.replace(Regex("\\.지하철(\\d+호선)$"), " (\$1)"),   // "당산역.지하철2호선" → "당산역 (2호선)"
-            subtitle = listOfNotNull(numbers).joinToString(" · ").ifEmpty { null },
+            subtitle = listOfNotNull(numbers, zone).joinToString(" · ").ifEmpty { null },
             color = ModeColor.Bus,
             onClose = vm::closePanel,
             switchLabel = if (hasRoute) "노선 보기" else null,

@@ -50,8 +50,50 @@ object PublicGeo {
             val name = m["name"].str() ?: return@mapNotNull null
             val lat = m["lat"].dbl() ?: return@mapNotNull null
             val lng = m["lng"].dbl() ?: return@mapNotNull null
-            Place2(name, m["address"].str(), lat, lng, category = m["category"].str(), distance = m["dist"].dbl()?.toInt())
+            Place2(name, m["address"].str(), lat, lng, category = m["category"].str(), distance = m["dist"].dbl()?.toInt(),
+                bldg = m["bldg"].str()?.takeIf { b -> b.length in 10..30 && b.all(Char::isDigit) }, building = m["building"].str())
         }
+
+    /** 정류장 주변 상권 (상가정보 주요상권, 서버 /w/pub/zone): inside=false 면 200m 안 가까운 상권 */
+    data class Zone(val name: String, val inside: Boolean) {
+        val label: String get() = name + if (inside) " 상권" else " 상권 근처"
+    }
+
+    /** 같은 건물 가게 한 곳 */
+    data class Shop(val name: String, val category: String?, val floor: String?) {
+        val label: String get() = (floor?.let { "${it}층 " } ?: "") + name + (category?.let { " ($it)" } ?: "")
+    }
+
+    fun parseZone(root: Map<*, *>?): Zone? = root?.get("name").str()?.let { Zone(it, root?.get("inside") == true || root?.get("inside")?.toString() == "true") }
+
+    fun parseShops(root: Map<*, *>?): List<Shop> =
+        (root?.get("places") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { m ->
+            Shop(m["name"].str() ?: return@mapNotNull null, m["category"].str(), m["floor"].str())
+        }
+
+    private val zoneMemo = java.util.concurrent.ConcurrentHashMap<String, Zone>()
+    private val noZone = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val shopMemo = java.util.concurrent.ConcurrentHashMap<String, List<Shop>>()
+
+    /** 정류장 주변 상권 (없거나 못 물으면 null). 정류장마다 한 번만 물음 */
+    suspend fun zone(lat: Double, lng: Double): Zone? {
+        if (!on()) return null
+        val k = "%.4f,%.4f".format(java.util.Locale.ROOT, lat, lng)
+        zoneMemo[k]?.let { return it }
+        if (k in noZone) return null
+        val root = get("zone", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng)) ?: return null
+        if (zoneMemo.size > 300) { zoneMemo.clear(); noZone.clear() }
+        return parseZone(root)?.also { zoneMemo[k] = it } ?: run { noZone += k; null }
+    }
+
+    /** 같은 건물 가게 (층 낮은 순). 건물마다 한 번만 물음 */
+    suspend fun building(key: String): List<Shop> {
+        if (!on()) return emptyList()
+        shopMemo[key]?.let { return it }
+        val root = get("building", "key" to key) ?: return emptyList()
+        if (shopMemo.size > 200) shopMemo.clear()
+        return parseShops(root).also { shopMemo[key] = it }
+    }
 
     /** 상가정보로 찾는 분류 단추 (카카오 분류 코드): 편의점·카페·음식점·약국·병원 */
     val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8")
