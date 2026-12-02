@@ -3,6 +3,7 @@
 //  GET /w/health → {at, checks: [{name, label, ok, msg, ms, at, lastOk, failSince}]} (웹 설정 화면 「자료 연결 상태」)
 // 키·토큰은 응답·기록에 넣지 않음.
 
+import { readKey, D1_DAILY_READS } from "./d1count.js";
 import { encodeKey, seoulArrivalUrl } from "./proxy.js";
 
 const DG = "https://apis.data.go.kr/";
@@ -283,6 +284,15 @@ export async function extraChecks(env, now = Date.now()) {
   if (cron && cron.v) {
     const ago = now - cron.v, ok = ago < 10 * 60 * 1000;
     out.push({ name: "cron", label: "예약 작업 (1분마다)", ok, msg: ok ? "" : `${min(ago)}분째 안 돎 · 노트북 중계 확인 필요`, ms: null, at: cron.v, lastOk: cron.v, failSince: ok ? null : cron.v });
+  }
+  // 서버 저장소(D1) 오늘 읽은 줄 (src/d1count.js 가 센 것, UTC 0시 = 오전 9시에 새로). 한도 500만의 80% 넘으면 고장으로
+  const reads = await env.DB.prepare("SELECT v FROM poll_meta WHERE k = ?").bind(readKey(now)).first().catch(() => null);
+  if (reads && reads.v != null) {
+    const n = +reads.v, pct = Math.round((n / D1_DAILY_READS) * 100), ok = n < D1_DAILY_READS * 0.8;
+    const man = (x) => (x >= 10000 ? Math.round(x / 10000) + "만" : String(x));
+    out.push({ name: "d1_reads", label: "서버 저장소 오늘 읽기 (D1)", ok, info: ok,
+      msg: `${man(n)} 줄 · 하루 한도 500만의 ${pct}%` + (ok ? "" : " · 오전 9시에 풀릴 때까지 넘으면 노선 모양 저장·운행 기록이 멈춤"),
+      ms: null, at: now, lastOk: ok ? now : null, failSince: ok ? null : now });
   }
   // 이번 주 노선 자료: 지난주보다 정류장 순서가 바뀐·새로 생긴·없어진 노선 (자료 갱신 build_data.route_changes → 웹 자료 manifest).
   // 정보만 보여 줌. 한 지역에서 노선 30% 넘게 한꺼번에 없어지면 자료가 잘못 받아진 것일 수 있어 고장으로
