@@ -219,3 +219,13 @@ test("노트북 중계: 공공데이터포털이 늦으면 하나 더 물어 먼
   assert.equal(ok.body.toString(), "fine");
   assert.equal(ok.headers["X-Relay-Tries"], "2");
 });
+
+test("D1 이 막혀도 중계 알림은 받고(200), 상태는 오류 없이 답함", async () => {
+  const { handleRelay } = await import("../src/krrelay.js");
+  const boom = { prepare: () => { throw new Error("D1_ERROR: exceeded daily row read limit"); } };
+  const env = { DB: boom, RELAY_KEY: "k" };
+  const reg = await handleRelay(new Request("https://x.dev/w/relay/register", { method: "POST", headers: { "X-Relay-Key": "k" }, body: JSON.stringify({ url: "https://abc-def.trycloudflare.com" }) }), new URL("https://x.dev/w/relay/register"), env);
+  assert.equal(reg.status, 200);
+  const st = await handleRelay(new Request("https://x.dev/w/relay/status"), new URL("https://x.dev/w/relay/status"), env);
+  assert.equal(st.status, 200);
+});
