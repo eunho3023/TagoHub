@@ -102,7 +102,7 @@ export function ferryScreen(root, chipsHtml) {
     if (ferry.editing) {
       const top = h + pickTop(ferry, ferry.dep?.name, ferry.arr?.name, redraw);
       if (!data) { root.innerHTML = top + note(failed ? "항구 목록을 받지 못했어요. " + tryLater() : "항구 목록을 불러오는 중..."); return; }
-      const q = ferry.q.replace(/\s/g, ""), other = ferry.editing === "arr" ? ferry.dep : ferry.arr;
+      const q = ferry.q.replace(/\s/g, ""), other = ferry.editing === "arr" ? ferry.dep : null;
       const ok = other ? connected(data.lines, other.code) : null;
       const shown = data.places.filter((x) => (!ok || ok.has(x.code)) && (!q || nameHit(x.name, q) || sidoMatch(x.sido, q)));
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || a.name.length - b.name.length;

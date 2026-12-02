@@ -140,9 +140,8 @@ export function searchForm(st, o) {
 }
 /** 조회 후 위: 구간 요약 + 수정, 날짜 막대 */
 export function resultTop(st, depName, arrName, max, redraw) {
-  return `<div class="searchtop"><div class="toolrow routehead"><b class="grow">${esc(depName)} → ${esc(arrName)}</b><button class="pillbtn" ${act(() => { st.searched = false; redraw(); })}>수정</button></div>${dateBar(st, max, redraw)}</div>`;
+  return `<div class="searchtop"><div class="toolrow routehead"><b class="grow">${esc(depName)} → ${esc(arrName)}</b><button class="pillbtn" ${act(() => { st.searched = false; st.dep = null; st.arr = null; st.q = ""; st.editing = "dep"; redraw(); })}>수정</button></div>${dateBar(st, max, redraw)}</div>`;
 }
-/** 고르는 중 위: 출발·도착 칸만 */
 /**
  * 고르기 화면 그리기: 검색칸이 이미 있고 같은 칸(출발/도착)을 고르는 중이면 검색칸은 그대로 두고 아래 목록만 바꿈.
  * 예전엔 글자를 칠 때마다 검색칸까지 새로 그려서 폰 한글 키보드에서 글자가 안 지워지거나 겹쳤음 (2026-12-02).
@@ -156,6 +155,7 @@ export function drawPicker(root, st, top, inputHtml, below) {
   q?.focus({ preventScroll: true });
   return q;
 }
+/** 고르는 중 위: 출발·도착 칸만 */
 export const pickTop = (st, depName, arrName, redraw) => `<div class="searchtop">${boxes(st, depName, arrName, redraw)}</div>`;
 /** 처음 상태: 아무것도 고르지 않음 (예전엔 기차 서울→부산·항공 김포→제주가 미리 들어가 있었음) */
 export const blank = () => ({ dep: null, arr: null, day: 0, editing: null, q: "", searched: false });
@@ -391,7 +391,7 @@ export function coachScreen(root, chipsHtml) {
     if (!alive) return;
     let h = header("타볼까", "고속·시외버스 시간표") + chipsHtml;
     if (coach.editing) {
-      const q = coach.q.replace(/ /g, ""), other = coach.editing === "arr" ? coach.dep : coach.arr, seen = new Set();
+      const q = coach.q.replace(/ /g, ""), other = coach.editing === "arr" ? coach.dep : null, seen = new Set();
       const shown = [...list, ...extra].filter((x) => !seen.has(x.id) && seen.add(x.id))
         .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other));
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
