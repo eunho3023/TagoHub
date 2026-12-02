@@ -46,4 +46,18 @@ class PublicGeoTest {
         assertEquals("편의점", r[0].category)
         assertTrue("BK9" !in PublicGeo.STORE_CODES && "CS2" in PublicGeo.STORE_CODES)   // 은행은 카카오
     }
+
+    @Test
+    fun zoneAndBuilding() {
+        val z = PublicGeo.parseZone(root("""{"name":"강남역8번 출구","no":"1","inside":false,"dist":40}"""))
+        assertEquals("강남역8번 출구 상권 근처", z?.label)
+        assertEquals("강남역9번 출구 상권", PublicGeo.parseZone(root("""{"name":"강남역9번 출구","inside":true}"""))?.label)
+        assertEquals(null, PublicGeo.parseZone(root("""{"none":true}""")))
+        val s = PublicGeo.parseShops(root("""{"places":[{"name":"약국","category":"약국","floor":"1"},{"name":"카페","category":null,"floor":null},{"floor":"2"}]}"""))
+        assertEquals(listOf("1층 약국 (약국)", "카페"), s.map { it.label })
+        val p = PublicGeo.parsePlaces(root("""{"places":[{"name":"편의점","lat":37.5,"lng":127,"bldg":"1168010100108250000000001","building":"강남빌딩"},{"name":"가게","lat":37.5,"lng":127,"bldg":"12ab"}]}"""))
+        assertEquals("1168010100108250000000001", p[0].bldg)
+        assertEquals("강남빌딩", p[0].building)
+        assertEquals(null, p[1].bldg)
+    }
 }

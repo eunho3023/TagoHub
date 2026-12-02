@@ -31,6 +31,8 @@ object Amenity {
         "amenity_buslane" to Kind("buslane", "전", 0xFF0277BD.toInt()),
         "amenity_oneway" to Kind("oneway", "일", 0xFFC62828.toInt()),
         "amenity_crosswalk" to Kind("crosswalk", "횡", 0xFF455A64.toInt()),
+        // 기업은행 지점: 기업은행_영업점 정보조회 + 브이월드 좌표 (pipeline/build_ibk_branches.py, 2026-12-02)
+        "amenity_ibk" to Kind("ibk", "기", 0xFF0B5BAB.toInt()),
     )
     val LAYERS: Set<String> get() = KINDS.keys
 

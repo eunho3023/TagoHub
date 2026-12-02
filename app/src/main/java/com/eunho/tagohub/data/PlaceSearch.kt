@@ -12,7 +12,9 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class Place2(val name: String, val address: String?, val lat: Double, val lng: Double,
-    val category: String? = null, val phone: String? = null, val url: String? = null, val distance: Int? = null)
+    val category: String? = null, val phone: String? = null, val url: String? = null, val distance: Int? = null,
+    /** 상가정보 건물관리번호·건물 이름 (같은 건물 가게를 물을 때, [PublicGeo.building]) */
+    val bldg: String? = null, val building: String? = null)
 
 /**
  * 장소 이름 검색: 공공기관 [PublicGeo] (국토교통부 브이월드, 타볼까 서버를 거침). 2026-12-01부터 카카오 예비 검색 없음.
