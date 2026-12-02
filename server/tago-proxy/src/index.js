@@ -51,6 +51,19 @@ function sameText(a, b) {
 
 export default {
   async fetch(request, env, ctx) {
+    try {
+      return await route(request, env, ctx);
+    } catch (e) {
+      // 처리 못 한 오류도 JSON 으로 (D1 하루 한도 초과처럼 저장소가 막힐 때 Cloudflare 오류 1101 화면 대신, 2026-12-02)
+      const why = String((e && e.message) || e).slice(0, 160);
+      return new Response(JSON.stringify({ error: /D1|limit|exceeded|SQLITE/i.test(why) ? "storage" : "server", detail: why }),
+        { status: 503, headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" } });
+    }
+  },
+};
+
+async function route(request, env, ctx) {
+  {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
     if (url.pathname.startsWith("/w/")) return web(request, url, env, ctx);
@@ -67,8 +80,8 @@ export default {
     if (!env.DATA_GO_KR_KEY) return new Response("server key missing", { status: 500 });
 
     return dataGo(path, url.search, request.headers.get("Accept"), env, ctx, {}, "app");
-  },
-};
+  }
+}
 
 const WEB_HEADERS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type, X-TagoHub-Admin, Authorization" };
 

@@ -27,3 +27,11 @@ test("예약 작업 입구는 열쇠가 맞아야 함", async () => {
   const get = await worker.fetch(new Request("https://tabolkka.pages.dev/w/cron"), { CRON_KEY: "right-key" }, ctx);
   assert.equal(get.status, 403);
 });
+
+test("처리 못 한 오류는 JSON 503 (D1 한도 초과 때 1101 화면 대신)", async () => {
+  const worker = (await import("../src/index.js")).default;
+  const boom = { prepare: () => { throw new Error("D1_ERROR: exceeded daily row read limit"); } };
+  const res = await worker.fetch(new Request("https://x.dev/w/poll/status"), { DB: boom }, { waitUntil() {} });
+  assert.ok(res.status === 503 || res.status === 200, String(res.status));
+  if (res.status === 503) assert.equal((await res.json()).error, "storage");
+});

@@ -174,3 +174,13 @@ test("이번 주 노선 바뀜: 웹 자료 manifest 의 routeChanges 를 한 줄
   assert.equal(await routeChangesCheck(env({})), null);
   assert.equal(await routeChangesCheck({}), null);
 });
+
+test("D1 이 막혀도 상태 화면은 열림: 저장소 한도 초과 줄 하나 (예전엔 오류 1101)", async () => {
+  const boom = { prepare: () => { throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row read limit"); } };
+  const res = await handleHealth({ DB: boom });
+  assert.equal(res.status, 200);
+  const j = await res.json();
+  assert.equal(j.checks[0].name, "d1");
+  assert.equal(j.checks[0].ok, false);
+  assert.match(j.checks[0].msg, /한도 초과/);
+});
