@@ -316,8 +316,18 @@ export async function routeChangesCheck(env) {
 export async function handleHealth(env) {
   const head = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
   if (!env.DB) return new Response(JSON.stringify({ error: "no db" }), { status: 503, headers: head });
-  await ensure(env.DB);
-  const rows = (await env.DB.prepare("SELECT name, ok, msg, ms, at, last_ok, fail_since FROM api_health").all()).results || [];
+  let rows;
+  try {
+    await ensure(env.DB);
+    rows = (await env.DB.prepare("SELECT name, ok, msg, ms, at, last_ok, fail_since FROM api_health").all()).results || [];
+  } catch (e) {
+    // D1 이 안 되면(하루 읽기 한도 초과 등) 그 사실만이라도 보여 줌. 예전엔 오류(1101)로 상태 화면이 아예 안 열렸음 (2026-12-02 아침)
+    const why = String((e && e.message) || e);
+    const limit = /limit|exceeded/i.test(why);
+    return new Response(JSON.stringify({ at: Date.now(), checks: [{ name: "d1", label: "서버 저장소 (D1)", ok: false,
+      msg: limit ? "하루 읽기 한도 초과 · 오전 9시(UTC 자정)에 풀려요. 실시간 도착은 그대로, 노선 모양 저장·운행 기록만 멈춤" : "저장소 오류: " + why.slice(0, 120),
+      ms: null, at: Date.now(), lastOk: null, failSince: null }] }), { headers: head });
+  }
   const by = Object.fromEntries(rows.map((r) => [r.name, r]));
   const checks = CHECKS.map((c) => {
     const r = by[c.name];

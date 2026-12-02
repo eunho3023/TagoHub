@@ -368,10 +368,13 @@ export function signature(stops) {
 
 const HEAD = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json; charset=utf-8" };
 
+let tableReady = false;
 async function ensureTable(db) {
+  if (tableReady) return;
   await db.prepare(
     "CREATE TABLE IF NOT EXISTS shapes (route_id TEXT PRIMARY KEY, sig TEXT NOT NULL, poly TEXT NOT NULL, made INTEGER NOT NULL) WITHOUT ROWID",
   ).run();
+  tableReady = true;
 }
 
 /** 서버에 올린 노선 조각에서 정류장 좌표 (정적 파일, env.ASSETS) */
@@ -682,8 +685,10 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   const id = decodeURIComponent(url.pathname.slice("/w/shape/".length));
   // 노선 id 에 "-" 가 든 지역도 있음 (구미 GMB101-110 등)
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) return new Response("not allowed", { status: 404, headers: HEAD });
+  // D1 이 안 되면(하루 읽기 한도 초과 등) 저장 없이 모양만 만들어 줌. 예전엔 표 만들기에서 오류가 나 노선 선이 아예 안 나왔음 (2026-12-02)
+  const db = env.DB ? await ensureTable(env.DB).then(() => env.DB, () => null) : null;
   // 버스가 실제로 지나간 자리로 만든 모양(src/gps.js, sig 끝 ":g")이 있으면 그것이 가장 먼저 (실제 길·차로·회전교차로 그대로)
-  const fromGps = env.DB ? await gpsStored(env.DB, id).catch(() => null) : null;
+  const fromGps = db ? await gpsStored(db, id).catch(() => null) : null;
   if (fromGps) return new Response(JSON.stringify({ poly: fromGps, src: "gps" }), { headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });
   // 서울·경기 노선은 공식 경로 (앱이 올린 모양보다 먼저)
   const official = await regionOfficial(env, id, fetcher).catch(() => null);
@@ -696,7 +701,7 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   }
   // 앱(폰)이 만들어 올린 모양이 있으면 그것 (앱과 웹의 노선 선이 같게, src/appshape.js). 저장해 둔 서버 모양보다 먼저
   // (서울·경기는 앱 모양을 쓰지 않음: 공식 경로를 못 받았으면 아래에서 서버가 만듦)
-  const fromApp = env.DB && !OFFICIAL_FIRST.test(id) ? await appShape(env.DB, id).catch(() => null) : null;
+  const fromApp = db && !OFFICIAL_FIRST.test(id) ? await appShape(db, id).catch(() => null) : null;
   if (fromApp) return new Response(JSON.stringify({ poly: fromApp, src: "app" }), { headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });
   // ?only=app: 앱 모양만 물음 (없으면 만들지 않고 404 → 웹은 앱 안 공식 모양을 먼저 봄)
   if (url.searchParams.get("only") === "app") return new Response("no app shape", { status: 404, headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });
@@ -717,9 +722,8 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   // 저장해 둔 모양이 있으면 바로 줌: 정류장 목록(전주 버스·TAGO)을 받아 지금 노선과 맞는지 보는 건 뒤에서 하고,
   // 달라졌으면 예약 작업 줄 맨 앞에 넣어 다시 만듦. 예전엔 맞는지 보느라 처음 여는 노선마다 정류장 목록을 기다려
   // 1~4초(중계 전엔 45~60초) 동안 웹에 정류장 사이 직선이 보였음 (2026-11-24)
-  if (env.DB) {
-    await ensureTable(env.DB);
-    const row = await env.DB.prepare("SELECT sig, poly, made FROM shapes WHERE route_id = ?").bind(id).first().catch(() => null);
+  if (db) {
+    const row = await db.prepare("SELECT sig, poly, made FROM shapes WHERE route_id = ?").bind(id).first().catch(() => null);
     // 정류장이 바뀌어 저장 모양이 새 정류장을 안 지나면 아래에서 지금 다시 만듦 (못 만들면 저장 모양을 그대로)
     const nowStops = row && row.poly && !String(row.sig).endsWith(":g") ? await routeStops(env, id).catch(() => null) : null;
     if (movedStops(row, nowStops)) movedOld = row.poly;
@@ -728,9 +732,9 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
         const st = await getStops().catch(() => null);
         if (!st || st.length < 2) return;
         const want = signature(st) + (useKakao ? ":k" : "");
-        if (!String(row.sig).endsWith(":g") && stopStraights(decode(row.poly, 5), st, kakaoGaps(row.sig)).length) { await ensureQueue(env.DB); await noteFix(env.DB, id, city); }
+        if (!String(row.sig).endsWith(":g") && stopStraights(decode(row.poly, 5), st, kakaoGaps(row.sig)).length) { await ensureQueue(db); await noteFix(db, id, city); }
         if (row.sig === want || row.sig === want + ":g") return;
-        await enqueue(env.DB, id, city, routeNo, row.sig === want + ":o" ? 1 : 2);
+        await enqueue(db, id, city, routeNo, row.sig === want + ":o" ? 1 : 2);
       })().catch(() => {}));
       const res = new Response(JSON.stringify({ poly: row.poly }), { headers: { ...HEAD, "Cache-Control": "public, max-age=600" } });
       ctx.waitUntil(cache.put(key, res.clone()));
@@ -742,34 +746,33 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   if (!stops || stops.length < 2 || stops.length > MAX_STOPS) return new Response("no shape", { status: 404, headers: HEAD });
   const sig = signature(stops) + (useKakao ? ":k" : "");
   let poly = null, partial = false, old = movedOld;
-  if (env.DB) {
-    await ensureTable(env.DB);
-    const got = await storedShape(env.DB, id, sig);
+  if (db) {
+    const got = await storedShape(db, id, sig);
     // 예전 방식으로 직선이 든 모양(stale)은 지금 다시 만들어 봄 (예약 작업 줄은 차례가 늦게 옴, 여수 365-5). 못 만들면 그것을 그대로
     if (got && got.stale) old = got.poly;
     else if (got) {
       poly = got.poly;
       // 임시 모양이면 예약 작업이 카카오로 다시 만들게 줄에 (이미 있으면 그대로)
-      if (got.interim) ctx.waitUntil(enqueue(env.DB, id, city, routeNo, 1));
+      if (got.interim) ctx.waitUntil(enqueue(db, id, city, routeNo, 1));
     }
   }
   if (!poly) {
     // 서버가 미리 만들어 둔 것이 없음: 지금 한 번 만들어 보여 주고, 직선이 섞였으면 예약 작업 줄 맨 앞에 넣어 나중에 제대로 만듦
     const made = await makeShape(id, stops, routeNo, env, fetcher);
     if (!made.shape) {
-      if (env.DB) ctx.waitUntil(enqueue(env.DB, id, city, routeNo, 2));
+      if (db) ctx.waitUntil(enqueue(db, id, city, routeNo, 2));
       // 못 만듦: 브라우저가 10분 동안 이 답을 들고 있으면 웹이 다시 물어도(30초·1분 30초 뒤) 정류장 직선만 보여서 1분만
       if (!old) return new Response("no shape", { status: 404, headers: { ...HEAD, "Cache-Control": "public, max-age=60" } });
       poly = old; partial = true; // 다시 못 만듦: 예전 모양을 잠깐만 (예약 작업이 이어서)
     } else {
       poly = encode(made.shape, 5);
       partial = made.partial;
-      if (env.DB) {
+      if (db) {
         if (!partial) {
-          ctx.waitUntil(env.DB.prepare("INSERT OR REPLACE INTO shapes (route_id, sig, poly, made) VALUES (?, ?, ?, ?)")
+          ctx.waitUntil(db.prepare("INSERT OR REPLACE INTO shapes (route_id, sig, poly, made) VALUES (?, ?, ?, ?)")
             .bind(id, made.interim ? sig + ":o" : sig, poly, Math.floor(Date.now() / 1000)).run());
-          if (made.interim) ctx.waitUntil(enqueue(env.DB, id, city, routeNo, 1));
-        } else ctx.waitUntil(enqueue(env.DB, id, city, routeNo, 2));
+          if (made.interim) ctx.waitUntil(enqueue(db, id, city, routeNo, 1));
+        } else ctx.waitUntil(enqueue(db, id, city, routeNo, 2));
       }
     }
   }
