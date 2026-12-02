@@ -200,3 +200,11 @@ test("상권·건물 요청 모양: 좌표·건물관리번호만, 잘못된 값
   assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg?key=1165010800113180008019994");
   assert.equal(pubRequest("/w/pub/building", "?key=../x"), null);
 });
+
+test("주소: 브이월드가 오류면 빈 결과가 아니라 502, 찾았는데 없으면 브라우저에도 5분만", async () => {
+  const bad = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/address?q=세종대로 110"), { VWORLD_KEY: "vk" }, ctx, { fetcher: fakeFetch([]) });
+  assert.equal(bad.status, 502);
+  const none = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/address?q=없는주소 1"), { VWORLD_KEY: "vk" }, ctx, { fetcher: fakeFetch([["api.vworld.kr", vw([])]]) });
+  assert.deepEqual((await none.json()).places, []);
+  assert.equal(none.headers.get("Cache-Control"), "public, max-age=300");
+});
