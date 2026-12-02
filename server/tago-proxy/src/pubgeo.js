@@ -213,8 +213,12 @@ export function pubRequest(pathname, search) {
       cacheKey: "address?" + new URLSearchParams({ q }), ttl: 86400,
       async run(env, get) {
         const ask = (category) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "10", page: "1", query: q, type: "address", category }, env.VWORLD_KEY)).catch(() => null);
-        let places = vworldAddresses(await ask("road"));
-        if (!places.length) places = vworldAddresses(await ask("parcel"));
+        const road = await ask("road");
+        let places = vworldAddresses(road);
+        const parcel = places.length ? null : await ask("parcel");
+        if (!places.length) places = vworldAddresses(parcel);
+        // 브이월드가 둘 다 답을 못 함(오류) → "결과 없음" 대신 오류로 (2026-12-02 브이월드 HTTP 520 때 주소가 없다고 나왔음)
+        if (!places.length && !road && !parcel) throw new Error("vworld");
         return { places: places.slice(0, 5) };
       },
     };
@@ -402,14 +406,11 @@ export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit
     const data = await job.run(env, get);
     const short = !!data.short;
     delete data.short;
-    const out = new Response(JSON.stringify(data), { headers: { ...HEADERS, "Cache-Control": "public, max-age=" + (short ? 300 : job.ttl), "X-Cache": "MISS" } });
-    // 빈 결과는 짧게 (공공기관이 잠깐 안 될 때 하루 동안 빈 답이 나가지 않게)
+    // 빈 결과는 짧게 (공공기관이 잠깐 안 될 때 하루 동안 빈 답이 나가지 않게). 서버 저장뿐 아니라 브라우저에 주는 답도
+    // (예전엔 브라우저 답에 하루가 붙어 브이월드가 돌아와도 그 브라우저에선 하루 동안 빈 결과였음, 2026-12-02)
     const empty = Array.isArray(data.places) ? !data.places.length : Array.isArray(data.stations) ? !data.stations.length : !data.name && !data.none;
-    if (cache) {
-      const keep = out.clone();
-      if (empty || short) keep.headers.set("Cache-Control", "public, max-age=300");
-      ctx.waitUntil(cache.put(key, keep));
-    }
+    const out = new Response(JSON.stringify(data), { headers: { ...HEADERS, "Cache-Control": "public, max-age=" + (short || empty ? 300 : job.ttl), "X-Cache": "MISS" } });
+    if (cache) ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
     return new Response(JSON.stringify({ error: "upstream", detail: String(e && e.message || e).slice(0, 80) }), { status: 502, headers: HEADERS });
