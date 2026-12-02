@@ -1,4 +1,4 @@
-// 항공: 국내선 시간표(서버에 올린 운항 파일) + 한국공항공사 실시간 운항, 공항 화면(실시간 혼잡도·출발·도착·기본 정보), 인천공항 운항.
+// 항공: 국내선·국제선 시간표(서버에 올린 운항 파일, 인천공항 국제선은 들어 있지 않아 "인천공항 운항"으로) + 한국공항공사 실시간 운항, 공항 화면(실시간 혼잡도·출발·도착·기본 정보), 인천공항 운항.
 import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note, sectionHead, chips } from "./ui.js";
 import { go } from "./nav.js";
@@ -20,7 +20,9 @@ function load() {
       intl: f[0] === "I", airline: f[1], flight: f[2], dep: f[3], arr: f[4], depMin: min(f[5]), arrMin: min(f[6]),
       days: new Set([...f[7]].map((c) => WEEK.indexOf(c) + 1).filter((x) => x > 0)), start: f[8].trim(), end: f[9].trim(),
     })).filter((r) => r.depMin != null && r.arrMin != null && /^\d{4}-\d\d-\d\d$/.test(r.start));
-    return { rows, airports: names(a), airlines: names(l) };
+    // 공항 지역 (셋째 칸: 한국·일본·중국·아시아·미주…). 국제선 출·도착 공항을 고르기 목록에서 지역별로 묶음
+    const areas = Object.fromEntries(a.split("\n").map((x) => x.split("\t")).filter((f) => f.length >= 2 && f[0].trim()).map((f) => [f[0].trim(), (f[2] || "").trim()]));
+    return { rows, airports: names(a), airlines: names(l), areas };
   }).catch((e) => { dataP = null; throw e; });
   return dataP;
 }
@@ -127,13 +129,15 @@ const AIRPORT_POS = { GMP: [37.5583, 126.7906], CJU: [33.5113, 126.4930], PUS: [
   KWJ: [35.1264, 126.8089], YNY: [38.0613, 128.6692], USN: [35.5935, 129.3518], RSU: [34.8423, 127.6169], HIN: [35.0886, 128.0703],
   KPO: [35.9879, 129.4204], KUV: [35.9038, 126.6158], WJU: [37.4381, 127.9604], MWX: [34.9914, 126.3828], ICN: [37.4602, 126.4407] };
 
-// ── 국내선 시간표 화면 (대중교통 → 항공) ──
+// ── 항공 시간표 화면 (대중교통 → 항공): 국내선 + 김포·김해·제주·대구·청주 등 국제선 (2026-12-02 국제선도) ──
 // 앱처럼 출발·도착은 빈칸에서 시작 (예전엔 김포→제주가 미리 들어가 있었음), 아래 날짜와 "시간표 조회" 버튼
 const air = blank();
 export function airScreen(root, chipsHtml) {
   const MAX = 30;
   let alive = true, data = null, failed = false, liveMap = new Map();
   const name = (c) => { const n = data?.airports[c] || KR_AIRPORTS[c]; return n ? (n.endsWith("공항") ? n : n + "공항") : c; };
+  /** 고르기 목록 묶음: 국내 공항 먼저, 해외는 지역(일본·중국·아시아·미주…) */
+  const areaOf = (c) => { const a = data?.areas?.[c]; return KR_AIRPORTS[c] || a === "한국" ? "국내 공항" : a || "해외"; };
   const loadLive = async () => {
     liveMap = new Map();
     // 실시간 운항은 오늘만
@@ -148,15 +152,20 @@ export function airScreen(root, chipsHtml) {
   const redraw = () => { draw(); if (air.searched && !air.editing) loadLive(); };
   function draw() {
     if (!alive) return;
-    let h = header("타볼까", "국내선 항공 시간표") + chipsHtml;
+    let h = header("타볼까", "항공 시간표 (국내선·국제선)") + chipsHtml;
     if (failed) { root.innerHTML = h + note("시간표를 받지 못했어요. " + tryLater()); return; }
     if (!data) { root.innerHTML = h + note("시간표를 불러오는 중..."); return; }
     if (air.editing) {
       const box = (k, title) => `<button class="pbox ${air.editing === k ? "on" : ""} ${air[k] ? "" : "empty"}" ${act(() => { air.editing = k; draw(); })}><small>${title}</small><b>${esc(air[k] ? name(air[k]) : title + " 고르기")}</b></button>`;
       // 가나다순(공항 이름) · 가까운순 (trips.js sortBar). 한 목록이라 시·도 머리 없이
-      const codes = [...new Set(data.rows.filter((r) => !r.intl).flatMap((r) => [r.dep, r.arr]))].map((c) => ({ code: c, name: name(c) }));
+      // 한쪽을 골랐으면 그 공항과 바로 잇는 공항만 (국제선이 들어와 공항이 80곳 넘음)
+      const other = air.editing === "arr" ? air.dep : air.arr;
+      const pairs = other ? data.rows.filter((r) => r.dep === other || r.arr === other) : data.rows;
+      const codes = [...new Set(pairs.flatMap((r) => [r.dep, r.arr]))].filter((c) => c !== other).map((c) => ({ code: c, name: name(c), area: areaOf(c) }));
       const byName = (a, b) => a.name.localeCompare(b.name, "ko");
-      root.innerHTML = h + `<div class="searchtop"><div class="pboxes">${box("dep", "출발")}<span class="swap"></span>${box("arr", "도착")}</div></div>${sortBar(draw)}<div class="list">${pickRows(codes, "-", () => "", byName, ({ code: c }, d) => `<button class="row" ${act(() => {
+      root.innerHTML = h + `<div class="searchtop"><div class="pboxes">${box("dep", "출발")}<span class="swap"></span>${box("arr", "도착")}</div></div>${sortBar(draw)}` +
+        note(other ? `${name(other)}에서 바로 가는 공항만 보여요` : "인천공항 국제선은 시간표 파일에 없어 아래 '인천공항 운항'에서 실시간으로 볼 수 있어요") +
+        `<div class="list">${pickRows(codes, "", (x) => x.area, byName, ({ code: c }, d) => `<button class="row" ${act(() => {
         air[air.editing] = c;
         // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
         air.editing = air.editing === "dep" && !air.arr ? "arr" : null;
@@ -175,12 +184,14 @@ export function airScreen(root, chipsHtml) {
     const r = flights(data.rows, air.dep, air.arr, t);
     if (!r.list.length) { root.innerHTML = h + note(`${name(air.dep)} → ${name(air.arr)} 그날 운항편이 없어요`); bindDate(root, air, MAX, redraw); return; }
     const now = nowMin(air);
+    // 국제선은 출발·도착이 각 공항 현지 시각이라 걸리는 시간을 빼서 보이지 않음
+    const intl = areaOf(air.dep) !== "국내 공항" || areaOf(air.arr) !== "국내 공항";
     const next = Math.max(0, r.list.findIndex((f) => f.depMin >= now));
     h += `<p class="note">${r.list.length}편${air.day ? "" : ` · 남은 편 ${r.list.filter((f) => f.depMin >= now).length}`}${r.projected ? " · 시간표 기간이 지나 지난주 운항으로 예상" : ""}</p>
       <div class="list">${r.list.map((f, i) => {
         const s = liveMap.get(normNo(f.flight));
         const tt = s ? [s.remark, s.estimated && s.estimated !== s.scheduled ? "변경 " + s.estimated : null, s.gate ? "탑승구 " + s.gate : null].filter(Boolean).join(" · ") : "";
-        return `<div class="row ${f.depMin < now ? "gone" : ""}" data-i="${i}"><span class="grow"><b class="trip">${clock(f.depMin)}  →  ${clock(f.arrMin)}</b><small>${duration(f.arrMin - f.depMin)}</small></span>
+        return `<div class="row ${f.depMin < now ? "gone" : ""}" data-i="${i}"><span class="grow"><b class="trip">${clock(f.depMin)}  →  ${clock(f.arrMin)}</b><small>${intl ? "현지 시각" : duration(f.arrMin - f.depMin)}</small></span>
           <span class="right"><b class="sm">${esc(data.airlines[f.airline] || f.airline)}</b><small>${esc(f.flight)}</small>${tt ? `<small class="${/지연|결항|변경/.test(tt) ? "red" : "blue"}">${esc(tt)}</small>` : ""}</span></div>`;
       }).join("")}</div>`;
     const y = root.scrollTop;

@@ -26,3 +26,4 @@ test("검색 파일: 앞 두 글자의 초성", () => {
   assert.equal(choFile("ㄱ"), null);
   assert.ok(hasInitials("ㄱㄴ") && !hasInitials("강남"));
 });
+

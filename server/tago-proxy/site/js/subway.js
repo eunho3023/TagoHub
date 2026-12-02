@@ -6,12 +6,29 @@ import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
 import { adjacency, placeTrain, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
-import { pickSearchRow } from "./stations.js";
+import { pickSearchRow, parseStations } from "./stations.js";
+import { hasInitials, choIndexOf } from "./busdata.js";
 
 // ── 자료 ──
+let namesP = null;
+/** 초성("ㄱㄴ")에 맞는 역 이름 (역 목록 파일 subway_stations.tsv 에서, 앞에서 맞는 것·짧은 이름 먼저) */
+export async function stationNamesByInitials(q, limit = 6) {
+  const k = q.replace(/\s/g, "");
+  if (k.length < 2) return [];
+  namesP ||= cachedText("data/files/subway_stations.tsv").then((t) => [...new Set(parseStations(t).map((g) => g.name))]).catch((e) => { namesP = null; throw e; });
+  return (await namesP).map((n) => [n, choIndexOf(n, k)]).filter(([, i]) => i >= 0)
+    .sort((a, b) => (a[1] === 0 ? 0 : 1) - (b[1] === 0 ? 0 : 1) || a[0].length - b[0].length || a[0].localeCompare(b[0], "ko")).slice(0, limit).map(([n]) => n);
+}
+
 export async function searchStations(q) {
   const name = q.trim().replace(/(.{2,})역$/, "$1");
   if (!name) return [];
+  // 초성: 맞는 역 이름 몇 개를 골라 이름마다 물음 (국토교통부 역 찾기는 글자로만 찾음, 2026-12-02)
+  if (hasInitials(name)) {
+    const seen = new Set();
+    return (await Promise.all((await stationNamesByInitials(name)).map((n) => searchStations(n).catch(() => [])))).flat()
+      .filter((s) => !seen.has(s.id) && seen.add(s.id));
+  }
   const rows = xmlRows(await getText("w/dg/1613000/SubwayInfo/GetKwrdFndSubwaySttnList", { subwayStationName: name }));
   const seen = new Set();
   return rows.map((r) => ({ id: r.subwaystationid, name: r.subwaystationname || r.subwaystationnm || "", line: r.subwayroutename || r.subwayroutenm || "" }))
@@ -131,7 +148,7 @@ const stLine = (s) => `<button class="row" ${act(() => go("subway", s.id, { name
 
 export function subwaySearch(root, chipsHtml) {
   root.innerHTML = header("타볼까", "지하철 시간표") + chipsHtml +
-    `<div class="searchbox"><input id="q" type="search" placeholder="지하철역 이름" value="${esc(search.q)}" autocomplete="off"></div>
+    `<div class="searchbox"><input id="q" type="search" placeholder="지하철역 이름·초성" value="${esc(search.q)}" autocomplete="off"></div>
      <button class="link pad" ${act(() => go("subwaymap"))}>서울 지하철 노선도 보기</button><div id="out"></div>`;
   const out = root.querySelector("#out");
   let seq = 0;
