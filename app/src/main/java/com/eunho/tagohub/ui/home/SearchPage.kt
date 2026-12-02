@@ -364,7 +364,7 @@ private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: Strin
 fun SearchBarButton(modifier: Modifier = Modifier, placeholder: String = "장소·주소·버스·지하철 검색") {
     Surface(
         onClick = { SearchPageState.open.value = true },
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth(),

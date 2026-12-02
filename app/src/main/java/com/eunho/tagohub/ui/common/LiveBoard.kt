@@ -43,10 +43,10 @@ fun LiveBoard(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = BoardColor.Surface,
         border = BorderStroke(1.dp, BoardColor.Line),
-        shadowElevation = 8.dp,
+        shadowElevation = 2.dp,
     ) {
         Column {
             Row(
