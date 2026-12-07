@@ -447,6 +447,26 @@ export function ovWebRequest(pathname) {
   return { file: `ov_its_cctv_${m[1]}.xml.gz`, type: m[1], ttl: 600 };
 }
 
+/**
+ * 웹 CCTV 재생 직전 새 영상 주소 (/w/ov/cctv/fresh?type=ex|its&lat=&lng=&name=). 영상 주소에 시각이 들어 있어 목록을 받은 지 오래되면
+ * 401 로 열리지 않음 (2026-12-07: 집 PC 러너가 꺼져 이틀 지난 목록). 앱 ItsCctvRepository.freshStreamUrl 처럼 그 CCTV 둘레만 새로 물음.
+ * 국가교통정보센터는 9443 포트라 국내 중계(krrelay)로만 감. 키는 [key] (서버 비밀 값 ITS_API_KEY)
+ */
+export function cctvFreshRequest(search, key) {
+  const q = new URLSearchParams(search);
+  const type = q.get("type"), lat = parseFloat(q.get("lat")), lng = parseFloat(q.get("lng"));
+  if (!key || !/^(ex|its)$/.test(type || "") || !(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) return null;
+  const d = 0.0008, f = (v) => v.toFixed(5);
+  const p = new URLSearchParams({ apiKey: key.trim(), type, cctvType: "1", minX: f(lng - d), maxX: f(lng + d), minY: f(lat - d), maxY: f(lat + d), getType: "xml" });
+  return { url: "https://openapi.its.go.kr:9443/cctvInfo?" + p, name: q.get("name") || "", lat, lng, cacheKey: `cctvfresh/${type}/${f(lat)},${f(lng)}`, ttl: 300 };
+}
+/** 새로 받은 목록에서 같은 이름, 없으면 가장 가까운 CCTV 의 영상 주소 (https 로). 없으면 null */
+export function pickCctvUrl(xml, name, lat, lng) {
+  const rows = cctvRows(xml);
+  const hit = rows.find((r) => r[0] === name) || rows.sort((a, b) => Math.hypot(a[1] - lat, a[2] - lng) - Math.hypot(b[1] - lat, b[2] - lng))[0];
+  return hit ? hit[3].replace(/^http:\/\//, "https://") : null;
+}
+
 /** CCTV 목록 XML → [[이름, 위도, 경도, 영상 주소]] (위치·주소가 없는 것은 뺌) */
 export function cctvRows(xml) {
   const out = [];

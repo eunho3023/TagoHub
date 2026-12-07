@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -160,6 +160,7 @@ async function web(request, url, env, ctx) {
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     return handlePub(request, url, env, ctx, { fetcher: (u, i) => upstreamFetch(u, i || {}, env), limit: env.WEB_LIMIT ? async () => (await env.WEB_LIMIT.limit({ key: "pub:" + ip })).success : null });
   }
+  if (url.pathname === "/w/ov/cctv/fresh") return cctvFresh(request, url, env, ctx);
   if (url.pathname.startsWith("/w/ov/")) return ovWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/kac/")) return kacWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/signal/")) return signalWeb(request, url, env, ctx);
@@ -387,6 +388,30 @@ async function kakaoWeb(request, url, env, ctx) {
   const key = (env.KAKAO_REST_KEY || "").trim();
   return cachedJson(request, env, ctx, "https://cache.tagohub/kakao/" + r.cacheKey, key ? r.url : null, r.ttl,
     (b) => /"(documents|routes|status)"\s*:/.test(b), { Authorization: "KakaoAK " + key });
+}
+
+/** 웹 CCTV 재생 직전 새 영상 주소 (proxy.js cctvFreshRequest): 국내 중계로 국가교통정보센터에 물어 {url} 을 5분 저장 */
+async function cctvFresh(request, url, env, ctx) {
+  const r = cctvFreshRequest(url.search, env.ITS_API_KEY);
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!r) return new Response(JSON.stringify({ url: null }), { status: 400, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/" + r.cacheKey + "?" + encodeURIComponent(r.name));
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  if (env.WEB_LIMIT) {
+    const { success } = await env.WEB_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+    if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
+  }
+  try {
+    const res = await upstreamFetch(r.url, {}, env);
+    const u = res.ok ? pickCctvUrl(await res.text(), r.name, r.lat, r.lng) : null;
+    if (!u) throw new Error("HTTP " + res.status);
+    const out = new Response(JSON.stringify({ url: u }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    return new Response(JSON.stringify({ url: null, message: String(e.message || e).slice(0, 80) }), { status: 502, headers });
+  }
 }
 
 /** 웹 버전 CCTV 목록 (proxy.js ovWebRequest): 집 PC 가 올린 전국 목록 파일을 받아 [[이름, 위도, 경도, 영상 주소]] 로 줄여 10분 저장 */

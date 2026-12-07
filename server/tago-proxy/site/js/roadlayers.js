@@ -71,7 +71,10 @@ export async function playCctv(x) {
   const me = player, video = box.querySelector("video"), noteEl = box.querySelector(".cctvnote");
   const fail = () => { if (player === me) noteEl.textContent = "영상을 열지 못했어요. " + tryLater(); };
   video.addEventListener("playing", () => { if (player === me) noteEl.textContent = ""; });
-  const src = x.url.replace(/^http:\/\//, "https://");
+  // 목록의 영상 주소는 시각이 지나면 401 이라, 재생 직전에 서버(국내 중계)에서 새 주소를 받음. 못 받으면 목록 주소 그대로
+  const fresh = await getJson("w/ov/cctv/fresh", { type: x.id.split(":")[0], lat: x.lat, lng: x.lng, name: x.name }).then((j) => j && j.url).catch(() => null);
+  if (player !== me) return;
+  const src = (fresh || x.url).replace(/^http:\/\//, "https://");
   if (video.canPlayType("application/vnd.apple.mpegurl")) {
     video.src = src;
     video.addEventListener("error", fail);

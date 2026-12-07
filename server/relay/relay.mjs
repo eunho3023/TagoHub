@@ -61,10 +61,17 @@ export function same(a, b) {
   return d === 0;
 }
 
-/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 */
+/**
+ * 국가교통정보센터 CCTV 목록(openapi.its.go.kr:9443/cctvInfo)만 9443 포트로: Cloudflare 는 9443 을 못 불러서 웹 CCTV 가 집 PC 가 받아 둔
+ * 목록의 영상 주소를 썼는데, 주소에 든 시각이 지나면 열리지 않음(2026-12-07 이틀 지난 목록이라 모두 401). 재생 직전에 여기서 새로 받음
+ */
+export const ITS_CCTV = { host: "openapi.its.go.kr", port: "9443", path: "/cctvInfo" };
+
+/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 (국가교통정보센터 CCTV 목록만 9443) */
 export function allowedTarget(u) {
   try {
     const t = new URL(u);
+    if (t.protocol === "https:" && t.hostname === ITS_CCTV.host) return t.port === ITS_CCTV.port && t.pathname === ITS_CCTV.path;
     return t.protocol === "https:" && ALLOWED.has(t.hostname) && (t.port === "" || t.port === "443");
   } catch {
     return false;
