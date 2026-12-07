@@ -12,26 +12,31 @@ class ArrivalSmoothingTest {
     private fun bus(route: String, sec: Int?, stops: Int? = 3) = BusArrival(route, route, null, null, stops, sec)
 
     @Test
-    fun busKeepsTheShownValueWhenServerIsSlightlyHigher() {
-        // 120초로 받은 뒤 30초가 흘러 화면은 90초. 새로고침했더니 서버는 105초 → 90초 유지
-        val out = ArrivalSmoothing.bus(listOf(bus("A", 120)), 30, listOf(bus("A", 105)))
-        assertEquals(90, out[0].arrSeconds)
+    fun busFollowsServerEvenWhenItRises() {
+        // 120초로 받은 뒤 30초가 흘러 화면은 90초. 서버가 105초(신호에 걸려 늦어짐)를 주면 105초 그대로 (예전엔 90초 유지)
+        assertEquals(105, ArrivalSmoothing.bus(listOf(bus("A", 120)), listOf(bus("A", 120)), 30, listOf(bus("A", 105)))[0].arrSeconds)
+        assertEquals(60, ArrivalSmoothing.bus(listOf(bus("A", 120)), listOf(bus("A", 120)), 30, listOf(bus("A", 60)))[0].arrSeconds)
     }
 
     @Test
-    fun busFollowsServerWhenLowerOrMuchHigherOrGoesBack() {
-        assertEquals(60, ArrivalSmoothing.bus(listOf(bus("A", 120)), 30, listOf(bus("A", 60)))[0].arrSeconds)           // 더 가까워짐
-        assertEquals(400, ArrivalSmoothing.bus(listOf(bus("A", 120)), 30, listOf(bus("A", 400)))[0].arrSeconds)         // 많이 늘면 다른 버스·지연
-        assertEquals(105, ArrivalSmoothing.bus(listOf(bus("A", 120, 3)), 30, listOf(bus("A", 105, 5)))[0].arrSeconds)   // 정류장 수가 늘면 뒤로 간 것
-        assertEquals(500, ArrivalSmoothing.bus(listOf(bus("A", 20)), 30, listOf(bus("A", 500)))[0].arrSeconds)          // 이미 도착한 버스 다음 차
+    fun busKeepsCountingOnlyWhenServerRepeatsTheSameReading() {
+        // 서버가 같은 값(120초·3정류장)을 다시 줌 → 새 정보 없음 → 화면 값 이어 셈
+        assertEquals(90, ArrivalSmoothing.bus(listOf(bus("A", 120)), listOf(bus("A", 120)), 30, listOf(bus("A", 120)))[0].arrSeconds)
+        // 정류장 수만 바뀌어도 새 정보 → 서버 값
+        assertEquals(120, ArrivalSmoothing.bus(listOf(bus("A", 120, 3)), listOf(bus("A", 120, 3)), 30, listOf(bus("A", 120, 2)))[0].arrSeconds)
+        // 처음 받을 때는 서버 값
+        assertEquals(120, ArrivalSmoothing.bus(null, null, 30, listOf(bus("A", 120)))[0].arrSeconds)
     }
 
     @Test
     fun busPairsFirstWithFirstPerRoute() {
         val prev = listOf(bus("A", 100), bus("A", 700), bus("B", 50))
-        val next = listOf(bus("A", 780), bus("A", 110), bus("B", 49))
-        val out = ArrivalSmoothing.bus(prev, 10, next)
-        assertEquals(listOf(690, 90, 40), out.map { it.arrSeconds })   // 700초였던 둘째 버스는 690 유지, B 는 50-10=40 이 서버 49 보다 작아 40 유지
+        val next = listOf(bus("A", 780), bus("A", 700), bus("B", 49))
+        val out = ArrivalSmoothing.bus(prev, prev, 10, next)
+        // 둘째로 빠른 A 는 첫째로 빠른 A(100)와 짝이 되어 700 ≠ 100 → 서버 값, 780 은 700 과 짝 → 서버 값, B 는 49 그대로
+        assertEquals(listOf(780, 700, 49), out.map { it.arrSeconds })
+        // 같은 값이 다시 오면 짝끼리 이어 셈
+        assertEquals(listOf(90, 690, 40), ArrivalSmoothing.bus(prev, prev, 10, prev).map { it.arrSeconds })
     }
 
     @Test
@@ -202,12 +207,9 @@ class ObservedScheduleTest {
     fun busKeepsCountingWhenServerRepeatsSamePosition() {
         val p = BusArrival("A", "2", null, null, 1, 95, atStop = "평화그린2차아파트")
         // 95초로 받고 120초가 흐름 → 서버는 여전히 같은 정류장·95초 → -25초 (예전엔 95초로 돌아가 "곧 도착 (1개 전)"이 계속 남음)
-        assertEquals(-25, ArrivalSmoothing.bus(listOf(p), 120, listOf(p))[0].arrSeconds)
+        assertEquals(-25, ArrivalSmoothing.bus(listOf(p), listOf(p), 120, listOf(p))[0].arrSeconds)
         // 버스가 다음 정류장으로 움직였으면 서버 값
         val moved = p.copy(prevStops = 0, arrSeconds = 20, atStop = "평화동도미소드림아파트")
-        assertEquals(20, ArrivalSmoothing.bus(listOf(p), 120, listOf(moved))[0].arrSeconds)
-        // 버스 정류장을 주지 않는 곳(TAGO 등)은 예전처럼 서버 값
-        val tago = BusArrival("B", "B", null, null, 1, 95)
-        assertEquals(95, ArrivalSmoothing.bus(listOf(tago), 120, listOf(tago))[0].arrSeconds)
+        assertEquals(20, ArrivalSmoothing.bus(listOf(p), listOf(p), 120, listOf(moved))[0].arrSeconds)
     }
 }
