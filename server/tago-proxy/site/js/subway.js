@@ -14,7 +14,7 @@ import { clockKST, metroData, metroLine, metroLineOf, metroPositions } from "./r
 /** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 대구·대전·광주·부산김해경전철 */
 const METRO_OPS = new Set(["DG", "DJ", "GJ", "BG"]);
 let metroP = null;
-const metroFile = () => (metroP ||= cachedText("data/files/metro_trains.tsv").then(metroData).catch((e) => { metroP = null; throw e; }));
+const metroFile = () => (metroP ||= Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => metroData(t, p)).catch((e) => { metroP = null; throw e; }));
 
 // ── 자료 ──
 let namesP = null;

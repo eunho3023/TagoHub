@@ -53,6 +53,9 @@ export function decodePath(str) {
 export function edgePath(line, i, j) {
   const P = (k) => [line.stations[k][1], line.stations[k][2]];
   const e = line.edges.findIndex(([a, b]) => (a === i && b === j) || (a === j && b === i));
+  // 대구·대전·광주·김해 노선(railtrains.js metroLine)은 풀어 둔 모양 [[위도, 경도]…] 을 줌
+  const t = e >= 0 && line.tracks ? line.tracks[e] : null;
+  if (t) return line.edges[e][0] === i ? t : [...t].reverse();
   const s = e >= 0 && line.paths ? line.paths[e] : "";
   if (!s) return [P(i), P(j)];
   if (!line._dec) line._dec = [];

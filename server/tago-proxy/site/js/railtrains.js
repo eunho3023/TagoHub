@@ -197,9 +197,18 @@ const CITY = { DG: "대구", DJ: "대전", GJ: "광주" };
 /** 노선 색 (subway.js CITY_LINE_COLOR 와 같음, 김해경전철은 앱 색) */
 const METRO_COLOR = { "DG:1": "#D93F5C", "DG:2": "#00AA80", "DG:3": "#FFB100", "DJ:1": "#007448", "GJ:1": "#009088", "BG:B1": "#8652A1" };
 
-/** metro_trains.tsv 글자 → {stations: Map("운영기관:노선:역코드" → 역), lines: Map("운영기관:노선" → {key, name, color, stations: [역…]}), trains: {요일코드: [열차…]}} */
-export function metroData(text) {
-  const stations = new Map(), lines = new Map(), trains = {};
+/**
+ * metro_trains.tsv 글자 → {stations: Map("운영기관:노선:역코드" → 역), lines: Map("운영기관:노선" → {key, name, color, stations: [역…]}), trains: {요일코드: [열차…]}, tracks}.
+ * [pathsText] (metro_paths.tsv: 노선 \t 역코드A \t 역코드B \t 위도,경도;…) 가 있으면 역 사이를 그 선로 모양으로 (없는 구간은 직선)
+ */
+export function metroData(text, pathsText = "") {
+  const stations = new Map(), lines = new Map(), trains = {}, tracks = new Map();
+  for (const l of (pathsText || "").split("\n")) {
+    const f = l.replace(/\r$/, "").split("\t");
+    if (f.length < 4) continue;
+    const pts = f[3].split(";").map((p) => p.split(",").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+    if (pts.length >= 2) tracks.set(f[0] + ":" + f[1] + "\t" + f[2], pts);
+  }
   for (const l of text.split("\n")) {
     const p = l.replace(/\r$/, "").split("\t");
     if (p[0] === "P" && p.length >= 8) {
@@ -215,7 +224,15 @@ export function metroData(text) {
       if (stops.length >= 2) (trains[p[3]] ||= []).push({ key: p[1] + ":" + p[2], no: p[4], stops });
     }
   }
-  return { stations, lines, trains };
+  return { stations, lines, trains, tracks };
+}
+
+/** 노선 [key] 역 [a] → [b] 선로 모양 (없으면 두 역 직선) */
+export function metroTrack(data, key, a, b) {
+  const t = data.tracks?.get(key + ":" + a.code + "\t" + b.code);
+  if (t) return t;
+  const r = data.tracks?.get(key + ":" + b.code + "\t" + a.code);
+  return r ? [...r].reverse() : [[a.lat, a.lng], [b.lat, b.lng]];
 }
 
 /** (요일 코드 8 평일·7 토·9 휴일, 운행일 0시부터 초). 공휴일은 판별하지 않음 (요일만, 앱과 같음) */
@@ -242,15 +259,16 @@ export function metroPositions(data, clock, keys = null) {
       if (sec >= s[i].arr && sec <= s[i].dep) {
         const here = st(s[i]);
         const ahead = st(s[i + 1] || s[i]) || here;
-        if (here) out.push({ key: t.key, no: t.no, lat: here.lat, lng: here.lng, dir: ahead === here ? null : bearing([here.lat, here.lng], [ahead.lat, ahead.lng]), from: here, to: here, stopped: true, dest: dest.name, sec: 0 });
+        if (here) out.push({ key: t.key, no: t.no, lat: here.lat, lng: here.lng, dir: ahead === here ? null : along(metroTrack(data, t.key, here, ahead), 0).dir, from: here, to: here, stopped: true, dest: dest.name, sec: 0 });
         break;
       }
       const n = s[i + 1];
       if (n && sec > s[i].dep && sec < n.arr) {
         const a = st(s[i]), b = st(n);
         if (!a || !b) break;
-        const f = (sec - s[i].dep) / Math.max(1, n.arr - s[i].dep);
-        out.push({ key: t.key, no: t.no, lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f, dir: bearing([a.lat, a.lng], [b.lat, b.lng]), from: a, to: b, stopped: false, dest: dest.name, sec: n.arr - sec });
+        // 역 사이는 선로 모양을 따라 (지도에 노선 색으로 그려진 선 위)
+        const { at, dir } = along(metroTrack(data, t.key, a, b), (sec - s[i].dep) / Math.max(1, n.arr - s[i].dep));
+        out.push({ key: t.key, no: t.no, lat: at[0], lng: at[1], dir, from: a, to: b, stopped: false, dest: dest.name, sec: n.arr - sec });
         break;
       }
     }
@@ -285,5 +303,7 @@ export function metroLine(data, key) {
   const order = best ? best.stops.map((s) => data.stations.get(key + ":" + s.code)).filter(Boolean) : L.stations;
   const rest = L.stations.filter((s) => !order.includes(s));   // 그 열차가 안 서는 역 (짧은 구간) 은 뒤에
   const all = [...order, ...rest];
-  return { key, name: L.name, color: L.color, stations: all.map((s) => [s.name, s.lat, s.lng, s.code]), edges: order.slice(1).map((_, i) => [i, i + 1]) };
+  const edges = order.slice(1).map((_, i) => [i, i + 1]);
+  // 역 사이 선로 모양 (metro_paths.tsv, trainpos.js edgePath 가 씀): 노선 선과 열차가 같은 선 위에
+  return { key, name: L.name, color: L.color, stations: all.map((s) => [s.name, s.lat, s.lng, s.code]), edges, tracks: edges.map(([i, j]) => metroTrack(data, key, all[i], all[j])) };
 }
