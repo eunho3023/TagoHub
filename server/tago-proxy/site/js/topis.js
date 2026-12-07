@@ -240,7 +240,7 @@ export function trafficLayer(onChange) {
     // 선로 모양 파일이 없으면(예전 자료) 역을 이어 그림
     Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv"), cachedText("data/files/rail_paths.tsv").catch(() => "")])
       .then(([t, s, p]) => { rail = railNet(t, s, p); if (alive) onChange(); }).catch(() => { railAsked = false; });
-    cachedText("data/files/metro_trains.tsv").then((t) => { metro = metroData(t); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
+    Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => { metro = metroData(t, p); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
   };
   /** 지금 그린 열차 점 id → 카드 {title, lines} */
   const trainShown = new Map();

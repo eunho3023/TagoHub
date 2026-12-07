@@ -69,4 +69,26 @@ class MetroTrainsTest {
             t.stops.zipWithNext().forEach { (a, z) -> assertTrue("${t.lineKey} ${t.no} 시각 거꾸로", a.dep <= z.arr) }
         }
     }
+
+    @Test fun trackShapeBetweenStationsBothWays() {
+        val d = MetroTrains.parse(
+            listOf(
+                "P\tDG\t1\t1호선\t01\t가역\t35.0\t128.0",
+                "P\tDG\t1\t1호선\t02\t나역\t35.0\t128.01",
+            ).joinToString("\n"),
+            "DG:1\t01\t02\t35.0,128.0;35.003,128.005;35.0,128.01",
+        )
+        val a = d.stations.getValue("DG:1:01")
+        val b = d.stations.getValue("DG:1:02")
+        assertEquals(3, MetroTrains.track(d, "DG:1", a, b).size)
+        assertEquals(35.003, MetroTrains.track(d, "DG:1", b, a)[1].first, 1e-9)
+        assertEquals(2, MetroTrains.track(sample, "DG:1", a, b).size)   // 모양 없으면 직선
+    }
+
+    @Test fun assetTracksCoverMostHops() {
+        val f = listOf("src/main/assets/metro_paths.tsv", "app/src/main/assets/metro_paths.tsv").map(::File).first { it.exists() }
+        val t = MetroTrains.parseTracks(f.readText())
+        assertTrue("선로 모양 ${t.size}곳", t.size >= 140)
+        assertEquals(setOf("BG:B1", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), t.keys.map { it.substringBeforeLast(':') }.toSet())
+    }
 }

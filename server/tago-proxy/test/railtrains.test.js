@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, railNet, railPositions, hopPath, metroData, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, railNet, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -74,6 +74,17 @@ test("도시철도: 역 사이·역 정차·운행 전후, 새벽은 전날 운�
   assert.deepEqual(metroClock({ iso: 7, sec: 30 * 60 }), { day: "7", sec: 86400 + 30 * 60 });   // 일요일 0:30 = 토요일 운행
   assert.equal(d.lines.get("DG:1").name, "대구 1호선");
   assert.deepEqual([...metroLinesIn(d, { s: 34.9, w: 127.9, n: 35.1, e: 128.1 })], ["DG:1"]);
+});
+
+test("도시철도: 역 사이 선로 모양을 따라 (거꾸로 가도), 앱 파일은 거의 모든 구간에 모양", () => {
+  // 가역→나역 사이가 북쪽으로 휜 선로: 가운데쯤이면 직선(35.0)보다 북쪽
+  const d = metroData(METRO, "DG:1\t01\t02\t35.0,128.0;35.003,128.005;35.0,128.01\n");
+  const [p] = metroPositions(d, { iso: 1, sec: noon + 60 });
+  assert.ok(p.lat > 35.002, "선로 위: " + p.lat);
+  const back = metroTrack(d, "DG:1", d.stations.get("DG:1:02"), d.stations.get("DG:1:01"));
+  assert.deepEqual(back[0], [35.0, 128.01]);
+  const real = metroData(asset("metro_trains.tsv"), asset("metro_paths.tsv"));
+  assert.ok(real.tracks.size >= 140, "선로 모양 " + real.tracks.size);
 });
 
 test("도시철도: 앱 파일로 노선마다 평일 낮 열차, 역 화면의 역에서 노선 찾기, 노선 화면 모양", () => {

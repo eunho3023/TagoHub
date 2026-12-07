@@ -25,6 +25,8 @@ object MetroTrains {
         val stations: Map<String, Station>,
         /** 요일 코드 → 열차 */
         val trains: Map<String, List<Train>>,
+        /** "운영기관:노선:역코드A\t역코드B" → 역 사이 선로 모양 [(위도, 경도)…] (metro_paths.tsv, A→B 차례) */
+        val tracks: Map<String, List<Pair<Double, Double>>> = emptyMap(),
     ) {
         /** "운영기관:노선" → 그 노선의 역 */
         val lines: Map<String, List<Station>> = stations.values.groupBy { it.lineKey }
@@ -76,7 +78,30 @@ object MetroTrains {
         return day to sec
     }
 
-    fun parse(text: String): Data {
+    /** metro_paths.tsv (pipeline/build_metro_paths.mjs, OSM 선로): 노선열쇠 \t 역코드A \t 역코드B \t 위도,경도;… */
+    fun parseTracks(text: String): Map<String, List<Pair<Double, Double>>> {
+        val out = HashMap<String, List<Pair<Double, Double>>>()
+        for (raw in text.lineSequence()) {
+            val f = raw.trimEnd('\r').split('\t')
+            if (f.size < 4) continue
+            val pts = f[3].split(';').mapNotNull { p ->
+                val q = p.split(',')
+                val la = q.getOrNull(0)?.toDoubleOrNull()
+                val ln = q.getOrNull(1)?.toDoubleOrNull()
+                if (la == null || ln == null) null else la to ln
+            }
+            if (pts.size >= 2) out["${f[0]}:${f[1]}\t${f[2]}"] = pts
+        }
+        return out
+    }
+
+    /** 노선 [key] 역 [a] → [b] 선로 모양 (없으면 두 역 직선): 지도에 노선 색으로 그려진 선을 따라 움직이게 */
+    fun track(data: Data, key: String, a: Station, b: Station): List<Pair<Double, Double>> =
+        data.tracks["$key:${a.code}\t${b.code}"]
+            ?: data.tracks["$key:${b.code}\t${a.code}"]?.asReversed()
+            ?: listOf(a.lat to a.lng, b.lat to b.lng)
+
+    fun parse(text: String, pathsText: String = ""): Data {
         val stations = HashMap<String, Station>()
         val trains = HashMap<String, ArrayList<Train>>()
         for (raw in text.lineSequence()) {
@@ -99,7 +124,7 @@ object MetroTrains {
                 }
             }
         }
-        return Data(stations, trains)
+        return Data(stations, trains, parseTracks(pathsText))
     }
 
     /**
@@ -145,6 +170,7 @@ object MetroTrains {
     @Volatile var source: () -> String? = { AssetText.read(NAME) }
         set(v) { field = v; data = null }
     private const val NAME = "metro_trains.tsv"
+    private const val PATHS = "metro_paths.tsv"
 
     /** 이미 읽어 둔 것만 (파일을 읽지 않음: 화면 스레드에서 부름) */
     fun peek(): Data? = data
@@ -153,7 +179,7 @@ object MetroTrains {
     fun load(): Data? {
         data?.let { return it }
         return synchronized(this) {
-            data ?: source()?.let(::parse)?.takeIf { it.stations.isNotEmpty() }?.also { data = it }
+            data ?: source()?.let { parse(it, AssetText.read(PATHS).orEmpty()) }?.takeIf { it.stations.isNotEmpty() }?.also { data = it }
         }
     }
 }

@@ -2845,14 +2845,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             } else {
                 Geo.bearing(p.from.lat, p.from.lng, p.to.lat, p.to.lng)
             }
-            fun pt(s: com.eunho.tagohub.data.MetroTrains.Station): LatLng {
-                val (la, ln) = Geo.offset(s.lat, s.lng, bearing + 90.0, TRAIN_SIDE_M)
+            fun pt(la0: Double, ln0: Double): LatLng {
+                val (la, ln) = Geo.offset(la0, ln0, bearing + 90.0, TRAIN_SIDE_M)
                 return LatLng(la, ln)
             }
             val stopped = p.stopped || p.toArriveSec <= 0
             VehiclePin(
                 id = "p:${p.lineKey}:${p.trainNo}",
-                path = if (stopped) listOf(pt(p.from)) else listOf(pt(p.from), pt(p.to)),
+                // 역 사이는 선로 모양(metro_paths.tsv)을 따라: 지도에 그려진 노선 색 선 위로
+                path = if (stopped) listOf(pt(p.from.lat, p.from.lng)) else mt.track(data, p.lineKey, p.from, p.to).map { (la, ln) -> pt(la, ln) },
                 startFrac = if (stopped) 0.0 else p.frac,
                 endFrac = if (stopped) 0.0 else 1.0,
                 durationMs = if (stopped) 0L else p.toArriveSec * 1000L,
