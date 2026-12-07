@@ -72,7 +72,8 @@ class RailTrains(
         val len = via.zipWithNext().sumOf { (x, y) -> dist(x, y) }
         if (via.size <= 2 || len > dist(a, b) * DETOUR_MAX) return@getOrPut straight
         // 거쳐 가는 역 사이도 선로 모양이 있으면 그 길로
-        val out = arrayListOf(coords.getValue(via.first()))
+        // 첫 점도 선로 모양의 첫 점 (역 좌표는 역 건물이라 선로 밖, 2026-12-08)
+        val out = arrayListOf((track(via[0], via[1]) ?: listOf(coords.getValue(via.first())))[0])
         for ((x, y) in via.zipWithNext()) out += (track(x, y) ?: listOf(coords.getValue(x), coords.getValue(y))).drop(1)
         out
     }
