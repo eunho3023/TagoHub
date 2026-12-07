@@ -260,6 +260,19 @@ New-Item -ItemType Directory $dist | Out-Null
 Get-ChildItem (Join-Path $PSScriptRoot 'site') | Copy-Item -Destination $dist -Recurse -Force
 if (Test-Path (Join-Path $pub 'data')) { Copy-Item (Join-Path $pub 'data') -Destination $dist -Recurse -Force }
 Copy-Item (Join-Path $pub '_headers') -Destination $dist -Force
+# 표 자료(.tsv·.csv)는 text/plain 으로: Cloudflare 는 tsv·csv 를 압축하지 않아 원래 크기 그대로 나갔음
+# (지하철 열차 metro_trains.tsv 1.7MB → 압축 0.5MB, 기차 시간표 0.34MB → 0.07MB, 2026-12-08). 파일마다 한 줄씩 (Pages 규칙 100개 한도 안)
+$tables = @(Get-ChildItem (Join-Path $dist 'data\files') -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.tsv', '.csv' } | Sort-Object Name)
+if ($tables.Count -gt 0 -and $tables.Count -le 80) {
+    $rules = $tables | ForEach-Object { "/data/files/$($_.Name)`n  Content-Type: text/plain; charset=utf-8" }
+    [IO.File]::AppendAllText((Join-Path $dist '_headers'), "`n# 표 자료를 압축해 보내게 (deploy.ps1 이 붙임)`n" + ($rules -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+}
+# 화면 코드 미리 받기: js 파일이 서로 불러 4단계로 차례차례 받던 것을 처음에 한꺼번에 (모두 첫 화면에서 쓰는 파일)
+$indexPath = Join-Path $dist 'index.html'
+$preload = (Get-ChildItem (Join-Path $dist 'js') -Filter '*.js' -File | Where-Object { $_.Name -ne 'app.js' } | Sort-Object Name | ForEach-Object { "  <link rel=`"modulepreload`" href=`"js/$($_.Name)`">" }) -join "`n"
+$indexHtml = [IO.File]::ReadAllText($indexPath)
+$appTag = '  <script type="module" src="js/app.js"></script>'
+if ($indexHtml.Contains($appTag)) { [IO.File]::WriteAllText($indexPath, $indexHtml.Replace($appTag, $preload + "`n" + $appTag), (New-Object Text.UTF8Encoding $false)) }
 Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
 [IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`nwindow.TAGOHUB_KAKAO_JS_KEY = `"$jsKey`";`n", (New-Object Text.UTF8Encoding $false))
 # Pages 설정 (데이터베이스 번호가 들어가 저장소에는 안 올림: .gitignore)
