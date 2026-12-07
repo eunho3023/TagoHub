@@ -2,7 +2,7 @@
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
-import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead } from "./trainpos.js";
+import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead, sideOf } from "./trainpos.js";
 import { clockKST, railNet, withDelays, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
@@ -279,7 +279,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   let seoulLines = null;
   const seoulGot = new Map();   // 노선 id → {at: 받은 때(ms), trains: [placeTrain…], busy}
   const seoulShown = new Map(); // "노선:열차번호" → 지난번 그린 자리 (뒤로 튀지 않게)
-  const seoulInView = (b) => (seoulLines || []).filter((l) => l.stations.some((s) => s[1] >= b.s && s[1] <= b.n && s[2] >= b.w && s[2] <= b.e));
+  // 화면 안을 지나는 노선: 역이 화면 안에 없어도 두 역 사이 선로가 지나가면 (확대해 역 사이만 볼 때 열차가 사라지던 것, 2026-12-08)
+  const SEOUL_PAD = 0.01;
+  const seoulInView = (b) => (seoulLines || []).filter((l) => l.edges.some(([i, j]) => {
+    const p = l.stations[i], q = l.stations[j];
+    return Math.min(p[1], q[1]) - SEOUL_PAD <= b.n && Math.max(p[1], q[1]) + SEOUL_PAD >= b.s && Math.min(p[2], q[2]) - SEOUL_PAD <= b.e && Math.max(p[2], q[2]) + SEOUL_PAD >= b.w;
+  }));
   /** 화면 안 노선 중 오래된 것만 다시 받음 ([force]: 새로고침 단추) */
   function seoulPoll(force = false) {
     const b = MapView.bounds();
@@ -352,7 +357,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
           trainShown.set(id, { live: true, title: `${l.name} ${t.dest ? t.dest + "행" : ""}`.trim(), lines: [[state, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · "), `${Math.max(0, Math.round(sec))}초 전 받은 위치`],
             stopsNote: route.length > 1 ? `행선지까지 남은 역${t.express ? " (급행은 일부 역만 서요)" : ""} · 출발역은 실시간 자료에 없어요` : null,
             stops: route.length > 1 ? () => route.map((i, k) => ({ name: l.stations[i][0], time: "", past: k < gone, next: k === gone })) : null });
-          out.push({ id, lat: t.lat, lng: t.lng, color: l.color, ring: "#fff", r: 8,
+          // 상·하행이 같은 역에 서면 겹쳐서 가는 쪽 오른쪽으로 화면 7px 비킴
+          const [la, ln] = sideOf(t, MapView.metersPerPx() * 7);
+          out.push({ id, lat: la, lng: ln, color: l.color, ring: "#fff", r: 8,
             bus3d: { train: true, no: l.name, caption: z >= 14 ? [t.dest && `${t.dest}행`, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · ") || null : null } });
         }
       }
