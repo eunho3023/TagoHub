@@ -11,7 +11,10 @@
 # Cloudflare 토큰은 처음 한 번만 붙여 넣으면 이 Windows 계정으로만 풀리게 잠가(DPAPI) %LOCALAPPDATA%\TagoHub\cf-token.dat 에 둠
 param([switch]$SkipSecrets, [switch]$ForceSecrets, [switch]$NewToken)
 $ErrorActionPreference = 'Continue'
-Set-Location $PSScriptRoot
+# 끝나면(실패해도) 실행한 폴더로 돌아감. 예전엔 server\tago-proxy 에 남아서 같은 명령(.\server\tago-proxy\deploy.ps1)을
+# 다시 치면 "인식되지 않습니다" 오류가 났음 (2026-12-07)
+Push-Location $PSScriptRoot
+try {
 $props = Join-Path $PSScriptRoot '..\..\local.properties'
 if (-not (Test-Path $props)) { throw 'local.properties 를 찾지 못했어요 (TagoHub 폴더에 있어야 함)' }
 
@@ -285,3 +288,6 @@ if (-not $deployed) {
 Start-Sleep -Seconds 3
 try { $h = (Invoke-WebRequest "$pagesUrl/health" -UseBasicParsing).Content } catch { $h = $_.Exception.Message }
 Write-Host "끝: $pagesUrl (상태: $h)"
+} finally {
+    Pop-Location
+}
