@@ -222,6 +222,49 @@ export async function searchStops(query, limit = 60) {
     .slice(0, limit);
 }
 
+/** 정류장 번호(세 자리 이상 숫자)로: 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것 (data/nos/{앞 세 자리}.json, 사용자 요청 2026-12-07) */
+export async function searchStopsByNo(query, limit = 20) {
+  const q = String(query || "").replace(/[\s-]/g, "");
+  if (!/^\d{3,}$/.test(q)) return [];
+  await Edits.ready();
+  const rows = parseStops(await cached(`data/nos/${q.slice(0, 3)}.json`).catch(() => []));
+  // 같은 자리의 다른 시군 정류장(서울·인천에 같은 정류장)은 이름 검색처럼 하나로
+  return oneBySpot(mergeSameSpot(rows.filter((s) => String(s.no || "").replace(/\s/g, "").startsWith(q))))
+    .sort((a, b) => (a.no === q ? 0 : 1) - (b.no === q ? 0 : 1) || String(a.no).length - String(b.no).length || naturalCompare(String(a.no), String(b.no)))
+    .slice(0, limit);
+}
+
+/** 노선 번호 표기 맞추기: 띄어쓰기·"-" 빼고 대문자 ("m 4108" → "M4108") */
+const routeKey = (s) => String(s || "").replace(/[\s-]/g, "").toUpperCase();
+/**
+ * 노선 번호로 (숫자가 든 검색어만, data/routes_by_no.json — 경기 노선은 "GG" 아래).
+ * 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것. [{id, no, city, start, end, type, cityName}]
+ */
+export async function searchRoutes(query, limit = 30) {
+  const q = routeKey(query);
+  if (!q || !/\d/.test(q) || q.length > 12) return [];
+  if (!byNoP) byNoP = cached("data/routes_by_no.json").catch(() => { byNoP = null; return {}; });
+  const all = await byNoP;
+  const hits = [];
+  for (const [city, nos] of Object.entries(all || {})) {
+    for (const [no, ids] of Object.entries(nos || {})) {
+      const k = routeKey(no);
+      if (!k.startsWith(q)) continue;
+      for (const id of ids) hits.push({ id, no, city: city === "GG" ? null : city, exact: k === q });
+    }
+  }
+  hits.sort((a, b) => (a.exact ? 0 : 1) - (b.exact ? 0 : 1) || a.no.length - b.no.length || naturalCompare(a.no, b.no));
+  const top = hits.slice(0, limit);
+  const sums = await routeSums(top.map((h) => h.id)).catch(() => ({}));
+  const { names } = await cities();
+  return top.map((h) => {
+    const s = sums[h.id];
+    // 경기(GG…)는 시군을 모름 → "경기"
+    return { id: h.id, no: h.no, city: h.city, start: s?.start || null, end: s?.end || null, type: s?.type || null,
+      cityName: h.city ? names[h.city] || null : h.id.startsWith("GGB") ? "경기" : null };
+  });
+}
+
 /** 이 범위 안의 정류장 (지도) */
 export async function stopsIn(s, w, n, e, limit = 400) {
   const names = tileNames(s, w, n, e);

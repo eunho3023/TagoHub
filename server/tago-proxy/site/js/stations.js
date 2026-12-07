@@ -81,3 +81,14 @@ export function pickSearchRow(rows, name, line) {
     list.find((r) => { const f = flat(r.line); return f.endsWith(want.replace(/^(부산|대구|광주|대전)/, "")) && (!city || f.includes(city)) && (city || !/(부산|대구|광주|대전)/.test(f)); }) ||
     list[0] || null;
 }
+
+// 노선 찾기 (지하철 검색, 사용자 요청 2026-12-07: 노선 번호로도)
+/** 노선 이름 맞추기: 띄어쓰기·앞의 "서울"·끝의 "호선/선/철도/경전철" 빼기 ("2호선" → "2", "대구 1호선" → "대구1", "경의중앙선" → "경의중앙") */
+export const lineKey = (s) => String(s || "").replace(/\s/g, "").replace(/^(서울|수도권)/, "").replace(/(호선|경전철|철도|선)$/, "");
+/** 숫자는 번호가 같은 노선 ("2" → 2호선·대구 2호선), 글자는 두 글자 이상이 이름에 들면 */
+export function lineMatches(name, q) {
+  const n = lineKey(name), k = lineKey(q);
+  if (!k) return false;
+  if (/^\d+$/.test(k)) return n === k || n.replace(/^\D+/, "") === k;
+  return k.length >= 2 && n.includes(k);
+}

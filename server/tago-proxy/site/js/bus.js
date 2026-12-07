@@ -38,28 +38,36 @@ function stopLine(s, sub) {
 const search = { q: "", result: [] };
 export function busSearch(root, chipsHtml) {
   root.innerHTML = header("타볼까", "버스 정류장 실시간 도착", { action: { label: "지도", run: () => go("map") } }) + chipsHtml +
-    `<div class="searchbox"><input id="q" type="search" placeholder="정류장 이름·초성" value="${esc(search.q)}" autocomplete="off"></div><div id="out"></div>`;
+    `<div class="searchbox"><input id="q" type="search" placeholder="정류장 이름·번호, 노선 번호" value="${esc(search.q)}" autocomplete="off"></div><div id="out"></div>`;
   const out = root.querySelector("#out");
   let seq = 0;
   const draw = async () => {
     const q = search.q.trim();
     if (!q) {
       const fav = Favorites.stops.items, rec = Recent.stops.items;
-      out.innerHTML = note("정류장 이름을 입력해 주세요") +
+      out.innerHTML = note("정류장 이름·번호나 노선 번호를 입력해 주세요") +
         (fav.length ? sectionHead("즐겨찾기") + `<div class="list">${fav.map((s) => stopLine(s)).join("")}</div>` : "") +
         (rec.length ? sectionHead("최근 본 정류장", () => { Recent.stops.clear(); draw(); }) + `<div class="list">${rec.map((s) => stopLine(s)).join("")}</div>` : "");
       return;
     }
     const my = ++seq;
     out.innerHTML = note("찾는 중...");
-    const r = await B.searchStops(q).catch(() => null);
+    // 숫자가 든 검색어는 노선 번호·정류장 번호로도 (사용자 요청 2026-12-07)
+    const [named, routes, byNo] = await Promise.all([
+      B.searchStops(q).catch(() => null), B.searchRoutes(q).catch(() => []), B.searchStopsByNo(q).catch(() => []),
+    ]);
     if (my !== seq) return;
-    lastFailed = !r;
-    if (!r) { out.innerHTML = note("정류장 목록을 받지 못했어요"); return; }
-    if (!r.length) { out.innerHTML = note("찾는 정류장이 없어요"); return; }
-    out.innerHTML = `<div class="list">${r.map((s) => stopLine(s, "")).join("")}</div>`;
+    lastFailed = !named && !routes.length && !byNo.length;
+    if (lastFailed) { out.innerHTML = note("정류장 목록을 받지 못했어요"); return; }
+    // 번호로 찾은 정류장 먼저, 이름으로 찾은 것 중 같은 정류장은 뺌
+    const seen = new Set(byNo.map((s) => s.id));
+    const r = [...byNo, ...(named || []).filter((s) => !seen.has(s.id))];
+    if (!r.length && !routes.length) { out.innerHTML = note("찾는 정류장·노선이 없어요"); return; }
+    const routeHtml = routes.length ? sectionHead("노선") + `<div class="list">${routes.map((x) => `<button class="row route" ${act(() => go("route", x.id, { city: x.city, no: x.no, type: x.type }))}>
+        <span class="grow">${x.type ? `<span class="badge rtype" style="background:${busColor(x.type)}">${esc(String(x.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(x.type)}">${esc(x.no)}</span><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
+    out.innerHTML = routeHtml + (r.length ? (routes.length ? sectionHead("정류장") : "") + `<div class="list" id="stoplist">${r.map((s) => stopLine(s, "")).join("")}</div>` : "");
     // 시군 이름과 방면(지나는 노선의 다음 정류장)은 나중에 채움
-    const rows = out.querySelectorAll(".row small");
+    const rows = out.querySelectorAll("#stoplist .row small");
     const info = r.map(() => ({ c: null, t: null, n: null }));
     const fill = (i) => { if (rows[i] && my === seq) rows[i].textContent = [info[i].c, r[i].no ? "정류장 번호 " + r[i].no : null, info[i].n, info[i].t ? info[i].t + " 방면" : null].filter(Boolean).join(" · "); };
     r.forEach((s, i) => B.cityName(s.city).then((c) => { info[i].c = c; fill(i); }));
@@ -784,7 +792,8 @@ export function routeScreen(root, p, ctx) {
     ctx.useMap(root.querySelector(".map-slot"));
     layerCard = document.createElement("div");
     layerCard.className = "side-card";
-    root.querySelector(".map-slot")?.appendChild(layerCard);
+    // 넓은 화면은 지도가 오른쪽(#side)에 있고 지도 자리는 숨겨져 카드가 안 보였음 → 지도 쪽에
+    (isWide() ? document.getElementById("side") : root.querySelector(".map-slot"))?.appendChild(layerCard);
     traffic = trafficLayer(() => { if (alive) drawMap(); });
     timers.push(() => { traffic?.destroy(); traffic = null; layerCard?.remove(); layerCard = null; });
     drawList(); drawMap();

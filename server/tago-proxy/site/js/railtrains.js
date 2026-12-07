@@ -206,7 +206,7 @@ export function railColor(kind) {
 const SERVICE_START_SEC = 4 * 3600;
 const CITY = { DG: "대구", DJ: "대전", GJ: "광주" };
 /** 노선 색 (subway.js CITY_LINE_COLOR 와 같음, 김해경전철은 앱 색) */
-const METRO_COLOR = { "DG:1": "#D93F5C", "DG:2": "#00AA80", "DG:3": "#FFB100", "DJ:1": "#007448", "GJ:1": "#009088", "BG:B1": "#8652A1" };
+export const METRO_COLOR = { "DG:1": "#D93F5C", "DG:2": "#00AA80", "DG:3": "#FFB100", "DJ:1": "#007448", "GJ:1": "#009088", "BG:B1": "#8652A1" };
 
 /**
  * metro_trains.tsv 글자 → {stations: Map("운영기관:노선:역코드" → 역), lines: Map("운영기관:노선" → {key, name, color, stations: [역…]}), trains: {요일코드: [열차…]}, tracks}.
