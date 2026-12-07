@@ -163,6 +163,12 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .side-card { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 500; display: none; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 12px 16px; box-shadow: var(--shadow); max-width: 520px; }
 .side-card div { flex: 1; }
 .map-slot .side-card { left: 8px; right: 8px; bottom: 8px; }
+/* 열차 카드 정차역 목록 (지도 열차 점을 눌렀을 때) */
+.trainstops { list-style: none; margin: 4px 0; padding: 0; max-height: 34vh; overflow-y: auto; font-size: 13px; }
+.trainstops li { display: flex; gap: 8px; padding: 2px 0; }
+.trainstops li span { min-width: 40px; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
+.trainstops li.past { opacity: .45; }
+.trainstops li.next { font-weight: 700; }
 
 /* 노선 화면 */
 .status { background: var(--surface); padding: 10px 16px; border-bottom: 1px solid var(--line); }

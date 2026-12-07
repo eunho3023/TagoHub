@@ -162,16 +162,20 @@ function railAt(net, r, m) {
     const [a, ta] = s[i], [b, tb] = s[i + 1];
     if (m >= ta && m < tb) {
       const { at, dir } = along(hopPath(net, a, b), (m - ta) / (tb - ta));
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60) };
+      // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례)
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1 };
     }
   }
   return null;
 }
 
+/** 지난 운행 기록에만 있고 다음 3주 시간표에 없는 열차 (pipeline/fill_train_kinds.mjs): 지도에 그리지 않음 */
+export const IRREGULAR_KIND = "임시열차";
 /** 지금([clock] = clockKST()) 달리는 열차. 어제 출발해 자정을 넘긴 열차도 셈 */
 export function railPositions(net, clock) {
   const m = clock.sec / 60, yday = clock.iso === 1 ? 7 : clock.iso - 1, out = new Map();
   for (const r of net.runs) {
+    if (r.kind === IRREGULAR_KIND) continue;
     const p = (runsOn(r.remark, clock.iso) && railAt(net, r, m)) || (runsOn(r.remark, yday) && railAt(net, r, m + 1440));
     if (p && !out.has(p.no)) out.set(p.no, p);
   }
@@ -244,7 +248,7 @@ export function metroClock(clock) {
 
 /**
  * 지금 달리는 열차 ([keys] 가 있으면 그 노선만). 역에 서 있으면 stopped.
- * → {key, no, lat, lng, dir, from(역), to(역), stopped, dest(역 이름), sec(다음 역까지 초)}
+ * → {key, no, lat, lng, dir, from(역), to(역), stopped, dest(역 이름), sec(다음 역까지 초), stops(시간표 정차 [{code, arr, dep}…]), nextIdx(다음에 설(서 있는) 역 차례)}
  */
 export function metroPositions(data, clock, keys = null) {
   const { day, sec } = metroClock(clock), out = [];
@@ -259,7 +263,7 @@ export function metroPositions(data, clock, keys = null) {
       if (sec >= s[i].arr && sec <= s[i].dep) {
         const here = st(s[i]);
         const ahead = st(s[i + 1] || s[i]) || here;
-        if (here) out.push({ key: t.key, no: t.no, lat: here.lat, lng: here.lng, dir: ahead === here ? null : along(metroTrack(data, t.key, here, ahead), 0).dir, from: here, to: here, stopped: true, dest: dest.name, sec: 0 });
+        if (here) out.push({ key: t.key, no: t.no, lat: here.lat, lng: here.lng, dir: ahead === here ? null : along(metroTrack(data, t.key, here, ahead), 0).dir, from: here, to: here, stopped: true, dest: dest.name, sec: 0, stops: s, nextIdx: i });
         break;
       }
       const n = s[i + 1];
@@ -268,7 +272,7 @@ export function metroPositions(data, clock, keys = null) {
         if (!a || !b) break;
         // 역 사이는 선로 모양을 따라 (지도에 노선 색으로 그려진 선 위)
         const { at, dir } = along(metroTrack(data, t.key, a, b), (sec - s[i].dep) / Math.max(1, n.arr - s[i].dep));
-        out.push({ key: t.key, no: t.no, lat: at[0], lng: at[1], dir, from: a, to: b, stopped: false, dest: dest.name, sec: n.arr - sec });
+        out.push({ key: t.key, no: t.no, lat: at[0], lng: at[1], dir, from: a, to: b, stopped: false, dest: dest.name, sec: n.arr - sec, stops: s, nextIdx: i + 1 });
         break;
       }
     }

@@ -107,6 +107,8 @@ class RailTrains(
         val m = now.toLocalTime().toSecondOfDay() / 60.0
         val out = ArrayList<Planned>()
         for (r in runs) {
+            // 지난 운행 기록에만 있고 앞으로 시간표에 없는 임시·관광열차는 지도에 그리지 않음 (웹 railtrains.js 와 같음)
+            if (r.kind == IRREGULAR_KIND) continue
             if (TrainTable.runsOn(r.remark, today)) at(r, m)?.let { out += it }
             if (TrainTable.runsOn(r.remark, yesterday)) at(r, m + 1440)?.let { out += it }
         }
@@ -129,6 +131,9 @@ class RailTrains(
 
     companion object {
         private const val DETOUR_MAX = 1.3
+
+        /** pipeline/fill_train_kinds.mjs 가 다음 3주 시간표에서 찾지 못한 열차에 적는 종류 */
+        const val IRREGULAR_KIND = "임시열차"
 
         /** KTX 만 서는 역 (종류를 모를 때 KTX 로 봄) */
         private val KTX_STOPS = setOf("광명", "천안아산", "오송", "김천구미", "신경주", "울산", "공주", "진부", "평창", "둔내", "횡성", "만종")
