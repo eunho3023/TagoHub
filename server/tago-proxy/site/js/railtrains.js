@@ -86,8 +86,10 @@ export function railNet(timetableText, stationsText, pathsText = "") {
   for (const l of timetableText.split("\n")) {
     const f = l.replace(/\r$/, "").split("\t");
     if (f.length < 4 || !f[0].trim()) continue;
-    const raw = f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); const m = parseInt(s.slice(i + 1), 10); return i > 0 && Number.isFinite(m) ? [s.slice(0, i).trim(), m] : null; }).filter(Boolean);
-    const stops = raw.map(([n, m]) => [trainNorm(trainDisplay(n)), m]).filter(([k]) => coords.has(k));
+    // 다섯째 칸: 역마다 도착 분 (pipeline/plan_train_times.mjs, 없으면 도착 = 출발)
+    const arrs = (f[4] || "").split(";").map((x) => parseInt(x, 10));
+    const raw = f[3].split(";").map((s, j) => { const i = s.lastIndexOf("@"); const m = parseInt(s.slice(i + 1), 10); return i > 0 && Number.isFinite(m) ? [s.slice(0, i).trim(), m, Number.isFinite(arrs[j]) && arrs[j] <= m ? arrs[j] : m] : null; }).filter(Boolean);
+    const stops = raw.map(([n, m, a]) => [trainNorm(trainDisplay(n)), m, a]).filter(([k]) => coords.has(k));
     if (stops.length < 2) continue;
     const kind = f[1].trim() || (raw.some(([n]) => n !== trainDisplay(n)) ? "KTX" : raw.some(([n]) => KTX_STOPS.has(trainNorm(trainDisplay(n)))) ? "KTX" : "열차");
     runs.push({ no: f[0].trim(), kind, remark: f[2].trim(), stops, dest: trainDisplay(raw[raw.length - 1][0]) });
@@ -154,16 +156,21 @@ export function hopPath(net, a, b) {
   return out;
 }
 
-/** 운행일 [m] 분에 [r] 이 달리는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준) */
+/** 운행일 [m] 분에 [r] 이 있는 곳. 정차역 [역, 출발분, 도착분]: 도착~출발 사이는 그 역에 서 있음 (stopped), 끝 역은 도착까지 */
 function railAt(net, r, m) {
   const s = r.stops;
-  if (m < s[0][1] || m >= s[s.length - 1][1]) return null;
+  if (m < s[0][1] || m >= s[s.length - 1][2]) return null;
   for (let i = 0; i + 1 < s.length; i++) {
-    const [a, ta] = s[i], [b, tb] = s[i + 1];
+    const [a, ta] = s[i], [b, , tb] = s[i + 1];
+    // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례), nextMin = 다음 역 도착
     if (m >= ta && m < tb) {
-      const { at, dir } = along(hopPath(net, a, b), (m - ta) / (tb - ta));
-      // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례)
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1 };
+      const { at, dir } = along(hopPath(net, a, b), (m - ta) / Math.max(0.01, tb - ta));
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false };
+    }
+    // 다음 역에 서 있음 (도착 ~ 출발)
+    if (i + 2 < s.length && m >= tb && m < s[i + 1][1]) {
+      const { at, dir } = along(hopPath(net, b, s[i + 2][0]), 0);
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true };
     }
   }
   return null;

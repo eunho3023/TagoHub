@@ -27,6 +27,15 @@ class RailTrainsTest {
         assertEquals(listOf(coords["가"], coords["나"]), rail.hopPath("가", "나"))
     }
 
+    /** 열차를 누르면 보이는 정차역 시각표: 지금 달리는 열차만, 원래 시간표 줄과 함께 */
+    @Test fun runningGivesTheTimetableRow() {
+        val (run, m) = rail.running("1201", LocalDateTime.of(2026, 12, 7, 10, 6))!!
+        assertEquals(606.0, m, 1e-9)
+        assertEquals(listOf("가", "나", "다"), run.train!!.stops.map { it.first })
+        assertNull(rail.running("1201", LocalDateTime.of(2026, 12, 7, 10, 30)))   // 이미 도착
+        assertNull(rail.running("301", LocalDateTime.of(2026, 12, 7, 11, 50)))    // 토요일만
+    }
+
     @Test fun positionAtMondayTimes() {
         val mon = LocalDateTime.of(2026, 12, 7, 10, 30)   // 월 10:30 = 630분
         val ps = rail.positions(mon).associateBy { it.no }

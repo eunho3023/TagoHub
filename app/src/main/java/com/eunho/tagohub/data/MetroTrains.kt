@@ -161,6 +161,10 @@ object MetroTrains {
         return out
     }
 
+    /** [day] 요일 [sec] 초에 달리는 [lineKey] 노선 [no] 열차 (열차를 누르면 보이는 정차역 시각표) */
+    fun running(data: Data, day: String, sec: Int, lineKey: String, no: String): Train? =
+        data.trains[day]?.firstOrNull { it.lineKey == lineKey && it.no == no && sec >= it.stops.first().arr && sec <= it.stops.last().dep }
+
     /** 이 범위(남·서·북·동) 안에 역이 있는 노선 */
     fun linesIn(data: Data, south: Double, west: Double, north: Double, east: Double): Set<String> =
         data.lines.filterValues { list -> list.any { it.lat in south..north && it.lng in west..east } }.keys

@@ -286,9 +286,11 @@ export function trafficLayer(onChange) {
     if (rail) for (const p of railPositions(rail, clock)) {
       if (!inB(p.lat, p.lng)) continue;
       const id = "tr:r:" + p.no;
-      const s0 = p.stops[0], s1 = p.stops[p.stops.length - 1];
-      trainShown.set(id, { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[1] % 1440)} 도착`, `다음 정차 ${p.next} ${hhmm(p.nextMin)} (약 ${mins(p.sec)}분 뒤)`],
-        stops: () => p.stops.map(([n, m], k) => ({ name: n, time: hhmm(m % 1440), past: k < p.nextIdx, next: k === p.nextIdx })) });
+      const s0 = p.stops[0], s1 = p.stops[p.stops.length - 1], last = p.stops.length - 1;
+      trainShown.set(id, { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[2] % 1440)} 도착`,
+        p.stopped ? `${p.next} 정차 중 · ${hhmm(p.nextMin)} 출발 (약 ${mins(p.sec)}분 뒤)` : `다음 정차 ${p.next} ${hhmm(p.nextMin)} 도착 (약 ${mins(p.sec)}분 뒤)`],
+        // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발")
+        stops: () => p.stops.map(([n, d, a], k) => ({ name: n, time: k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`, past: k < p.nextIdx, next: k === p.nextIdx })) });
       out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? `${p.kind} ${p.no}` : null });
     }
     if (metro && z >= METRO_ZOOM) {

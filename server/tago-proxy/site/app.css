@@ -166,7 +166,7 @@ small { display: block; color: var(--muted); font-size: 13px; }
 /* 열차 카드 정차역 목록 (지도 열차 점을 눌렀을 때) */
 .trainstops { list-style: none; margin: 4px 0; padding: 0; max-height: 34vh; overflow-y: auto; font-size: 13px; }
 .trainstops li { display: flex; gap: 8px; padding: 2px 0; }
-.trainstops li span { min-width: 40px; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
+.trainstops li span { min-width: 84px; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
 .trainstops li.past { opacity: .45; }
 .trainstops li.next { font-weight: 700; }
 

@@ -177,7 +177,9 @@ function trains() {
   if (!trainsP) trainsP = cachedText("data/files/train_timetable.tsv").then((t) => t.split("\n").map((l) => {
     const f = l.split("\t");
     if (f.length < 4 || !f[0].trim()) return null;
-    const stops = f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); const n = s.slice(0, i), m = parseInt(s.slice(i + 1), 10); return i > 0 && n.trim() && Number.isFinite(m) ? [n, m] : null; }).filter(Boolean);
+    // 다섯째 칸: 역마다 도착 분 (없으면 도착 = 출발) → [역, 출발분, 도착분]
+    const arrs = (f[4] || "").split(";").map((x) => parseInt(x, 10));
+    const stops = f[3].split(";").map((s, j) => { const i = s.lastIndexOf("@"); const n = s.slice(0, i), m = parseInt(s.slice(i + 1), 10); return i > 0 && n.trim() && Number.isFinite(m) ? [n, m, Number.isFinite(arrs[j]) && arrs[j] <= m ? arrs[j] : m] : null; }).filter(Boolean);
     return stops.length < 2 ? null : { no: f[0].trim(), kind: f[1].trim(), remark: f[2].trim(), stops, keys: stops.map((s) => norm(s[0])) };
   }).filter(Boolean));
   return trainsP;
@@ -219,7 +221,7 @@ function directTrips(all, d, from, to) {
   return all.map((x) => {
     if (!runsOn(x.remark, d)) return null;
     const i = x.keys.indexOf(fk), j = x.keys.indexOf(tk);
-    return i < 0 || j <= i ? null : { no: x.no, kind: x.kind || null, depMin: x.stops[i][1], arrMin: x.stops[j][1], fare: null };
+    return i < 0 || j <= i ? null : { no: x.no, kind: x.kind || null, depMin: x.stops[i][1], arrMin: x.stops[j][2], fare: null };
   }).filter((x) => x && !seen.has(x.no + "|" + x.depMin) && seen.add(x.no + "|" + x.depMin)).sort((a, b) => a.depMin - b.depMin);
 }
 /** 환승역 후보 (앱 TrainTransfers.HUBS 와 같음): 노선이 갈라지는 큰 역 */
