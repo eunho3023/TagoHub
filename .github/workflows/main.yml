@@ -1,89 +1,49 @@
 # 정류장·노선 데이터를 새로 만들어 GitHub Release(data-latest)에 올린다 → 앱이 와이파이에서 받아 바꿈
-# 실행 위치: 집 PC(윈도우)에 설치한 깃허브 러너(서비스 계정: 로컬 시스템) — 공공데이터포털이 해외(깃허브 서버) 접속을 막을 때가 있어서
+# 실행 위치: 집 노트북(Ubuntu)에 설치한 깃허브 러너 (2026-12-07 부터. 예전 윈도우 PC 러너는 꺼짐) — 공공데이터포털이 해외(깃허브 서버) 접속을 막을 때가 있어서
 name: 정류장·노선 데이터 갱신
 
 on:
   schedule:
-    - cron: "0 11 * * 0"   # 매주 일요일 20:00 (한국 시간) = 11:00 UTC. PC 가 꺼져 있으면 켜질 때까지 기다림(최대 24시간)
-  workflow_dispatch:        # Actions 탭에서 'Run workflow' 로 바로 실행 (휴대폰으로 눌러도 됨, PC 만 켜져 있으면)
+    - cron: "0 11 * * 0"   # 매주 일요일 20:00 (한국 시간) = 11:00 UTC. 노트북이 꺼져 있으면 켜질 때까지 기다림(최대 24시간)
+  workflow_dispatch:        # Actions 탭에서 'Run workflow' 로 바로 실행 (휴대폰으로 눌러도 됨, 노트북만 켜져 있으면)
 
 permissions:
   contents: write           # Release 에 파일 올리기
 
 jobs:
   build:
-    runs-on: [self-hosted, Windows]
+    runs-on: [self-hosted, Linux]
     timeout-minutes: 340
-    defaults:
-      run:
-        # 윈도우 기본값은 PowerShell 스크립트 실행이 꺼져 있어서(Execution Policy) 이번 실행만 허용 — PC 설정은 그대로.
-        # 러너가 {0} 자리에 스크립트 경로를 넣는데 다른 중괄호도 자리 표시로 읽어서, 셸 명령에는 중괄호를 쓰지 않음
-        shell: powershell -NoProfile -ExecutionPolicy Bypass -File {0}
     env:
-      PYTHONUTF8: "1"                 # 윈도우에서 한글 로그·파일이 깨지지 않게
+      PYTHONUTF8: "1"
       PYTHONIOENCODING: "utf-8"
     steps:
       - uses: actions/checkout@v4
 
-      - name: Python 찾기
-        # 러너(로컬 시스템 계정)는 사용자 PATH 를 모름 → 설치된 Python 을 직접 찾아 다음 단계 PATH 에 넣음.
-        # 새 Python 설치 관리자(3.14~)는 AppData\Local\Python\pythoncore-3.xx-64 에 깔림. 여러 개면 가장 높은 버전.
-        # 윈도우 PowerShell 5.1 은 러너가 만든 스크립트를 한국어 인코딩으로 읽어 한글이 깨지므로 스크립트 안은 영어만.
+      - name: Python 준비
+        # 우분투는 시스템 Python 에 pip 설치를 막아서(PEP 668) 러너 계정 홈의 가상 환경을 계속 씀
         run: |
-          $patterns = @(
-            "C:\Users\*\AppData\Local\Python\pythoncore-*\python.exe",
-            "C:\Users\*\AppData\Local\Programs\Python\Python3*\python.exe",
-            "C:\Program Files\Python3*\python.exe",
-            "C:\Program Files\Python\pythoncore-*\python.exe",
-            "C:\Python3*\python.exe"
-          )
-          $found = @()
-          $cmd = Get-Command python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notmatch "WindowsApps" }
-          if ($cmd) { $found += $cmd.Source }
-          foreach ($p in $patterns) {
-            $found += (Get-ChildItem -Path $p -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
-          }
-          $found = $found | Where-Object { $_ } | Select-Object -Unique
-          if (-not $found) {
-            Write-Host "Python not found. Searched:"
-            $patterns | ForEach-Object { Write-Host "  $_" }
-            Write-Host "Run 'where.exe python' or 'py -0p' on the PC and send the result."
-            exit 1
-          }
-          $py = $found | Sort-Object { if ($_ -match "3[._]?(\d{1,2})") { [int]$Matches[1] } else { 0 } } -Descending | Select-Object -First 1
-          Write-Host "Found: $($found -join ', ')"
-          $dir = Split-Path $py
-          Add-Content -Path $env:GITHUB_PATH -Value $dir
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $dir "Scripts")
-          & $py --version
-          Write-Host "Using Python: $py"
+          V="$HOME/tagohub-venv"
+          [ -x "$V/bin/python" ] || python3 -m venv "$V"
+          echo "$V/bin" >> "$GITHUB_PATH"
+          # 받은 응답: 작업 폴더(실행마다 정리됨) 바깥 _work/tagohub-cache 에 두고 계속 씀 (이어 받기)
+          echo "TAGO_CACHE_DIR=$(dirname "$(dirname "$GITHUB_WORKSPACE")")/tagohub-cache" >> "$GITHUB_ENV"
 
       - name: 라이브러리 설치
-        run: |
-          python -m pip install -r pipeline/requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: python -m pip install -q -r pipeline/requirements.txt
 
       - name: 공공데이터포털 접속 확인
         run: |
-          $code = 0
-          try {
-            $code = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 30 "https://apis.data.go.kr/1613000/BusRouteInfoInqireService/getRouteNoList?serviceKey=test&cityCode=25&routeNo=1&_type=json").StatusCode
-          } catch {
-            if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
-          }
-          Write-Host "apis.data.go.kr response code: $code"
-          if ($code -eq 0) { Write-Host "Cannot reach apis.data.go.kr. Check the PC internet connection."; exit 1 }
+          code=$(curl -s -o /dev/null -m 30 -w "%{http_code}" "https://apis.data.go.kr/1613000/BusRouteInfoInqireService/getRouteNoList?serviceKey=test&cityCode=25&routeNo=1&_type=json" || true)
+          echo "apis.data.go.kr response code: $code"
+          if [ "$code" = "000" ]; then echo "Cannot reach apis.data.go.kr. Check the laptop internet connection."; exit 1; fi
 
       - name: 수집 프로그램 시험 (인터넷 없이)
         run: |
           python pipeline/test_build_data.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python pipeline/test_build_web_data.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python pipeline/test_build_national_shapes.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python pipeline/test_stop_spots.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 앱 파일 새로 만들기 (지하철 시간표·휴게소·항공 소요시간·울산 교차로)
         # 노선 DB 의 files 표에 넣어 앱이 같이 받음. 실패해도 노선 DB 는 만듦 (앱은 앱 안 파일 그대로)
@@ -92,45 +52,35 @@ jobs:
           TAGO_SERVICE_KEY: ${{ secrets.TAGO_SERVICE_KEY }}
           EX_API_KEY: ${{ secrets.EX_API_KEY }}
         run: |
-          $env:TAGO_CACHE_DIR = Join-Path (Split-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) -Parent) "tagohub-cache"
           python pipeline/build_subway_schedule.py --refresh --out pipeline/out/files
           python pipeline/build_api_files.py --out pipeline/out/files
 
       - name: 데이터 만들기
         env:
           TAGO_SERVICE_KEY: ${{ secrets.TAGO_SERVICE_KEY }}
-        # 받은 응답: 작업 폴더(실행마다 정리됨) 바깥 _work\tagohub-cache 에 두고 계속 씀 (이어 받기)
         run: |
-          $env:TAGO_CACHE_DIR = Join-Path (Split-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) -Parent) "tagohub-cache"
-          Write-Host "Response cache folder: $env:TAGO_CACHE_DIR"
+          echo "Response cache folder: $TAGO_CACHE_DIR"
           python pipeline/build_data.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: 전국 노선 길 만들기 (표준노드링크)
         # 서울·경기·전주·인천·대구 밖 노선을 국가교통정보센터 표준노드링크로 정류장 사이를 이어 미리 만듦 (2026-12-01).
-        # 표준노드링크(약 250MB, 매달)는 _work\tagohub-cache\NODELINKDATA.zip 에 둠. 없거나 실패하면 지난 것 그대로 (그 노선은 서버가 카카오로)
+        # 표준노드링크(약 250MB, 매달)는 _work/tagohub-cache/NODELINKDATA.zip 에 둠. 없거나 실패하면 지난 것 그대로 (그 노선은 서버가 카카오로)
         continue-on-error: true
         timeout-minutes: 120
         run: |
-          $zip = Join-Path (Split-Path (Split-Path $env:GITHUB_WORKSPACE -Parent) -Parent) "tagohub-cache\NODELINKDATA.zip"
-          if (Test-Path $zip) {
-            python pipeline/build_national_shapes.py --nodelink $zip --db pipeline/out/bus_stops.db --out pipeline/out/bus_route_shapes_kr.tsv
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            python -c "import gzip,shutil; shutil.copyfileobj(open('pipeline/out/bus_route_shapes_kr.tsv','rb'), gzip.open('pipeline/out/bus_route_shapes_kr.tsv.gz','wb'))"
-          } else {
-            Write-Host "No NODELINKDATA.zip at $zip - national route shapes left as before"
-          }
+          zip="$TAGO_CACHE_DIR/NODELINKDATA.zip"
+          if [ -f "$zip" ]; then
+            python pipeline/build_national_shapes.py --nodelink "$zip" --db pipeline/out/bus_stops.db --out pipeline/out/bus_route_shapes_kr.tsv
+            gzip -kf pipeline/out/bus_route_shapes_kr.tsv
+          else
+            echo "No NODELINKDATA.zip at $zip - national route shapes left as before"
+          fi
 
       - name: Release(data-latest)에 올리기
         env:
           GH_TOKEN: ${{ github.token }}
-        # 오류 출력을 버리면(*> $null) PowerShell 5.1 이 그걸 오류로 바꿔 멈추므로, 결과만 버리고 종료 코드로 판단
         run: |
-          gh release view data-latest | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create data-latest --title "TagoHub stop and route data" --notes "Auto-updated by pipeline/build_data.py" --latest=false
-          }
+          gh release view data-latest >/dev/null 2>&1 || gh release create data-latest --title "TagoHub stop and route data" --notes "Auto-updated by pipeline/build_data.py" --latest=false
           gh release upload data-latest pipeline/out/bus_stops.db.gz pipeline/out/manifest.json --clobber
-          if ($LASTEXITCODE -ne 0) { Write-Host "Release upload failed (check GitHub CLI install)"; exit 1 }
-          if (Test-Path pipeline/out/bus_route_shapes_kr.tsv.gz) { gh release upload data-latest pipeline/out/bus_route_shapes_kr.tsv.gz --clobber }
-          Get-Content pipeline/out/manifest.json
+          if [ -f pipeline/out/bus_route_shapes_kr.tsv.gz ]; then gh release upload data-latest pipeline/out/bus_route_shapes_kr.tsv.gz --clobber; fi
+          cat pipeline/out/manifest.json
