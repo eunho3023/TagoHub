@@ -106,6 +106,19 @@ export function carryOver(shown, t) {
   return { ...t, seg: [a, b, shown.f] };
 }
 
+/**
+ * 역 [at] 에서 행선지 [dest] 까지 지나는 역 차례 [at, …, dest] (가장 적은 역으로). 서울 API 는 출발역·정차역을 주지 않아서
+ * 열차 카드에 "앞으로 갈 역"으로 보여 줌. 못 가면 [at]
+ */
+export function routeAhead(adj, at, dest) {
+  if (dest == null || at == null || dest === at || !adj[at] || !adj[dest]) return [at];
+  const d = hops(adj, dest);
+  if (d[at] === Infinity) return [at];
+  const out = [at];
+  for (let i = at; i !== dest;) { i = adj[i].find((j) => d[j] === d[i] - 1); out.push(i); }
+  return out;
+}
+
 export function placeTrain(line, adj, r) {
   const idx = new Map(line.stations.map((s, i) => [s[0], i]));
   const at = idx.get(apiName(r.statnNm));
@@ -128,7 +141,7 @@ export function placeTrain(line, adj, r) {
     : status === 3 && prev != null ? [prev, at, 0.3]
     : null;
   const xy = seg ? alongPath(edgePath(line, seg[0], seg[1]), seg[2]) : P(at);
-  return { lat: xy[0], lng: xy[1], at, seg, dest: dest != null ? line.stations[dest][0] : destName || null, status,
+  return { lat: xy[0], lng: xy[1], at, seg, destIdx: dest, dest: dest != null ? line.stations[dest][0] : destName || null, status,
     express: r.directAt === "1", last: r.lstcarAt === "1", no: String(r.trainNo || ""), upDown: String(r.updnLine || "") };
 }
 

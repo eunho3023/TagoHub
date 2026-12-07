@@ -2,7 +2,7 @@
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
-import { adjacency, placeTrain, advanceTrain, carryOver } from "./trainpos.js";
+import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead } from "./trainpos.js";
 import { clockKST, railNet, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
 import { MapView } from "./map.js";
@@ -286,14 +286,19 @@ export function trafficLayer(onChange) {
     if (rail) for (const p of railPositions(rail, clock)) {
       if (!inB(p.lat, p.lng)) continue;
       const id = "tr:r:" + p.no;
-      trainShown.set(id, { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`다음 정차 ${p.next} ${hhmm(p.nextMin)} (약 ${mins(p.sec)}분 뒤)`] });
+      const s0 = p.stops[0], s1 = p.stops[p.stops.length - 1];
+      trainShown.set(id, { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[1] % 1440)} 도착`, `다음 정차 ${p.next} ${hhmm(p.nextMin)} (약 ${mins(p.sec)}분 뒤)`],
+        stops: () => p.stops.map(([n, m], k) => ({ name: n, time: hhmm(m % 1440), past: k < p.nextIdx, next: k === p.nextIdx })) });
       out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? `${p.kind} ${p.no}` : null });
     }
     if (metro && z >= METRO_ZOOM) {
       for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {
         if (!inB(p.lat, p.lng)) continue;
         const line = metro.lines.get(p.key), id = `tr:m:${p.key}:${p.no}`;
-        trainShown.set(id, { title: `${line.name} ${p.dest}행`, lines: [p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`] });
+        const nm = (x) => metro.stations.get(p.key + ":" + x.code)?.name || x.code, tm = (sec) => hhmm(Math.floor(sec / 60) % 1440);
+        const s0 = p.stops[0], s1 = p.stops[p.stops.length - 1];
+        trainShown.set(id, { title: `${line.name} ${p.dest}행`, lines: [`${nm(s0)} ${tm(s0.dep)} 출발 → ${nm(s1)} ${tm(s1.arr)} 도착`, p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`],
+          stops: () => p.stops.map((x, k) => ({ name: nm(x), time: tm(k === p.stops.length - 1 ? x.arr : x.dep), past: k < p.nextIdx, next: k === p.nextIdx })) });
         out.push({ id, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 7, dir: p.dir, label: z >= 15 ? `${p.dest}행` : null });
       }
     }
@@ -308,7 +313,11 @@ export function trafficLayer(onChange) {
           if (!inB(t.lat, t.lng)) continue;
           const id = `tr:s:${l.id}:${t.no}`, at = l.stations[t.at][0];
           const state = t.status === 1 ? `${at} 도착` : t.status === 0 ? `${at} 진입 중` : t.status === 2 ? `${at} 출발` : `${at} 전 역 출발`;
-          trainShown.set(id, { live: true, title: `${l.name} ${t.dest ? t.dest + "행" : ""}`.trim(), lines: [[state, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · "), `${Math.max(0, Math.round(sec))}초 전 받은 위치`] });
+          // 서울 API 는 출발역·정차역을 주지 않아 지금 역부터 행선지까지 노선의 역 (급행은 이 중 일부만 섬)
+          const route = routeAhead(l.adj, t.at, t.destIdx), gone = t.status === 2 ? 1 : 0;
+          trainShown.set(id, { live: true, title: `${l.name} ${t.dest ? t.dest + "행" : ""}`.trim(), lines: [[state, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · "), `${Math.max(0, Math.round(sec))}초 전 받은 위치`],
+            stopsNote: route.length > 1 ? `행선지까지 남은 역${t.express ? " (급행은 일부 역만 서요)" : ""} · 출발역은 실시간 자료에 없어요` : null,
+            stops: route.length > 1 ? () => route.map((i, k) => ({ name: l.stations[i][0], time: "", past: k < gone, next: k === gone })) : null });
           out.push({ id, lat: t.lat, lng: t.lng, color: l.color, ring: "#fff", r: 7, label: z >= 15 && t.dest ? `${t.dest}행` : null });
         }
       }
@@ -359,7 +368,11 @@ export function trafficLayer(onChange) {
       if (id.startsWith("tr:")) {
         const x = trainShown.get(id);
         if (!x) return null;
-        return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}<small>${x.live ? "서울 열린데이터광장 실시간 위치예요 (30초마다 받고, 사이엔 달리는 쪽으로 옮겨 그려요)" : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요."}</small></div>`;
+        // 정차역 목록 (지난 역은 흐리게, 다음 역은 굵게)
+        const stops = x.stops ? x.stops() : [];
+        const list = stops.length ? `${x.stopsNote ? `<small>${esc(x.stopsNote)}</small>` : "<small>정차역</small>"}<ol class="trainstops">${stops.map((r) =>
+          `<li class="${r.past ? "past" : r.next ? "next" : ""}">${r.time ? `<span>${esc(r.time)}</span>` : ""}${esc(r.name)}</li>`).join("")}</ol>` : "";
+        return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}${list}<small>${x.live ? "서울 열린데이터광장 실시간 위치예요 (30초마다 받고, 사이엔 달리는 쪽으로 옮겨 그려요)" : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요."}</small></div>`;
       }
       if (id.startsWith("acc:")) {
         const a = acc.find((x) => "acc:" + x.id === id);

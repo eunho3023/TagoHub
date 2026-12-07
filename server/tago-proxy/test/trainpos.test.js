@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { adjacency, placeTrain } from "../site/js/trainpos.js";
+import { adjacency, placeTrain, routeAhead } from "../site/js/trainpos.js";
 
 const lines = JSON.parse(readFileSync(new URL("../../../app/src/main/assets/subway_lines.json", import.meta.url), "utf8"));
 
@@ -81,4 +81,20 @@ test("열차 자리: 받은 뒤 흐른 시간만큼 달리는 쪽으로, 다음 
   const again = carryOver(later, placeTrain(line, adj, row("나", 3)));
   assert.ok(Math.abs(again.seg[2] - later.f) < 1e-9);
   assert.equal(carryOver(later, stop), stop);                          // 다른 상태면 받은 대로
+});
+
+test("열차 카드: 지금 역부터 행선지까지 남은 역 (4호선 진접행·오이도행, 1호선 인천행)", () => {
+  for (const [id, from, to] of [["1004", "서울", "진접"], ["1004", "명동", "오이도"], ["1001", "구로", "인천"]]) {
+    const l = lines[id], idx = (n) => l.stations.findIndex((s) => s[0] === n);
+    const r = routeAhead(adjacency(l), idx(from), idx(to)).map((i) => l.stations[i][0]);
+    assert.equal(r[0], from);
+    assert.equal(r[r.length - 1], to);
+    assert.equal(new Set(r).size, r.length);
+    for (let k = 1; k < r.length; k++) assert.ok(l.edges.some(([i, j]) => (l.stations[i][0] === r[k - 1] && l.stations[j][0] === r[k]) || (l.stations[j][0] === r[k - 1] && l.stations[i][0] === r[k])), r[k]);
+  }
+  const l = lines["1004"], s = l.stations.findIndex((x) => x[0] === "서울");
+  assert.deepEqual(routeAhead(adjacency(l), s, s), [s]);
+  assert.deepEqual(routeAhead(adjacency(l), s, null), [s]);
+  const t = placeTrain(l, adjacency(l), { statnNm: "서울역", statnTnm: "진접", trainSttus: "2", trainNo: "4001" });
+  assert.equal(l.stations[t.destIdx][0], "진접");
 });

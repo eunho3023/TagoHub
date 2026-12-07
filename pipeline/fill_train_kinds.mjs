@@ -3,6 +3,9 @@
 // 국토교통부(TAGO) 출발·도착역 기차 조회(TrainInfo/GetStrtpntAlocFndTrainInfo)를 열차의 첫 역 → 끝 역으로 평일·토·일 하루씩 불러
 // 같은 번호의 열차 종류를 적는다. "KTX-산천(A-type)" 같은 차량 형식은 떼어 "KTX-산천"으로.
 // SR 은 2026-09-01 한국철도공사에 합쳐져 SRT 도 KTX 로 다니므로, 조회에 안 나온 수서발 열차(S 역)는 "KTX".
+// 시간표 역 이름 "여수엑스포" 는 역 파일에서 "여수EXPO" 라 예전엔 전라선 무궁화(1521~1542) 14편을 조회하지 못했음 (2026-12-07).
+// 이미 종류가 있는 열차는 그대로 두고, 빈 열차가 있는 구간만 다음 3주 같은 요일들로 조회 (임시·관광열차는 날마다 다니지 않음).
+// 그래도 안 나온 열차(지난 운행 기록에만 있는 임시·관광열차)는 "임시열차": 웹 지도는 그리지 않음 (railtrains.js railPositions).
 // 실행: node pipeline/fill_train_kinds.mjs   (local.properties 의 TAGO_SERVICE_KEY)
 import fs from "node:fs";
 
@@ -11,18 +14,18 @@ if (!KEY) throw new Error("local.properties 에 TAGO_SERVICE_KEY 가 없어요")
 const A = "app/src/main/assets/";
 const FILE = A + "train_timetable.tsv";
 
-/** 다음 평일·토·일 (YYYYMMDD) */
+/** 다음 3주 평일(화~목 하루씩)·토·일 → {평일: [YYYYMMDD…], 토: […], 일: […]} */
 function days() {
-  const out = {}, d = new Date(Date.now() + 9 * 3600e3);
-  for (let i = 1; i <= 8; i++) {
+  const out = { 평일: [], 토: [], 일: [] }, d = new Date(Date.now() + 9 * 3600e3);
+  for (let i = 1; i <= 21; i++) {
     const t = new Date(d.getTime() + i * 86400e3), w = t.getUTCDay();
-    const k = w === 0 ? "일" : w === 6 ? "토" : "평일";
-    out[k] ||= t.toISOString().slice(0, 10).replace(/-/g, "");
+    const k = w === 0 ? "일" : w === 6 ? "토" : w === 3 ? "평일" : null;
+    if (k) out[k].push(t.toISOString().slice(0, 10).replace(/-/g, ""));
   }
   return out;
 }
 const tidy = (k) => k.replace(/\s*\(.*?\)\s*/g, "").trim();
-const plain = (n) => n.replace(/^S(?=[^A-Z])/, "");
+const plain = (n) => { const t = n.replace(/^S(?=[^A-Z])/, ""); return t === "여수엑스포" ? "여수EXPO" : t; };
 
 const ids = new Map();
 for (const l of fs.readFileSync(A + "train_stations.tsv", "utf8").split(/\r?\n/)) {
@@ -33,6 +36,7 @@ const lines = fs.readFileSync(FILE, "utf8").split(/\r?\n/).filter(Boolean);
 const rows = lines.map((l) => l.split("\t"));
 const want = new Map();   // "첫역>끝역" → Set(요일)
 for (const r of rows) {
+  if (r[1]) continue;
   const st = r[3].split(";").map((s) => plain(s.split("@")[0]));
   const k = st[0] + ">" + st[st.length - 1];
   if (!want.has(k)) want.set(k, new Set());
@@ -45,8 +49,8 @@ for (const [k, remarks] of want) {
   const [a, b] = k.split(">");
   if (!ids.has(a) || !ids.has(b)) continue;
   const dayKeys = [...remarks].map((r) => (r === "토" || r === "일" ? r : "평일"));
-  for (const dk of new Set(dayKeys)) {
-    const u = `https://apis.data.go.kr/1613000/TrainInfo/GetStrtpntAlocFndTrainInfo?serviceKey=${KEY}&depPlaceId=${ids.get(a)}&arrPlaceId=${ids.get(b)}&depPlandTime=${D[dk]}&numOfRows=300&pageNo=1`;
+  for (const day of [...new Set(dayKeys)].flatMap((dk) => D[dk])) {
+    const u = `https://apis.data.go.kr/1613000/TrainInfo/GetStrtpntAlocFndTrainInfo?serviceKey=${KEY}&depPlaceId=${ids.get(a)}&arrPlaceId=${ids.get(b)}&depPlandTime=${day}&numOfRows=300&pageNo=1`;
     calls++;
     try {
       const j = await (await fetch(u)).json();
@@ -59,14 +63,15 @@ for (const [k, remarks] of want) {
 }
 let filled = 0, ktx = 0, unknown = [];
 for (const r of rows) {
+  if (r[1]) continue;
   const k = kinds.get(r[0].trim());
   if (k) { r[1] = k; filled++; }
   else if (r[3].split(";").some((s) => /^S[^A-Z]/.test(s))) { r[1] = "KTX"; ktx++; }
-  else unknown.push(r[0]);
+  else { r[1] = "임시열차"; unknown.push(r[0]); }
 }
 fs.writeFileSync(FILE, rows.map((r) => r.join("\t")).join("\n") + "\n");
 const count = {};
 for (const r of rows) count[r[1] || "(모름)"] = (count[r[1] || "(모름)"] || 0) + 1;
 console.log(`조회 ${calls}번 (실패 ${failed}), 종류 채움 ${filled}, 수서발 KTX ${ktx}, 모름 ${unknown.length}`);
 console.log(Object.entries(count).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(", "));
-if (unknown.length) console.log("모름:", unknown.slice(0, 40).join(" "));
+if (unknown.length) console.log("임시열차로 적음:", unknown.slice(0, 40).join(" "));

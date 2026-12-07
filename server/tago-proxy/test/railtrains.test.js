@@ -25,6 +25,8 @@ test("간선 열차: 직통 구간은 사이 역을 거쳐 가고, 시각 비율
   assert.equal(p.dest, "다");
   assert.equal(p.next, "다");
   assert.equal(p.sec, 600);
+  assert.deepEqual(p.stops.map(([n]) => n), ["가", "다"]);
+  assert.equal(p.nextIdx, 1);
   assert.ok(Math.abs(p.lng - 127.111) < 0.001, `가운데쯤 ${p.lng}`);
   assert.ok(Math.abs(p.dir - 90) < 1, `동쪽 ${p.dir}`);
 });
@@ -48,6 +50,12 @@ test("간선 열차: 앱 시간표 파일로 평일 낮에 KTX·무궁화호를 
   assert.ok(ps.filter((p) => p.kind.includes("무궁화")).length >= 5);
   for (const p of ps) assert.ok(p.lat > 33 && p.lat < 39 && p.lng > 125 && p.lng < 130, `${p.no} ${p.lat},${p.lng}`);
   assert.ok(hopPath(net, "서울", "대전").length >= 3);
+  // 종류를 모르는 열차("열차 1521")가 없고, 다음 3주 시간표에 없는 임시열차는 지도에 안 그림
+  assert.ok(!net.runs.some((r) => r.kind === "열차"), net.runs.filter((r) => r.kind === "열차").map((r) => r.no).join(" "));
+  assert.ok(net.runs.some((r) => r.kind === "임시열차"));
+  for (const iso of [1, 6, 7]) for (let h = 5; h < 24; h += 2) assert.ok(!railPositions(net, { iso, sec: h * 3600 }).some((p) => p.kind === "임시열차"));
+  // 카드용 정차역 목록: 다음 역 차례가 그 열차 정차역 안
+  for (const p of ps) { assert.equal(p.stops[p.nextIdx][0], p.next); assert.ok(p.nextIdx >= 1); }
 });
 
 const noon = 12 * 3600;
