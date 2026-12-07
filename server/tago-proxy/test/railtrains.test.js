@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, railNet, withDelays, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, meters, railNet, withDelays, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -135,14 +135,24 @@ test("간선 열차: 수서발(S 역) 열차는 KTX (SR 통합), 판교 두 역�
   assert.ok(!real.runs.some((r) => r.kind === "SRT"));
 });
 
-test("간선 열차: 앱 선로 모양 파일 — 양 끝이 역 자리이고, 지금 달리는 열차 대부분이 선로 모양 위", () => {
+test("간선 열차: 앱 선로 모양 파일 — 양 끝이 역 근처 선로 위(역 건물 자리 아님), 지금 달리는 열차 대부분이 선로 모양 위", () => {
   const net = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"), asset("rail_paths.tsv"));
   assert.ok(net.tracks.size >= 300, `${net.tracks.size}`);
+  // 역 좌표(국토교통부)는 역 건물이라 선로 모양 끝은 역에 붙인 선로 점 (pipeline/build_rail_paths.mjs, 2026-12-08)
+  const ends = new Map();
   for (const [k, pts] of net.tracks) {
-    const [a, b] = k.split("\t");
+    const [a, b] = k.split("	");
     assert.ok(net.coords.has(a) && net.coords.has(b), k);
-    assert.deepEqual(pts[0], net.coords.get(a).map((v) => +v.toFixed(5)), k);
+    assert.ok(meters(pts[0], net.coords.get(a)) <= 1500, k);
+    assert.ok(meters(pts[pts.length - 1], net.coords.get(b)) <= 1500, k);
+    for (const [s, p] of [[a, pts[0]], [b, pts[pts.length - 1]]]) { if (!ends.has(s)) ends.set(s, new Set()); ends.get(s).add(p.join()); }
   }
+  // 대부분 역은 들어오는 길 끝 = 나가는 길 처음 (역에 설 때 점이 튀지 않음)
+  const one = [...ends.values()].filter((x) => x.size === 1).length;
+  assert.ok(one / ends.size > 0.85, `${one}/${ends.size}`);
+  // 전주역: 역 건물(경도 127.16184)이 아니라 동쪽 선로 위
+  const jj = net.tracks.get("익산	전주") || [...net.tracks.get("전주	익산")].reverse();
+  assert.ok(jj[jj.length - 1][1] > 127.1619, String(jj[jj.length - 1]));
   const ps = railPositions(net, { iso: 1, sec: 12 * 3600 });
   const onTrack = ps.filter((p) => { const r = net.runs.find((x) => x.no === p.no); return r && r.stops.some(([s], i) => i + 1 < r.stops.length && (net.tracks.has(s + "\t" + r.stops[i + 1][0]) || net.tracks.has(r.stops[i + 1][0] + "\t" + s))); });
   assert.ok(onTrack.length / ps.length > 0.8, `${onTrack.length}/${ps.length}`);

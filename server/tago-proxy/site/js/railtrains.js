@@ -147,7 +147,8 @@ export function hopPath(net, a, b) {
       for (let i = 0; i + 1 < via.length; i++) len += meters(net.coords.get(via[i]), net.coords.get(via[i + 1]));
       if (len <= meters(straight[0], straight[1]) * DETOUR_MAX) {
         // 거쳐 가는 역 사이도 선로 모양이 있으면 그 길로
-        out = [net.coords.get(via[0])];
+        // 첫 점도 선로 모양의 첫 점 (역 좌표는 역 건물이라 선로 밖, 2026-12-08)
+        out = [(track(net, via[0], via[1]) || [net.coords.get(via[0])])[0]];
         for (let i = 0; i + 1 < via.length; i++) out.push(...(track(net, via[i], via[i + 1]) || [null, net.coords.get(via[i + 1])]).slice(1));
       }
     }
