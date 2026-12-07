@@ -13,11 +13,12 @@ object TrainTable {
     /** 출발역 → 도착역 한 편 (하루 중 분, 자정 넘으면 1440 넘음) */
     data class Leg(val no: String, val kind: String, val depMin: Int, val arrMin: Int)
 
-    /** 역 이름 맞추기: 괄호·공백 빼고, 시간표와 TAGO 이름이 다른 몇 곳 */
+    /** 역 이름 맞추기: 괄호·공백 빼고, 시간표와 TAGO 이름이 다른 몇 곳. 판교는 경기(경강선)·충남(장항선) 두 곳이라 괄호를 남김 */
     fun norm(name: String): String = name.replace(Regex("\\(.*?\\)"), "").replace(Regex("\\s+"), "").let {
         when (it) {
             "여수엑스포", "여수EXPO" -> "여수EXPO"
             "평택지제" -> "지제"
+            "판교" -> if ('(' in name) name.replace(Regex("\\s+"), "") else it
             else -> it
         }
     }

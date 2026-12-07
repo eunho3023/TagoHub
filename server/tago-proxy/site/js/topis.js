@@ -18,7 +18,7 @@ const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 (
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
-  ["train", "열차 (시간표)", "KTX·SRT·일반열차, 대구·대전·광주·김해 지하철 · 실시간 아님"],
+  ["train", "열차 (시간표)", "KTX·일반열차, 대구·대전·광주·김해 지하철 · 실시간 아님"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
@@ -237,8 +237,9 @@ export function trafficLayer(onChange) {
   const loadTrains = () => {
     if (railAsked || !L("train")) return;
     railAsked = true;
-    Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv")])
-      .then(([t, s]) => { rail = railNet(t, s); if (alive) onChange(); }).catch(() => { railAsked = false; });
+    // 선로 모양 파일이 없으면(예전 자료) 역을 이어 그림
+    Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv"), cachedText("data/files/rail_paths.tsv").catch(() => "")])
+      .then(([t, s, p]) => { rail = railNet(t, s, p); if (alive) onChange(); }).catch(() => { railAsked = false; });
     cachedText("data/files/metro_trains.tsv").then((t) => { metro = metroData(t); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
   };
   /** 지금 그린 열차 점 id → 카드 {title, lines} */
