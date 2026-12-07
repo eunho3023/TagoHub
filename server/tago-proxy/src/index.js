@@ -435,10 +435,11 @@ async function ovWeb(request, url, env, ctx) {
   try {
     const res = await fetch(OV_RELEASE + r.file, { headers: { "User-Agent": "TagoHub" } });
     if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
-    const xml = await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).text();
-    const rows = cctvRows(xml);
-    if (!rows.length) throw new Error("empty");
-    const stored = new Response(JSON.stringify(rows), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    const text = await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).text();
+    // json: 받은 파일 그대로 (JSON 인지만 확인), 아니면 CCTV 목록 XML → [[이름, 위도, 경도, 영상 주소]]
+    const body = r.json ? JSON.stringify(JSON.parse(text)) : JSON.stringify(cctvRows(text));
+    if (body === "[]") throw new Error("empty");
+    const stored = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
     ctx.waitUntil(cache.put(key, stored.clone()));
     return stored;
   } catch (e) {

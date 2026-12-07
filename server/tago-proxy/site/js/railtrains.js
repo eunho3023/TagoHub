@@ -165,15 +165,41 @@ function railAt(net, r, m) {
     // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례), nextMin = 다음 역 도착
     if (m >= ta && m < tb) {
       const { at, dir } = along(hopPath(net, a, b), (m - ta) / Math.max(0.01, tb - ta));
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false };
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false, plan: r.plan || s, late: r.late || null };
     }
     // 다음 역에 서 있음 (도착 ~ 출발)
     if (i + 2 < s.length && m >= tb && m < s[i + 1][1]) {
       const { at, dir } = along(hopPath(net, b, s[i + 2][0]), 0);
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true };
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true, plan: r.plan || s, late: r.late || null };
     }
   }
   return null;
+}
+
+/**
+ * 최근 2주 평균 지연(서버 /w/ov/train/delays, pipeline/build_train_delays.py: {trains: {번호: {역: 분}}})을 계획 시각에 더한다.
+ * 실시간 지연이 아니라 평소 늦는 만큼 미루는 것. 기록이 없는 역은 앞 역의 지연을 이어 씀.
+ * r.plan = 원래 계획 정차역, r.late = 역마다 더한 분. 한 번만 더함 (다시 불러도 그대로)
+ */
+export function withDelays(net, delays) {
+  const T = delays && delays.trains;
+  if (!net || !T) return net;
+  for (const r of net.runs) {
+    const d = T[r.no];
+    if (!d || r.plan) continue;
+    let last = 0, prev = -Infinity;
+    const late = r.stops.map(([n]) => (last = Number.isFinite(d[n]) ? Math.max(0, d[n]) : last));
+    r.plan = r.stops;
+    r.late = late;
+    if (!late.some((x) => x > 0)) continue;
+    // 늦춘 뒤에도 도착 ≤ 출발, 앞 역 출발 ≤ 뒤 역 도착
+    r.stops = r.stops.map(([n, dep, arr], i) => {
+      const a = Math.max(arr + late[i], prev), dd = Math.max(dep + late[i], a);
+      prev = dd;
+      return [n, dd, a];
+    });
+  }
+  return net;
 }
 
 /** 지난 운행 기록에만 있고 다음 3주 시간표에 없는 열차 (pipeline/fill_train_kinds.mjs): 지도에 그리지 않음 */

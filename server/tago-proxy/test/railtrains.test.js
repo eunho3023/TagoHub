@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, railNet, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, railNet, withDelays, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -164,4 +164,25 @@ test("간선 열차: 다섯째 칸 도착 시각 — 도착~출발 사이는 역
   assert.deepEqual(net.runs[0].stops.map((s) => s[2]), [600, 610, 624]);
   // 다섯째 칸이 없으면 도착 = 출발 (예전 파일)
   assert.deepEqual(railNet("1\t\t실적평일\t가@600;다@640", STATIONS).runs[0].stops.map((s) => s[2]), [600, 640]);
+});
+
+test("간선 열차: 최근 2주 평균 지연을 더한 자리, 카드용 계획 시각은 그대로, 두 번 더해도 같음", () => {
+  const net = withDelays(railNet(TIMETABLE, STATIONS), { trains: { 1201: { 나: 3, 다: 5 }, 101: { 다: 0 } } });
+  withDelays(net, { trains: { 1201: { 나: 3, 다: 5 } } });
+  const at = (sec) => railPositions(net, { iso: 1, sec }).find((p) => p.no === "1201");
+  // 10:13 — 계획으로는 나를 지났지만 평균 3분 늦어 아직 나 앞
+  const p = at(613 * 60);
+  assert.equal(p.next, "나");
+  assert.deepEqual(p.late, [0, 3, 5]);
+  assert.deepEqual(p.plan[1], ["나", 612, 612]);
+  assert.deepEqual(p.stops[1], ["나", 615, 615]);
+  // 계획 끝(10:24)이 지나도 평균 5분 늦어 10:29 까지 달림
+  assert.ok(at(626 * 60));
+  assert.equal(at(629 * 60), undefined);
+  // 늦지 않는 열차는 자리를 그대로, 지연 0 은 "정시" 표시용으로 남김
+  const q = railPositions(net, { iso: 1, sec: 630 * 60 }).find((x) => x.no === "101");
+  assert.deepEqual(q.late, [0, 0]);
+  assert.deepEqual(q.stops, q.plan);
+  // 지연 자료가 없으면 아무것도 바꾸지 않음
+  assert.equal(railPositions(withDelays(railNet(TIMETABLE, STATIONS), null), { iso: 1, sec: 613 * 60 }).find((x) => x.no === "1201").late, null);
 });
