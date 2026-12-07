@@ -104,10 +104,11 @@ async function main() {
 
   const out = [];
   const missing = [];
+  const pos = new Map();   // "운영기관:노선:역코드" → [위도, 경도]
   for (const c of codes) {
     const ll = where(c[0], c[3], c[5]);
     if (!ll) { missing.push(`${c[0]} ${c[3]} ${c[5]}`); continue; }
-    out.push(["P", c[0], c[2], c[3], c[4], c[5], ll[0], ll[1]].join("\t"));
+    pos.set(`${c[0]}:${c[2]}:${c[4]}`, [+ll[0], +ll[1]]);
   }
   const trains = new Map();
   jobs.forEach(([c, day], i) => {
@@ -119,6 +120,32 @@ async function main() {
       trains.get(id).set(c[4], [a ?? d, d ?? a]);
     }
   });
+  // 좌표가 엉뚱한 역 고치기: 역 좌표 파일(subway_stations.tsv)에 다른 곳 좌표가 들어간 역이 있음
+  // (대구 1호선 현충로가 40km 떨어진 35.50,128.35). 노선에서 가장 많은 역을 지나는 열차의 정차 차례로 앞뒤 역을 보고,
+  // 앞뒤 역 둘 다와 OUTLIER_M 넘게 떨어졌는데 앞뒤 역끼리는 가까우면 앞뒤 역 가운데로 둔다
+  const OUTLIER_M = 5000;
+  const meters = (a, b) => Math.hypot((b[0] - a[0]) * 110540, (b[1] - a[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180));
+  const longest = new Map();
+  for (const [id, st] of trains) {
+    const [op, line] = id.split("\t");
+    const k = `${op}:${line}`;
+    if (!longest.has(k) || st.size > longest.get(k).size) longest.set(k, st);
+  }
+  for (const [k, st] of longest) {
+    const seq = [...st].sort((x, y) => x[1][1] - y[1][1]).map(([s]) => `${k}:${s}`).filter((s) => pos.has(s));
+    for (let i = 1; i + 1 < seq.length; i++) {
+      const a = pos.get(seq[i - 1]), m = pos.get(seq[i]), b = pos.get(seq[i + 1]);
+      if (meters(a, m) > OUTLIER_M && meters(m, b) > OUTLIER_M && meters(a, b) < OUTLIER_M) {
+        const fixed = [+((a[0] + b[0]) / 2).toFixed(6), +((a[1] + b[1]) / 2).toFixed(6)];
+        console.error(`좌표 고침: ${seq[i]} ${m} → 앞뒤 역 가운데 ${fixed}`);
+        pos.set(seq[i], fixed);
+      }
+    }
+  }
+  for (const c of codes) {
+    const ll = pos.get(`${c[0]}:${c[2]}:${c[4]}`);
+    if (ll) out.push(["P", c[0], c[2], c[3], c[4], c[5], ll[0], ll[1]].join("\t"));
+  }
   let n = 0;
   for (const id of [...trains.keys()].sort()) {
     const seq = [...trains.get(id)].sort((x, y) => x[1][1] - y[1][1]);

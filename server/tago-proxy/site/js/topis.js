@@ -1,7 +1,8 @@
 // 서울 실시간 교통 (서울시 교통정보 TOPIS): 지도 위 도로 소통 색, 돌발(사고·공사), 공영자전거 대여소(빌릴 수 있는 대수, 서울 밖도: 대전 타슈·세종 어울링·창원 누비자 등),
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
-import { getJson, esc, onReturn } from "./core.js";
+import { getJson, esc, onReturn, cachedText } from "./core.js";
+import { clockKST, railNet, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
@@ -16,7 +17,9 @@ const SEOUL = { s: 37.41, n: 37.72, w: 126.76, e: 127.19 };
 const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 ("1")
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
-export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"], ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
+export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
+  ["train", "열차 (시간표)", "KTX·SRT·일반열차, 대구·대전·광주·김해 지하철 · 실시간 아님"],
+  ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
   // 주변 가게 (소상공인 상가정보): 많이 확대했을 때 지도 가운데 근처 15곳
@@ -32,6 +35,13 @@ export function loadLayers() {
   return Object.fromEntries(LAYER_LIST.map(([k]) => [k, all]));
 }
 const GREEN = "#16a34a", AMBER = "#f59e0b", RED = "#dc2626";
+/** 시간표 열차 자리를 다시 계산하는 간격 (ms) */
+const TRAIN_TICK_MS = 5000;
+/** 도시철도 시간표 열차는 이 축척부터 (역 점이 보이는 정도) */
+const METRO_ZOOM = 12;
+/** 간선 열차 이름표("KTX 101")는 이 축척부터 (전국을 볼 때는 점만) */
+const TRAIN_LABEL_ZOOM = 10;
+const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 /** 링크 수가 많아 확대했을 때만 소통 색을 그림 */
 export const TRAFFIC_ZOOM = 14;
 /** 속도 → 색 (TOPIS 기준: 도시고속도로 70·30, 일반도로 25·15 km/h) */
@@ -148,6 +158,7 @@ export function trafficLayer(onChange) {
   const inSeoul = (b) => b && b.n > SEOUL.s && b.s < SEOUL.n && b.e > SEOUL.w && b.w < SEOUL.e;
   async function refresh() {
     if (!alive) return;
+    loadTrains();
     const b = MapView.bounds();
     const now = Date.now();
     // 공영자전거(서울 따릉이 + 대전·세종·창원 등): 서울 밖도 있음. 서버가 1분 저장하므로 1분마다
@@ -221,6 +232,41 @@ export function trafficLayer(onChange) {
   }
   let retries = 0;
   const timer = setInterval(refresh, 120000);
+  // 시간표 열차: 파일은 켰을 때 한 번 받고(이 브라우저에 저장), 자리는 5초마다 다시 계산 (서버 요청 없음)
+  let rail = null, metro = null, railAsked = false;
+  const loadTrains = () => {
+    if (railAsked || !L("train")) return;
+    railAsked = true;
+    Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv")])
+      .then(([t, s]) => { rail = railNet(t, s); if (alive) onChange(); }).catch(() => { railAsked = false; });
+    cachedText("data/files/metro_trains.tsv").then((t) => { metro = metroData(t); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
+  };
+  /** 지금 그린 열차 점 id → 카드 {title, lines} */
+  const trainShown = new Map();
+  /** 화면 안 시간표 열차 점: 간선은 어느 축척에서나, 도시철도는 METRO_ZOOM 부터 */
+  function trainDots(b) {
+    trainShown.clear();
+    const clock = clockKST(), z = MapView.zoom(), out = [];
+    const dLat = (b.n - b.s) * 0.05, dLng = (b.e - b.w) * 0.05;
+    const inB = (la, lo) => la >= b.s - dLat && la <= b.n + dLat && lo >= b.w - dLng && lo <= b.e + dLng;
+    const mins = (s) => Math.max(1, Math.round(s / 60));
+    if (rail) for (const p of railPositions(rail, clock)) {
+      if (!inB(p.lat, p.lng)) continue;
+      const id = "tr:r:" + p.no;
+      trainShown.set(id, { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`다음 정차 ${p.next} ${hhmm(p.nextMin)} (약 ${mins(p.sec)}분 뒤)`] });
+      out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? `${p.kind} ${p.no}` : null });
+    }
+    if (metro && z >= METRO_ZOOM) {
+      for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {
+        if (!inB(p.lat, p.lng)) continue;
+        const line = metro.lines.get(p.key), id = `tr:m:${p.key}:${p.no}`;
+        trainShown.set(id, { title: `${line.name} ${p.dest}행`, lines: [p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`] });
+        out.push({ id, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 7, dir: p.dir, label: z >= 15 ? `${p.dest}행` : null });
+      }
+    }
+    return out;
+  }
+  const trainTimer = setInterval(() => { if (alive && L("train") && !document.hidden && (rail || metro)) onChange(); }, TRAIN_TICK_MS);
   const offIdle = MapView.onIdle(refresh);
   // 다른 앱에 갔다 돌아오면 2분을 기다리지 않고 오래된 묶음만 바로 새로 (그사이 못 받은 묶음도)
   const offReturn = onReturn(() => { retries = 0; refresh(); });
@@ -255,11 +301,17 @@ export function trafficLayer(onChange) {
       if (L("rest") && MapView.zoom() >= REST_ZOOM) out.push(...restDots(rests, b));
       if (L("cctv") && MapView.zoom() >= CCTV_ZOOM) out.push(...cctvDots(cctvs, b));
       if (L("bike") && MapView.zoom() >= BIKE_ZOOM) out.push(...bikeDots(bikes, b));
+      if (L("train")) out.push(...trainDots(b));
       // 관리자가 지도 고치기로 옮긴 점은 고친 자리에 (app.js 지도 고치기)
       return out.map((d) => { const f = placeFix(d.id); return f ? { ...d, lat: f[0], lng: f[1] } : d; });
     },
     /** 점을 눌렀을 때 카드 내용 (모르는 점이면 null) */
     card(id, fill) {
+      if (id.startsWith("tr:")) {
+        const x = trainShown.get(id);
+        if (!x) return null;
+        return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}<small>시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요.</small></div>`;
+      }
       if (id.startsWith("acc:")) {
         const a = acc.find((x) => "acc:" + x.id === id);
         if (!a) return null;
@@ -301,6 +353,6 @@ export function trafficLayer(onChange) {
       }
       return null;
     },
-    destroy() { alive = false; clearInterval(timer); offIdle(); offReturn(); btn.remove(); menu.remove(); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { alive = false; clearInterval(timer); clearInterval(trainTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); document.removeEventListener("pointerdown", closeMenu); },
   };
 }

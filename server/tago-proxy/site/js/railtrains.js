@@ -1,0 +1,257 @@
+// 시간표로 그리는 열차 (화면 없음: topis.js 지도 레이어·subway.js 노선 화면이 쓰고, 테스트도 불러옴). 폰 앱 RailTrains·MetroTrains 와 같은 계산.
+// 실시간이 아니다 (공개된 실시간 위치 API 가 없는 열차): 지연·임시 증편은 반영되지 않음.
+//  - KTX·SRT·일반열차: data/files/train_timetable.tsv (열차별 "역@분;…") + train_stations.tsv (역 좌표)
+//  - 대구·대전·광주 지하철, 부산김해경전철: data/files/metro_trains.tsv (pipeline/build_metro_trains.mjs, KRIC 역별 시각표를 열차별로 묶음)
+
+/** 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초} (브라우저 시간대와 상관없이) */
+export function clockKST(ms = Date.now()) {
+  const d = new Date(ms + 9 * 3600 * 1000);
+  const dow = d.getUTCDay();
+  return { iso: dow === 0 ? 7 : dow, sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds() };
+}
+
+const R = Math.PI / 180;
+export function meters(a, b) {
+  return Math.hypot((b[0] - a[0]) * 110540, (b[1] - a[1]) * 111320 * Math.cos(a[0] * R));
+}
+/** 북쪽 0도, 시계 방향 */
+export function bearing(a, b) {
+  const y = Math.sin((b[1] - a[1]) * R) * Math.cos(b[0] * R);
+  const x = Math.cos(a[0] * R) * Math.sin(b[0] * R) - Math.sin(a[0] * R) * Math.cos(b[0] * R) * Math.cos((b[1] - a[1]) * R);
+  return (Math.atan2(y, x) / R + 360) % 360;
+}
+/** 선 위 [k] (0~1) 비율 지점과 그 자리의 방향 */
+export function along(pts, k) {
+  const seg = pts.slice(1).map((p, t) => meters(pts[t], p));
+  let want = seg.reduce((x, y) => x + y, 0) * Math.min(1, Math.max(0, k));
+  for (let t = 0; t < seg.length; t++) {
+    if (want <= seg[t] || t === seg.length - 1) {
+      const f = seg[t] ? Math.min(1, want / seg[t]) : 0;
+      return { at: [pts[t][0] + (pts[t + 1][0] - pts[t][0]) * f, pts[t][1] + (pts[t + 1][1] - pts[t][1]) * f], dir: bearing(pts[t], pts[t + 1]) };
+    }
+    want -= seg[t];
+  }
+  return { at: pts[0], dir: null };
+}
+
+// ── KTX·SRT·일반열차 ──
+
+/** 역 이름 맞추기 (앱 TrainTable.norm 과 같음) */
+export const trainNorm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
+/** SRT 역은 시간표에 "S수서"처럼 앞에 S */
+export const trainDisplay = (n) => (n.length > 1 && n[0] === "S" && !/[A-Z]/.test(n[1]) ? n.slice(1) : n);
+const WEEK = "월화수목금토일";
+/** 운행요일 표기("실적평일"·"실적토"·"실적일"·"금토일" …)가 이 요일(월 1 … 일 7)에 다니는지 (앱 TrainTable.runsOn 과 같음) */
+export function runsOn(remark, iso) {
+  const r = remark.replace(/^실적/, "");
+  if (r === "평일") return iso < 6;
+  if (r === "토") return iso === 6;
+  if (r === "일") return iso === 7;
+  return !!r && [...r].every((c) => WEEK.includes(c)) && r.includes(WEEK[iso - 1]);
+}
+/** KTX 만 서는 역 (종류를 모를 때 KTX 로 봄) */
+const KTX_STOPS = new Set(["광명", "천안아산", "오송", "김천구미", "신경주", "울산", "공주", "진부", "평창", "둔내", "횡성", "만종"]);
+/** 거쳐 가는 길이 직선보다 이만큼 넘게 길면 직선 */
+const DETOUR_MAX = 1.3;
+
+/**
+ * 열차 시간표·역 파일 글자 → 철도망. 정차역 사이를 직선으로 그리면 선로에서 벗어나 보여서(서울→대전 직통 등)
+ * 모든 열차가 잇는 역(완행이 서는 역 포함)을 거쳐 가는 길로 그린다 (구간 길이 제곱이 가장 작은 길).
+ */
+export function railNet(timetableText, stationsText) {
+  const coords = new Map();
+  for (const l of stationsText.split("\n")) {
+    const f = l.replace(/\r$/, "").split("\t");
+    const lat = parseFloat(f[3]), lng = parseFloat(f[4]);
+    if (f.length >= 5 && Number.isFinite(lat) && Number.isFinite(lng)) coords.set(trainNorm(f[1]), [lat, lng]);
+  }
+  const runs = [];
+  for (const l of timetableText.split("\n")) {
+    const f = l.replace(/\r$/, "").split("\t");
+    if (f.length < 4 || !f[0].trim()) continue;
+    const raw = f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); const m = parseInt(s.slice(i + 1), 10); return i > 0 && Number.isFinite(m) ? [s.slice(0, i).trim(), m] : null; }).filter(Boolean);
+    const stops = raw.map(([n, m]) => [trainNorm(trainDisplay(n)), m]).filter(([k]) => coords.has(k));
+    if (stops.length < 2) continue;
+    const kind = f[1].trim() || (raw.some(([n]) => n !== trainDisplay(n)) ? "SRT" : raw.some(([n]) => KTX_STOPS.has(trainNorm(trainDisplay(n)))) ? "KTX" : "열차");
+    runs.push({ no: f[0].trim(), kind, remark: f[2].trim(), stops, dest: trainDisplay(raw[raw.length - 1][0]) });
+  }
+  const graph = new Map();
+  const link = (a, b, d) => { if (!graph.has(a)) graph.set(a, new Map()); graph.get(a).set(b, d); };
+  for (const r of runs) for (let i = 0; i + 1 < r.stops.length; i++) {
+    const a = r.stops[i][0], b = r.stops[i + 1][0];
+    if (a === b) continue;
+    const d = meters(coords.get(a), coords.get(b));
+    link(a, b, d); link(b, a, d);
+  }
+  return { coords, runs, graph, hops: new Map() };
+}
+
+/** 구간 길이 제곱의 합이 가장 작은 길 (짧은 구간 여럿 = 선로를 따라감). 못 가면 null */
+function shortest(net, a, b) {
+  const cost = new Map([[a, 0]]), prev = new Map(), done = new Set();
+  // 역 수가 350개 남짓이라 단순한 방식으로 충분
+  while (true) {
+    let u = null, c = Infinity;
+    for (const [k, v] of cost) if (!done.has(k) && v < c) { u = k; c = v; }
+    if (u == null || u === b) break;
+    done.add(u);
+    for (const [v, d] of net.graph.get(u) || []) {
+      const nc = c + (d / 1000) ** 2;
+      if (nc < (cost.get(v) ?? Infinity)) { cost.set(v, nc); prev.set(v, u); }
+    }
+  }
+  if (!cost.has(b)) return null;
+  const path = [b];
+  while (path[path.length - 1] !== a) path.push(prev.get(path[path.length - 1]));
+  return path.reverse();
+}
+
+/** [a] → [b] 정차역 사이 길 [[위도, 경도]…] */
+export function hopPath(net, a, b) {
+  const key = a + ">" + b;
+  if (net.hops.has(key)) return net.hops.get(key);
+  const straight = [net.coords.get(a), net.coords.get(b)];
+  const via = shortest(net, a, b);
+  let out = straight;
+  if (via && via.length > 2) {
+    let len = 0;
+    for (let i = 0; i + 1 < via.length; i++) len += meters(net.coords.get(via[i]), net.coords.get(via[i + 1]));
+    if (len <= meters(straight[0], straight[1]) * DETOUR_MAX) out = via.map((k) => net.coords.get(k));
+  }
+  net.hops.set(key, out);
+  return out;
+}
+
+/** 운행일 [m] 분에 [r] 이 달리는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준) */
+function railAt(net, r, m) {
+  const s = r.stops;
+  if (m < s[0][1] || m >= s[s.length - 1][1]) return null;
+  for (let i = 0; i + 1 < s.length; i++) {
+    const [a, ta] = s[i], [b, tb] = s[i + 1];
+    if (m >= ta && m < tb) {
+      const { at, dir } = along(hopPath(net, a, b), (m - ta) / (tb - ta));
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60) };
+    }
+  }
+  return null;
+}
+
+/** 지금([clock] = clockKST()) 달리는 열차. 어제 출발해 자정을 넘긴 열차도 셈 */
+export function railPositions(net, clock) {
+  const m = clock.sec / 60, yday = clock.iso === 1 ? 7 : clock.iso - 1, out = new Map();
+  for (const r of net.runs) {
+    const p = (runsOn(r.remark, clock.iso) && railAt(net, r, m)) || (runsOn(r.remark, yday) && railAt(net, r, m + 1440));
+    if (p && !out.has(p.no)) out.set(p.no, p);
+  }
+  return [...out.values()];
+}
+
+/** 열차 종류 색 (앱과 같음) */
+export function railColor(kind) {
+  if (kind.startsWith("SRT")) return "#5B2C83";
+  if (kind.startsWith("KTX")) return "#0B3C8C";
+  if (kind.includes("새마을")) return "#D32F2F";
+  if (kind.includes("청춘")) return "#2E7D32";
+  if (kind.includes("마음")) return "#00838F";
+  if (kind.includes("무궁화") || kind.includes("누리로")) return "#EF6C00";
+  return "#546E7A";
+}
+
+// ── 대구·대전·광주 지하철, 부산김해경전철 ──
+
+/** 운행일 기준 새벽 4시 전은 전날 운행 (자정 넘은 막차) */
+const SERVICE_START_SEC = 4 * 3600;
+const CITY = { DG: "대구", DJ: "대전", GJ: "광주" };
+/** 노선 색 (subway.js CITY_LINE_COLOR 와 같음, 김해경전철은 앱 색) */
+const METRO_COLOR = { "DG:1": "#D93F5C", "DG:2": "#00AA80", "DG:3": "#FFB100", "DJ:1": "#007448", "GJ:1": "#009088", "BG:B1": "#8652A1" };
+
+/** metro_trains.tsv 글자 → {stations: Map("운영기관:노선:역코드" → 역), lines: Map("운영기관:노선" → {key, name, color, stations: [역…]}), trains: {요일코드: [열차…]}} */
+export function metroData(text) {
+  const stations = new Map(), lines = new Map(), trains = {};
+  for (const l of text.split("\n")) {
+    const p = l.replace(/\r$/, "").split("\t");
+    if (p[0] === "P" && p.length >= 8) {
+      const lat = parseFloat(p[6]), lng = parseFloat(p[7]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      const key = p[1] + ":" + p[2], s = { code: p[4], name: p[5], lat, lng };
+      stations.set(key + ":" + p[4], s);
+      if (!lines.has(key)) lines.set(key, { key, op: p[1], name: CITY[p[1]] && !p[3].includes(CITY[p[1]]) ? `${CITY[p[1]]} ${p[3]}` : p[3], lineName: p[3], color: METRO_COLOR[key] || "#4B5563", stations: [] });
+      lines.get(key).stations.push(s);
+    } else if (p[0] === "T" && p.length >= 6) {
+      const stops = p[5].split(";").map((s) => { const q = s.split("@"); return q.length >= 3 ? { code: q[0], arr: parseInt(q[1], 36), dep: parseInt(q[2], 36) } : null; })
+        .filter((s) => s && Number.isFinite(s.arr) && Number.isFinite(s.dep));
+      if (stops.length >= 2) (trains[p[3]] ||= []).push({ key: p[1] + ":" + p[2], no: p[4], stops });
+    }
+  }
+  return { stations, lines, trains };
+}
+
+/** (요일 코드 8 평일·7 토·9 휴일, 운행일 0시부터 초). 공휴일은 판별하지 않음 (요일만, 앱과 같음) */
+export function metroClock(clock) {
+  let { iso, sec } = clock;
+  if (sec < SERVICE_START_SEC) { iso = iso === 1 ? 7 : iso - 1; sec += 86400; }
+  return { day: iso === 6 ? "7" : iso === 7 ? "9" : "8", sec };
+}
+
+/**
+ * 지금 달리는 열차 ([keys] 가 있으면 그 노선만). 역에 서 있으면 stopped.
+ * → {key, no, lat, lng, dir, from(역), to(역), stopped, dest(역 이름), sec(다음 역까지 초)}
+ */
+export function metroPositions(data, clock, keys = null) {
+  const { day, sec } = metroClock(clock), out = [];
+  for (const t of data.trains[day] || []) {
+    if (keys && !keys.has(t.key)) continue;
+    const s = t.stops, first = s[0], last = s[s.length - 1];
+    if (sec < first.arr || sec > last.dep) continue;
+    const st = (x) => data.stations.get(t.key + ":" + x.code);
+    const dest = st(last);
+    if (!dest) continue;
+    for (let i = 0; i < s.length; i++) {
+      if (sec >= s[i].arr && sec <= s[i].dep) {
+        const here = st(s[i]);
+        const ahead = st(s[i + 1] || s[i]) || here;
+        if (here) out.push({ key: t.key, no: t.no, lat: here.lat, lng: here.lng, dir: ahead === here ? null : bearing([here.lat, here.lng], [ahead.lat, ahead.lng]), from: here, to: here, stopped: true, dest: dest.name, sec: 0 });
+        break;
+      }
+      const n = s[i + 1];
+      if (n && sec > s[i].dep && sec < n.arr) {
+        const a = st(s[i]), b = st(n);
+        if (!a || !b) break;
+        const f = (sec - s[i].dep) / Math.max(1, n.arr - s[i].dep);
+        out.push({ key: t.key, no: t.no, lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f, dir: bearing([a.lat, a.lng], [b.lat, b.lng]), from: a, to: b, stopped: false, dest: dest.name, sec: n.arr - sec });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 이 범위 안에 역이 있는 노선 열쇠 */
+export function metroLinesIn(data, b) {
+  const out = new Set();
+  for (const [k, L] of data.lines) if (L.stations.some((s) => s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e)) out.add(k);
+  return out;
+}
+
+/** 지하철 역 화면의 역(TAGO id "MTRDG1…", 노선 이름) → 시간표 노선 열쇠 (없으면 null) */
+export function metroLineOf(data, s) {
+  const op = String(s.id || "").slice(3, 5);
+  const ln = String(s.line || "").replace(/\s+/g, "");
+  for (const [k, L] of data.lines) if (L.op === op && (L.lineName.replace(/\s+/g, "") === ln || ln.endsWith(L.lineName.replace(/\s+/g, "")))) return k;
+  return null;
+}
+
+/**
+ * 노선 화면용: 노선 열쇠 → subway.js 노선 모양 {name, color, stations: [[이름, 위도, 경도]…], edges: [[i, j]…]}.
+ * 역 차례는 그 노선에서 가장 많은 역을 지나는 열차의 정차 차례 (KRIC 역 코드 차례는 연장 구간이 뒤에 붙음)
+ */
+export function metroLine(data, key) {
+  const L = data.lines.get(key);
+  if (!L) return null;
+  let best = null;
+  for (const t of Object.values(data.trains).flat()) if (t.key === key && (!best || t.stops.length > best.stops.length)) best = t;
+  const order = best ? best.stops.map((s) => data.stations.get(key + ":" + s.code)).filter(Boolean) : L.stations;
+  const rest = L.stations.filter((s) => !order.includes(s));   // 그 열차가 안 서는 역 (짧은 구간) 은 뒤에
+  const all = [...order, ...rest];
+  return { key, name: L.name, color: L.color, stations: all.map((s) => [s.name, s.lat, s.lng, s.code]), edges: order.slice(1).map((_, i) => [i, i + 1]) };
+}
