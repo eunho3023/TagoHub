@@ -4,7 +4,7 @@ import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
-import { adjacency, placeTrain, TRAIN_STATUS, edgePath } from "./trainpos.js";
+import { adjacency, placeTrain, advanceTrain, carryOver, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
 import { pickSearchRow, parseStations } from "./stations.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
@@ -237,7 +237,7 @@ export function stationScreen(root, p) {
   };
   function liveHtml() {
     if (!realtime) return "";
-    let h = `<div class="shead live">실시간 도착</div>`;
+    let h = `<div class="shead live">실시간 도착 <button class="link" ${act(() => { if (!poll) return; live = undefined; liveFailed = false; draw(); poll.now(); })}>↻ 새로고침</button></div>`;
     if (liveFailed) return h + note("실시간 도착을 받지 못했어요. " + tryLater());
     if (live === undefined) return h + note("실시간 도착을 불러오는 중...");
     if (!live || !live.length) return h + note("지금 실시간 도착 정보가 없어요");
@@ -403,10 +403,12 @@ export const seoulLineOf = (s) => lineIdOf(s);
 
 export function lineScreen(root, p, ctx) {
   if (String(p.id || "").startsWith("m:")) return metroLineScreen(root, p, ctx);
-  let alive = true, L = null, adj = null, trains = null, failed = false, fitted = false, poll = null;
+  let alive = true, L = null, adj = null, trains = null, gotAt = 0, failed = false, fitted = false, poll = null, moveT = null;
   const focus = p.station ? stationNorm(p.station) : null;
   root.innerHTML = header("지하철 노선", null, { back: true }) + note("노선을 불러오는 중...");
   const trainText = (t) => [t.dest && t.dest + "행", TRAIN_STATUS[t.status], t.express && "급행", t.last && "막차"].filter(Boolean).join(" ");
+  // 받은 위치에서 흐른 시간만큼 달리는 쪽으로 (서울 API 는 역 단위 상태만 줘서 다시 받기 전엔 점이 멈춰 있었음)
+  const moved = () => (trains || []).map((t) => advanceTrain(L, t, (Date.now() - gotAt) / 1000));
   const drawMap = () => {
     if (!L || !alive) return;
     // 역 사이는 실제 선로 모양 (OSM, pipeline/build_subway_lines.py). 없는 이음만 직선
@@ -414,7 +416,7 @@ export function lineScreen(root, p, ctx) {
     const z = MapView.zoom();
     const dots = L.stations.map((s, i) => ({ id: "s:" + i, lat: s[1], lng: s[2], color: s[0] === focus ? "#D7262E" : "#fff", ring: L.color, r: s[0] === focus ? 7 : 4, labelColor: s[0] === focus ? "#D7262E" : L.color,
       label: s[0] === focus || z >= 15 ? s[0] : null }));
-    (trains || []).forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, label: z >= 14 ? trainText(t) : null }));
+    moved().forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, label: z >= 14 ? trainText(t) : null }));
     MapView.dots(dots, (d) => {
       const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains?.[+d.id.slice(2)]?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -430,7 +432,7 @@ export function lineScreen(root, p, ctx) {
     const st = root.querySelector("#status"), list = root.querySelector("#stops");
     if (!st || !list) return;
     const n = trains ? trains.length : 0;
-    st.innerHTML = `<b>${esc(failed && !trains ? "열차 위치를 받지 못했어요" : !trains ? "열차 위치를 받는 중..." : n ? `운행 중 ${n}대 · 10초마다 새로` : "지금 운행 중인 열차가 없어요")}</b>` +
+    st.innerHTML = `<b>${esc(failed && !trains ? "열차 위치를 받지 못했어요" : !trains ? "열차 위치를 받는 중..." : n ? `운행 중 ${n}대 · 10초마다 새로 (${Math.max(0, Math.round((Date.now() - gotAt) / 1000))}초 전)` : "지금 운행 중인 열차가 없어요")}</b>` +
       `<small>${esc(`역 ${L.stations.length}개 · 실시간 위치는 서울 열린데이터광장 자료예요`)}</small>`;
     const by = new Map();
     (trains || []).forEach((t) => { if (!by.has(t.at)) by.set(t.at, []); by.get(t.at).push(t); });
@@ -449,8 +451,14 @@ export function lineScreen(root, p, ctx) {
     if (!L) { root.innerHTML = header("지하철 노선", null, { back: true }) + note("이 노선은 노선 모양 자료가 없어요"); return; }
     adj = adjacency(L);
     root.innerHTML = header(L.name, focus ? `${focus}역에서 연 노선` : "실시간 열차 위치", { back: true }) +
-      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><div id="stops" class="list"></div></div>`;
+      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><button class="link pad" id="lrefresh">↻ 새로고침</button><div id="stops" class="list"></div></div>`;
     ctx.useMap(root.querySelector(".map-slot"));
+    // 새로고침 (버스 노선 화면처럼): 누르자마자 "다시 받는 중"으로, 받는 대로 그림
+    root.querySelector("#lrefresh").addEventListener("click", () => {
+      const st = root.querySelector("#status b");
+      if (st) st.textContent = "열차 위치를 다시 받는 중...";
+      poll?.now();
+    });
     drawList(); drawMap();
     const offIdle = MapView.onIdle(drawMap);
     // 열차 위치: 10초마다, 다른 앱에서 돌아오면 바로, 못 받으면 2·4·6초 뒤 다시 (livePoll). 다시 묻는 동안은 받은 위치를 그대로
@@ -462,12 +470,16 @@ export function lineScreen(root, p, ctx) {
         return false;
       }
       if (!alive) return;
-      trains = rows.map((r) => placeTrain(L, adj, r)).filter(Boolean);
+      const before = new Map(moved().map((t) => [t.no, t]));
+      trains = rows.map((r) => carryOver(before.get(String(r.trainNo || "")), placeTrain(L, adj, r))).filter(Boolean);
+      gotAt = Date.now();
       failed = false;
       drawList(); drawMap();
     }, 10000);
+    // 받은 사이에도 2초마다 앞으로 옮겨 그림
+    moveT = setInterval(() => { if (alive && trains && !document.hidden) { drawMap(); const st = root.querySelector("#status b"); if (st && trains.length) st.textContent = `운행 중 ${trains.length}대 · 10초마다 새로 (${Math.max(0, Math.round((Date.now() - gotAt) / 1000))}초 전)`; } }, 2000);
     const prevStop = poll.stop.bind(poll);
-    poll.stop = () => { prevStop(); offIdle(); };
+    poll.stop = () => { prevStop(); offIdle(); clearInterval(moveT); };
   }).catch(() => { if (alive) root.innerHTML = header("지하철 노선", null, { back: true }) + note("노선을 받지 못했어요. " + tryLater()); });
   return () => { alive = false; poll?.stop(); };
 }
@@ -526,8 +538,9 @@ function metroLineScreen(root, p, ctx) {
     L = key && metroLine(d, key);
     if (!L) { root.innerHTML = header("지하철 노선", null, { back: true }) + note("이 노선은 시간표 열차 자료가 없어요"); return; }
     root.innerHTML = header(L.name, focus ? `${focus}역에서 연 노선 · 시간표 열차 위치` : "시간표 열차 위치", { back: true }) +
-      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><div id="stops" class="list"></div></div>`;
+      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><button class="link pad" id="lrefresh">↻ 새로고침</button><div id="stops" class="list"></div></div>`;
     ctx.useMap(root.querySelector(".map-slot"));
+    root.querySelector("#lrefresh").addEventListener("click", tick);   // 시간표 자리를 바로 다시 계산
     offIdle = MapView.onIdle(drawMap);
     tick();
     timer = setInterval(tick, METRO_TICK_MS);

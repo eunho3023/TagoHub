@@ -1,7 +1,8 @@
 // 서울 실시간 교통 (서울시 교통정보 TOPIS): 지도 위 도로 소통 색, 돌발(사고·공사), 공영자전거 대여소(빌릴 수 있는 대수, 서울 밖도: 대전 타슈·세종 어울링·창원 누비자 등),
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
-import { getJson, esc, onReturn, cachedText } from "./core.js";
+import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
+import { adjacency, placeTrain, advanceTrain, carryOver } from "./trainpos.js";
 import { clockKST, railNet, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
 import { MapView } from "./map.js";
@@ -18,7 +19,7 @@ const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 (
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
-  ["train", "열차 (시간표)", "KTX·일반열차, 대구·대전·광주·김해 지하철 · 실시간 아님"],
+  ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
@@ -35,8 +36,10 @@ export function loadLayers() {
   return Object.fromEntries(LAYER_LIST.map(([k]) => [k, all]));
 }
 const GREEN = "#16a34a", AMBER = "#f59e0b", RED = "#dc2626";
-/** 시간표 열차 자리를 다시 계산하는 간격 (ms) */
-const TRAIN_TICK_MS = 5000;
+/** 열차 자리를 다시 계산하는 간격 (ms, 서버 요청 없음) */
+const TRAIN_TICK_MS = 2000;
+/** 수도권 지하철 실시간 위치를 다시 받는 간격 (ms): 앱 지도와 같이 30초 (하루 호출 한도 보호). 사이엔 선로를 따라 앞으로 그리고, 새로고침은 노선·역 화면에 */
+const SEOUL_POLL_MS = 30000;
 /** 도시철도 시간표 열차는 이 축척부터 (역 점이 보이는 정도) */
 const METRO_ZOOM = 12;
 /** 간선 열차 이름표("KTX 101")는 이 축척부터 (전국을 볼 때는 점만) */
@@ -159,6 +162,7 @@ export function trafficLayer(onChange) {
   async function refresh() {
     if (!alive) return;
     loadTrains();
+    seoulPoll();   // 지도를 옮기면 새로 보이는 수도권 노선 열차를 바로
     const b = MapView.bounds();
     const now = Date.now();
     // 공영자전거(서울 따릉이 + 대전·세종·창원 등): 서울 밖도 있음. 서버가 1분 저장하므로 1분마다
@@ -241,7 +245,35 @@ export function trafficLayer(onChange) {
     Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv"), cachedText("data/files/rail_paths.tsv").catch(() => "")])
       .then(([t, s, p]) => { rail = railNet(t, s, p); if (alive) onChange(); }).catch(() => { railAsked = false; });
     Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => { metro = metroData(t, p); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
+    cachedText("data/files/subway_lines.json").then((t) => {
+      seoulLines = Object.entries(JSON.parse(t)).map(([id, l]) => ({ id, ...l, adj: adjacency(l) }));
+      if (alive) seoulPoll();
+    }).catch(() => { /* 파일 없음: 수도권 지하철 빼고 */ });
   };
+  // 수도권 지하철 실시간 위치 (서울 열린데이터광장 realtimePosition, 서버 /w/seoul/position/<노선> 10초 저장):
+  // 화면 안에 역이 있는 노선만 SEOUL_POLL_MS 마다 (앱 지도와 같게, 하루 호출 한도 보호). 사이엔 달리는 방향으로 선로를 따라 앞으로 그림
+  let seoulLines = null;
+  const seoulGot = new Map();   // 노선 id → {at: 받은 때(ms), trains: [placeTrain…], busy}
+  const seoulShown = new Map(); // "노선:열차번호" → 지난번 그린 자리 (뒤로 튀지 않게)
+  const seoulInView = (b) => (seoulLines || []).filter((l) => l.stations.some((s) => s[1] >= b.s && s[1] <= b.n && s[2] >= b.w && s[2] <= b.e));
+  /** 화면 안 노선 중 오래된 것만 다시 받음 ([force]: 새로고침 단추) */
+  function seoulPoll(force = false) {
+    const b = MapView.bounds();
+    if (!alive || !seoulLines || !L("train") || !b || MapView.zoom() < METRO_ZOOM || document.hidden) return Promise.resolve();
+    return Promise.all(seoulInView(b).map((l) => {
+      const g = seoulGot.get(l.id);
+      if (g && (g.busy || (!force && Date.now() - g.at < SEOUL_POLL_MS))) return g.busy || null;
+      const busy = getText("w/seoul/position/" + encodeURIComponent(l.name)).then((t) => {
+        const rows = JSON.parse(t).realtimePositionList || [];
+        const trains = rows.map((r) => carryOver(seoulShown.get(l.id + ":" + r.trainNo), placeTrain(l, l.adj, r))).filter(Boolean);
+        seoulGot.set(l.id, { at: Date.now(), trains });
+      }).catch(() => { seoulGot.set(l.id, { at: Date.now() - SEOUL_POLL_MS + 5000, trains: g ? g.trains : [] }); })   // 못 받으면 5초 뒤 다시
+        .finally(() => { if (alive) onChange(); });
+      seoulGot.set(l.id, { ...(g || { at: 0, trains: [] }), busy });
+      return busy;
+    }));
+  }
+  const seoulTimer = setInterval(() => seoulPoll(), 5000);
   /** 지금 그린 열차 점 id → 카드 {title, lines} */
   const trainShown = new Map();
   /** 화면 안 시간표 열차 점: 간선은 어느 축척에서나, 도시철도는 METRO_ZOOM 부터 */
@@ -265,9 +297,25 @@ export function trafficLayer(onChange) {
         out.push({ id, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 7, dir: p.dir, label: z >= 15 ? `${p.dest}행` : null });
       }
     }
+    if (seoulLines && z >= METRO_ZOOM) {
+      for (const l of seoulInView(b)) {
+        const g = seoulGot.get(l.id);
+        if (!g) continue;
+        const sec = (Date.now() - g.at) / 1000;
+        for (const t0 of g.trains) {
+          const t = advanceTrain(l, t0, sec);
+          seoulShown.set(l.id + ":" + t.no, t);
+          if (!inB(t.lat, t.lng)) continue;
+          const id = `tr:s:${l.id}:${t.no}`, at = l.stations[t.at][0];
+          const state = t.status === 1 ? `${at} 도착` : t.status === 0 ? `${at} 진입 중` : t.status === 2 ? `${at} 출발` : `${at} 전 역 출발`;
+          trainShown.set(id, { live: true, title: `${l.name} ${t.dest ? t.dest + "행" : ""}`.trim(), lines: [[state, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · "), `${Math.max(0, Math.round(sec))}초 전 받은 위치`] });
+          out.push({ id, lat: t.lat, lng: t.lng, color: l.color, ring: "#fff", r: 7, label: z >= 15 && t.dest ? `${t.dest}행` : null });
+        }
+      }
+    }
     return out;
   }
-  const trainTimer = setInterval(() => { if (alive && L("train") && !document.hidden && (rail || metro)) onChange(); }, TRAIN_TICK_MS);
+  const trainTimer = setInterval(() => { if (alive && L("train") && !document.hidden && (rail || metro || seoulLines)) onChange(); }, TRAIN_TICK_MS);
   const offIdle = MapView.onIdle(refresh);
   // 다른 앱에 갔다 돌아오면 2분을 기다리지 않고 오래된 묶음만 바로 새로 (그사이 못 받은 묶음도)
   const offReturn = onReturn(() => { retries = 0; refresh(); });
@@ -311,7 +359,7 @@ export function trafficLayer(onChange) {
       if (id.startsWith("tr:")) {
         const x = trainShown.get(id);
         if (!x) return null;
-        return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}<small>시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요.</small></div>`;
+        return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}<small>${x.live ? "서울 열린데이터광장 실시간 위치예요 (30초마다 받고, 사이엔 달리는 쪽으로 옮겨 그려요)" : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요."}</small></div>`;
       }
       if (id.startsWith("acc:")) {
         const a = acc.find((x) => "acc:" + x.id === id);
@@ -354,6 +402,6 @@ export function trafficLayer(onChange) {
       }
       return null;
     },
-    destroy() { alive = false; clearInterval(timer); clearInterval(trainTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); document.removeEventListener("pointerdown", closeMenu); },
   };
 }

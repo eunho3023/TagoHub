@@ -78,6 +78,34 @@ export function alongPath(pts, k) {
   return pts[0];
 }
 
+/** 역 사이 평균 빠르기 (m/초, 약 40km/h): 받은 자리에서 흐른 시간만큼 앞으로 그릴 때 */
+const TRAIN_MPS = 11;
+/**
+ * 받은 지 [sec] 초 지난 열차 [t](placeTrain 결과)를 달리는 방향으로 옮긴 자리 {lat, lng}. 서울 API 는 역 단위 상태만 주고
+ * 다시 묻는 사이(10~30초) 점이 멈춰 있어서, 역 사이를 달리는 중이면 선로를 따라 앞으로 (다음 역 바로 앞까지만: 다음에 받으면 맞춰짐).
+ * 역에 서 있으면 그대로
+ */
+export function advanceTrain(line, t, sec) {
+  if (!t || !t.seg || !(sec > 0)) return t;
+  const [a, b, f0] = t.seg, pts = edgePath(line, a, b);
+  let len = 0;
+  for (let k = 1; k < pts.length; k++) len += Math.hypot((pts[k][0] - pts[k - 1][0]) * 110540, (pts[k][1] - pts[k - 1][1]) * 111320 * Math.cos((pts[k][0] * Math.PI) / 180));
+  const f = Math.max(f0, Math.min(t.status === 0 ? 0.97 : 0.9, f0 + (sec * TRAIN_MPS) / Math.max(1, len)));
+  const xy = alongPath(pts, f);
+  return { ...t, lat: xy[0], lng: xy[1], f };
+}
+
+/**
+ * 새로 받은 열차 [t] 가 지난번 그린 자리 [shown](advanceTrain 결과)와 같은 역 사이인데 더 뒤면 지난번 자리부터 (뒤로 튀지 않게).
+ * 서울 API 는 'A 출발'과 '다음 역 B 전역 출발'을 둘 다 A→B 30% 로 주어서, 앞으로 그려 둔 점이 다시 받을 때 뒤로 돌아가곤 함
+ */
+export function carryOver(shown, t) {
+  if (!shown || !shown.seg || !t || !t.seg || shown.no !== t.no) return t;
+  const [a, b] = shown.seg;
+  if (t.seg[0] !== a || t.seg[1] !== b || !(shown.f > t.seg[2])) return t;
+  return { ...t, seg: [a, b, shown.f] };
+}
+
 export function placeTrain(line, adj, r) {
   const idx = new Map(line.stations.map((s, i) => [s[0], i]));
   const at = idx.get(apiName(r.statnNm));
@@ -94,13 +122,13 @@ export function placeTrain(line, adj, r) {
   }
   const P = (i) => [line.stations[i][1], line.stations[i][2]];
   // 두 역 사이는 선로 모양을 따라 (없으면 직선)
-  const mid = (a, b, k) => alongPath(edgePath(line, a, b), k);
-  const here = P(at);
-  const xy = status === 2 && next != null ? mid(at, next, 0.3)
-    : status === 0 && prev != null ? mid(prev, at, 0.7)
-    : status === 3 && prev != null ? mid(prev, at, 0.3)
-    : here;
-  return { lat: xy[0], lng: xy[1], at, dest: dest != null ? line.stations[dest][0] : destName || null, status,
+  // seg: 달리는 중인 역 사이 [앞 역, 다음 역, 비율] (advanceTrain 이 받은 뒤 흐른 시간만큼 앞으로 옮김)
+  const seg = status === 2 && next != null ? [at, next, 0.3]
+    : status === 0 && prev != null ? [prev, at, 0.7]
+    : status === 3 && prev != null ? [prev, at, 0.3]
+    : null;
+  const xy = seg ? alongPath(edgePath(line, seg[0], seg[1]), seg[2]) : P(at);
+  return { lat: xy[0], lng: xy[1], at, seg, dest: dest != null ? line.stations[dest][0] : destName || null, status,
     express: r.directAt === "1", last: r.lstcarAt === "1", no: String(r.trainNo || ""), upDown: String(r.updnLine || "") };
 }
 

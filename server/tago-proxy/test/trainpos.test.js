@@ -63,3 +63,22 @@ test("선로 모양: 풀기·방향·선 위 지점", async () => {
   const mid = alongPath([[37.5, 127.0], [37.51, 127.0]], 0.5);
   assert.ok(Math.abs(mid[0] - 37.505) < 1e-9 && mid[1] === 127.0);
 });
+
+test("열차 자리: 받은 뒤 흐른 시간만큼 달리는 쪽으로, 다음 역 바로 앞까지만, 다시 받아도 뒤로 안 튐", async () => {
+  const { advanceTrain, carryOver } = await import("../site/js/trainpos.js");
+  // 가–나 약 11km 남북 선 (1초에 11m 면 1000초에 끝)
+  const line = { stations: [["가", 37.0, 127.0], ["나", 37.1, 127.0], ["다", 37.2, 127.0]], edges: [[0, 1], [1, 2]] };
+  const adj = adjacency(line);
+  const row = (st, s) => ({ statnNm: st, statnTnm: "다", trainSttus: String(s), trainNo: "7", updnLine: "0", directAt: "0", lstcarAt: "0" });
+  const dep = placeTrain(line, adj, row("가", 2));                    // 가 출발: 가→나 30%
+  assert.deepEqual(dep.seg, [0, 1, 0.3]);
+  const later = advanceTrain(line, dep, 100);                          // 100초 → 약 1.1km 더
+  assert.ok(later.lat > dep.lat + 0.009 && later.lat < dep.lat + 0.011, String(later.lat));
+  assert.ok(advanceTrain(line, dep, 1e6).lat <= 37.09 + 1e-9);          // 다음 역 앞(90%)까지만
+  const stop = placeTrain(line, adj, row("나", 1));
+  assert.equal(advanceTrain(line, stop, 100).lat, 37.1);               // 역에 서 있으면 그대로
+  // 다시 받으니 '나 전역 출발'(가→나 30%) → 앞서 그린 자리부터
+  const again = carryOver(later, placeTrain(line, adj, row("나", 3)));
+  assert.ok(Math.abs(again.seg[2] - later.f) < 1e-9);
+  assert.equal(carryOver(later, stop), stop);                          // 다른 상태면 받은 대로
+});
