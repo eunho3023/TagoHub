@@ -72,6 +72,8 @@ let lastTab = "";
 let cleanup = null;
 let mapOwned = false;
 let sideCleanup = null;
+/** 오른쪽 지도가 한 정류장에 맞춘 지도(정류장 화면)인지 */
+let sideFocused = false;
 
 function drawNav() {
   nav.innerHTML = TABS.map((t) => `<button class="nav-b ${t.id === lastTab ? "on" : ""}" ${act(() => { location.hash = "#/" + t.id; })}>
@@ -86,18 +88,22 @@ function show() {
   if (TABS.some((t) => t.id === name)) lastTab = name;
   drawNav();
   mapOwned = false;
-  MapView.clear();
+  // 넓은 화면: 지도를 쓰지 않는 화면끼리 옮길 때(홈·대중교통·설정 …)는 오른쪽 지도를 그대로 둠.
+  // 예전엔 탭마다 지우고 처음부터 다시 받아 그려 지도가 깜빡였음 (사용자 제보 2026-12-08)
+  const focus = name === "stop" ? params : null;
+  const keepSide = isWide() && !!sideCleanup && !sideFocused && !(focus && focus.lat);
+  if (!keepSide) MapView.clear();
   panel.innerHTML = "";
   panel.scrollTop = 0;
   const ctx = {
     /** 이 화면이 지도를 씀: 넓으면 오른쪽 칸, 좁으면 [slot] 안 */
-    useMap(slot) { mapOwned = true; stopSide(); if (isWide()) MapView.mount(side); else if (slot) MapView.mount(slot); },
+    useMap(slot) { mapOwned = true; if (sideCleanup) { stopSide(); MapView.clear(); } if (isWide()) MapView.mount(side); else if (slot) MapView.mount(slot); },
     wide: isWide(),
   };
   const fn = SCREENS[name] || SCREENS[""];
   try { cleanup = fn(panel, { id, ...params }, ctx) || null; } catch (e) { console.error(e); panel.innerHTML = `<p class="note">화면을 그리지 못했어요</p>`; }
   if (!mapOwned) {
-    if (isWide()) startSide(name === "stop" ? params : null);
+    if (isWide()) { if (!keepSide) startSide(focus); }
     else { stopSide(); MapView.el.remove(); }
   }
 }
@@ -108,6 +114,7 @@ function startSide(focus) {
   stopSide();
   MapView.mount(side);
   if (focus && focus.lat) MapView.view(+focus.lat, +focus.lng, 17);
+  sideFocused = !!(focus && focus.lat);
   sideCleanup = stopsMap(side, focus && focus.lat ? { id: parse().id, lat: +focus.lat, lng: +focus.lng } : null);
 }
 

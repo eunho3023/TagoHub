@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { adjacency, placeTrain, routeAhead } from "../site/js/trainpos.js";
+import { adjacency, placeTrain, routeAhead, sideOf } from "../site/js/trainpos.js";
 
 const lines = JSON.parse(readFileSync(new URL("../../../app/src/main/assets/subway_lines.json", import.meta.url), "utf8"));
 
@@ -97,4 +97,18 @@ test("열차 카드: 지금 역부터 행선지까지 남은 역 (4호선 진접
   assert.deepEqual(routeAhead(adjacency(l), s, null), [s]);
   const t = placeTrain(l, adjacency(l), { statnNm: "서울역", statnTnm: "진접", trainSttus: "2", trainNo: "4001" });
   assert.equal(l.stations[t.destIdx][0], "진접");
+});
+
+test("같은 역에 선 상·하행 열차는 가는 쪽 오른쪽으로 비켜 겹치지 않음 (2026-12-08)", () => {
+  const line = { stations: [["가", 37.0, 127.0], ["나", 37.1, 127.0], ["다", 37.2, 127.0]], edges: [[0, 1], [1, 2]] };
+  const adj = adjacency(line);
+  const row = (dest) => ({ statnNm: "나", statnTnm: dest, trainSttus: "1", trainNo: "1", updnLine: "0", directAt: "0", lstcarAt: "0" });
+  const up = placeTrain(line, adj, row("다")), down = placeTrain(line, adj, row("가"));
+  assert.deepEqual([up.lat, up.lng], [down.lat, down.lng]);   // 받은 자리는 같은 역
+  const [ua, ul] = sideOf(up, 20), [da, dl] = sideOf(down, 20);
+  assert.ok(Math.abs(ua - 37.1) < 1e-9 && Math.abs(da - 37.1) < 1e-9);   // 남북으로 가는 노선이라 동서로만 비킴
+  assert.ok(ul > 127 && dl < 127, `${ul} ${dl}`);                          // 북쪽으로 가면 동쪽, 남쪽으로 가면 서쪽
+  assert.ok(Math.abs((ul - 127) * 111320 * Math.cos((37.1 * Math.PI) / 180) - 20) < 0.01);
+  // 가는 쪽을 모르면 그대로
+  assert.deepEqual(sideOf({ lat: 1, lng: 2 }, 20), [1, 2]);
 });

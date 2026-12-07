@@ -85,6 +85,19 @@ const TRAIN_MPS = 11;
  * 다시 묻는 사이(10~30초) 점이 멈춰 있어서, 역 사이를 달리는 중이면 선로를 따라 앞으로 (다음 역 바로 앞까지만: 다음에 받으면 맞춰짐).
  * 역에 서 있으면 그대로
  */
+/**
+ * [t] 를 가는 쪽 오른쪽으로 [m] 미터 비킨 자리 [위도, 경도] (가는 쪽을 모르면 그대로).
+ * 상·하행이 같은 역·같은 선로에 있을 때 점이 겹치지 않게 (사용자 제보 2026-12-08: 지하철이 겹침)
+ */
+export function sideOf(t, m) {
+  if (!t.way || !(m > 0)) return [t.lat, t.lng];
+  const [[a0, b0], [a1, b1]] = t.way, c = Math.cos((t.lat * Math.PI) / 180);
+  const e = (b1 - b0) * 111320 * c, n = (a1 - a0) * 110540, len = Math.hypot(e, n);
+  if (!len) return [t.lat, t.lng];
+  // 오른쪽 = (n, -e) 방향 (동, 북)
+  return [t.lat + ((-e / len) * m) / 110540, t.lng + ((n / len) * m) / (111320 * c)];
+}
+
 export function advanceTrain(line, t, sec) {
   if (!t || !t.seg || !(sec > 0)) return t;
   const [a, b, f0] = t.seg, pts = edgePath(line, a, b);
@@ -141,7 +154,10 @@ export function placeTrain(line, adj, r) {
     : status === 3 && prev != null ? [prev, at, 0.3]
     : null;
   const xy = seg ? alongPath(edgePath(line, seg[0], seg[1]), seg[2]) : P(at);
-  return { lat: xy[0], lng: xy[1], at, seg, destIdx: dest, dest: dest != null ? line.stations[dest][0] : destName || null, status,
+  // 가는 쪽 (앞 역 → 다음 역): 지도에서 상·하행을 진행 방향 오른쪽으로 조금 비켜 그려 같은 역에 선 두 열차가 겹치지 않게
+  const from = seg ? seg[0] : prev ?? at, to = seg ? seg[1] : next ?? at;
+  const way = from !== to ? [P(from), P(to)] : null;
+  return { lat: xy[0], lng: xy[1], at, seg, way, destIdx: dest, dest: dest != null ? line.stations[dest][0] : destName || null, status,
     express: r.directAt === "1", last: r.lstcarAt === "1", no: String(r.trainNo || ""), upDown: String(r.updnLine || "") };
 }
 
