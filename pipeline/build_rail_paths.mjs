@@ -17,8 +17,9 @@ const CACHE = path.join(ROOT, "pipeline/cache/vworld_base");
 const KEY = fs.readFileSync(path.join(ROOT, "local.properties"), "utf8").match(/^VWORLD_KEY=(.*)$/m)?.[1]?.trim();
 if (!KEY) throw new Error("local.properties 에 VWORLD_KEY 가 없어요");
 
-/** 철도 칸 / 그 밖의 칸 비용 */
-const COST_RAIL = 1, COST_OTHER = 12;
+/** 칸 종류(0 그 밖, 1 노선 색, 2 연회색 철도, 3 검은 철도)별 비용. 철도를 노선 색 선(도시철도·경전철)·도로보다 먼저 고름 */
+const COST_RAIL = 1;
+const COST = [12, 4, 1.5, COST_RAIL];
 /** 길이 철도 칸을 이만큼 넘게 지나야 씀 */
 const MIN_RAIL_SHARE = 0.55;
 /** 길 길이가 직선의 이만큼을 넘으면 버림 */
@@ -56,7 +57,7 @@ function decodePng(buf) {
     if (type === 3) { const k = out[i] * 3; r = pal[k]; g = pal[k + 1]; b = pal[k + 2]; }
     else if (type === 0 || type === 4) { r = g = b = out[i * bpp]; }
     else { r = out[i * bpp]; g = out[i * bpp + 1]; b = out[i * bpp + 2]; }
-    rail[i] = isRail(r, g, b) ? 1 : 0;
+    rail[i] = isRail(r, g, b);
   }
   return { w, h, rail: dilate(rail, w, h) };
 }
@@ -67,11 +68,13 @@ function decodePng(buf) {
  */
 function isRail(r, g, b) {
   const mx = Math.max(r, g, b), mn = Math.min(r, g, b), sat = mx - mn;
-  if (mx < 115 && sat < 40) return true;
-  if (sat < 60 || mx > 235) return false;
-  if (r > 200 && g > 150 && b < 170) return false;          // 노란 도로
-  if (b > 190 && mn > 110) return false;                     // 밝은 물줄기
-  return true;
+  if (mx < 115 && sat < 40) return 3;
+  // 시골 구간은 철도를 연회색(184,184,184)·흰 점선으로 그림. 도로 테두리는 누런 기가 있어 다름 (전라선 괴목, 2026-12-07)
+  if (sat <= 3 && mx >= 170 && mx <= 192) return 2;
+  if (sat < 60 || mx > 235) return 0;
+  if (r > 200 && g > 150 && b < 170) return 0;              // 노란 도로
+  if (b > 190 && mn > 110) return 0;                         // 밝은 물줄기
+  return 1;
 }
 
 /** 점선의 흰 칸·얇은 틈을 메움 (둘레 2칸 안에 철도 칸이 있으면 철도) */
@@ -81,7 +84,7 @@ function dilate(m, w, h) {
     if (!m[y * w + x]) continue;
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
       const yy = y + dy, xx = x + dx;
-      if (yy >= 0 && xx >= 0 && yy < h && xx < w) out[yy * w + xx] = 1;
+      if (yy >= 0 && xx >= 0 && yy < h && xx < w && out[yy * w + xx] < m[y * w + x]) out[yy * w + xx] = m[y * w + x];
     }
   }
   return out;
@@ -153,14 +156,17 @@ async function railPath(a, b) {
   const pix = (p) => [Math.min(W - 1, Math.max(0, Math.round(tileX(p[1], z) * 256 - x0))), Math.min(H - 1, Math.max(0, Math.round(tileY(p[0], z) * 256 - y0)))];
   // 역 점이 철도 선에서 조금 떨어져 있으면 동네 길을 돌아 역 점까지 가므로, 600m 안의 가장 가까운 철도 칸에서 시작·끝
   const mpp = 40075016 * Math.cos(a[0] * Math.PI / 180) / 2 ** (z + 8);
+  // 검은 철도 칸이 있으면 그쪽 (역 옆 도시철도 색 선에 붙지 않게), 없으면 노선 색 칸
   const snap = ([x, y]) => {
     const R = Math.round(600 / mpp);
-    let best = null, bd = Infinity;
+    const best = [null, null, null, null], bd = [Infinity, Infinity, Infinity, Infinity];
     for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
       const xx = x + dx, yy = y + dy, d = dx * dx + dy * dy;
-      if (xx >= 0 && yy >= 0 && xx < W && yy < H && d < bd && d <= R * R && rail[yy * W + xx]) { bd = d; best = [xx, yy]; }
+      if (xx < 0 || yy < 0 || xx >= W || yy >= H || d > R * R) continue;
+      const k = rail[yy * W + xx];
+      if (k && d < bd[k]) { bd[k] = d; best[k] = [xx, yy]; }
     }
-    return best || [x, y];
+    return best[3] || best[2] || best[1] || [x, y];
   };
   const [sx, sy] = snap(pix(a)), [ex, ey] = snap(pix(b));
   const dist = new Float32Array(W * H).fill(Infinity), prev = new Int32Array(W * H).fill(-1);
@@ -182,7 +188,7 @@ async function railPath(a, b) {
       if (vx < 0 || vy < 0 || vx >= W || vy >= H) continue;
       const v = vy * W + vx;
       if (dist[v] === -1) continue;
-      const ng = g[u] + DL[d] * (rail[v] ? COST_RAIL : COST_OTHER);
+      const ng = g[u] + DL[d] * COST[rail[v]];
       if (ng < g[v]) { g[v] = ng; prev[v] = u; heap.push(ng + h(v), v); }
     }
   }
@@ -191,14 +197,28 @@ async function railPath(a, b) {
   for (let i = end; i !== -1; i = i === start ? -1 : prev[i]) cells.push(i);
   cells.reverse();
   const onRail = cells.filter((i) => rail[i]).length / cells.length;
-  const px = cells.map((i) => [i % W, (i / W) | 0]);
+  // 철도가 아닌 칸이 400m 넘게 이어지면(지하·터널처럼 지도에 선로가 없는 곳) 도로를 따라 꺾지 않게 그 양 끝만 곧게 이음
+  const gap = Math.round(400 / mpp);
+  const keep = [];
+  for (let k = 0; k < cells.length;) {
+    if (rail[cells[k]]) { keep.push(cells[k]); k++; continue; }
+    let e = k;
+    while (e < cells.length && !rail[cells[e]]) e++;
+    if (e - k > gap) keep.push(cells[k], cells[e - 1]);
+    else for (let q = k; q < e; q++) keep.push(cells[q]);
+    k = e;
+  }
+  const px = keep.map((i) => [i % W, (i / W) | 0]);
   const simple = simplify(px, 2);
   const pts = simple.map(([x, y]) => [latOf((y + y0 + 0.5) / 256, z), lngOf((x + x0 + 0.5) / 256, z)]);
   pts[0] = a; pts[pts.length - 1] = b;
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += meters(pts[i - 1], pts[i]);
   const detour = len / Math.max(1, meters(a, b));
-  return { ok: onRail >= MIN_RAIL_SHARE && detour <= MAX_DETOUR && missing === 0, onRail, detour, z, pts, why: missing ? `타일 ${missing}개 못 받음` : "" };
+  // 거의 다 진짜 철도(검은·연회색) 위로 가면 산악 구간처럼 많이 굽어도 씀 (태백선·영동선 등은 실제로 많이 돎)
+  const onTrack = cells.filter((i) => rail[i] >= 2).length / cells.length;
+  const ok = (onRail >= MIN_RAIL_SHARE && detour <= MAX_DETOUR) || (onTrack >= 0.85 && detour <= 1.9);
+  return { ok: ok && missing === 0, onRail, onTrack, detour, z, pts, why: missing ? `타일 ${missing}개 못 받음` : "" };
 }
 
 /** 더글러스-포이커 단순화 (칸 단위) */
@@ -225,6 +245,13 @@ for (const [a, m] of net.graph) for (const b of m.keys()) {
 }
 pairs.sort((p, q) => meters(net.coords.get(p[0]), net.coords.get(p[1])) - meters(net.coords.get(q[0]), net.coords.get(q[1])));
 console.log(`역 사이 ${pairs.length}곳`);
+// 살펴보기: RAIL_DEBUG="대전,옥천" 이면 그 구간만 계산해 결과를 보여 주고 파일은 쓰지 않음
+if (process.env.RAIL_DEBUG) {
+  const [a, b] = process.env.RAIL_DEBUG.split(",");
+  const r = await railPath(net.coords.get(a), net.coords.get(b));
+  console.log(JSON.stringify({ ok: r.ok, onRail: r.onRail, onTrack: r.onTrack, detour: r.detour, z: r.z, pts: r.pts?.map((p) => p.map((v) => +v.toFixed(5))) }));
+  process.exit(0);
+}
 const out = [], bad = [];
 let done = 0;
 for (const [a, b] of pairs) {
