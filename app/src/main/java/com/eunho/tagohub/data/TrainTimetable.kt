@@ -119,6 +119,9 @@ object TrainTimetable {
         }.distinctBy { it.number to it.dep }.sortedBy { it.dep }
     }
 
+    /** 시간표의 모든 열차 (지도에 시간표 위치를 그릴 때) */
+    fun all(): List<Train> = run { ensure(); trains }
+
     /** 시간표에 이 역이 나오는지 */
     fun knows(name: String): Boolean = run { ensure(); norm(name) }.let { key -> trains.any { key in it.keys } }
 

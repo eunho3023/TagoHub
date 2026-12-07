@@ -1250,6 +1250,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var plannedJob: Job? = null
     private var plannedPins: List<VehiclePin> = emptyList()
     private var plannedLoading = false
+    /** 시간표로 그리는 KTX·SRT·일반열차 (축척과 상관없이 화면 안 열차) */
+    private var railJob: Job? = null
+    private var railPins: List<VehiclePin> = emptyList()
 
     // ── 지도 상태 ──
     /** 합쳐진 정류장: 대표 정류장 id → (대표 + 같은 자리의 다른 시군 정류장) */
@@ -1471,6 +1474,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         trainLines = emptySet()
         plannedJob?.cancel()
         plannedLines = emptySet()
+        railJob?.cancel()
         nearbyJob?.cancel()
         klidBusJob?.cancel()
         klidBusJob = null
@@ -2693,6 +2697,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun updateTrainLines() {
         updatePlannedLines()
+        updateRailTrains()
         val box = lastBox
         val idx = index
         val want: Set<String> = if (subwayLayer && trainsOn.value && seoul.hasKey && lastTrainsVisible && box != null && idx != null) {
@@ -2771,6 +2776,63 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
             }
         }
+    }
+
+    /**
+     * 화면 안의 KTX·SRT·일반열차를 시간표 위치로 (지도를 움직일 때마다, 그리고 15초마다 다시).
+     * 인터넷 호출 없음 ([com.eunho.tagohub.data.RailTrains]).
+     */
+    private fun updateRailTrains() {
+        railJob?.cancel()
+        val box = lastBox
+        if (!(subwayLayer && trainsOn.value) || box == null) {
+            if (railPins.isNotEmpty()) {
+                railPins = emptyList()
+                pushTrains()
+            }
+            return
+        }
+        railJob = viewModelScope.launch {
+            val rail = withContext(Dispatchers.IO) { com.eunho.tagohub.data.RailTrains.load() } ?: return@launch
+            while (true) {
+                com.eunho.tagohub.core.AppState.awaitMapVisible()
+                val b = lastBox ?: box
+                railPins = withContext(Dispatchers.Default) { railTrainPins(rail, b, LocalDateTime.now()) }
+                pushTrains()
+                com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
+            }
+        }
+    }
+
+    private fun railTrainPins(rail: com.eunho.tagohub.data.RailTrains, box: DoubleArray, now: LocalDateTime): List<VehiclePin> {
+        val dLat = (box[2] - box[0]) * 0.1
+        val dLng = (box[3] - box[1]) * 0.1
+        fun inBox(p: Pair<Double, Double>) = p.first in (box[0] - dLat)..(box[2] + dLat) && p.second in (box[1] - dLng)..(box[3] + dLng)
+        return rail.positions(now).mapNotNull { p ->
+            val path = p.path.map { LatLng(it.first, it.second) }
+            val here = Shapes.along(path, p.frac)
+            if (!inBox(here.lat to here.lng)) return@mapNotNull null
+            VehiclePin(
+                id = "r:${p.no}",
+                path = path,
+                startFrac = p.frac,
+                endFrac = 1.0,
+                durationMs = p.toArriveSec * 1000L,
+                color = railKindColor(p.kind),
+                label = "${p.kind} ${p.no} ${p.destName}행",
+                glyph = "",
+            )
+        }
+    }
+
+    private fun railKindColor(kind: String): Int = when {
+        kind.startsWith("SRT") -> 0xFF5B2C83.toInt()
+        kind.startsWith("KTX") -> 0xFF0B3C8C.toInt()
+        "새마을" in kind -> 0xFFD32F2F.toInt()
+        "청춘" in kind -> 0xFF2E7D32.toInt()
+        "마음" in kind -> 0xFF00838F.toInt()
+        "무궁화" in kind || "누리로" in kind -> 0xFFEF6C00.toInt()
+        else -> 0xFF546E7A.toInt()
     }
 
     private fun plannedTrainPins(lines: Set<String>, now: LocalDateTime): List<VehiclePin> {
@@ -3433,6 +3495,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (trainsOn.value && subwayLayer && lastTrainsVisible) list += plannedPins
+        if (trainsOn.value && subwayLayer) list += railPins
         trainCount.value = list.size
         canvas?.setTrains(list)
     }
