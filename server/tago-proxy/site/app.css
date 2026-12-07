@@ -168,7 +168,10 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .mdot-label.up { top: auto; left: 0; transform: translateX(-50%); font-size: 12px; padding: 3px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .side-card { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 500; display: none; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 12px 16px; box-shadow: var(--shadow); max-width: 520px; }
 .side-card div { flex: 1; }
-.map-slot .side-card { left: 8px; right: 8px; bottom: 8px; }
+/* 카드가 지도보다 길면(열차 정차역 등) 위가 잘리지 않게 지도 안에서 넘기기 (사용자 요청 2026-12-08) */
+.side-card { max-height: calc(100% - 32px); overflow-y: auto; overscroll-behavior: contain; align-items: center; align-items: safe center; }
+.map-slot .side-card { left: 8px; right: 8px; bottom: 8px; max-height: calc(100% - 16px); z-index: 1001; }
+.map-slot .side-card .trainstops { max-height: none; overflow: visible; }
 /* 열차 카드 정차역 목록 (지도 열차 점을 눌렀을 때) */
 .trainstops { list-style: none; margin: 4px 0; padding: 0; max-height: 34vh; overflow-y: auto; font-size: 13px; }
 .trainstops li { display: flex; gap: 8px; padding: 2px 0; }
