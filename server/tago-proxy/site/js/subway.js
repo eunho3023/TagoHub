@@ -416,7 +416,7 @@ export function lineScreen(root, p, ctx) {
     const z = MapView.zoom();
     const dots = L.stations.map((s, i) => ({ id: "s:" + i, lat: s[1], lng: s[2], color: s[0] === focus ? "#D7262E" : "#fff", ring: L.color, r: s[0] === focus ? 7 : 4, labelColor: s[0] === focus ? "#D7262E" : L.color,
       label: s[0] === focus || z >= 15 ? s[0] : null }));
-    moved().forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, label: z >= 14 ? trainText(t) : null }));
+    moved().forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, caption: z >= 13 ? trainText(t) : null } }));
     MapView.dots(dots, (d) => {
       const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains?.[+d.id.slice(2)]?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -497,7 +497,7 @@ function metroLineScreen(root, p, ctx) {
     const z = MapView.zoom();
     const dots = L.stations.map((s, i) => ({ id: "s:" + i, lat: s[1], lng: s[2], color: stationNorm(s[0]) === focus ? "#D7262E" : "#fff", ring: L.color, r: stationNorm(s[0]) === focus ? 7 : 4,
       labelColor: stationNorm(s[0]) === focus ? "#D7262E" : L.color, label: stationNorm(s[0]) === focus || z >= 15 ? s[0] : null }));
-    trains.forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, dir: t.dir, label: z >= 14 ? trainText(t) : null }));
+    trains.forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.lineName || L.name, caption: z >= 13 ? trainText(t) : null, dir: t.dir } }));
     MapView.dots(dots, (d) => {
       const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains[+d.id.slice(2)]?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
