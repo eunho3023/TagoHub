@@ -633,7 +633,7 @@ export function routeScreen(root, p, ctx) {
     // 다른 정류장·지하철역 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
     const mine = new Set(r.stops.map((s) => s.id && B.legacyId(s.id)).filter(Boolean));
     const others = thinDots([
-      ...near.stations.map((g, i) => { const at = stationAt(g); return { id: "ost:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 7, label: z0 >= 14 ? g.name + "역" : null }; }),
+      ...near.stations.map((g, i) => { const at = stationAt(g); return { id: "ost:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 8, station: true, label: z0 >= 14 ? g.name + "역" : null }; }),
       ...near.stops.filter((s) => !mine.has(B.legacyId(s.id))).map((s) => ({ id: "os:" + s.id, lat: s.lat, lng: s.lng, color: BUS_STOP_COLOR, ring: "#fff", r: 7, bus: true })),
     ], MapView.metersPerPx());
     const dots = [...others, ...(traffic ? traffic.dots() : []), ...(road ? lineArrows(drawn) : [])];

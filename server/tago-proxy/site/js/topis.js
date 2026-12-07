@@ -301,7 +301,8 @@ export function trafficLayer(onChange) {
         const s0 = p.stops[0], s1 = p.stops[p.stops.length - 1];
         trainShown.set(id, { title: `${line.name} ${p.dest}행`, lines: [`${nm(s0)} ${tm(s0.dep)} 출발 → ${nm(s1)} ${tm(s1.arr)} 도착`, p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`],
           stops: () => p.stops.map((x, k) => ({ name: nm(x), time: tm(k === p.stops.length - 1 ? x.arr : x.dep), past: k < p.nextIdx, next: k === p.nextIdx })) });
-        out.push({ id, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 7, dir: p.dir, label: z >= 15 ? `${p.dest}행` : null });
+        // 버스처럼 열차 모양 안에 노선 이름, 아래에 "OO행" (예전엔 동그라미에 15 축척부터 행선지만)
+        out.push({ id, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행` : null, dir: p.dir } });
       }
     }
     if (seoulLines && z >= METRO_ZOOM) {
@@ -320,7 +321,8 @@ export function trafficLayer(onChange) {
           trainShown.set(id, { live: true, title: `${l.name} ${t.dest ? t.dest + "행" : ""}`.trim(), lines: [[state, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · "), `${Math.max(0, Math.round(sec))}초 전 받은 위치`],
             stopsNote: route.length > 1 ? `행선지까지 남은 역${t.express ? " (급행은 일부 역만 서요)" : ""} · 출발역은 실시간 자료에 없어요` : null,
             stops: route.length > 1 ? () => route.map((i, k) => ({ name: l.stations[i][0], time: "", past: k < gone, next: k === gone })) : null });
-          out.push({ id, lat: t.lat, lng: t.lng, color: l.color, ring: "#fff", r: 7, label: z >= 15 && t.dest ? `${t.dest}행` : null });
+          out.push({ id, lat: t.lat, lng: t.lng, color: l.color, ring: "#fff", r: 8,
+            bus3d: { train: true, no: l.name, caption: z >= 14 ? [t.dest && `${t.dest}행`, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · ") || null : null } });
         }
       }
     }
