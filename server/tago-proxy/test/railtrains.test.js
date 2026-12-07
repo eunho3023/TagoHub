@@ -147,3 +147,21 @@ test("간선 열차: 앱 선로 모양 파일 — 양 끝이 역 자리이고, �
   const onTrack = ps.filter((p) => { const r = net.runs.find((x) => x.no === p.no); return r && r.stops.some(([s], i) => i + 1 < r.stops.length && (net.tracks.has(s + "\t" + r.stops[i + 1][0]) || net.tracks.has(r.stops[i + 1][0] + "\t" + s))); });
   assert.ok(onTrack.length / ps.length > 0.8, `${onTrack.length}/${ps.length}`);
 });
+
+test("간선 열차: 다섯째 칸 도착 시각 — 도착~출발 사이는 역에 서 있고, 다음 정차는 도착 시각", () => {
+  const net = railNet("1527\tITX-마음\t실적평일\t가@600;나@612;다@624\t600;610;624", STATIONS);
+  const at = (m) => railPositions(net, { iso: 1, sec: m * 60 })[0];
+  const run = at(605);
+  assert.equal(run.stopped, false);
+  assert.equal(run.next, "나");
+  assert.equal(run.nextMin, 610);   // 도착 시각
+  assert.equal(run.sec, 300);
+  const stop = at(611);
+  assert.equal(stop.stopped, true);
+  assert.ok(Math.abs(stop.lng - 127.111) < 0.001, `나역에 서 있음 ${stop.lng}`);
+  assert.equal(stop.nextMin, 612);  // 출발 시각
+  assert.equal(at(613).stopped, false);
+  assert.deepEqual(net.runs[0].stops.map((s) => s[2]), [600, 610, 624]);
+  // 다섯째 칸이 없으면 도착 = 출발 (예전 파일)
+  assert.deepEqual(railNet("1\t\t실적평일\t가@600;다@640", STATIONS).runs[0].stops.map((s) => s[2]), [600, 640]);
+});

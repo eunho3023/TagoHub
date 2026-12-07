@@ -8,13 +8,15 @@ import android.content.Context
  * 정차역은 인터넷 없이 바로 찾고, 환승도 이어지는 역만 골라 조회한다.
  *
  * 한 줄 = 열차 한 편: 번호 \t 종별 \t 운행요일 \t 역@분;역@분... (분 = 0시부터의 분, 자정을 넘으면 1440 이상)
- * 시각은 중간 역은 출발, 종착역은 도착 기준이다.
+ * 시각은 중간 역은 출발, 종착역은 도착 기준이다. 다섯째 칸(있으면)은 역마다 도착 분 (pipeline/plan_train_times.mjs: 국토교통부 계획 시각).
  * 만든 곳: 한국철도공사 열차시간표(xlsx)와 여객열차 운행정보 API(B551457/run/v2, 평일·토·일 하루씩의 운행기록).
  */
 object TrainTimetable {
-    data class Train(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>) {
+    data class Train(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val arrivals: List<Int> = stops.map { it.second }) {
         /** 정규화한 역 이름 */
         val keys: List<String> = stops.map { norm(it.first) }
+        /** [k] 번째 역 도착 분 (모르면 출발 분) */
+        fun arr(k: Int): Int = arrivals.getOrNull(k)?.takeIf { it <= stops[k].second } ?: stops[k].second
     }
 
     /** 시간표와 조회한 열차의 출발 시각 차이가 이만큼(분) 넘으면 같은 열차로 보지 않음 */
@@ -59,12 +61,13 @@ object TrainTimetable {
     fun parse(text: String): List<Train> = text.lineSequence().mapNotNull { line ->
         val f = line.split('\t')
         if (f.size < 4 || f[0].isBlank()) return@mapNotNull null
-        val stops = f[3].split(';').mapNotNull { s ->
+        val arrs = f.getOrNull(4)?.split(';')?.map { it.trim().toIntOrNull() }.orEmpty()
+        val parsed = f[3].split(';').mapIndexedNotNull { k, s ->
             val name = s.substringBeforeLast('@', "")
             val minute = s.substringAfterLast('@', "").toIntOrNull()
-            if (name.isBlank() || minute == null) null else name to minute
+            if (name.isBlank() || minute == null) null else Triple(name, minute, arrs.getOrNull(k) ?: minute)
         }
-        if (stops.size < 2) null else Train(f[0].trim(), f[1].trim(), f[2].trim(), stops)
+        if (parsed.size < 2) null else Train(f[0].trim(), f[1].trim(), f[2].trim(), parsed.map { it.first to it.second }, parsed.map { it.third })
     }.toList()
 
     /**
@@ -90,7 +93,8 @@ object TrainTimetable {
         val base = t.stops[i].second
         return (i..j).map { k ->
             val name = if (k == i) trip.depName else if (k == j) trip.arrName else t.stops[k].first
-            StopTime(name, dep.plusMinutes((t.stops[k].second - base).toLong()))
+            // 출발역은 출발, 그 뒤 역은 도착 시각
+            StopTime(name, dep.plusMinutes(((if (k == i) t.stops[k].second else t.arr(k)) - base).toLong()))
         }
     }
 
@@ -113,7 +117,7 @@ object TrainTimetable {
             if (i < 0 || j <= i) return@mapNotNull null
             Trip(
                 kind = t.kind.ifBlank { TrainKinds.get(t.no) ?: TrainKinds.UNKNOWN }, number = t.no, depName = depName, arrName = arrName,
-                dep = start.plusMinutes(t.stops[i].second.toLong()), arr = start.plusMinutes(t.stops[j].second.toLong()),
+                dep = start.plusMinutes(t.stops[i].second.toLong()), arr = start.plusMinutes(t.arr(j).toLong()),
                 prices = emptyList(),
             )
         }.distinctBy { it.number to it.dep }.sortedBy { it.dep }
