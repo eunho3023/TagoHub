@@ -5,6 +5,7 @@ import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead } from "./trainpos.js";
 import { clockKST, railNet, withDelays, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
+import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight } from "./sideline.js";
@@ -299,24 +300,28 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const seoulTimer = setInterval(() => seoulPoll(), 5000);
   /** 지금 그린 열차 점 id → 카드 {title, lines} */
   const trainShown = new Map();
+  const mins = (s) => Math.max(1, Math.round(s / 60));
+  /** 간선 열차 카드 내용 (지도 점·기차 탭이 같이 씀) */
+  function railInfo(p) {
+    // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
+    const s0 = p.plan[0], s1 = p.plan[p.plan.length - 1], last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
+    const lateTxt = late == null ? "" : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
+    return { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[2] % 1440)} 도착`,
+      (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],
+      avgLate: !!p.late,
+      // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
+      stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) };
+  }
   /** 화면 안 시간표 열차 점: 간선은 어느 축척에서나, 도시철도는 METRO_ZOOM 부터 */
   function trainDots(b) {
     trainShown.clear();
     const clock = clockKST(), z = MapView.zoom(), out = [];
     const dLat = (b.n - b.s) * 0.05, dLng = (b.e - b.w) * 0.05;
     const inB = (la, lo) => la >= b.s - dLat && la <= b.n + dLat && lo >= b.w - dLng && lo <= b.e + dLng;
-    const mins = (s) => Math.max(1, Math.round(s / 60));
     if (rail) for (const p of railPositions(rail, clock)) {
       if (!inB(p.lat, p.lng)) continue;
       const id = "tr:r:" + p.no;
-      // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
-      const s0 = p.plan[0], s1 = p.plan[p.plan.length - 1], last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
-      const lateTxt = late == null ? "" : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
-      trainShown.set(id, { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[2] % 1440)} 도착`,
-        (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],
-        avgLate: !!p.late,
-        // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
-        stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) });
+      trainShown.set(id, railInfo(p));
       out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? `${p.kind} ${p.no}` : null });
     }
     if (metro && z >= METRO_ZOOM) {
@@ -393,17 +398,22 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       // 관리자가 지도 고치기로 옮긴 점은 고친 자리에 (app.js 지도 고치기)
       return out.map((d) => { const f = placeFix(d.id); return f ? { ...d, lat: f[0], lng: f[1] } : d; });
     },
+    /**
+     * 열차 점을 누르면 기차 탭에서 보여 줌 (사용자 요청 2026-12-08). 간선 열차는 탭에서도 지금 시각으로 다시 계산,
+     * 도시철도·서울 실시간은 지도가 그리는 동안 최신 내용, 아니면 누른 때 내용. 모르는 점이면 false
+     */
+    openTrain(id) {
+      const snap = trainShown.get(id);
+      if (!snap) return false;
+      const net = rail, no = id.startsWith("tr:r:") ? id.slice(5) : null;
+      const get = no && net ? () => { const p = railPositions(net, clockKST()).find((q) => String(q.no) === no); return p ? railInfo(p) : null; }
+        : () => trainShown.get(id) || null;
+      pickTrain(get, snap);
+      return true;
+    },
     /** 점을 눌렀을 때 카드 내용 (모르는 점이면 null) */
     card(id, fill) {
-      if (id.startsWith("tr:")) {
-        const x = trainShown.get(id);
-        if (!x) return null;
-        // 정차역 목록 (지난 역은 흐리게, 다음 역은 굵게)
-        const stops = x.stops ? x.stops() : [];
-        const list = stops.length ? `${x.stopsNote ? `<small>${esc(x.stopsNote)}</small>` : "<small>정차역</small>"}<ol class="trainstops">${stops.map((r) =>
-          `<li class="${r.past ? "past" : r.next ? "next" : ""}">${r.time ? `<span>${esc(r.time)}</span>` : ""}${esc(r.name)}</li>`).join("")}</ol>` : "";
-        return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}${list}<small>${x.live ? "서울 열린데이터광장 실시간 위치예요 (30초마다 받고, 사이엔 달리는 쪽으로 옮겨 그려요)" : x.avgLate ? "실시간이 아니에요. 계획 시각에 이 열차의 최근 2주 평균 지연을 더한 자리예요 (오늘 늦거나 빠르면 다를 수 있어요)." : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요."}</small></div>`;
-      }
+      if (id.startsWith("tr:")) { const x = trainShown.get(id); return x ? trainCardHtml(x) : null; }
       if (id.startsWith("acc:")) {
         const a = acc.find((x) => "acc:" + x.id === id);
         if (!a) return null;

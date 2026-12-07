@@ -6,6 +6,7 @@ import { locate } from "./geo.js";
 import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
+import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -302,6 +303,17 @@ export function trainScreen(root, chipsHtml) {
     }
   };
   const redraw = () => { if (train.searched && !train.editing) load(); else draw(); };
+  // 지도에서 누른 열차 (trainpick.js): 시간표 위에 카드로, 15초마다 지금 자리로 다시 (닫으면 시간표만)
+  const pickedHtml = () => {
+    const pk = pickedTrain();
+    if (!pk) return "";
+    let x = null;
+    try { x = pk.get(); } catch (e) { x = null; }
+    const ended = !x;
+    return sectionHead("지도에서 고른 열차") + `<div class="picked-train">${trainCardHtml(x || pk.snap)}${ended ? note("지금은 지도에서 이 열차를 찾지 못했어요 (운행이 끝났거나 자료가 바뀌었어요). 고른 때의 내용이에요.") : ""}` +
+      `<div class="flexrow"><button class="link" ${act(() => { history.back(); })}>지도로 돌아가기</button><button class="link" ${act(() => { clearTrain(); draw(); })}>닫기</button></div></div>`;
+  };
+  const pickTimer = setInterval(() => { if (alive && pickedTrain() && !train.editing && !document.hidden) draw(); }, 15000);
   const transferHtml = () => {
     if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trains(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
@@ -314,6 +326,7 @@ export function trainScreen(root, chipsHtml) {
   function draw() {
     if (!alive) return;
     let h = header("타볼까", "기차 시간표") + chipsHtml;
+    if (!train.editing) h += pickedHtml();
     if (train.editing) {
       const q = norm(train.q);
       const shown = stations.filter((s) => !q || norm(s.name).includes(q) || nameHit(s.name, q) || sidoMatch(s.region, q));
@@ -341,12 +354,12 @@ export function trainScreen(root, chipsHtml) {
     const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)}</small></span>
       <span class="right"><b class="sm">${esc([x.kind, x.no].filter(Boolean).join(" "))}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
     done(r.html + transferHtml());
-    if (!showTransfers) r.after();
+    if (!showTransfers && !pickedTrain()) r.after();
   }
   train.searched && train.dep && train.arr ? load() : draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
   const offReturn = onReturn(() => { if (alive && failed) load(); });
-  return () => { alive = false; offReturn(); };
+  return () => { alive = false; offReturn(); clearInterval(pickTimer); };
 }
 
 // ── 고속·시외버스 ──
