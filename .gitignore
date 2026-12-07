@@ -28,7 +28,6 @@ pipeline/out_overlays/
 *.keystore
 
 # 웹 버전: 받아 둔 정류장 DB, 파이썬 캐시
-/web/data/
 __pycache__/
 
 # 다른 도구가 만드는 작업 폴더·빌드 산출물
@@ -44,13 +43,12 @@ server/tago-proxy/.wrangler/
 # 공용 모듈(shared) 웹 빌드가 만드는 파일
 /kotlin-js-store/
 /shared/build
-/composeApp/build
 
 # 서버에 올리는 정류장·노선 자료 조각 (deploy.ps1 이 pipeline/build_web_data.py 로 만듦)
 server/tago-proxy/public/data/
 # 웹 글꼴 원본 (build_web_font.py 가 받아 둠)
 server/tago-proxy/.fontcache/
-# 웹 버전 빌드 결과·글꼴 (deploy.ps1 이 composeApp 에서 만들어 넣음)
+# 웹 버전 빌드 결과·글꼴 (deploy.ps1 이 만들어 넣음)
 server/tago-proxy/public/*
 !server/tago-proxy/public/_headers
 # 타볼까(Cloudflare Pages)에 올릴 것과 설정 (deploy.ps1 이 만듦, 설정에 데이터베이스 번호)

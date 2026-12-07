@@ -41,7 +41,7 @@ keytool -exportcert -alias tagohub -keystore tagohub-release.jks | openssl sha1 
 앱 안에 들어 있는 키(`BuildConfig`)는 APK 를 풀면 누구나 꺼낼 수 있습니다. 난독화(✅ 켬)로는 숨겨지지 않습니다.
 
 - 키마다 **사용 제한**이 걸리는지 확인: 카카오(플랫폼 키는 앱 패키지·키 해시로 제한 가능), 나머지 공공데이터 키는 대부분 제한 기능이 없음
-- 공공데이터포털은 개발계정 → **운영계정 전환**을 해야 호출 한도가 늘어납니다(사용자가 늘면 모두가 키 하나의 한도를 같이 씁니다)
+- 공공데이터포털은 개발계정 → **운영계정 전환**을 해야 호출 한도가 늘어납니다(사용자가 늘면 모두가 키 하나의 한도를 같이 씁니다). 신청할 서비스 목록과 순서는 `docs/data-go-kr-operating-accounts.md`
 - 장기적으로는 키가 필요한 호출을 **내 서버(중계)** 로 옮기는 방법이 안전합니다(지금은 서버가 없어 일부만 집 PC 저장본으로 우회)
 - KRIC 키는 공개 저장소 기록에 노출됐으니 **재발급**하세요
 
@@ -53,7 +53,7 @@ keytool -exportcert -alias tagohub -keystore tagohub-release.jks | openssl sha1 
 
 ## 5. 개인정보 처리방침과 데이터 보안 양식 (⬜ 직접 검토)
 
-- 위치 정보를 쓰는 앱은 **개인정보 처리방침 주소**가 필수입니다. `docs/privacy-policy.md` 초안을 검토해 웹에 공개(GitHub Pages 등)한 뒤 그 주소를 Play Console 에 넣으세요. 연락처 칸은 비어 있습니다.
+- 위치 정보를 쓰는 앱은 **개인정보 처리방침 주소**가 필수입니다. ✅ 공개본은 `server/tago-proxy/site/legal/privacy.html` → https://tabolkka.pages.dev/legal/privacy (연락처 포함). 이 주소를 Play Console 에 넣으세요.
 - Play Console "데이터 보안" 양식 답변 초안은 `docs/play-data-safety.md` 에 있습니다.
 - 백그라운드 위치는 **쓰지 않습니다**(경로 안내·하차 알림은 앱을 화면에 띄워 시작하는 포그라운드 서비스).
 

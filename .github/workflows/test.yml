@@ -50,8 +50,8 @@ jobs:
         # local.properties 가 없어도 빌드되도록 되어 있음(키는 빈 문자열). 테스트는 인터넷·키 없이 돈다
         run: |
           chmod +x ./gradlew
-          # shared(폰·웹·PC 공용)는 웹·PC 쪽으로도 컴파일되는지 확인 (자바·안드로이드 전용 기능이 섞이지 않게)
-          ./gradlew :app:testDebugUnitTest :shared:jvmTest :shared:compileKotlinWasmJs :composeApp:desktopTest :composeApp:compileKotlinWasmJs --no-daemon --stacktrace
+          # shared(폰 공용 코드)는 웹·PC 쪽으로도 컴파일되는지 확인 (자바·안드로이드 전용 기능이 섞이지 않게)
+          ./gradlew :app:testDebugUnitTest :shared:jvmTest :shared:compileKotlinWasmJs --no-daemon --stacktrace
 
       - name: 실패한 테스트 보고서 올리기
         if: failure()
@@ -61,30 +61,20 @@ jobs:
           path: app/build/reports/tests/
           retention-days: 7
 
-  mobile:
-    # Expo 앱(mobile/)과 웹 서버(web/)의 시험 — 키·인터넷 없이
+  web:
+    # 웹 사이트·중계 서버(server/tago-proxy)와 웹 자료 만드는 파이썬의 시험 — 키·인터넷 없이
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: mobile
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: mobile/package-lock.json
 
-      - name: 웹 서버 시험 (파이썬)
-        working-directory: .
-        run: python3 web/test_server.py
-
-      - run: npm ci
-
-      - name: 타입 검사
-        run: npm run typecheck
-
-      - name: 순수 로직 시험
+      - name: 중계 서버·웹 시험
+        working-directory: server/tago-proxy
         run: npm test
+
+      - name: 웹 자료 만드는 프로그램 시험 (파이썬)
+        run: python3 pipeline/test_build_web_data.py
