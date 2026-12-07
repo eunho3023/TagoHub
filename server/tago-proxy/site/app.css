@@ -178,6 +178,11 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .trainstops li span { min-width: 84px; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
 .trainstops li.past { opacity: .45; }
 .trainstops li.next { font-weight: 700; }
+/* 기차 탭: 지도에서 고른 열차 카드 */
+.picked-train { background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+.picked-train > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.picked-train .trainstops { max-height: none; font-size: 14px; }
+.picked-train .flexrow { gap: 16px; margin-top: 6px; }
 
 /* 노선 화면 */
 .status { background: var(--surface); padding: 10px 16px; border-bottom: 1px solid var(--line); }

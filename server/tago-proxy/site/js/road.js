@@ -117,6 +117,8 @@ export function roadScreen(root, chipsHtml, ctx) {
   const hideCard = () => { cardSeq++; if (layerCard) layerCard.style.display = "none"; };
   const layerTap = (d) => {
     if (!LAYER_ID.test(d.id) || !layerCard) return false;
+    // 열차는 대중교통 › 기차 탭에서 크게 (사용자 요청 2026-12-08)
+    if (d.id.startsWith("tr:") && traffic.openTrain(d.id)) return true;
     const asked = ++cardSeq;
     const show = (h) => {
       if (!h || asked !== cardSeq || !layerCard) return;
