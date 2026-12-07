@@ -118,7 +118,20 @@ data class TrainView(
     val originNorm: String? = null,
     /** 전역 (열차가 방금 떠난 바로 앞 역) */
     val previousNorm: String? = null,
+    /** 시간표로 그리는 열차(KTX·ITX·무궁화, 대구·대전·광주·김해)면 정차역 시각표. 있으면 [path] 대신 이것을 보임 */
+    val timed: TimedTrain? = null,
+    /** 지도에서 누른 수도권 실시간 열차: 위치를 다시 받을 때마다 상태·경로도 새로 */
+    val live: Boolean = false,
 )
+
+/** 정차역 하나: 운행일 0시부터 초 (자정 넘으면 86400 넘음). 첫 역은 도착 = 출발 */
+data class TimedStop(val name: String, val arrSec: Int, val depSec: Int)
+
+/**
+ * 시간표 열차의 출발역 → 종착역과 정차역 (웹 topis.js 열차 카드와 같음).
+ * [clock]: 지금이 이 열차 운행일 0시부터 몇 초인지 (창이 떠 있는 동안 다시 셈)
+ */
+data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val clock: () -> Int)
 
 /** 버스 탭 / 지하철 탭 — 같은 지도 화면을 레이어만 다르게 */
 /** Transit = 버스·지하철을 한 지도에 (정류장·역·버스·열차 모두) */
@@ -1849,13 +1862,59 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 지도에서 열차를 누름 → 행선지까지 경로 */
     fun onTrainClick(id: String) {
-        val idx = index ?: return
-        val t = trainsByLine.values.flatten().firstOrNull { "t:${it.lineId}:${it.trainNo}" == id } ?: return
-        val cur = idx.locate(t.lineId, t.stationName) ?: return
+        when {
+            id.startsWith("r:") -> railTrainView(id)
+            id.startsWith("p:") -> plannedTrainView(id)
+            else -> seoulTrainView(id)
+        }?.let(::showTrain)
+    }
+
+    /** KTX·ITX·무궁화 (id "r:번호"): 시간표의 모든 정차역과 도착·출발 시각 */
+    private fun railTrainView(id: String): TrainView? {
+        val rail = com.eunho.tagohub.data.RailTrains.peek() ?: return null
+        val no = id.removePrefix("r:")
+        val (run, m) = rail.running(no, LocalDateTime.now()) ?: return null
+        val t = run.train ?: return null
+        val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
+        val stops = t.stops.indices.map { k ->
+            TimedStop(com.eunho.tagohub.data.RailTrains.display(t.stops[k].first), (if (k == 0) t.stops[k].second else t.arr(k)) * 60, t.stops[k].second * 60)
+        }
+        return TrainView(
+            lineId = "rail", lineName = run.kind, dest = run.destName, trainId = id, trainNo = no, status = null, path = emptyList(),
+            focusNorm = null, trainAtNorm = null,
+            timed = TimedTrain(run.kind, railKindColor(run.kind), stops) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
+        )
+    }
+
+    /** 대구·대전·광주·김해 시간표 열차 (id "p:운영기관:노선:번호") */
+    private fun plannedTrainView(id: String): TrainView? {
+        val mt = com.eunho.tagohub.data.MetroTrains
+        val data = mt.peek() ?: return null
+        val rest = id.removePrefix("p:")
+        val lineKey = rest.substringBeforeLast(':')
+        val no = rest.substringAfterLast(':')
+        val (day, sec) = mt.serviceClock(LocalDateTime.now())
+        val t = mt.running(data, day, sec, lineKey, no) ?: return null
+        val names = t.stops.map { data.stations["$lineKey:${it.code}"] }
+        val dest = names.lastOrNull { it != null } ?: return null
+        val lineName = mt.displayLine(dest)
+        return TrainView(
+            lineId = lineKey, lineName = lineName, dest = dest.name, trainId = id, trainNo = no, status = null, path = emptyList(),
+            focusNorm = null, trainAtNorm = null,
+            timed = TimedTrain(lineName, subwayLineColor(lineName).toArgb(), t.stops.mapIndexedNotNull { k, s -> names[k]?.let { TimedStop(it.name, s.arr, s.dep) } }) {
+                mt.serviceClock(LocalDateTime.now()).second
+            },
+        )
+    }
+
+    /** 수도권 실시간 열차 (id "t:노선:번호"): 기점 → 지금 역 → 행선지 */
+    private fun seoulTrainView(id: String): TrainView? {
+        val idx = index ?: return null
+        val t = trainsByLine.values.flatten().firstOrNull { "t:${it.lineId}:${it.trainNo}" == id } ?: return null
+        val cur = idx.locate(t.lineId, t.stationName) ?: return null
         val dest = t.destName?.let { idx.locate(t.lineId, it) }
         val behind = idx.pathBehind(t.lineId, cur, dest)
-        showTrain(
-            TrainView(
+        return TrainView(
                 lineId = t.lineId,
                 lineName = SeoulLines.byId[t.lineId]?.apiName ?: cur.displayLine,
                 dest = t.destName,
@@ -1868,8 +1927,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 trainAtNorm = cur.norm,
                 originNorm = (behind.firstOrNull() ?: cur).norm,
                 previousNorm = behind.lastOrNull()?.norm,
-            ),
+                live = true,
         )
+    }
+
+    /** 수도권 열차 위치를 다시 받았을 때: 지도에서 누른 열차 창이 떠 있으면 상태·경로를 새로 (사라진 열차면 그대로) */
+    private fun refreshLiveTrainView() {
+        val v = trainView.value ?: return
+        if (!v.live || v.trainId == null) return
+        val n = seoulTrainView(v.trainId) ?: return
+        if (n == v) return
+        trainView.value = n
+        pushTrainPath()
     }
 
     /** 역 상세의 실시간 도착 "~행"을 누름 → 그 열차가 지금 있는 역부터 행선지까지 */
@@ -2729,6 +2798,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (error != null && error != lastTrainError) banner.value = error
                 lastTrainError = error
                 pushTrains()
+                refreshLiveTrainView()
                 com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(trainFails, 30_000), map = true)
             }
         }
@@ -3417,6 +3487,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushTrainPath() {
         val c = canvas ?: return
         val v = trainView.value ?: return
+        if (v.timed != null) { c.setRoute(null, emptyList(), null); return }
         val idx = index ?: return
         // 지도 고치기로 고친 지하철 노선 모양이 있으면 그 선의 이 구간 (없으면 역을 잇는 직선)
         val shape = v.path.takeIf { it.size >= 2 }?.let { p ->

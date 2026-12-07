@@ -211,7 +211,7 @@ private fun LocalTime.hhmm() = TagoTime.clockText(hour * 60 + minute)
 
 /** 새로고침 버튼: 누르면 아이콘이 한 바퀴 돌아 눌렸다는 것을 보여 줌 */
 @Composable
-private fun RefreshButton(onRefresh: () -> Unit) {
+internal fun RefreshButton(onRefresh: () -> Unit) {
     var spins by remember { mutableIntStateOf(0) }
     val angle by androidx.compose.animation.core.animateFloatAsState(spins * 360f, androidx.compose.animation.core.tween(700), label = "refresh-spin")
     IconButton(onClick = { spins++; onRefresh() }) {
@@ -513,6 +513,7 @@ fun MapScreen(
                             d, vm.stations,
                             onClose = vm::closePanel,
                             refreshKey = refreshTick,
+                            onRefresh = vm::refreshNow,
                             onArrivalClick = { a -> vm.showArrivalPath(d.group, a) },
                             onUseStation = { asOrigin -> vm.useStationAs(d.group, asOrigin) },
                             onStationName = { n -> vm.stationGroupNear(n, d.group)?.let { vm.focusStation(it) } },
@@ -2196,6 +2197,7 @@ private fun BusSearchBar(vm: MapViewModel, withStations: Boolean = false) {
 
 @Composable
 private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
+    v.timed?.let { TimedTrainPanel(vm, v, it); return }
     val color = subwayLineColor(v.lineName)
     val listState = rememberLazyListState()
     LaunchedEffect(v) {
@@ -2219,6 +2221,7 @@ private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
             },
             switchLabel = if (hasStation) "역 정보" else null,
             onSwitch = { vm.openPanel(MapPanel.Station) },
+            onRefresh = vm::refreshNow,
         )
         if (v.trainId == null) {
             Text(
@@ -2246,6 +2249,76 @@ private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
     }
 }
 
+/**
+ * 시간표 열차(KTX·ITX·무궁화, 대구·대전·광주·김해)를 누름: 출발역 시각 → 종착역 시각, 지금 상태, 모든 정차역의 도착·출발 시각
+ * (웹 topis.js 열차 카드와 같음). 창이 떠 있는 동안 15초마다 지금 시각으로 다시 셈
+ */
+@Composable
+private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
+    val color = Color(t.color)
+    var now by remember(t) { mutableIntStateOf(t.clock()) }
+    LaunchedEffect(t) { while (true) { delay(15_000); now = t.clock() } }
+    val s = t.stops
+    // 역에 서 있으면 그 역, 달리는 중이면 다음 정차역
+    val at = s.indexOfFirst { now >= it.arrSec && now < it.depSec }
+    val next = if (at >= 0) at else s.indexOfFirst { it.arrSec > now }
+    fun hm(sec: Int) = TagoTime.clockText(Math.floorMod(sec / 60, 1440))
+    fun mins(sec: Int) = ((sec - now + 59) / 60).coerceAtLeast(0)
+    val status = when {
+        at >= 0 -> "${s[at].name} ${if (at == 0) "" else "정차 중 · "}${hm(s[at].depSec)} 출발 (약 ${mins(s[at].depSec)}분 뒤)"
+        next >= 0 -> "다음 정차 ${s[next].name} ${hm(s[next].arrSec)} 도착 (약 ${mins(s[next].arrSec)}분 뒤)"
+        else -> "운행이 끝났어요"
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(t) { if (next > 2) listState.scrollToItem(next - 2) }
+    PanelSurface {
+        PanelHeader(
+            title = v.dest?.let { "${it}행" } ?: "${t.badge} 열차",
+            subtitle = listOfNotNull(
+                v.trainNo?.takeIf { it.isNotEmpty() }?.let { "열차 $it" },
+                "${s.first().name} ${hm(s.first().depSec)} 출발 → ${s.last().name} ${hm(s.last().arrSec)} 도착",
+                status,
+            ).joinToString("   "),
+            color = color,
+            onClose = vm::closePanel,
+            leading = {
+                Pill(t.badge, color)
+                Spacer(Modifier.width(8.dp))
+            },
+            onRefresh = { now = t.clock() },
+        )
+        Text(
+            "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요.",
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(s) { i, st ->
+                val time = when {
+                    i == 0 -> hm(st.depSec)
+                    i == s.lastIndex -> hm(st.arrSec)
+                    st.arrSec != st.depSec -> "${hm(st.arrSec)}–${hm(st.depSec)}"
+                    else -> hm(st.depSec)
+                }
+                MetroTimelineRow(
+                    name = st.name,
+                    color = color,
+                    isFirst = i == 0,
+                    isLast = i == s.lastIndex,
+                    trainHere = i == at,
+                    focused = i == next,
+                    isOrigin = i == 0,
+                    nextStop = i == next && i != at,
+                    past = if (i == s.lastIndex) now >= st.arrSec else now >= st.depSec,
+                    time = time,
+                ) {}
+            }
+        }
+    }
+}
+
 @Composable
 private fun MetroTimelineRow(
     name: String,
@@ -2256,6 +2329,12 @@ private fun MetroTimelineRow(
     focused: Boolean,
     isOrigin: Boolean = false,
     isPrevious: Boolean = false,
+    /** 시간표 열차: 다음에 설 역 */
+    nextStop: Boolean = false,
+    /** 시간표 열차: 이미 지난 역 (흐리게) */
+    past: Boolean = false,
+    /** 시간표 열차: 도착·출발 시각 ("17:46–17:47") */
+    time: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -2311,19 +2390,27 @@ private fun MetroTimelineRow(
                 .weight(1f)
                 .padding(horizontal = 10.dp, vertical = 11.dp)
         ) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = if (focused || isLast) FontWeight.Bold else FontWeight.Normal)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (focused || isLast) FontWeight.Bold else FontWeight.Normal,
+                    color = if (past && !trainHere) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                )
+                time?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (past && !trainHere) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface) }
+            }
             val tags = buildList {
-                if (isOrigin) add("기점")
+                if (isOrigin) add(if (time != null) "출발역" else "기점")
                 if (isPrevious) add("전역")
-                if (trainHere) add("열차 현재 위치")
-                if (isLast) add("종점")
+                if (trainHere) add(if (time != null) "지금 정차 중" else "열차 현재 위치")
+                if (nextStop) add("다음 정차")
+                if (isLast) add(if (time != null) "종착역" else "종점")
             }
             if (tags.isNotEmpty()) {
                 Text(
                     tags.joinToString(" · "),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (trainHere) color else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (trainHere) FontWeight.Bold else FontWeight.Normal,
+                    color = if (trainHere || nextStop) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (trainHere || nextStop) FontWeight.Bold else FontWeight.Normal,
                 )
             }
         }

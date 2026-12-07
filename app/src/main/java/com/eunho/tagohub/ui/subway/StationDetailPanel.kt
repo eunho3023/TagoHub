@@ -122,11 +122,13 @@ fun StationDetailPanel(
     /** ★ 자주 가는 곳에 넣기 */
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
+    /** 있으면 머리에 새로고침 단추 (지도 화면: 도착 정보와 지도 열차 위치를 바로 다시 받음) */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val base = MaterialTheme.typography
     val smaller = remember(base) { base.scaled(0.92f) }
     MaterialTheme(colorScheme = MaterialTheme.colorScheme, shapes = MaterialTheme.shapes, typography = smaller) {
-        StationDetailBody(d, c, onClose, refreshKey, onArrivalClick, onUseStation, railStationName, onRailJump, onStationName, neighborResolver, favorite, onFavorite)
+        StationDetailBody(d, c, onClose, refreshKey, onArrivalClick, onUseStation, railStationName, onRailJump, onStationName, neighborResolver, favorite, onFavorite, onRefresh)
     }
 }
 
@@ -164,6 +166,8 @@ private fun StationDetailBody(
     neighborResolver: ((String, List<KricRouteStation>, String?) -> StationIndex.Around?)? = null,
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
+    /** 있으면 머리에 새로고침 단추 (지도 화면: 도착 정보와 지도 열차 위치를 바로 다시 받음) */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val tab by d.tab.collectAsStateWithLifecycle()
     val infoTab by d.infoTab.collectAsStateWithLifecycle()
@@ -210,6 +214,7 @@ private fun StationDetailBody(
                 }
             }
             Spacer(Modifier.width(10.dp))
+            onRefresh?.let { com.eunho.tagohub.ui.map.RefreshButton(it) }
             if (onFavorite != null) {
                 androidx.compose.material3.IconButton(onClick = onFavorite) {
                     Icon(

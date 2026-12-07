@@ -20,7 +20,9 @@ class RailTrains(
     /** "역A	역B" → A→B 선로 모양 */
     private val tracks: Map<String, List<Pair<Double, Double>>> = emptyMap(),
 ) {
-    class Run(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val destName: String)
+    /** [stops] 역·출발 분, [arrivals] 같은 차례의 도착 분 */
+    /** [train]: 시간표 원래 줄 (좌표 없는 역까지 모든 정차역: 열차를 누르면 보이는 정차역 시각표) */
+    class Run(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val destName: String, val arrivals: List<Int> = stops.map { it.second }, val train: TrainTimetable.Train? = null)
 
     data class Planned(
         val no: String,
@@ -35,8 +37,9 @@ class RailTrains(
     /** 좌표가 있는 정차역이 둘 넘는 열차 (좌표 없는 역은 건너뜀) */
     val runs: List<Run> = trains.mapNotNull { t ->
         val kind = kindOf(t)
-        val stops = t.stops.map { key(it.first) to it.second }.filter { it.first in coords }
-        if (stops.size < 2) null else Run(t.no, kind, t.remark, stops, display(t.stops.last().first))
+        val kept = t.stops.indices.filter { key(t.stops[it].first) in coords }
+        val stops = kept.map { key(t.stops[it].first) to t.stops[it].second }
+        if (stops.size < 2) null else Run(t.no, kind, t.remark, stops, display(t.stops.last().first), kept.map { t.arr(it) }, t)
     }
 
     /** 역 → (이웃 역, 거리 m) */
@@ -115,15 +118,33 @@ class RailTrains(
         return out.distinctBy { it.no }
     }
 
+    /** 지금 달리는 [no] 열차와 그 운행일 기준 지금 분 (어제 출발해 자정을 넘긴 열차는 1440 더함). 열차를 누르면 보이는 정차역 시각표용 */
+    fun running(no: String, now: LocalDateTime): Pair<Run, Double>? {
+        val today = now.dayOfWeek.value
+        val yesterday = now.minusDays(1).dayOfWeek.value
+        val m = now.toLocalTime().toSecondOfDay() / 60.0
+        for (r in runs) {
+            if (r.no != no || r.kind == IRREGULAR_KIND) continue
+            if (TrainTable.runsOn(r.remark, today) && at(r, m) != null) return r to m
+            if (TrainTable.runsOn(r.remark, yesterday) && at(r, m + 1440) != null) return r to m + 1440
+        }
+        return null
+    }
+
     /** 운행일 [m] 분에 [r] 이 있는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준이라 역에 서 있는 시간은 없음) */
     fun at(r: Run, m: Double): Planned? {
         val s = r.stops
         if (m < s.first().second || m >= s.last().second) return null
         for (i in 0 until s.lastIndex) {
             val (a, ta) = s[i]
-            val (b, tb) = s[i + 1]
+            val b = s[i + 1].first
+            // 다음 역 도착 시각까지 달리고, 도착~출발 사이는 그 역에 서 있음 (웹 railtrains.js 와 같음)
+            val tb = r.arrivals.getOrNull(i + 1)?.toDouble()?.coerceAtMost(s[i + 1].second.toDouble()) ?: s[i + 1].second.toDouble()
             if (m >= ta && m < tb) {
-                return Planned(r.no, r.kind, r.destName, hopPath(a, b), (m - ta) / (tb - ta), ((tb - m) * 60).toInt())
+                return Planned(r.no, r.kind, r.destName, hopPath(a, b), (m - ta) / maxOf(0.01, tb - ta), ((tb - m) * 60).toInt())
+            }
+            if (i + 1 < s.lastIndex && m >= tb && m < s[i + 1].second) {
+                return Planned(r.no, r.kind, r.destName, hopPath(b, s[i + 2].first), 0.0, 0)
             }
         }
         return null
