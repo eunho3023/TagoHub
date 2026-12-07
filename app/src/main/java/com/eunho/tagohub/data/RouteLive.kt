@@ -77,11 +77,14 @@ object RouteLive {
      * 위치로 어림한 값([BusArrival.estimated])·배차 어림([BusArrival.scheduled])·이미 지나간 버스는 빼고, 쓸 것이 없거나
      * 받은 지 [OFFICIAL_MAX_AGE_SEC] 가 넘었으면 null (그러면 [headline] 의 버스 위치 어림)
      */
-    fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int): String? {
+    fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): String? {
         if (elapsedSec > OFFICIAL_MAX_AGE_SEC) return null
         val live = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) }
             .sortedBy { it.arrSeconds }.take(2)
         if (live.isEmpty()) return null
+        // 도착정보가 센 정류장 수가 지금 버스 위치와 1정류장 넘게 다르면(API 가 늦게 갱신됨) 쓰지 않음:
+        // 배치도 버스는 4정류장 전인데 머리줄만 "7정류장 전 · 2분 10초"였음 (사용자 신고 2026-12-04, 전주 530)
+        if (positionStops != null && !useApiAtFocus(live[0].prevStops, positionStops)) return null
         fun part(a: BusArrival): String {
             val sec = (a.arrSeconds!! - elapsedSec).coerceAtLeast(0)
             if (a.waiting) return "출발 대기"
@@ -150,13 +153,35 @@ object RouteLive {
         private val fixed: Float?,
         private val sinceMs: Long,
         private val travelSec: Double,
+        /** 이 위치를 받은(만든) 시각: 위치가 고정인 버스도 남은 시간은 이때부터 줄어든다 */
+        val seenMs: Long = System.currentTimeMillis(),
     ) {
         /** 시간에 따라 움직이는 버스인지 (정류장에 서 있거나 GPS 위치가 고정이면 false) */
         val animated: Boolean get() = fixed == null
 
-        /** [nowMs] 에 배치도에서 그릴 위치: 3.0 = 3번째 정류장, 3.5 = 3~4번째 사이 */
+        /**
+         * [nowMs] 에 배치도에서 그릴 위치: 3.0 = 3번째 정류장, 3.5 = 3~4번째 사이.
+         * 시간으로만 어림하는 버스는 다음 정류장에 [TIMED_MAX] 까지만 다가간다: 정말 닿았는지는 다음 위치 자료가 알려 줄 때까지
+         * 모르므로 "도착"이 아니라 "1정류장 전 · 곧 도착"으로 둔다 (사용자 신고 2026-12-04: 어림만으로 "도착"이 떴다가
+         * 다시 열면 앞 정류장으로 돌아가 "도착 예정"으로 보였음).
+         */
         fun fraction(nowMs: Long): Float =
-            fixed ?: (from + progress(sinceMs, nowMs, travelSec).toFloat())
+            fixed ?: (from + progress(sinceMs, nowMs, travelSec).coerceAtMost(TIMED_MAX).toFloat())
+    }
+
+    /** 시간으로만 움직이는 버스가 다음 정류장 쪽으로 갈 수 있는 끝 (1.0 이면 어림만으로 "도착"이 됨) */
+    const val TIMED_MAX = 0.95
+
+    /**
+     * [m] 버스가 [focus] 번째 정류장까지 [nowMs] 에 몇 정류장·몇 초 남았는지.
+     * 위치가 고정인 버스(GPS·정류장에 서 있음)는 위치 자료가 바뀌지 않는 동안에도 받은 뒤 지난 시간만큼 남은 시간을 줄인다
+     * (사용자 신고 2026-12-04: 새로고침을 눌러야만 남은 시간이 바뀜). 정류장 수는 위치 자료대로 둔다.
+     */
+    fun approachAt(m: Motion, nowMs: Long, focus: Int, segSec: (Int) -> Double): Approach? {
+        val a = approach(m.fraction(nowMs), focus, segSec) ?: return null
+        if (m.animated || a.waiting || a.stops <= 0) return a
+        val age = ((nowMs - m.seenMs) / 1000.0).coerceAtLeast(0.0)
+        return a.copy(sec = (a.sec - age).coerceAtLeast(0.0))
     }
 
     /** 정류장 목록을 순번·정류장 ID 로 한 번만 찾도록 만든 색인 */

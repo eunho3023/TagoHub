@@ -209,9 +209,29 @@ object TripPlanner {
         if (line != null) {
             val i = line.stops.indexOfFirst { it.ord == fromOrd }
             val j = line.stops.indexOfFirst { it.ord == toOrd }
-            if (i >= 0 && j >= i) return line.dist(i, j) / BUS_M_PER_MIN + (j - i) * DWELL_MIN_PER_STOP
+            if (i >= 0 && j >= i) {
+                var min = 0.0
+                for (k in i until j) min += segmentDriveMinutes(line.dist(k, k + 1)) + DWELL_MIN_PER_STOP
+                return min
+            }
         }
         return (toOrd - fromOrd).coerceAtLeast(0) * MIN_PER_STOP
+    }
+
+    /** 정류장 사이가 이만큼(m) 이하면 시내 속도([BUS_M_PER_MIN]) */
+    const val CITY_GAP_M = 500.0
+    /** 정류장 사이가 이만큼(m) 이상이면 외곽 속도([OPEN_ROAD_M_PER_MIN]) */
+    const val OPEN_GAP_M = 2000.0
+    /** 정류장 사이가 먼 외곽 구간의 직선거리 기준 속도 (33km/h. 도로는 직선보다 길어 실제로는 그보다 빠름) */
+    const val OPEN_ROAD_M_PER_MIN = 550.0
+
+    /**
+     * 이웃 정류장 사이 직선거리 [m] 를 달리는 데 걸리는 분. 시내처럼 정류장이 촘촘하면 18km/h,
+     * 정류장 사이가 먼 외곽 구간일수록 빠르게 본다 (사용자 신고 2026-12-04: 전주 530 고산 쪽에서 실제보다 길게 나옴).
+     */
+    fun segmentDriveMinutes(m: Double): Double {
+        val t = ((m - CITY_GAP_M) / (OPEN_GAP_M - CITY_GAP_M)).coerceIn(0.0, 1.0)
+        return m / (BUS_M_PER_MIN + (OPEN_ROAD_M_PER_MIN - BUS_M_PER_MIN) * t)
     }
 
     fun meters(a: BusStop, b: BusStop): Double {

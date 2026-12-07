@@ -1806,7 +1806,10 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val turnOrd = remember(all) { if (labels == null) vm.routeTurnOrd(d) else null }
             // 버스 데이터가 바뀔 때만 배치를 계산한다. 배치도는 그 사이를 시간으로 움직이고,
             // 목록의 "정류장 사이" 표시는 다음 버스 갱신 때 새 위치로 옮긴다.
-            val placement = remember(buses, list) {
+            // 위치 자료가 그대로여도(전주처럼 다음 정류장에 닿을 때까지 같은 값) 정류장을 떠난 버스는 목록에서도 옮겨 그리게 5초마다 다시 셈
+            // (사용자 신고 2026-12-04: 남은 시간 글자는 바뀌는데 버스 아이콘은 그 자리에 멈춰 있었음)
+            val placeTick by produceState(System.currentTimeMillis(), buses) { while (true) { delay(5000); value = System.currentTimeMillis() } }
+            val placement = remember(buses, list, placeTick) {
                 val now = System.currentTimeMillis()
                 com.eunho.tagohub.data.RouteLive.placement(buses, list) { b, i ->
                     val from = list.getOrNull(i)
@@ -1881,20 +1884,21 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val focusIdx = list.indexOfFirst { it.nodeId == pick }
             val liveTick by produceState(System.currentTimeMillis(), motions) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
             if (focusIdx >= 0) {
-                val tick by produceState(System.currentTimeMillis(), motions) { while (true) { delay(5000); value = System.currentTimeMillis() } }
                 val fromStop by vm.selected.collectAsStateWithLifecycle()
                 val stopRows = fromStop?.rows?.collectAsStateWithLifecycle()?.value
                 val stopUpdated = fromStop?.updated?.collectAsStateWithLifecycle()?.value
+                // 배치도·목록과 같은 값으로 1초마다 (예전엔 머리줄만 5초마다라 배치도 글자와 어긋났음)
+                val approaching = remember(motions, focusIdx, liveTick) {
+                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, focusIdx, segSec) }
+                }
                 val officialLine = run {
                     val s = fromStop ?: return@run null
                     if (s.stop.nodeId != list[focusIdx].nodeId) return@run null
                     val row = (stopRows as? com.eunho.tagohub.core.Load.Ok)?.value?.firstOrNull { it.routeId == d.routeId } ?: return@run null
                     val elapsed = stopUpdated?.let { java.time.Duration.between(it, liveTick.let { java.time.LocalTime.now() }).seconds.toInt().coerceAtLeast(0) } ?: return@run null
-                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed)
+                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed, approaching.filter { !it.waiting }.map { it.stops })
                 }
-                val coming = remember(motions, focusIdx, tick) {
-                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approach(m.fraction(tick), focusIdx, segSec) }.sortedBy { it.sec }.take(2)
-                }
+                val coming = approaching.sortedBy { it.sec }.take(2)
                 Text(
                     // 정류장 화면에서 연 그 정류장이면 정류장 화면과 같은 도착 예정 정보로 (없거나 오래됐으면 버스 위치 어림)
                     officialLine ?: com.eunho.tagohub.data.RouteLive.headline(list[focusIdx].name, coming),
@@ -1925,7 +1929,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 // 정류장마다 가장 먼저 오는 버스: "3정류장 전 · 5분 후" (배치도와 같은 구간 시간, 1초마다 줄어듦)
                 val liveOf = { i: Int ->
-                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approach(m.fraction(liveTick), i, segSec) }
+                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, i, segSec) }
                         .minByOrNull { it.sec }?.let { com.eunho.tagohub.data.RouteLive.approachText(it) }
                 }
                 itemsIndexed(list) { i, s ->

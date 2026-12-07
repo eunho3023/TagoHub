@@ -28,6 +28,9 @@ class RouteLiveTest {
         assertNull(RouteLive.officialHeadline(name, listOf(a(3, 240, est = true)), 0))
         assertNull(RouteLive.officialHeadline(name, listOf(a(2, 164)), RouteLive.OFFICIAL_MAX_AGE_SEC + 1))
         assertNull(RouteLive.officialHeadline(name, emptyList(), 0))
+        // 버스 위치(배치도)와 1정류장 넘게 다르면 쓰지 않음: 전주 530, 위치는 4정류장 전인데 도착정보는 7정류장 전
+        assertNull(RouteLive.officialHeadline("고산터미널", listOf(a(7, 130)), 0, positionStops = listOf(4)))
+        assertEquals("고산터미널까지 · 4정류장 전 · 2분 10초", RouteLive.officialHeadline("고산터미널", listOf(a(4, 130)), 0, positionStops = listOf(5)))
     }
 
     @Test

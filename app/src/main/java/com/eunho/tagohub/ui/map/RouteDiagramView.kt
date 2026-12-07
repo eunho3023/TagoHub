@@ -160,7 +160,7 @@ private fun DiagramCanvas(
                     drawCircle(Color(0xFFFFB300), radius = 7.dp.toPx(), center = at)
                     // 고른 정류장으로 오는 버스: 위에 "3정류장 전 · 5분"
                     if (focusIdx >= 0 && segSec != null) {
-                        RouteLive.approach(f, focusIdx, segSec)?.let { a ->
+                        RouteLive.approachAt(m, now.longValue, focusIdx, segSec)?.let { a ->
                             val t = measurer.measure(
                                 RouteLive.approachText(a, short = true),
                                 TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
