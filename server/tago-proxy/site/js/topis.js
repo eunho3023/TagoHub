@@ -50,7 +50,9 @@ const METRO_ZOOM = 12;
 const TRAIN_LABEL_ZOOM = 10;
 const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 /** 링크 수가 많아 확대했을 때만 소통 색을 그림 */
-export const TRAFFIC_ZOOM = 14;
+/** 이 확대부터 화면(과 둘레) 소통을 받음. 그보다 조금 멀리 봐도(DRAW_ZOOM) 받아 둔 색은 그대로 그림 */
+export const TRAFFIC_ZOOM = 13;
+const DRAW_ZOOM = 12;
 /** 속도 → 색 (TOPIS 기준: 도시고속도로 70·30, 일반도로 25·15 km/h) */
 export function speedColor(div, kmh) {
   if (kmh == null) return null;
@@ -63,14 +65,21 @@ export function speedColor(div, kmh) {
  */
 const GROUP = 6;
 /** 한꺼번에 보내는 요청 수 (1920px 화면 줌 14: 링크 1436개 = 묶음 240개 남짓) */
-const GROUPS_MAX = 300;
+const GROUPS_MAX = 500;
 /**
  * 그리는 소통 링크 수 (화면 가운데에서 가까운 것부터). 예전 180: 넓은 화면·줌 14~15 에서 가장자리 도로가 칠해지지 않았음
  * (2026-11-21 "확대나 축소했을 때 교통정보가 다 안 떠"). 1920px 화면 줌 14 에 1436개, 줌 15 에 458개. 흰 테두리 없이 한 겹으로
  */
-const LINKS_MAX = 1600;
-/** 이 시간 안에 다 오지 않으면 받은 것까지 먼저 칠함 (ms) */
-const PAINT_WAIT_MS = 6000;
+const LINKS_MAX = 6000;
+/**
+ * 받는 대로 칠하되 이 간격(ms)에 한 번만 다시 그림. 예전엔 다 받을 때까지(최대 6초) 기다려서, 지도를 옮기면
+ * 새로 보이는 도로가 한참 비어 있다가 한꺼번에 나타났음 (사용자 요청 2026-12-07 "움직일 때마다 선이 사라졌다 보였다")
+ */
+const PAINT_EVERY_MS = 300;
+/** 화면 둘레도 미리 받는 넓이 (화면 크기의 몇 배씩 사방으로): 조금 옮겨도 이미 칠해져 있게 */
+const PREFETCH_PAD = 0.5;
+/** 받아 둔 속도를 그리는 동안 (ms): 이보다 오래된 것은 지움 */
+const SPEED_KEEP_MS = 15 * 60000;
 let linksP = null;
 /**
  * 서울 도로 링크 [{id, road, from, to, dist, div, pts, b, g}] (처음 한 번 받음).
@@ -204,33 +213,41 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       accAt = now;
       getJson("w/topis/acc").then((v) => { acc = Array.isArray(v) ? v : []; if (alive) onChange(); }).catch(() => { accAt = 0; });
     }
-    if (MapView.zoom() < TRAFFIC_ZOOM) { visible = []; onChange(); return; }
+    const z = MapView.zoom();
+    if (z < DRAW_ZOOM) { visible = []; onChange(); return; }
     const { ls, groups } = await seoulLinks();
     if (!alive) return;
     const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2;
-    visible = ls.filter((l) => l.b.n >= b.s && l.b.s <= b.n && l.b.e >= b.w && l.b.w <= b.e)
-      .map((l) => [l, Math.hypot((l.b.s + l.b.n) / 2 - cla, ((l.b.w + l.b.e) / 2 - clo) * 0.8)])
-      .sort((x, y) => x[1] - y[1]).slice(0, LINKS_MAX).map((x) => x[0]);
-    // 4분 넘은 묶음만 한꺼번에 물음 (서버는 묶음마다 5분 저장). 화면 가운데에 가까운 묶음부터
+    const near = (l) => Math.hypot((l.b.s + l.b.n) / 2 - cla, ((l.b.w + l.b.e) / 2 - clo) * 0.8);
+    const inBox = (l, q) => l.b.n >= q.s && l.b.s <= q.n && l.b.e >= q.w && l.b.w <= q.e;
+    // 화면과 그 둘레 (지도를 조금 옮겨도 이미 받아 둔 색이 그대로 보이게)
+    const ph = (b.n - b.s) * PREFETCH_PAD, pw = (b.e - b.w) * PREFETCH_PAD;
+    const around = { s: b.s - ph, n: b.n + ph, w: b.w - pw, e: b.e + pw };
+    // 그리는 선: 둘레까지 중 속도를 아는 것 모두 (화면 밖 선은 지도가 알아서 안 그림)
+    visible = ls.filter((l) => inBox(l, around)).map((l) => [l, near(l)]).sort((x, y) => x[1] - y[1]).slice(0, LINKS_MAX).map((x) => x[0]);
+    if (z < TRAFFIC_ZOOM) { onChange(); return; }
+    // 4분 넘은 묶음만 물음 (서버는 묶음마다 5분 저장). 화면 안 묶음을 먼저, 그다음 둘레를 가운데에서 가까운 순
     const need = [];
-    for (const l of visible) {
+    const order = [...visible.filter((l) => inBox(l, b)), ...visible.filter((l) => !inBox(l, b))];
+    for (const l of order) {
       const at = groupAt.get(l.g);
       if (!need.includes(l.g) && at !== -1 && (at == null || now - at > 240000)) need.push(l.g);
     }
     const ask = need.slice(0, GROUPS_MAX);
     for (const g of ask) groupAt.set(g, -1);
-    // 받는 대로 칠하지 않고 다 받은 뒤 한 번에 칠함 (조각조각 칠해지지 않게). 늦는 요청이 있으면 PAINT_WAIT_MS 뒤 받은 것까지 먼저
-    let failed = false;
+    // 받는 대로 칠함 (PAINT_EVERY_MS 에 한 번). 이미 칠한 선은 새 값이 올 때까지 그대로 둠
+    let failed = false, paintT = null;
+    const paintLater = () => { if (!paintT) paintT = setTimeout(() => { paintT = null; if (alive) onChange(); }, PAINT_EVERY_MS); };
     const jobs = ask.map((g) => getJson("w/topis/traffic", { links: groups[g].join(",") }).then((v) => {
-      for (const id of groups[g]) speeds.delete(id);
-      for (const [id, x] of Object.entries(v || {})) speeds.set(id, [x[0], x[1]]);
-      groupAt.set(g, Date.now());
+      const at = Date.now();
+      for (const [id, x] of Object.entries(v || {})) speeds.set(id, [x[0], x[1], at]);
+      groupAt.set(g, at);
+      paintLater();
     }).catch(() => { groupAt.delete(g); failed = true; }));
     if (jobs.length) {
-      const early = setTimeout(() => { if (alive) onChange(); }, PAINT_WAIT_MS);
       Promise.all(jobs).then(() => {
-        clearTimeout(early);
         if (!alive) return;
+        clearTimeout(paintT); paintT = null;
         onChange();
         // 못 받았거나 남은 묶음은 몇 초 뒤 다시 (세 번까지)
         if ((failed || need.length > ask.length) && retries < 3) { retries++; setTimeout(refresh, 3000); } else retries = 0;
@@ -343,12 +360,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     /** 그릴 소통 선 [{pts, color, width}] (한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히) */
     lines() {
       if (!L("traffic") || !visible.length) return [];
-      // 비키는 거리는 0.5m 단위로: 지도를 옮기기만 해도 1px 당 m 가 아주 조금씩 바뀌어 선 꼭짓점이 달라지면
-      // 지도가 같은 선을 매번 지우고 새로 그림 (map.js 는 꼭짓점이 같은 선을 그대로 둠)
-      const side = Math.max(0.5, Math.round((MapView.metersPerPx() || 1) * 3 * 2) / 2);
+      // 비키는 거리는 확대 단계로만 정함 (서울 위도에서 3px): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
+      // 수천 개 선을 모두 지우고 새로 그렸음 (map.js 는 꼭짓점이 같은 선만 그대로 둠)
+      const side = Math.max(0.5, Math.round(156543.03 * Math.cos((37.55 * Math.PI) / 180) / 2 ** MapView.zoom() * 3 * 2) / 2);
       const out = [];
       for (const l of visible) {
-        const s = speeds.get(l.id), color = s ? speedColor(l.div, s[0]) : null;
+        const s = speeds.get(l.id), color = s && Date.now() - (s[2] || 0) < SPEED_KEEP_MS ? speedColor(l.div, s[0]) : null;
         if (!color) continue;
         if (l.offAt !== side) { l.off = offsetRight(l.pts, side); l.offAt = side; }   // 같은 거리면 지난번에 비킨 선 그대로
         out.push({ pts: l.off, color, width: 4, casing: false });

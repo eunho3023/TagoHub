@@ -6,7 +6,7 @@ import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
-import { pickSearchRow, parseStations, lineMatches } from "./stations.js";
+import { pickSearchRow, parseStations, lineMatches, stationNorm as groupNorm } from "./stations.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { directions } from "./subwaydirs.js";
 import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
@@ -234,9 +234,27 @@ async function openLine(s, lines, line) {
   if (row) go("subway", row.id, { name: row.name, line: row.line, lines: lines.join("|") });
 }
 
+/** 노선 이름 → 색 (부산·대구·광주·대전은 그 도시 노선 색) */
+const CITY_OP = { 부산: "BS", 대구: "DG", 광주: "GJ", 대전: "DJ" };
+function lineColor(l) {
+  const m = /^(부산|대구|광주|대전)s*(d)호선/.exec(String(l || "").trim());
+  return (m && CITY_LINE_COLOR[CITY_OP[m[1]]]?.[m[2]]) || subwayColor(l) || "#4B5563";
+}
+let groupsP = null;
+const stationGroupsAll = () => (groupsP ||= cachedText("data/files/subway_stations.tsv").then(parseStations).catch((e) => { groupsP = null; throw e; }));
+/** 이 역에 서는 노선들 (역 목록 파일에서 이름이 같고 지금 노선이 든 묶음). 못 찾으면 [] */
+async function linesAt(s) {
+  const name = groupNorm(s.name), mine = lineNorm(s.line || "");
+  const gs = (await stationGroupsAll()).filter((g) => g.name === name);
+  const g = gs.find((x) => x.lines.some((l) => { const n = lineNorm(l); return n === mine || n.endsWith(mine) || mine.endsWith(n); })) || (gs.length === 1 ? gs[0] : null);
+  return g ? g.lines : [];
+}
+
 export function stationScreen(root, p) {
   const s = { id: p.id, name: p.name || "역", line: p.line || "" };
-  const lines = (p.lines || "").split("|").filter(Boolean);
+  let lines = (p.lines || "").split("|").filter(Boolean);
+  // 검색·즐겨찾기로 열어 노선 목록이 없으면 역 목록 파일에서 (여러 노선 역은 위에 노선 고르기, 사용자 요청 2026-12-07)
+  if (lines.length < 2) linesAt(s).then((ls) => { if (alive && ls.length >= 2) { lines = ls; draw(); } }).catch(() => {});
   Recent.addStation(s);
   let nb = null;
   let alive = true, tab = 0, day = dayCode(isoDay()), all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][isoDay() - 1];
@@ -266,11 +284,12 @@ export function stationScreen(root, p) {
         `<span class="right"><b class="eta ${soon ? "soon" : ""}">${esc(when(a))}</b>${a.last ? `<small class="eta soon">막차</small>` : ""}${next}</span></div>`;
     }).join("")}</div>`;
   }
-  // 노선 바꾸기 (여러 노선 역): 지금 노선은 칠한 단추
+  // 노선 바꾸기 (여러 노선 역): 노선 색 알약, 지금 노선은 칠하고 나머지는 테두리만
   function lineSwitch() {
     if (lines.length < 2) return "";
     const mine = lineNorm(s.line);
-    return `<div class="segs linesw">${lines.map((l) => `<button class="${lineNorm(l) === mine || lineNorm(l).endsWith(mine) || mine.endsWith(lineNorm(l)) ? "on" : ""}" ${act(() => openLine(s, lines, l))}>${esc(l)}</button>`).join("")}</div>`;
+    const isMine = (l) => { const n = lineNorm(l); return n === mine || n.endsWith(mine) || mine.endsWith(n); };
+    return `<div class="linepills">${lines.map((l) => `<button class="${isMine(l) ? "on" : ""}" style="--c:${lineColor(l)}" ${isMine(l) ? "" : act(() => openLine(s, lines, l))}>${esc(l.replace(/^(서울|수도권)s*/, ""))}</button>`).join("")}</div>`;
   }
   // 노선 띠: ‹ 이전 역 [ 이 역 ] 다음 역 › (누르면 그 역으로)
   function stripHtml() {

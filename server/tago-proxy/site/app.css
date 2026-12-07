@@ -372,3 +372,7 @@ textarea:focus { border-color: var(--primary); }
 .datepick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; }
 .btn.searchgo { display: block; width: calc(100% - 32px); margin: 12px 16px 0; height: 48px; border-radius: 8px; font-size: 16px; font-weight: 700; text-align: center; }
 .routehead b { font-size: 17px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* 여러 노선 역의 노선 고르기 (노선 색 알약: 지금 노선은 칠하고 나머지는 테두리만) */
+.linepills { flex: none; display: flex; gap: 6px; padding: 4px 16px 8px; overflow-x: auto; background: var(--surface); }
+.linepills button { flex: none; padding: 4px 12px; border-radius: 999px; border: 2px solid var(--c); color: var(--c); background: var(--surface); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.linepills button.on { background: var(--c); color: #fff; cursor: default; }
