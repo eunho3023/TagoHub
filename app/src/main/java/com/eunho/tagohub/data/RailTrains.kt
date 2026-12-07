@@ -1,0 +1,163 @@
+package com.eunho.tagohub.data
+
+import com.eunho.tagohub.core.Geo
+import java.time.LocalDateTime
+import java.util.PriorityQueue
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * KTX·SRT·일반열차의 시간표상 위치 (assets/train_timetable.tsv 의 열차별 정차역·시각 + assets/train_stations.tsv 의 역 좌표).
+ * 실시간이 아니다 (공개된 실시간 위치·지연 API 가 없음).
+ *
+ * 정차역 사이를 직선으로 그리면 선로에서 벗어나 보여서(서울→대전 직통 등), 시간표의 모든 열차가 잇는 역(완행이 서는 역 포함)으로
+ * 철도망을 만들고 그 사이 역들을 거쳐 가는 길로 그린다. 짧은 구간을 고르도록 구간 길이의 제곱을 비용으로 쓰고,
+ * 거쳐 가는 길이 직선보다 30% 넘게 길면 직선으로 둔다.
+ */
+class RailTrains(
+    trains: List<TrainTimetable.Train>,
+    /** 맞춘 역 이름([key]) → (위도, 경도) */
+    private val coords: Map<String, Pair<Double, Double>>,
+) {
+    class Run(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val destName: String)
+
+    data class Planned(
+        val no: String,
+        val kind: String,
+        val destName: String,
+        /** 지금 달리는 구간의 길 (역 → 다음 정차역) */
+        val path: List<Pair<Double, Double>>,
+        val frac: Double,
+        val toArriveSec: Int,
+    )
+
+    /** 좌표가 있는 정차역이 둘 넘는 열차 (좌표 없는 역은 건너뜀) */
+    val runs: List<Run> = trains.mapNotNull { t ->
+        val kind = kindOf(t)
+        val stops = t.stops.map { key(it.first) to it.second }.filter { it.first in coords }
+        if (stops.size < 2) null else Run(t.no, kind, t.remark, stops, display(t.stops.last().first))
+    }
+
+    /** 역 → (이웃 역, 거리 m) */
+    private val graph: Map<String, Map<String, Double>> = HashMap<String, HashMap<String, Double>>().also { g ->
+        for (r in runs) for ((a, b) in r.stops.zipWithNext()) {
+            if (a.first == b.first) continue
+            val d = dist(a.first, b.first)
+            g.getOrPut(a.first) { HashMap() }[b.first] = d
+            g.getOrPut(b.first) { HashMap() }[a.first] = d
+        }
+    }
+
+    private fun dist(a: String, b: String): Double {
+        val p = coords.getValue(a)
+        val q = coords.getValue(b)
+        return Geo.meters(p.first, p.second, q.first, q.second)
+    }
+
+    private val hops = ConcurrentHashMap<String, List<Pair<Double, Double>>>()
+
+    /** [a] → [b] 정차역 사이 길 (거쳐 가는 역 좌표들) */
+    fun hopPath(a: String, b: String): List<Pair<Double, Double>> = hops.getOrPut("$a>$b") {
+        val straight = listOf(coords.getValue(a), coords.getValue(b))
+        val via = shortest(a, b) ?: return@getOrPut straight
+        val len = via.zipWithNext().sumOf { (x, y) -> dist(x, y) }
+        if (via.size <= 2 || len > dist(a, b) * DETOUR_MAX) straight else via.map(coords::getValue)
+    }
+
+    /** 구간 길이 제곱의 합이 가장 작은 길 (짧은 구간 여럿 = 선로를 따라감) */
+    private fun shortest(a: String, b: String): List<String>? {
+        val cost = HashMap<String, Double>().apply { put(a, 0.0) }
+        val prev = HashMap<String, String>()
+        val q = PriorityQueue<Pair<Double, String>>(compareBy { it.first })
+        q += 0.0 to a
+        while (q.isNotEmpty()) {
+            val (c, u) = q.poll()
+            if (u == b) break
+            if (c > (cost[u] ?: Double.MAX_VALUE)) continue
+            for ((v, d) in graph[u].orEmpty()) {
+                val nc = c + (d / 1000) * (d / 1000)
+                if (nc < (cost[v] ?: Double.MAX_VALUE)) {
+                    cost[v] = nc
+                    prev[v] = u
+                    q += nc to v
+                }
+            }
+        }
+        if (b !in cost) return null
+        val path = ArrayList<String>()
+        var at: String? = b
+        while (at != null) { path += at; at = prev[at] }
+        return path.reversed()
+    }
+
+    /** [now] 에 달리는 열차. 어제 출발해 자정을 넘긴 열차도 셈 */
+    fun positions(now: LocalDateTime): List<Planned> {
+        val today = now.dayOfWeek.value
+        val yesterday = now.minusDays(1).dayOfWeek.value
+        val m = now.toLocalTime().toSecondOfDay() / 60.0
+        val out = ArrayList<Planned>()
+        for (r in runs) {
+            if (TrainTable.runsOn(r.remark, today)) at(r, m)?.let { out += it }
+            if (TrainTable.runsOn(r.remark, yesterday)) at(r, m + 1440)?.let { out += it }
+        }
+        return out.distinctBy { it.no }
+    }
+
+    /** 운행일 [m] 분에 [r] 이 있는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준이라 역에 서 있는 시간은 없음) */
+    fun at(r: Run, m: Double): Planned? {
+        val s = r.stops
+        if (m < s.first().second || m >= s.last().second) return null
+        for (i in 0 until s.lastIndex) {
+            val (a, ta) = s[i]
+            val (b, tb) = s[i + 1]
+            if (m >= ta && m < tb) {
+                return Planned(r.no, r.kind, r.destName, hopPath(a, b), (m - ta) / (tb - ta), ((tb - m) * 60).toInt())
+            }
+        }
+        return null
+    }
+
+    companion object {
+        private const val DETOUR_MAX = 1.3
+
+        /** KTX 만 서는 역 (종류를 모를 때 KTX 로 봄) */
+        private val KTX_STOPS = setOf("광명", "천안아산", "오송", "김천구미", "신경주", "울산", "공주", "진부", "평창", "둔내", "횡성", "만종")
+
+        /** 시간표 역 이름 → 좌표 찾는 이름 (SRT 역은 앞에 "S": "S수서" → "수서") */
+        fun key(name: String): String = TrainTable.norm(display(name))
+
+        fun display(name: String): String = if (name.length > 1 && name[0] == 'S' && name[1] !in 'A'..'Z') name.substring(1) else name
+
+        fun kindOf(t: TrainTimetable.Train): String = t.kind.ifBlank { null }
+            ?: TrainKinds.get(t.no)
+            ?: when {
+                t.stops.any { it.first.startsWith("S") && it.first.getOrNull(1)?.let { c -> c !in 'A'..'Z' } == true } -> "SRT"
+                t.stops.any { key(it.first) in KTX_STOPS } -> "KTX"
+                else -> TrainKinds.UNKNOWN
+            }
+
+        /** train_stations.tsv (id, 이름, 지역, 위도, 경도, …) → 맞춘 이름 → 좌표 */
+        fun parseStations(text: String): Map<String, Pair<Double, Double>> = text.lineSequence().mapNotNull { l ->
+            val f = l.trimEnd('\r').split('\t')
+            if (f.size < 5) return@mapNotNull null
+            val lat = f[3].toDoubleOrNull() ?: return@mapNotNull null
+            val lng = f[4].toDoubleOrNull() ?: return@mapNotNull null
+            TrainTable.norm(f[1]) to (lat to lng)
+        }.toMap()
+
+        @Volatile private var loaded: RailTrains? = null
+
+        fun peek(): RailTrains? = loaded
+
+        /** 처음 부를 때 시간표·역 파일을 읽어 철도망을 만듦 (화면 스레드 밖에서) */
+        fun load(): RailTrains? {
+            loaded?.let { return it }
+            return synchronized(this) {
+                loaded ?: run {
+                    val st = AssetText.read("train_stations.tsv")?.let(::parseStations) ?: return null
+                    val trains = TrainTimetable.all().ifEmpty { return null }
+                    RailTrains(trains, st).also { loaded = it }
+                }
+            }
+        }
+    }
+}

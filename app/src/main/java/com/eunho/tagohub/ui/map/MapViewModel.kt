@@ -1245,6 +1245,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var trainLines: Set<String> = emptySet()
     private var trainJob: Job? = null
     private var lastTrainError: String? = null
+    /** 시간표로 그리는 열차 (대구·대전·광주·부산김해경전철: 실시간 위치 API 가 없음) */
+    private var plannedLines: Set<String> = emptySet()
+    private var plannedJob: Job? = null
+    private var plannedPins: List<VehiclePin> = emptyList()
+    private var plannedLoading = false
+    /** 시간표로 그리는 KTX·SRT·일반열차 (축척과 상관없이 화면 안 열차) */
+    private var railJob: Job? = null
+    private var railPins: List<VehiclePin> = emptyList()
 
     // ── 지도 상태 ──
     /** 합쳐진 정류장: 대표 정류장 id → (대표 + 같은 자리의 다른 시군 정류장) */
@@ -1464,6 +1472,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         // 지도가 안 보이면 실시간 호출 중단 (서울 API 일일 한도 보호)
         trainJob?.cancel()
         trainLines = emptySet()
+        plannedJob?.cancel()
+        plannedLines = emptySet()
+        railJob?.cancel()
         nearbyJob?.cancel()
         klidBusJob?.cancel()
         klidBusJob = null
@@ -2484,6 +2495,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         lastBox?.let { box -> if (lastLevel >= 2 && busLayer) loadStopsInView(box, immediate = true) }
         trainLines = emptySet()
         trainJob?.cancel()
+        plannedLines = emptySet()
+        plannedJob?.cancel()
         updateTrainLines()
     }
 
@@ -2683,6 +2696,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * 노선 집합이 그대로면 지도를 조금 움직여도 루프를 재시작하지 않는다.
      */
     private fun updateTrainLines() {
+        updatePlannedLines()
+        updateRailTrains()
         val box = lastBox
         val idx = index
         val want: Set<String> = if (subwayLayer && trainsOn.value && seoul.hasKey && lastTrainsVisible && box != null && idx != null) {
@@ -2716,6 +2731,135 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 pushTrains()
                 com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(trainFails, 30_000), map = true)
             }
+        }
+    }
+
+    /**
+     * 화면 안에 역이 있는 시간표 노선(대구·대전·광주·부산김해경전철)의 열차를 15초마다 다시 놓음.
+     * 인터넷 호출 없이 앱 안 시각표([com.eunho.tagohub.data.MetroTrains])로 계산한다.
+     */
+    private fun updatePlannedLines() {
+        val box = lastBox
+        val on = subwayLayer && trainsOn.value && lastTrainsVisible && box != null
+        val data = com.eunho.tagohub.data.MetroTrains.peek()
+        if (on && data == null) {
+            // 처음 한 번은 시각표 파일을 백그라운드에서 읽고 다시
+            if (!plannedLoading) {
+                plannedLoading = true
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) { com.eunho.tagohub.data.MetroTrains.load() }
+                    if (com.eunho.tagohub.data.MetroTrains.peek() != null) updatePlannedLines()
+                }
+            }
+            return
+        }
+        val want: Set<String> = if (on && data != null && box != null) {
+            val dLat = (box[2] - box[0]) * 0.1
+            val dLng = (box[3] - box[1]) * 0.1
+            com.eunho.tagohub.data.MetroTrains.linesIn(data, box[0] - dLat, box[1] - dLng, box[2] + dLat, box[3] + dLng)
+        } else emptySet()
+        if (want == plannedLines && (want.isEmpty() || plannedJob?.isActive == true)) return
+        plannedLines = want
+        plannedJob?.cancel()
+        if (want.isEmpty()) {
+            if (plannedPins.isNotEmpty()) {
+                plannedPins = emptyList()
+                pushTrains()
+            }
+            return
+        }
+        plannedJob = viewModelScope.launch {
+            while (true) {
+                com.eunho.tagohub.core.AppState.awaitMapVisible()
+                plannedPins = withContext(Dispatchers.Default) { plannedTrainPins(want, LocalDateTime.now()) }
+                pushTrains()
+                com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
+            }
+        }
+    }
+
+    /**
+     * 화면 안의 KTX·SRT·일반열차를 시간표 위치로 (지도를 움직일 때마다, 그리고 15초마다 다시).
+     * 인터넷 호출 없음 ([com.eunho.tagohub.data.RailTrains]).
+     */
+    private fun updateRailTrains() {
+        railJob?.cancel()
+        val box = lastBox
+        if (!(subwayLayer && trainsOn.value) || box == null) {
+            if (railPins.isNotEmpty()) {
+                railPins = emptyList()
+                pushTrains()
+            }
+            return
+        }
+        railJob = viewModelScope.launch {
+            val rail = withContext(Dispatchers.IO) { com.eunho.tagohub.data.RailTrains.load() } ?: return@launch
+            while (true) {
+                com.eunho.tagohub.core.AppState.awaitMapVisible()
+                val b = lastBox ?: box
+                railPins = withContext(Dispatchers.Default) { railTrainPins(rail, b, LocalDateTime.now()) }
+                pushTrains()
+                com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
+            }
+        }
+    }
+
+    private fun railTrainPins(rail: com.eunho.tagohub.data.RailTrains, box: DoubleArray, now: LocalDateTime): List<VehiclePin> {
+        val dLat = (box[2] - box[0]) * 0.1
+        val dLng = (box[3] - box[1]) * 0.1
+        fun inBox(p: Pair<Double, Double>) = p.first in (box[0] - dLat)..(box[2] + dLat) && p.second in (box[1] - dLng)..(box[3] + dLng)
+        return rail.positions(now).mapNotNull { p ->
+            val path = p.path.map { LatLng(it.first, it.second) }
+            val here = Shapes.along(path, p.frac)
+            if (!inBox(here.lat to here.lng)) return@mapNotNull null
+            VehiclePin(
+                id = "r:${p.no}",
+                path = path,
+                startFrac = p.frac,
+                endFrac = 1.0,
+                durationMs = p.toArriveSec * 1000L,
+                color = railKindColor(p.kind),
+                label = "${p.kind} ${p.no} ${p.destName}행",
+                glyph = "",
+            )
+        }
+    }
+
+    private fun railKindColor(kind: String): Int = when {
+        kind.startsWith("SRT") -> 0xFF5B2C83.toInt()
+        kind.startsWith("KTX") -> 0xFF0B3C8C.toInt()
+        "새마을" in kind -> 0xFFD32F2F.toInt()
+        "청춘" in kind -> 0xFF2E7D32.toInt()
+        "마음" in kind -> 0xFF00838F.toInt()
+        "무궁화" in kind || "누리로" in kind -> 0xFFEF6C00.toInt()
+        else -> 0xFF546E7A.toInt()
+    }
+
+    private fun plannedTrainPins(lines: Set<String>, now: LocalDateTime): List<VehiclePin> {
+        val mt = com.eunho.tagohub.data.MetroTrains
+        val data = mt.load() ?: return emptyList()
+        val (day, sec) = mt.serviceClock(now)
+        return mt.positions(data, day, sec, lines).map { p ->
+            val bearing = if (p.stopped) {
+                Geo.bearing(p.from.lat, p.from.lng, p.dest.lat, p.dest.lng)
+            } else {
+                Geo.bearing(p.from.lat, p.from.lng, p.to.lat, p.to.lng)
+            }
+            fun pt(s: com.eunho.tagohub.data.MetroTrains.Station): LatLng {
+                val (la, ln) = Geo.offset(s.lat, s.lng, bearing + 90.0, TRAIN_SIDE_M)
+                return LatLng(la, ln)
+            }
+            val stopped = p.stopped || p.toArriveSec <= 0
+            VehiclePin(
+                id = "p:${p.lineKey}:${p.trainNo}",
+                path = if (stopped) listOf(pt(p.from)) else listOf(pt(p.from), pt(p.to)),
+                startFrac = if (stopped) 0.0 else p.frac,
+                endFrac = if (stopped) 0.0 else 1.0,
+                durationMs = if (stopped) 0L else p.toArriveSec * 1000L,
+                color = subwayLineColor(p.lineName).toArgb(),
+                label = "${p.dest.name}행 · 시간표",
+                glyph = "",
+            )
         }
     }
 
@@ -3350,6 +3494,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+        if (trainsOn.value && subwayLayer && lastTrainsVisible) list += plannedPins
+        if (trainsOn.value && subwayLayer) list += railPins
         trainCount.value = list.size
         canvas?.setTrains(list)
     }
@@ -3565,6 +3711,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val EDIT_TOL_M = 2.0
         /** 지하철 열차 모형을 선로에서 비켜 놓는 거리(m) */
         const val TRAIN_SIDE_M = 7.0
+        /** 시간표 열차를 다시 놓는 간격 (그 사이는 지도가 다음 역까지 움직임) */
+        const val PLANNED_REFRESH_MS = 15_000L
         /** 지도 버스 위치를 다시 받는 간격 (노선 버스·정류장 노선 버스·지도 범위 버스 모두). 그 사이는 늦은 만큼 앞으로 움직여 그림 */
         const val MAP_BUS_REFRESH_MS = 5_000L
         const val KLID_BUS_REFRESH_MS = MAP_BUS_REFRESH_MS
