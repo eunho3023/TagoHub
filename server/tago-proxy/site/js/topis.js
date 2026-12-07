@@ -26,11 +26,15 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   // 주변 가게 (소상공인 상가정보): 많이 확대했을 때 지도 가운데 근처 15곳
   ...Object.entries(STORE_KINDS).map(([k, v]) => ["st:" + k, v.name, "상가정보 · 지도 가운데 근처"]),
   ...Object.keys(PLACE_KINDS).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
-/** 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬) */
-export function loadLayers() {
+/**
+ * 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬).
+ * [store]: 화면마다 따로 저장하는 열쇠 (도로 화면은 지도 탭과 따로). 저장한 적이 없으면 [defaults] 만 켬
+ */
+export function loadLayers(store = LAYERS, defaults = null) {
   let o = null;
-  try { o = JSON.parse(localStorage.getItem(LAYERS) || "null"); } catch (e) { /* 못 읽음 */ }
+  try { o = JSON.parse(localStorage.getItem(store) || "null"); } catch (e) { /* 못 읽음 */ }
   if (o && typeof o === "object") return o;
+  if (defaults) return Object.fromEntries(LAYER_LIST.map(([k]) => [k, defaults.includes(k)]));
   let all = false;
   try { all = localStorage.getItem(SAVE) === "1"; } catch (e) { /* 못 읽음 */ }
   return Object.fromEntries(LAYER_LIST.map(([k]) => [k, all]));
@@ -106,9 +110,9 @@ function seoulLinks() {
  * 서울 실시간 교통 층. 지도에 켜기 버튼을 달고, 켜져 있으면 확대한 화면 안 링크의 속도를 받아 색을 칠함.
  * [onChange] 는 다시 그려야 할 때 부름 (선·점은 부르는 쪽이 lines()·dots() 로 받아 그림)
  */
-export function trafficLayer(onChange) {
+export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {}) {
   // 레이어마다 켜고 끄기 (지도 오른쪽 위 레이어 단추 → 고르기 창). 하나라도 켜져 있으면 on
-  const layers = loadLayers();
+  const layers = loadLayers(store, defaults);
   const L = (k) => !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
@@ -148,7 +152,7 @@ export function trafficLayer(onChange) {
     const k = e.target.dataset && e.target.dataset.layer;
     if (!k) return;
     layers[k] = e.target.checked;
-    try { localStorage.setItem(LAYERS, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
+    try { localStorage.setItem(store, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
     on = LAYER_LIST.some(([x]) => L(x));
     btn.classList.toggle("on", on);
     refresh();

@@ -5,12 +5,13 @@
                                   숨길 정류장(노선이 하나도 안 서는 폐지·미사용, pipeline/stop_spots.py)은 뺌. 같은 방면에 쪼개진 정류장은 대표 id 가 같음
   names/{첫 글자 코드}.json      : 이름의 낱말(점·공백으로 나눔)이 그 글자로 시작하는 정류장 (검색용, 칸 파일과 같은 모양).
                                   칸 파일과 같이 숨길 정류장만 뺌
+  nos/{번호 앞 세 자리}.json      : 정류장 번호(숫자)가 그 세 자리로 시작하는 정류장 (번호 검색용, 칸 파일과 같은 모양)
   routesum/{0~1023}.json        : 노선 요약 {노선 id: [번호, 기점, 종점, 종류, 첫차, 막차, 배차, 토, 일]} (정류장 화면 첫 표시용, 작음)
   routes/{0~1023}.json          : 노선 묶음 {노선 id: {no, start, end, city, region, rtype, realtime, info, stops}}
                                   묶음 번호 = FNV-1a 32비트(노선 id, UTF-8) % 1024 (앱 공용 코드 WebData.bucket 과 같게)
   cities.json                   : names {시군 코드: 이름}, alias {TS… 시군: TAGO 도시코드}
   shapes/{0~1023}.json          : 노선 실제 경로 {노선 id: polyline(정밀도 5)} (경기 GBIS 경로이력, 서울 TBIS 경유노드 — 앱과 같은 자료)
-  routes_by_no.json             : {시군 코드: {노선 번호: [노선 id...]}}
+  routes_by_no.json             : {시군 코드: {노선 번호: [노선 id...]}} (경기 GBIS 노선은 "GG" 아래, 노선 번호 검색용)
   files/*                       : 앱 assets 의 다른 자료 파일 (열차 시간표, 지하철역 등) 그대로
   manifest.json                 : 만든 때, DB 버전, 파일 수
 
@@ -146,6 +147,12 @@ def clean_no(no):
     return str(no or "").replace("(기본)", "").replace("(기본-", "(").strip()
 
 
+def no_key(no):
+    """정류장 번호 검색 조각 이름: 숫자 번호의 앞 세 자리 ("23288" → "232"). 세 자리가 안 되거나 숫자가 아니면 None"""
+    s = re.sub(r"\s", "", str(no or ""))
+    return s[:3] if len(s) >= 3 and s.isdigit() and s.strip("0") else None   # "00000" 같은 빈 번호는 뺌
+
+
 def seoul_shapes(path: pathlib.Path, prefix: str = "SEB") -> dict:
     """서울 노선 모양 TSV (노선ID \\t 첫 점 \\t 1e-5도 변화량들, 앱 RouteShapes.parse 와 같음) → {SEB+노선ID: [(위도, 경도)...]}.
     인천(bus_route_shapes_ic.tsv)은 노선ID 자리에 앱 id(ICB…)가 그대로라 prefix=""
@@ -181,7 +188,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     for rid, sid in db.execute("SELECT DISTINCT route_id, stop_id FROM route_stops WHERE stop_id IS NOT NULL"):
         stop_routes[sid].append(rid)
 
-    tiles, names, chos = defaultdict(list), defaultdict(list), defaultdict(list)
+    tiles, names, chos, nos = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     stops = db.execute("SELECT id, name, lat, lng, no, city FROM stops").fetchall()
     # 정류장 정리 (노선 없는 정류장·한 점으로 묶기): DB 에 표가 있으면 그것, 없으면(옛 DB) 여기서 계산
     if {"stop_hidden", "stop_spot"} <= tables:
@@ -202,10 +209,16 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         # 초성 검색 ("ㄱㄴㅇ" → 강남역, 2026-12-02): 낱말 앞 두 글자 초성마다
         for k in cho_keys(name):
             chos[k].append(row)
+        # 정류장 번호 검색 (사용자 요청 2026-12-07): 번호 앞 세 자리마다
+        key = no_key(no)
+        if key:
+            nos[key].append(row)
     for k, rows in tiles.items():
         dump(out / "tiles" / f"{k}.json", rows)
     for k, rows in names.items():
         dump(out / "names" / f"{k}.json", rows)
+    for k, rows in nos.items():
+        dump(out / "nos" / f"{k}.json", rows)
     for k, rows in chos.items():
         dump(out / "names" / "cho" / f"{k}.json", rows)
 
@@ -237,6 +250,8 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
             b = bucket(rid)
             if no and rid not in sums[b]:
                 sums[b][rid] = [no, start, end, None, None, None, None, None, None]
+                # 노선 번호 검색에도 (시군을 몰라 "GG" 아래에)
+                by_no["GG"][clean_no(no)].append(rid)
     for b, g in sums.items():
         dump(out / "routesum" / f"{b}.json", g)
     # 노선 실제 경로 (앱과 같은 자료): 경기 GBIS 경로이력(gbis_shapes) + 서울 TBIS 경유노드(assets/bus_route_shapes.tsv)
