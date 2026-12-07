@@ -78,3 +78,6 @@ jobs:
 
       - name: 웹 자료 만드는 프로그램 시험 (파이썬)
         run: python3 pipeline/test_build_web_data.py
+
+      - name: 기차 평균 지연 만드는 프로그램 시험 (파이썬)
+        run: python3 pipeline/test_build_train_delays.py

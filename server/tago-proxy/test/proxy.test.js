@@ -337,6 +337,8 @@ import { ovWebRequest, cctvRows, kakaoWebRequest as kakaoWebRequest2, webRequest
 test("웹 CCTV 목록: 고속도로·국도 파일만, XML 을 [이름, 위도, 경도, 주소]로", () => {
   assert.deepEqual(ovWebRequest("/w/ov/cctv/ex"), { file: "ov_its_cctv_ex.xml.gz", type: "ex", ttl: 600 });
   assert.equal(ovWebRequest("/w/ov/cctv/x"), null);
+  assert.deepEqual(ovWebRequest("/w/ov/train/delays"), { file: "train_delays.json.gz", json: true, ttl: 3600 });
+  assert.equal(ovWebRequest("/w/ov/train/delays.json"), null);
   assert.equal(ovWebRequest("/w/ov/../ov_meta.json"), null);
   const xml = "<response><data><cctvurl>http://a.kr/1/x+y==</cctvurl><coordy>37.4067123</coordy><cctvname>[경부선] 판교</cctvname><coordx>127.097</coordx></data>" +
     "<data><cctvurl></cctvurl><coordy>37.1</coordy><coordx>127.1</coordx><cctvname>주소 없음</cctvname></data>" +

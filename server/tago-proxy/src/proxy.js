@@ -442,6 +442,8 @@ export function icnWebRequest(pathname, search) {
 // 국가교통정보센터 CCTV 는 9443 포트라 Cloudflare 가 직접 못 부름 → 집 PC 러너가 10분마다 받아 Release(data-latest)에 올린
 // 전국 목록(앱 OverlaySnapshot 과 같은 파일)을 서버가 받아 줄인 JSON 으로 나눠 줌. ex = 고속도로, its = 국도
 export function ovWebRequest(pathname) {
+  // 기차 최근 2주 평균 지연 (집 노트북이 매일 pipeline/build_train_delays.py 로 만들어 올림): 받은 JSON 그대로, 1시간 저장
+  if (pathname === "/w/ov/train/delays") return { file: "train_delays.json.gz", json: true, ttl: 3600 };
   const m = /^\/w\/ov\/cctv\/(ex|its)$/.exec(pathname);
   if (!m) return null;
   return { file: `ov_its_cctv_${m[1]}.xml.gz`, type: m[1], ttl: 600 };
