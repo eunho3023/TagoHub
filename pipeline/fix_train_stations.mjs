@@ -19,7 +19,7 @@ for (const l of fs.readFileSync(A + "train_timetable.tsv", "utf8").split("\n")) 
 const lines = fs.readFileSync(FILE, "utf8").split(/\r?\n/).filter(Boolean);
 const rows = lines.map((l) => l.split("\t"));
 const byName = new Map(rows.map((r) => [r[1], r]));
-const flat = (s) => s.replace(/[()\s]/g, "").replace(/역$/, "").replace("EXPO", "엑스포");
+const flat = (s) => s.replace(/역(?=\()/, "").replace(/[()\s]/g, "").replace(/역$/, "").replace("EXPO", "엑스포");
 const km = (a, b, c, d) => Math.hypot((a - c) * 111, (b - d) * 89);
 
 async function kakao(name) {

@@ -22,7 +22,7 @@ const COST_RAIL = 1, COST_OTHER = 12;
 /** 길이 철도 칸을 이만큼 넘게 지나야 씀 */
 const MIN_RAIL_SHARE = 0.55;
 /** 길 길이가 직선의 이만큼을 넘으면 버림 */
-const MAX_DETOUR = 1.8;
+const MAX_DETOUR = 1.4;
 
 // ── PNG 읽기 (팔레트·RGB·RGBA 8비트) ──
 function decodePng(buf) {
@@ -151,7 +151,18 @@ async function railPath(a, b) {
     }
   }
   const pix = (p) => [Math.min(W - 1, Math.max(0, Math.round(tileX(p[1], z) * 256 - x0))), Math.min(H - 1, Math.max(0, Math.round(tileY(p[0], z) * 256 - y0)))];
-  const [sx, sy] = pix(a), [ex, ey] = pix(b);
+  // 역 점이 철도 선에서 조금 떨어져 있으면 동네 길을 돌아 역 점까지 가므로, 600m 안의 가장 가까운 철도 칸에서 시작·끝
+  const mpp = 40075016 * Math.cos(a[0] * Math.PI / 180) / 2 ** (z + 8);
+  const snap = ([x, y]) => {
+    const R = Math.round(600 / mpp);
+    let best = null, bd = Infinity;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const xx = x + dx, yy = y + dy, d = dx * dx + dy * dy;
+      if (xx >= 0 && yy >= 0 && xx < W && yy < H && d < bd && d <= R * R && rail[yy * W + xx]) { bd = d; best = [xx, yy]; }
+    }
+    return best || [x, y];
+  };
+  const [sx, sy] = snap(pix(a)), [ex, ey] = snap(pix(b));
   const dist = new Float32Array(W * H).fill(Infinity), prev = new Int32Array(W * H).fill(-1);
   const start = sy * W + sx, end = ey * W + ex;
   const heap = new Heap();
@@ -181,7 +192,7 @@ async function railPath(a, b) {
   cells.reverse();
   const onRail = cells.filter((i) => rail[i]).length / cells.length;
   const px = cells.map((i) => [i % W, (i / W) | 0]);
-  const simple = simplify(px, 1.2);
+  const simple = simplify(px, 2);
   const pts = simple.map(([x, y]) => [latOf((y + y0 + 0.5) / 256, z), lngOf((x + x0 + 0.5) / 256, z)]);
   pts[0] = a; pts[pts.length - 1] = b;
   let len = 0;
