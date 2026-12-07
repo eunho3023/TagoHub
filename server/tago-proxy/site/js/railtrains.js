@@ -1,6 +1,8 @@
 // 시간표로 그리는 열차 (화면 없음: topis.js 지도 레이어·subway.js 노선 화면이 쓰고, 테스트도 불러옴). 폰 앱 RailTrains·MetroTrains 와 같은 계산.
 // 실시간이 아니다 (공개된 실시간 위치 API 가 없는 열차): 지연·임시 증편은 반영되지 않음.
-//  - KTX·SRT·일반열차: data/files/train_timetable.tsv (열차별 "역@분;…") + train_stations.tsv (역 좌표)
+//  - KTX·일반열차: data/files/train_timetable.tsv (열차별 종류·"역@분;…") + train_stations.tsv (역 좌표)
+//    + rail_paths.tsv (역 사이 선로 모양: pipeline/build_rail_paths.mjs 가 타볼까 지도 그림의 철도 선을 따라 만듦)
+//    SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX
 //  - 대구·대전·광주 지하철, 부산김해경전철: data/files/metro_trains.tsv (pipeline/build_metro_trains.mjs, KRIC 역별 시각표를 열차별로 묶음)
 
 /** 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초} (브라우저 시간대와 상관없이) */
@@ -36,8 +38,11 @@ export function along(pts, k) {
 
 // ── KTX·SRT·일반열차 ──
 
-/** 역 이름 맞추기 (앱 TrainTable.norm 과 같음) */
-export const trainNorm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
+/** 역 이름 맞추기 (앱 TrainTable.norm 과 같음). 판교는 경기(경강선)·충남(장항선) 두 곳이라 괄호를 남김 */
+export const trainNorm = (n) => {
+  const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, "");
+  return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t === "판교" && n.includes("(") ? n.replace(/\s+/g, "") : t;
+};
 /** SRT 역은 시간표에 "S수서"처럼 앞에 S */
 export const trainDisplay = (n) => (n.length > 1 && n[0] === "S" && !/[A-Z]/.test(n[1]) ? n.slice(1) : n);
 const WEEK = "월화수목금토일";
@@ -54,11 +59,23 @@ const KTX_STOPS = new Set(["광명", "천안아산", "오송", "김천구미", "
 /** 거쳐 가는 길이 직선보다 이만큼 넘게 길면 직선 */
 const DETOUR_MAX = 1.3;
 
+/** rail_paths.tsv 글자 → Map("역A\t역B" → [[위도, 경도]…]) (A→B 차례) */
+export function railTracks(text) {
+  const out = new Map();
+  for (const l of (text || "").split("\n")) {
+    const f = l.replace(/\r$/, "").split("\t");
+    if (f.length < 3) continue;
+    const pts = f[2].split(";").map((p) => p.split(",").map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+    if (pts.length >= 2) out.set(f[0] + "\t" + f[1], pts);
+  }
+  return out;
+}
+
 /**
- * 열차 시간표·역 파일 글자 → 철도망. 정차역 사이를 직선으로 그리면 선로에서 벗어나 보여서(서울→대전 직통 등)
- * 모든 열차가 잇는 역(완행이 서는 역 포함)을 거쳐 가는 길로 그린다 (구간 길이 제곱이 가장 작은 길).
+ * 열차 시간표·역 파일 글자 → 철도망. 정차역 사이는 선로 모양([pathsText], rail_paths.tsv)이 있으면 그 길로,
+ * 없으면 모든 열차가 잇는 역(완행이 서는 역 포함)을 거쳐 가는 길로 그린다 (구간 길이 제곱이 가장 작은 길).
  */
-export function railNet(timetableText, stationsText) {
+export function railNet(timetableText, stationsText, pathsText = "") {
   const coords = new Map();
   for (const l of stationsText.split("\n")) {
     const f = l.replace(/\r$/, "").split("\t");
@@ -72,7 +89,7 @@ export function railNet(timetableText, stationsText) {
     const raw = f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); const m = parseInt(s.slice(i + 1), 10); return i > 0 && Number.isFinite(m) ? [s.slice(0, i).trim(), m] : null; }).filter(Boolean);
     const stops = raw.map(([n, m]) => [trainNorm(trainDisplay(n)), m]).filter(([k]) => coords.has(k));
     if (stops.length < 2) continue;
-    const kind = f[1].trim() || (raw.some(([n]) => n !== trainDisplay(n)) ? "SRT" : raw.some(([n]) => KTX_STOPS.has(trainNorm(trainDisplay(n)))) ? "KTX" : "열차");
+    const kind = f[1].trim() || (raw.some(([n]) => n !== trainDisplay(n)) ? "KTX" : raw.some(([n]) => KTX_STOPS.has(trainNorm(trainDisplay(n)))) ? "KTX" : "열차");
     runs.push({ no: f[0].trim(), kind, remark: f[2].trim(), stops, dest: trainDisplay(raw[raw.length - 1][0]) });
   }
   const graph = new Map();
@@ -83,7 +100,7 @@ export function railNet(timetableText, stationsText) {
     const d = meters(coords.get(a), coords.get(b));
     link(a, b, d); link(b, a, d);
   }
-  return { coords, runs, graph, hops: new Map() };
+  return { coords, runs, graph, hops: new Map(), tracks: railTracks(pathsText) };
 }
 
 /** 구간 길이 제곱의 합이 가장 작은 길 (짧은 구간 여럿 = 선로를 따라감). 못 가면 null */
@@ -106,17 +123,32 @@ function shortest(net, a, b) {
   return path.reverse();
 }
 
+/** 이웃한 두 역 사이 선로 모양 (없으면 null) */
+function track(net, a, b) {
+  const t = net.tracks?.get(a + "\t" + b);
+  if (t) return t;
+  const r = net.tracks?.get(b + "\t" + a);
+  return r ? [...r].reverse() : null;
+}
+
 /** [a] → [b] 정차역 사이 길 [[위도, 경도]…] */
 export function hopPath(net, a, b) {
   const key = a + ">" + b;
   if (net.hops.has(key)) return net.hops.get(key);
   const straight = [net.coords.get(a), net.coords.get(b)];
-  const via = shortest(net, a, b);
-  let out = straight;
-  if (via && via.length > 2) {
-    let len = 0;
-    for (let i = 0; i + 1 < via.length; i++) len += meters(net.coords.get(via[i]), net.coords.get(via[i + 1]));
-    if (len <= meters(straight[0], straight[1]) * DETOUR_MAX) out = via.map((k) => net.coords.get(k));
+  let out = track(net, a, b);
+  if (!out) {
+    out = straight;
+    const via = shortest(net, a, b);
+    if (via && via.length > 2) {
+      let len = 0;
+      for (let i = 0; i + 1 < via.length; i++) len += meters(net.coords.get(via[i]), net.coords.get(via[i + 1]));
+      if (len <= meters(straight[0], straight[1]) * DETOUR_MAX) {
+        // 거쳐 가는 역 사이도 선로 모양이 있으면 그 길로
+        out = [net.coords.get(via[0])];
+        for (let i = 0; i + 1 < via.length; i++) out.push(...(track(net, via[i], via[i + 1]) || [null, net.coords.get(via[i + 1])]).slice(1));
+      }
+    }
   }
   net.hops.set(key, out);
   return out;

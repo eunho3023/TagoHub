@@ -6,17 +6,19 @@ import java.util.PriorityQueue
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * KTX·SRT·일반열차의 시간표상 위치 (assets/train_timetable.tsv 의 열차별 정차역·시각 + assets/train_stations.tsv 의 역 좌표).
- * 실시간이 아니다 (공개된 실시간 위치·지연 API 가 없음).
+ * KTX·일반열차의 시간표상 위치 (assets/train_timetable.tsv 의 열차별 종류·정차역·시각 + assets/train_stations.tsv 의 역 좌표).
+ * 실시간이 아니다 (공개된 실시간 위치·지연 API 가 없음). SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX.
  *
- * 정차역 사이를 직선으로 그리면 선로에서 벗어나 보여서(서울→대전 직통 등), 시간표의 모든 열차가 잇는 역(완행이 서는 역 포함)으로
- * 철도망을 만들고 그 사이 역들을 거쳐 가는 길로 그린다. 짧은 구간을 고르도록 구간 길이의 제곱을 비용으로 쓰고,
- * 거쳐 가는 길이 직선보다 30% 넘게 길면 직선으로 둔다.
+ * 정차역 사이는 선로 모양(assets/rail_paths.tsv: pipeline/build_rail_paths.mjs 가 지도 그림의 철도 선을 따라 만듦)이 있으면 그 길로 그린다.
+ * 없으면 시간표의 모든 열차가 잇는 역(완행이 서는 역 포함)으로 철도망을 만들고 그 사이 역들을 거쳐 가는 길로 그린다.
+ * 짧은 구간을 고르도록 구간 길이의 제곱을 비용으로 쓰고, 거쳐 가는 길이 직선보다 30% 넘게 길면 직선으로 둔다.
  */
 class RailTrains(
     trains: List<TrainTimetable.Train>,
     /** 맞춘 역 이름([key]) → (위도, 경도) */
     private val coords: Map<String, Pair<Double, Double>>,
+    /** "역A	역B" → A→B 선로 모양 */
+    private val tracks: Map<String, List<Pair<Double, Double>>> = emptyMap(),
 ) {
     class Run(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val destName: String)
 
@@ -55,12 +57,21 @@ class RailTrains(
 
     private val hops = ConcurrentHashMap<String, List<Pair<Double, Double>>>()
 
-    /** [a] → [b] 정차역 사이 길 (거쳐 가는 역 좌표들) */
+    /** 이웃한 두 역 사이 선로 모양 (없으면 null) */
+    private fun track(a: String, b: String): List<Pair<Double, Double>>? =
+        tracks["$a\t$b"] ?: tracks["$b\t$a"]?.asReversed()
+
+    /** [a] → [b] 정차역 사이 길 (선로 모양, 없으면 거쳐 가는 역 좌표들) */
     fun hopPath(a: String, b: String): List<Pair<Double, Double>> = hops.getOrPut("$a>$b") {
+        track(a, b)?.let { return@getOrPut it }
         val straight = listOf(coords.getValue(a), coords.getValue(b))
         val via = shortest(a, b) ?: return@getOrPut straight
         val len = via.zipWithNext().sumOf { (x, y) -> dist(x, y) }
-        if (via.size <= 2 || len > dist(a, b) * DETOUR_MAX) straight else via.map(coords::getValue)
+        if (via.size <= 2 || len > dist(a, b) * DETOUR_MAX) return@getOrPut straight
+        // 거쳐 가는 역 사이도 선로 모양이 있으면 그 길로
+        val out = arrayListOf(coords.getValue(via.first()))
+        for ((x, y) in via.zipWithNext()) out += (track(x, y) ?: listOf(coords.getValue(x), coords.getValue(y))).drop(1)
+        out
     }
 
     /** 구간 길이 제곱의 합이 가장 작은 길 (짧은 구간 여럿 = 선로를 따라감) */
@@ -130,7 +141,7 @@ class RailTrains(
         fun kindOf(t: TrainTimetable.Train): String = t.kind.ifBlank { null }
             ?: TrainKinds.get(t.no)
             ?: when {
-                t.stops.any { it.first.startsWith("S") && it.first.getOrNull(1)?.let { c -> c !in 'A'..'Z' } == true } -> "SRT"
+                t.stops.any { it.first.startsWith("S") && it.first.getOrNull(1)?.let { c -> c !in 'A'..'Z' } == true } -> "KTX"
                 t.stops.any { key(it.first) in KTX_STOPS } -> "KTX"
                 else -> TrainKinds.UNKNOWN
             }
@@ -144,6 +155,19 @@ class RailTrains(
             TrainTable.norm(f[1]) to (lat to lng)
         }.toMap()
 
+        /** rail_paths.tsv (역A, 역B, "위도,경도;…") → "역A\t역B" → 선로 모양 */
+        fun parseTracks(text: String): Map<String, List<Pair<Double, Double>>> = text.lineSequence().mapNotNull { l ->
+            val f = l.trimEnd('\r').split('\t')
+            if (f.size < 3) return@mapNotNull null
+            val pts = f[2].split(';').mapNotNull { p ->
+                val q = p.split(',')
+                val lat = q.getOrNull(0)?.toDoubleOrNull()
+                val lng = q.getOrNull(1)?.toDoubleOrNull()
+                if (lat == null || lng == null) null else lat to lng
+            }
+            if (pts.size < 2) null else "${f[0]}\t${f[1]}" to pts
+        }.toMap()
+
         @Volatile private var loaded: RailTrains? = null
 
         fun peek(): RailTrains? = loaded
@@ -155,7 +179,8 @@ class RailTrains(
                 loaded ?: run {
                     val st = AssetText.read("train_stations.tsv")?.let(::parseStations) ?: return null
                     val trains = TrainTimetable.all().ifEmpty { return null }
-                    RailTrains(trains, st).also { loaded = it }
+                    val tracks = AssetText.read("rail_paths.tsv")?.let(::parseTracks).orEmpty()
+                    RailTrains(trains, st, tracks).also { loaded = it }
                 }
             }
         }

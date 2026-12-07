@@ -29,9 +29,9 @@ test("간선 열차: 직통 구간은 사이 역을 거쳐 가고, 시각 비율
   assert.ok(Math.abs(p.dir - 90) < 1, `동쪽 ${p.dir}`);
 });
 
-test("간선 열차: SRT 역 이름(S가), 운행 요일, 자정 넘긴 전날 열차", () => {
+test("간선 열차: 수서발 역 이름(S가), 운행 요일, 자정 넘긴 전날 열차", () => {
   const net = railNet(TIMETABLE + "\n1999\t\t실적평일\t가@1430;다@1450", STATIONS);
-  assert.equal(net.runs.find((r) => r.no === "301").kind, "SRT");
+  assert.equal(net.runs.find((r) => r.no === "301").kind, "KTX");   // SR 통합 (2026-09)
   assert.deepEqual(railPositions(net, { iso: 1, sec: 710 * 60 }).map((p) => p.no), []);
   assert.deepEqual(railPositions(net, { iso: 6, sec: 710 * 60 }).map((p) => p.no), ["301"]);
   assert.deepEqual(railPositions(net, { iso: 2, sec: 0 }).map((p) => p.no), ["1999"]);   // 월요일 출발, 화요일 0시
@@ -40,12 +40,12 @@ test("간선 열차: SRT 역 이름(S가), 운행 요일, 자정 넘긴 전날 �
   assert.equal(runsOn("금토일", 1), false);
 });
 
-test("간선 열차: 앱 시간표 파일로 평일 낮에 KTX·SRT 를 포함해 100편 넘게", () => {
+test("간선 열차: 앱 시간표 파일로 평일 낮에 KTX·무궁화호를 포함해 100편 넘게", () => {
   const net = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"));
   const ps = railPositions(net, { iso: 1, sec: 12 * 3600 });
   assert.ok(ps.length >= 100, `${ps.length}`);
-  assert.ok(ps.filter((p) => p.kind === "KTX").length >= 20);
-  assert.ok(ps.filter((p) => p.kind === "SRT").length >= 5);
+  assert.ok(ps.filter((p) => p.kind.startsWith("KTX")).length >= 20);
+  assert.ok(ps.filter((p) => p.kind.includes("무궁화")).length >= 5);
   for (const p of ps) assert.ok(p.lat > 33 && p.lat < 39 && p.lng > 125 && p.lng < 130, `${p.no} ${p.lat},${p.lng}`);
   assert.ok(hopPath(net, "서울", "대전").length >= 3);
 });
@@ -92,4 +92,39 @@ test("도시철도: 앱 파일로 노선마다 평일 낮 열차, 역 화면의 
     const a = L.stations[i], b = L.stations[j];
     assert.ok(Math.hypot((a[1] - b[1]) * 111, (a[2] - b[2]) * 90) < 8, `${a[0]}–${b[0]}`);
   }
+});
+
+test("간선 열차: 선로 모양(rail_paths)이 있으면 그 길로, 거꾸로 가는 열차는 뒤집어서", () => {
+  // 가→다 직통 사이에 북쪽으로 휜 선로
+  const paths = "가\t나\t36.0,127.0;36.05,127.055;36.0,127.111";
+  const net = railNet(TIMETABLE + "\n102\t\t실적평일\t다@620;가@640", STATIONS, paths);
+  const p = hopPath(net, "가", "나");
+  assert.equal(p.length, 3);
+  assert.deepEqual(p[1], [36.05, 127.055]);
+  assert.deepEqual(hopPath(net, "나", "가")[0], [36.0, 127.111]);
+  // 가→다 는 나를 거쳐 가고, 가–나 구간은 선로 모양, 나–다 는 직선
+  const via = hopPath(net, "가", "다");
+  assert.deepEqual(via.map((q) => q[0]), [36.0, 36.05, 36.0, 36.0]);
+});
+
+test("간선 열차: 수서발(S 역) 열차는 KTX (SR 통합), 판교 두 역은 따로", () => {
+  const net = railNet(TIMETABLE, STATIONS);
+  assert.equal(net.runs.find((r) => r.no === "301").kind, "KTX");
+  const real = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"));
+  const g = real.coords.get("판교(경기)"), c = real.coords.get("판교(충남)");
+  assert.ok(g && c && g[0] > 37 && c[0] < 36.5, `${g} ${c}`);
+  assert.ok(!real.runs.some((r) => r.kind === "SRT"));
+});
+
+test("간선 열차: 앱 선로 모양 파일 — 양 끝이 역 자리이고, 지금 달리는 열차 대부분이 선로 모양 위", () => {
+  const net = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"), asset("rail_paths.tsv"));
+  assert.ok(net.tracks.size >= 300, `${net.tracks.size}`);
+  for (const [k, pts] of net.tracks) {
+    const [a, b] = k.split("\t");
+    assert.ok(net.coords.has(a) && net.coords.has(b), k);
+    assert.deepEqual(pts[0], net.coords.get(a).map((v) => +v.toFixed(5)), k);
+  }
+  const ps = railPositions(net, { iso: 1, sec: 12 * 3600 });
+  const onTrack = ps.filter((p) => { const r = net.runs.find((x) => x.no === p.no); return r && r.stops.some(([s], i) => i + 1 < r.stops.length && (net.tracks.has(s + "\t" + r.stops[i + 1][0]) || net.tracks.has(r.stops[i + 1][0] + "\t" + s))); });
+  assert.ok(onTrack.length / ps.length > 0.8, `${onTrack.length}/${ps.length}`);
 });

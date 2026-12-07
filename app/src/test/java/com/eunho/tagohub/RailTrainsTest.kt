@@ -9,7 +9,7 @@ import org.junit.Test
 import java.io.File
 import java.time.LocalDateTime
 
-/** KTX·SRT·일반열차 시간표 위치 */
+/** KTX·일반열차 시간표 위치 */
 class RailTrainsTest {
     // 가 —(10km)— 나 —(10km)— 다 (동쪽으로 일직선)
     private val coords = mapOf("가" to (36.0 to 127.0), "나" to (36.0 to 127.111), "다" to (36.0 to 127.222))
@@ -17,7 +17,7 @@ class RailTrainsTest {
         listOf(
             "1201\t\t실적평일\t가@600;나@612;다@624",     // 완행: 나에 섬
             "101\t\t실적평일\t가@620;다@640",             // 직통
-            "301\t\t실적토\tS가@700;다@720",              // SRT, 토요일만
+            "301\t\t실적토\tS가@700;다@720",              // 수서발(예전 SRT), 토요일만
         ).joinToString("\n"),
     )
     private val rail = RailTrains(trains, coords)
@@ -39,13 +39,23 @@ class RailTrainsTest {
         assertEquals("1201", rail.positions(LocalDateTime.of(2026, 12, 7, 10, 6)).single().no)
     }
 
+    /** SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX */
     @Test fun srtStationsDropThePrefixAndRunOnlyOnTheirDays() {
         val srt = rail.runs.single { it.no == "301" }
-        assertEquals("SRT", srt.kind)
+        assertEquals("KTX", srt.kind)
         assertEquals("가", srt.stops.first().first)
         assertTrue(rail.positions(LocalDateTime.of(2026, 12, 7, 11, 50)).isEmpty())          // 월요일엔 없음
         assertEquals("301", rail.positions(LocalDateTime.of(2026, 12, 5, 11, 50)).single().no)   // 토요일
         assertNull(rail.at(srt, 720.0))                                                        // 종착 도착 뒤
+    }
+
+    @Test fun trackShapeIsUsedAndReversedForTheOtherDirection() {
+        val bend = listOf(36.0 to 127.0, 36.05 to 127.055, 36.0 to 127.111)
+        val r = RailTrains(trains, coords, RailTrains.parseTracks("가\t나\t36.0,127.0;36.05,127.055;36.0,127.111"))
+        assertEquals(bend, r.hopPath("가", "나"))
+        assertEquals(bend.reversed(), r.hopPath("나", "가"))
+        // 가→다 직통은 나를 거쳐 가고, 가–나 는 선로 모양, 나–다 는 직선
+        assertEquals(bend + listOf(coords.getValue("다")), r.hopPath("가", "다"))
     }
 
     @Test fun afterMidnightTrainsComeFromYesterday() {
@@ -57,11 +67,14 @@ class RailTrainsTest {
     /** 앱 파일: 평일 낮에 KTX 를 포함해 열차가 많이 달리고, 거쳐 가는 길이 직선보다 30% 넘게 길지 않음 */
     @Test fun assetTimetableAtWeekdayNoon() {
         fun asset(n: String) = listOf("src/main/assets/$n", "app/src/main/assets/$n").map(::File).first { it.exists() }.readText()
-        val rail = RailTrains(TrainTimetable.parse(asset("train_timetable.tsv")), RailTrains.parseStations(asset("train_stations.tsv")))
+        val tracks = RailTrains.parseTracks(asset("rail_paths.tsv"))
+        assertTrue("선로 모양 ${tracks.size}", tracks.size >= 300)
+        val rail = RailTrains(TrainTimetable.parse(asset("train_timetable.tsv")), RailTrains.parseStations(asset("train_stations.tsv")), tracks)
         val ps = rail.positions(LocalDateTime.of(2026, 12, 7, 12, 0))
         assertTrue("낮 열차 ${ps.size}", ps.size >= 100)
-        assertTrue(ps.count { it.kind == "KTX" } >= 20)
-        assertTrue(ps.count { it.kind == "SRT" } >= 5)
+        assertTrue(ps.count { it.kind.startsWith("KTX") } >= 20)
+        assertTrue(ps.none { it.kind == "SRT" })
+        assertTrue(ps.count { it.kind.contains("무궁화") } >= 5)
         ps.forEach { p ->
             assertTrue(p.frac in 0.0..1.0)
             assertTrue(p.path.size >= 2)
