@@ -897,8 +897,59 @@ export function daejeonBusList(xml) {
   }));
 }
 
-/** 정류장의 지역 자체 도착 (경기 GBIS·전주시·제주 BIS·울산 BIS·대전 BIS). 없으면 null */
+/** 부산 BIMS 정류장 도착 (앱 RegionalMappers.busan): 한 줄에 앞차(min1·station1)·뒷차(min2·station2), 분 단위 */
+/** XML 의 <item> 들 → [{태그: 값}] (브라우저 밖 시험에서도 돌게 DOMParser 없이) */
+function xmlItems(xml) {
+  return [...String(xml).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => {
+    const o = {};
+    for (const [, k, v] of m[1].matchAll(/<(\w+)>([^<]*)<\/\1>/g)) o[k] = v.trim();
+    return o;
+  });
+}
+export function busanArrivalList(xml) {
+  const code = /<resultCode>\s*(\w+)\s*<\/resultCode>/.exec(xml)?.[1];
+  if (code && code !== "00") throw new Error("부산 오류 " + code);
+  return xmlItems(xml).flatMap((r) => {
+    return [1, 2].map((n) => {
+      const min = int(r["min" + n]);
+      return min == null ? null : { routeId: "BSB" + (r.lineid || ""), routeNo: cleanNo(r.lineno), routeType: str(r.bustype), vehicleType: r["lowplate" + n] === "1" ? "저상버스" : null,
+        prevStops: int(r["station" + n]), arrSeconds: min * 60, city: "21" };
+    }).filter(Boolean);
+  }).filter((a) => a.routeNo);
+}
+/** 광주 BIS 정류장 도착 (앱 RegionalMappers.gwangju, JSON): REMAIN_MIN 분, REMAIN_STOP 남은 정류장, BUSSTOP_NAME 현재 정류장, DIR_END 방면 */
+export function gwangjuArrivalList(text) {
+  const j = JSON.parse(text);
+  const res = j.RESPONSE || j.response || {};
+  const code = res.RESULT?.RESULT_CODE;
+  if (code && code !== "SUCCESS") throw new Error("광주 오류 " + code);
+  const items = res.ARRIVE_LIST?.ITEM || [];
+  return (Array.isArray(items) ? items : [items]).map((r) => {
+    const min = int(r.REMAIN_MIN);
+    return { routeId: "KJB" + (r.LINE_ID ?? ""), routeNo: str(r.LINE_NAME) || str(r.SHORT_LINE_NAME), routeType: null, vehicleType: String(r.LOW_BUS) === "1" ? "저상버스" : null,
+      prevStops: int(r.REMAIN_STOP), arrSeconds: min == null ? null : min * 60, city: "24", atStop: str(r.BUSSTOP_NAME), towards: str(r.DIR_END) };
+  }).filter((a) => a.routeNo && a.arrSeconds != null);
+}
+/** 여수 BIS 정류장 도착 (앱 RegionalMappers.yeosu): PROVIDE_TYPE "3분 후 도착"(차가 없으면 "15시 35분 출발 예정" → 뺌), RSTOP 남은 정류장 */
+export function yeosuArrivalList(xml) {
+  const err = /<returnReasonCode>\s*(\w+)\s*<\/returnReasonCode>/.exec(xml)?.[1];
+  if (err) throw new Error("여수 오류 " + err);
+  return xmlItems(xml).map((x) => {
+    const r = Object.fromEntries(Object.entries(x).map(([k, v]) => [k.toUpperCase(), v]));
+    const p = r.PROVIDE_TYPE || "", m = /(\d+)\s*분/.exec(p);
+    return { routeId: "YEB" + (r.ROUTE_ID || ""), routeNo: str(r.ROUTE_NAME), routeType: null, vehicleType: null, prevStops: int(r.RSTOP),
+      arrSeconds: m && !p.includes("출발") ? +m[1] * 60 : null, city: "36020", atStop: str(r.LAST_STOP_NAME), towards: str(r.ED_STOP_NAME) };
+  }).filter((a) => a.routeNo && a.arrSeconds != null);
+}
+
+/**
+ * 정류장의 지역 자체 도착 (경기 GBIS·전주시·제주 BIS·울산·대전·부산 BIMS·광주 BIS·여수). 없으면 null.
+ * 지역 API 가 있으면 TAGO 보다 먼저, 못 받거나 비었을 때만 TAGO (2026-12-07 사용자: "각 지역 api 있으면 그걸로")
+ */
 function localArrivals(s) {
+  if (/^BSB\d{9,10}$/.test(s.id)) return getText("w/dg/6260000/BusanBIMS/stopArrByBstopid", { bstopid: s.id.slice(3) }).then(busanArrivalList);
+  if (/^KJB\d{1,6}$/.test(s.id) && String(s.city) === "24") return getText("w/dg/6290000/gj_bis/arriveInfo", { BUSSTOP_ID: s.id.slice(3) }).then(gwangjuArrivalList);
+  if (/^YEB\d{9}$/.test(s.id)) return getText("w/dg/4810000/arrive/getArrInfoByStopID", { busStopID: s.id.slice(3) }).then(yeosuArrivalList);
   if (/^JUB\d{9}$/.test(s.id)) return jeonjuArrivals(s.id);
   if (/^JEB\d{9}$/.test(s.id)) return jejuArrivals(s.id);
   if (/^USB\d{9}$/.test(s.id)) return ulsanArrivals(s.id);
@@ -1273,9 +1324,12 @@ export async function towardOf(stop, routes) {
   return [...names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
 }
 
-/** 받은 도착 목록을 버스 위치로 고친 목록 (못 고치면 같은 목록). 화면은 먼저 받은 목록을 보여 주고 이것이 오면 바꿈 */
-export function refineArrivals(stop, list) { return fixByPosition(stop, list).catch(() => list); }
-async function fixByPosition(stop, list) {
+/**
+ * 받은 도착 목록 그대로 (옛 TAGO 교통 앱처럼). 예전엔 버스 위치로 "지나간 버스"를 빼고 남은 정류장을 줄였는데(아래 fixByPosition),
+ * 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠져서 끔 (2026-12-07 사용자: 옛 앱이 더 정확, 앱과 같이)
+ */
+export function refineArrivals(stop, list) { return Promise.resolve(list); }
+export async function fixByPosition(stop, list) {
   const firsts = new Map();
   for (const a of list) {
     if (a.prevStops == null || a.prevStops > APPROACH_STOPS || !a.routeId) continue;

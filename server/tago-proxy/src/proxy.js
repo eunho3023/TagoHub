@@ -138,6 +138,10 @@ export const WEB_OPS = {
   "6260000/BusanBIMS/busInfoByRouteId": ["lineid"],
   // 광주 노선 버스 위치 (광주 BIS, LINE_ID = TAGO 노선 id KJB 뒤 숫자): TAGO 보다 12~25초 먼저 바뀜 (2026-11-26 518번 비교). JSON 으로 답함
   "6290000/gj_bis/busLocationInfo": ["LINE_ID"],
+  // 부산·광주·여수 정류장 도착 (지역 BIS, 앱 RegionalBus 와 같은 자료): 지역 API 가 있으면 TAGO 보다 먼저 씀 (2026-12-07 사용자)
+  "6260000/BusanBIMS/stopArrByBstopid": ["bstopid"],
+  "6290000/gj_bis/arriveInfo": ["BUSSTOP_ID"],
+  "4810000/arrive/getArrInfoByStopID": ["busStopID"],
   // 노선 정류장·기본 정보 (서버 자료 조각에 없는 노선: 전주·제주·교통안전공단 등, 하루 저장)
   "1613000/BusRouteInfoInqireService/getRouteAcctoThrghSttnList": ["cityCode", "routeId"],
   "1613000/BusRouteInfoInqireService/getRouteInfoIem": ["cityCode", "routeId"],
@@ -158,6 +162,7 @@ export const WEB_OPS = {
   "B554035/oprt-schd-info-v2/get-oprt-schd-info-v2": ["rlvtYmd"],
 };
 const WEB_VALUE = {
+  bstopid: /^\d{9,10}$/, BUSSTOP_ID: /^\d{1,6}$/, busStopID: /^\d{9}$/,
   cityCode: /^\d{1,6}$/, nodeId: /^[A-Za-z0-9_]{1,24}$/, nodeid: /^[A-Za-z0-9_]{1,24}$/, gpsLati: /^3[3-8]\.\d{1,6}$/, gpsLong: /^12[4-9]\.\d{1,6}$|^13[01]\.\d{1,6}$/, routeId: /^[A-Za-z0-9_-]{1,24}$/, lineid: /^\d{10}$/, LINE_ID: /^\d{1,6}$/,
   subwayStationName: /^[가-힣A-Za-z0-9 ()·.-]{1,20}$/, subwayStationId: /^[A-Za-z0-9]{1,16}$/,
   dailyTypeCode: /^0[123]$/, upDownTypeCode: /^[UD]$/,

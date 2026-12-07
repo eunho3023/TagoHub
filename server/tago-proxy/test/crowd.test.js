@@ -305,3 +305,25 @@ test("전주 도착: 같은 자리 버스는 남은 시간을 이어 세고, 기
   assert.equal(arrivalParts({ prevStops: 2, arrSeconds: 100 }, 90)[0], "잠시 후");
   assert.equal(arrivalParts({ prevStops: 1, arrSeconds: 100 }, 90)[0], "곧 도착");
 });
+
+test("지역 도착: 부산 BIMS(앞차·뒷차, 분)·광주 BIS(JSON)·여수 BIS(출발 예정은 뺌), 웹 허락 목록", async () => {
+  const { busanArrivalList, gwangjuArrivalList, yeosuArrivalList, refineArrivals } = await import("../site/js/busdata.js");
+  const { webRequest } = await import("../src/proxy.js");
+  const bs = busanArrivalList(`<response><header><resultCode>00</resultCode></header><body><items><item><arsno> </arsno><bstopid>216150101</bstopid><lineno>2000</lineno><min1>4</min1><station1>2</station1><lowplate1>0</lowplate1><min2>17</min2><station2>9</station2><lowplate2>1</lowplate2><bustype>일반버스</bustype><lineid>5202000000</lineid></item><item><lineno>11</lineno><lineid>1</lineid><min1>운행대기</min1></item></items></body></response>`);
+  assert.deepEqual(bs.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.vehicleType]), [["BSB5202000000", "2000", 240, 2, null], ["BSB5202000000", "2000", 1020, 9, "저상버스"]]);
+  assert.throws(() => busanArrivalList("<resultCode>30</resultCode>"));
+  const gj = gwangjuArrivalList(JSON.stringify({ RESPONSE: { RESULT: { RESULT_CODE: "SUCCESS" }, ARRIVE_LIST: { ITEM: [{ LINE_ID: 518, LINE_NAME: "송정19", REMAIN_MIN: 3, REMAIN_STOP: 2, BUSSTOP_NAME: "광주역", DIR_END: "송정역", LOW_BUS: "1" }] } } }));
+  assert.deepEqual(gj.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.atStop, a.towards, a.vehicleType]), [["KJB518", "송정19", 180, 2, "광주역", "송정역", "저상버스"]]);
+  assert.deepEqual(gwangjuArrivalList(JSON.stringify({ RESPONSE: { RESULT: { RESULT_CODE: "SUCCESS" }, ARRIVE_LIST: { ITEM: [] } } })), []);
+  const ye = yeosuArrivalList(`<response><body><items><item><ROUTE_ID>325000001</ROUTE_ID><ROUTE_NAME>2</ROUTE_NAME><RSTOP>3</RSTOP><PROVIDE_TYPE>5분 후 도착</PROVIDE_TYPE><LAST_STOP_NAME>시청</LAST_STOP_NAME></item><item><ROUTE_ID>325000002</ROUTE_ID><ROUTE_NAME>7</ROUTE_NAME><RSTOP>기점</RSTOP><PROVIDE_TYPE>15시 35분 출발 예정</PROVIDE_TYPE></item></items></body></response>`);
+  assert.deepEqual(ye.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.atStop]), [["YEB325000001", "2", 300, 3, "시청"]]);
+  assert.throws(() => yeosuArrivalList("<OpenAPI_ServiceResponse><returnReasonCode>04</returnReasonCode></OpenAPI_ServiceResponse>"));
+  // 버스 위치로 고치지 않음: 받은 목록 그대로
+  const list = [{ routeId: "A", prevStops: 2, arrSeconds: 100 }];
+  assert.equal(await refineArrivals({ id: "X" }, list), list);
+  // 서버 웹 허락: 값 모양이 맞을 때만
+  assert.ok(webRequest("/w/dg/6260000/BusanBIMS/stopArrByBstopid", "?bstopid=216150101"));
+  assert.ok(webRequest("/w/dg/6290000/gj_bis/arriveInfo", "?BUSSTOP_ID=929"));
+  assert.ok(webRequest("/w/dg/4810000/arrive/getArrInfoByStopID", "?busStopID=325099253"));
+  assert.equal(webRequest("/w/dg/6260000/BusanBIMS/stopArrByBstopid", "?bstopid=abc"), null);
+});
