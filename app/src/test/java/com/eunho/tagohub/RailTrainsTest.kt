@@ -67,6 +67,16 @@ class RailTrainsTest {
         assertEquals(bend + listOf(coords.getValue("다")), r.hopPath("가", "다"))
     }
 
+    /** 같은 두 역 사이를 KTX 는 고속선, 무궁화는 일반선으로 (오송, 2026-12-09): KTX 는 "KTX:역" 모양을 먼저 */
+    @Test fun ktxUsesItsOwnTrackShape() {
+        val r = RailTrains(trains, coords, RailTrains.parseTracks(
+            "가\t나\t36.0,127.0;35.95,127.055;36.0,127.111\nKTX:가\tKTX:나\t36.0,127.0;36.05,127.055;36.0,127.111"))
+        assertEquals(36.05 to 127.055, r.hopPath("가", "나", "KTX-산천")[1])
+        assertEquals(36.05 to 127.055, r.hopPath("나", "가", "KTX")[1])
+        assertEquals(35.95 to 127.055, r.hopPath("가", "나", "무궁화호")[1])
+        assertEquals(35.95 to 127.055, r.hopPath("가", "나")[1])
+    }
+
     @Test fun afterMidnightTrainsComeFromYesterday() {
         val late = RailTrains(TrainTimetable.parse("1999\t\t실적평일\t가@1430;다@1450"), coords)
         assertEquals("1999", late.positions(LocalDateTime.of(2026, 12, 8, 0, 0)).single().no)   // 월요일 출발, 화요일 0:00
