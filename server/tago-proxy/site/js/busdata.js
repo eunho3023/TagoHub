@@ -1565,10 +1565,19 @@ export async function positions(r, { background = false } = {}) {
     // (예전엔 TSB 를 통째로 막아 "실시간 버스 위치는 웹 버전에서 볼 수 없어요"로 보였음, 2026-11-27)
     if (!r.city || !/^\d+$/.test(r.city) || metroId(r.id, r.city)) return { state: "unsupported", buses: [] };
     // 인천: 정류장 조각·DB 의 노선 id 는 옛 번호(ICB1…/ICB2…)라 그대로 물으면 TAGO 가 늘 빈 답 → 지도에 인천 버스가 하나도 안 보였음 (2026-12-08)
-    const text = await tagoPositions(r.city, currentId(r.id), !background);
-    // 한도 오류(OpenAPI_ServiceResponse·errMsg)는 줄이 없어 예전엔 "다니는 버스 없음"처럼 보였음 → 받지 못함으로 (다음 갱신 때 다시 물음)
-    if (/<errMsg>|<returnReasonCode>/.test(text.slice(0, 2000))) return { state: "failed", buses: [] };
-    const rows = xmlRows(text);
+    let text = "", rows = [], tagoBad = false;
+    try {
+      text = await tagoPositions(r.city, currentId(r.id), !background);
+      // 한도 오류(OpenAPI_ServiceResponse·errMsg)는 줄이 없어 예전엔 "다니는 버스 없음"처럼 보였음 → 받지 못함으로 (다음 갱신 때 다시 물음)
+      tagoBad = /<errMsg>|<returnReasonCode>/.test(text.slice(0, 2000));
+      if (!tagoBad) rows = xmlRows(text);
+    } catch { tagoBad = true; }
+    // TAGO 가 비거나 못 받으면(세션 없음 99 등) 초정밀 버스(한국지역정보개발원) 지역은 그 자료로: 춘천·무안·충주 등 15곳 (2026-12-08)
+    if (!rows.length) {
+      const kb = await klidRoutePositions(r).catch(() => null);
+      if (kb && kb.length) return { state: "ok", buses: kb };
+    }
+    if (tagoBad) return { state: "failed", buses: [] };
     // 지역 BIS 를 못 받았는데(광주 BIS 하루 한도 초과 등) TAGO 도 비었으면 "다니는 버스 없음"이 아니라 받지 못함:
     // 화순218 처럼 TAGO 에는 위치가 아예 안 오는 노선은 도착정보에 버스가 있는데 "운행 중인 버스가 없어요"로 보였음 (2026-12-08)
     if (!rows.length && regionFailed) return { state: "failed", buses: [] };
@@ -1819,12 +1828,64 @@ async function klidRegionBuses(reg, b, now) {
     klidRouteMemo.set(reg.code, getText(`w/klid/routes/${reg.code}/1`).then((t) => new Map(klidItems(JSON.parse(t)).map((x) => [String(x.rteId), x])))
       .catch(() => { klidRouteMemo.delete(reg.code); return new Map(); }));
   }
-  const [routes, first] = await Promise.all([klidRouteMemo.get(reg.code), getText(`w/klid/pos/${reg.code}/1`).then(JSON.parse)]);
-  const rows = klidItems(first);
-  // 지난 위치가 섞여 있어 새 위치가 모든 쪽에 흩어져 있음: 30쪽까지 다 받음 (충주 19쪽, 2026-11-25)
-  const pages = Math.min(KLID_MAX_PAGES, Math.ceil((+first?.body?.totalCount || 0) / 1000));
-  for (const more of await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getText(`w/klid/pos/${reg.code}/${i + 2}`).then((t) => klidItems(JSON.parse(t))).catch(() => [])))) rows.push(...more);
+  const [routes, rows] = await Promise.all([klidRouteMemo.get(reg.code), klidRegionRows(reg)]);
   return klidPick(rows, routes, reg, b, now);
+}
+const klidRowsMemo = new Map();
+/** 그 지역 위치 줄 모두 (지도 버스·노선 버스가 같이 씀, 5초 동안 다시 묻지 않음) */
+function klidRegionRows(reg) {
+  const m = klidRowsMemo.get(reg.code);
+  if (m && Date.now() - m.at < 5000) return m.p;
+  const p = (async () => {
+    const first = JSON.parse(await getText(`w/klid/pos/${reg.code}/1`));
+    const rows = klidItems(first);
+    // 지난 위치가 섞여 있어 새 위치가 모든 쪽에 흩어져 있음: 30쪽까지 다 받음 (충주 19쪽, 2026-11-25)
+    const pages = Math.min(KLID_MAX_PAGES, Math.ceil((+first?.body?.totalCount || 0) / 1000));
+    for (const more of await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getText(`w/klid/pos/${reg.code}/${i + 2}`).then((t) => klidItems(JSON.parse(t))).catch(() => [])))) rows.push(...more);
+    return rows;
+  })();
+  klidRowsMemo.set(reg.code, { at: Date.now(), p });
+  p.catch(() => klidRowsMemo.delete(reg.code));
+  return p;
+}
+/**
+ * 노선 id 로 물을 초정밀 버스 지역: 접두가 같은 곳 중 도시가 같은 곳 먼저 (목포·무안은 둘 다 MPB). 경기(GGB)는 GBIS 가 있어 뺌.
+ * 교통안전공단(TSB)은 전국 공통 접두라 도시가 같을 때만 (철원 TSB 노선이 함양 자료를 30쪽씩 받지 않게)
+ */
+export function klidRegionsFor(r) {
+  const id = String(r?.id || "");
+  return KLID_REGIONS.filter((g) => g.prefix && g.prefix !== "GGB" && id.startsWith(g.prefix) && /^\d+$/.test(id.slice(g.prefix.length)) && (g.prefix !== "TSB" || g.city === r.city))
+    .sort((a, b) => (b.city === r.city) - (a.city === r.city));
+}
+/**
+ * 초정밀 버스 위치 줄 → 이 노선 버스 [{nodeId, ord, vehicleNo, lat, lng, dataAt}] (최근 위치만).
+ * 정류장 id·순번은 오지 않아 노선 정류장 중 300m 안 가장 가까운 곳으로 (정류장이 없으면 좌표만)
+ */
+export function klidRouteBuses(rows, rteId, stops = [], now = Date.now()) {
+  const out = [], seen = new Set();
+  for (const x of rows) {
+    if (String(x.rteId) !== rteId) continue;
+    const lat = num(x.lat), lng = num(x.lot), at = klidTime(x.gthrDt);
+    if (lat == null || lng == null || at == null || now - at > KLID_FRESH_MS) continue;
+    const v = str(x.vhclNo) || `${lat},${lng}`;
+    if (seen.has(v)) continue;
+    seen.add(v);
+    let best = null, bd = 300;
+    for (const s of stops || []) {
+      if (s.lat == null || s.lng == null) continue;
+      const d = meters(lat, lng, s.lat, s.lng);
+      if (d < bd) { bd = d; best = s; }
+    }
+    out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at });
+  }
+  return out;
+}
+async function klidRoutePositions(r) {
+  for (const reg of klidRegionsFor(r)) {
+    const buses = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops);
+    if (buses.length) return buses;
+  }
+  return [];
 }
 /** 위치 줄 → 지도에 그릴 버스 (최근 위치·지도 범위 안만) */
 export function klidPick(rows, routes, reg, b, now = Date.now()) {
