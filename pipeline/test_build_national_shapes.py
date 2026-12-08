@@ -50,6 +50,85 @@ def test_route_line_detour_and_wide_snap():
     assert not n.accept(line, share, gap, stops)
 
 
+# ── 도로중심선 (연속수치지형도 N3L_A0020000, UTM-K) ──
+def _shp_dbf(lines):
+    """[(UTM-K 점들, 폭 m, 도로 구분)] → (shp 바이트, dbf 바이트): 실제 파일과 같은 모양의 작은 가짜"""
+    import struct
+    recs = []
+    for k, (pts, _, _) in enumerate(lines, 1):
+        xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+        c = struct.pack("<i4dii", 3, min(xs), min(ys), max(xs), max(ys), 1, len(pts)) + struct.pack("<i", 0)
+        c += b"".join(struct.pack("<dd", *p) for p in pts)
+        recs.append(struct.pack(">ii", k, len(c) // 2) + c)
+    shp = bytes(100) + b"".join(recs)
+    fields = [("UFID", 34), ("RDDV", 6), ("RVWD", 13)]
+    rlen = 1 + sum(w for _, w in fields)
+    hlen = 32 + 32 * len(fields) + 1
+    head = struct.pack("<B3BIHH20x", 3, 126, 12, 8, len(lines), hlen, rlen)
+    for name, w in fields:
+        head += name.encode().ljust(11, b"\0") + b"C" + bytes(4) + bytes([w, 0]) + bytes(14)
+    head += b"\r"
+    body = b"".join(b" " + b"x".ljust(34) + rd.encode().ljust(6) + f"{wd:.5e}".encode().rjust(13) for _, wd, rd in lines)
+    return shp, head + body
+
+
+# 전북 임실 언저리 UTM-K: A(0,0) → B(300m 동) → C(300m 동, 400m 북). 2m 길(농로)은 버림
+X0, Y0 = 960_000.0, 1_730_000.0
+ROADS = [([(X0, Y0), (X0 + 150, Y0), (X0 + 300, Y0)], 6.0, "RDD000"),
+         ([(X0 + 300, Y0), (X0 + 300, Y0 + 400)], 3.5, "RDD000"),
+         ([(X0, Y0), (X0 + 300, Y0 + 400)], 2.0, "RDD000")]
+
+
+def test_read_centerlines_keeps_wide_roads():
+    import io
+    shp, dbf = _shp_dbf(ROADS)
+    d = n.read_centerlines(io.BytesIO(shp), io.BytesIO(dbf))
+    assert len(d["flag"]) == 2 and list(d["flag"]) == [0, 1]          # 2m 길은 빠지고, 3.5m 는 "좁은 길"
+    a = n.utmk_to_wgs84(X0, Y0)
+    assert abs(d["lat"][0] / 1e6 - a[0]) < 1e-6 and abs(d["lng"][0] / 1e6 - a[1]) < 1e-6
+    assert 35.4 < a[0] < 35.8 and 127.0 < a[1] < 127.3
+
+
+class NoRoads:
+    """표준노드링크에 길이 없는 곳 (정류장 근처에 도로가 없음)"""
+    CELL = (0.002, 0.0025)
+    SNAP_M = 35
+
+    def snaps(self, q, k=4):
+        return []
+
+    def between(self, a, b, factor=1.25, slack=60.0, dev=0.3):
+        return None
+
+    def off_road(self, p, q):
+        return m(p, q)
+
+
+def test_centerlines_fill_gaps_left_by_nodelink():
+    import tempfile, zipfile
+    shp, dbf = _shp_dbf(ROADS)
+    with tempfile.TemporaryDirectory() as d:
+        with zipfile.ZipFile(pathlib.Path(d) / "(B021)연속수치지도(전북특별자치도)_N3L_A0020000.zip", "w") as z:
+            z.writestr("N3L_A0020000.shp", shp)
+            z.writestr("N3L_A0020000.dbf", dbf)
+        c = n.Centerlines(d, log=lambda _m: None)
+        assert len(c.meta) == 1 and (pathlib.Path(d) / "(B021)연속수치지도(전북특별자치도)_N3L_A0020000.cl").exists()
+        a, b, cc = n.utmk_to_wgs84(X0 + 10, Y0 + 5), n.utmk_to_wgs84(X0 + 300, Y0 + 100), n.utmk_to_wgs84(X0 + 295, Y0 + 390)
+        stops = [a, b, cc]
+        roads = c.roads(stops)
+        assert len(roads.links) == 4                     # 두 길 × 양방향
+        assert n.route_line(stops, NoRoads())[1] == 0     # 표준노드링크만으로는 못 이음
+        line, share, gap = n.route_line(stops, NoRoads(), roads)
+        assert share == 1.0 and gap == 0.0
+        corner = n.utmk_to_wgs84(X0 + 300, Y0)
+        assert any(m(p, corner) < 3 for p in line)       # 대각선(2m 농로)이 아니라 모퉁이를 돌아감
+        assert n.accept(line, share, gap, stops)
+        # 다시 열면 줄인 자료(.cl)를 그대로 씀
+        c2 = n.Centerlines(d, log=lambda _m: (_ for _ in ()).throw(AssertionError("다시 줄이면 안 됨")))
+        assert len(c2.roads(stops).links) == 4
+        c2.loaded.clear(); c.loaded.clear()
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
