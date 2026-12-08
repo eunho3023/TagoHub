@@ -28,4 +28,20 @@ class ExFlowGradeTest {
         val (lines, _) = ExMapLayers.flowLines(rows, coords)
         assertEquals(listOf(true), lines.map { it.id.startsWith("ex_flow:1:") })
     }
+
+    @Test
+    fun missingDetectorsFilledOrGray() {
+        // 0.01° ≈ 900m 간격: 00100 원활, 00200·00300 자료 없음, 00400 서행 → 사이는 나은 쪽(원활)으로.
+        // 00500~00900 은 자료 없고 4km 넘게 떨어져 회색(0)
+        val coords = (1..9).associate { k -> "0201VDE00${k}00" to (35.9 to 127.0 + (k - 1) * 0.01) }
+        fun r(id: String, speed: Int) = mapOf("vdsId" to id, "grade" to "1", "speed" to "$speed", "trafficAmout" to "30", "shareRatio" to "10", "routeName" to "익산장수선")
+        val rows = listOf(r("0201VDE00100", 95), r("0201VDE00400", 55))
+        val (lines, _) = ExMapLayers.flowLines(rows, coords)
+        val grades = lines.map { it.id.split(':')[1] }
+        assertEquals(listOf("1", "2", "0"), grades.distinct())
+        assertEquals("1", grades.first())
+        assertEquals("0", grades.last())
+        // 자료가 하나도 없으면 회색 선도 그리지 않음
+        assertEquals(0, ExMapLayers.flowLines(emptyList(), coords).first.size)
+    }
 }

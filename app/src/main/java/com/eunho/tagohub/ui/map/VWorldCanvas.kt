@@ -513,7 +513,13 @@ class VWorldCanvas(
         // 도로 정보: 선(고속도로 소통)은 소통 등급 색 선, 나머지는 점·배지
         val (lines, points) = itsRoadFeatures.partition { it.path != null && it.path.size >= 2 }
         lines.forEach { f ->
-            val color = when (f.id.split(':').getOrNull(1)) { "3" -> 0xFFD32F2F.toInt(); "2" -> 0xFFF9A825.toInt(); else -> 0xFF2E9E4F.toInt() }
+            val color = when (f.id.split(':').getOrNull(1)) {
+                "3" -> 0xFFD32F2F.toInt()
+                "2" -> 0xFFF9A825.toInt()
+                // 고속도로 소통 정보 없음 (검지기 자료 없는 구간, ExMapLayers.flowLines)
+                "0" -> if (f.layer == "ex_flow") 0xFF9E9E9E.toInt() else 0xFF2E9E4F.toInt()
+                else -> 0xFF2E9E4F.toInt()
+            }
             line(f.path!!, color, 5f).forEach(itsLineLayer::add)
         }
         points.forEach { f ->

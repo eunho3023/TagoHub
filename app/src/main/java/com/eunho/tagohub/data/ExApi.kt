@@ -382,6 +382,9 @@ object ExMapLayers {
     /** 고속도로 위로 못 이은 두 검지기는 이보다 가까울 때만 직선으로 (먼 직선은 산·마을을 가로질러 보였음, 사용자 제보 2026-12-08) */
     private const val FLOW_STRAIGHT_MAX_M = 1_500.0
 
+    /** 자료 없는 검지기는 줄을 따라 이 거리(m) 안 자료 있는 검지기 등급으로 (웹 exflow.js FILL_M 과 같음) */
+    private const val FLOW_FILL_M = 4_000.0
+
     /**
      * [route] 가 있으면 이웃 검지기 사이를 고속도로 위의 선으로 (없거나 못 이으면 [FLOW_STRAIGHT_MAX_M] 안에서만 직선).
      */
@@ -392,9 +395,32 @@ object ExMapLayers {
             .mapValues { (_, g) -> g.maxByOrNull { flowGrade(it) * 1000 - (it["speed"]?.toIntOrNull() ?: 0) }!! }
         val out = ArrayList<ItsRoadFeature>()
         val used = HashSet<String>()
+        // 소통 자료를 아예 못 받았으면 회색 선만 남지 않게 그리지 않음
+        if (byVds.isEmpty()) return out to used
 
-        for ((prefix, ids) in byVds.keys.groupBy { it.dropLast(5) }) {
+        // 자료 없는 검지기도 줄에 넣음 (웹 exflow.js 와 같음): 앞뒤 [FLOW_FILL_M] 안 자료 있는 검지기 등급(둘이면 나은 것), 없으면 0(회색 · 정보 없음).
+        // 전엔 자료 있는 검지기끼리만 이어 익산장수선(검지기 24개 중 20개가 자료 없음)처럼 빈 곳이 많았음 (사용자 보고 2026-12-08)
+        for ((prefix, ids) in coords.keys.filter { it.length > 5 }.groupBy { it.dropLast(5) }) {
             val chain = ids.sorted()
+            if (chain.none { it in byVds }) continue
+            val at = DoubleArray(chain.size)
+            for (i in 1 until chain.size) {
+                val p = coords[chain[i - 1]]!!
+                val q = coords[chain[i]]!!
+                at[i] = at[i - 1] + com.eunho.tagohub.core.Geo.meters(p.first, p.second, q.first, q.second)
+            }
+            val own = IntArray(chain.size) { k -> byVds[chain[k]]?.let { flowGrade(it) } ?: 0 }
+            val gradeOf = IntArray(chain.size) { i ->
+                if (own[i] > 0) own[i] else {
+                    var before = 0
+                    var after = 0
+                    var j = i - 1
+                    while (j >= 0 && at[i] - at[j] <= FLOW_FILL_M) { if (own[j] > 0) { before = own[j]; break }; j-- }
+                    j = i + 1
+                    while (j < chain.size && at[j] - at[i] <= FLOW_FILL_M) { if (own[j] > 0) { after = own[j]; break }; j++ }
+                    if (before > 0 && after > 0) minOf(before, after) else maxOf(before, after)
+                }
+            }
             var path = ArrayList<LatLng>()
             var grade = 0
             var first: Map<String, String>? = null
@@ -407,11 +433,11 @@ object ExMapLayers {
                     out += ItsRoadFeature(
                         id = "$FLOW:$grade:$prefix:${part++}",
                         layer = FLOW,
-                        title = listOfNotNull(r["routeName"], r["conzoneName"]).joinToString(" "),
+                        title = listOfNotNull(r["routeName"], r["conzoneName"]).joinToString(" ").ifBlank { "고속도로" },
                         details = listOfNotNull(
-                            r["speed"]?.let { "속도 ${it}km/h" },
+                            r["speed"]?.takeIf { grade > 0 }?.let { "속도 ${it}km/h" },
                             r["updownTypeCode"]?.let { d -> if (d == "S") "기점 방향" else "종점 방향" },
-                            when (grade) { 1 -> "소통 원활"; 2 -> "서행"; else -> "정체" },
+                            when (grade) { 0 -> "소통 정보 없음 (한국도로공사 검지기 자료 없음)"; 1 -> "소통 원활"; 2 -> "서행"; else -> "정체" },
                         ).joinToString("\n"),
                         lat = mid.lat, lng = mid.lng, path = path.toList(),
                     )
@@ -441,10 +467,10 @@ object ExMapLayers {
                 // 도로 위 선의 양 끝을 검지기 자리로 (이웃 구간과 끝점이 같아야 한 선으로 이어짐)
                 val line = onRoad?.let { listOf(la) + it.subList(1, it.size - 1) + lb } ?: listOf(la, lb)
                 val (h1, h2) = splitHalf(line)
-                val ra = byVds[a]!!
-                val rb = byVds[b]!!
-                add(flowGrade(ra), ra, h1)
-                add(flowGrade(rb), rb, h2)
+                val ra = byVds[a] ?: mapOf("vdsId" to a)
+                val rb = byVds[b] ?: mapOf("vdsId" to b)
+                add(gradeOf[i], ra, h1)
+                add(gradeOf[i + 1], rb, h2)
                 used += a
                 used += b
             }
