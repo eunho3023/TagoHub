@@ -46,6 +46,10 @@ object JeonjuMappers {
         return if (no.isEmpty() || cls.isEmpty() || cls == "0" || "-" in no) no else "$no-$cls"
     }
 
+    /** TAGO 도착의 노선 종류를 전주시 기준으로: 4자리 번호는 간선 (TAGO 는 "일반버스"로 줌) */
+    fun normalizeType(a: BusArrival): BusArrival =
+        if (Regex("^\\d{4}").containsMatchIn(a.routeNo.trim()) && a.routeType != "간선") a.copy(routeType = "간선") else a
+
     @Suppress("UNUSED_PARAMETER")
     fun routeType(brtClass: String?, routeNo: String, start: String? = null, end: String? = null): String = when {
         Regex("^\\d{4}").containsMatchIn(routeNo.trim()) -> "간선"
