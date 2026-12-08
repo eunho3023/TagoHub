@@ -1,4 +1,4 @@
-// 기차(서버에 올린 한국철도공사 시간표 + 국토교통부 종류·요금)와 고속·시외버스(국토교통부) 시간표.
+// 기차(서버에 올린 한국철도공사 시간표 + 국토교통부 종류·요금)와 고속·시외버스(국토교통부, 0편이면 국가교통DB 평일 기준) 시간표.
 // 앱 TimetablePane 처럼: 출발·도착은 빈칸에서 시작(직접 고른 것만), 아래 날짜와 "시간표 조회" 버튼, 그 아래 최근 조회.
 // 조회하면 구간 요약·수정, 날짜 막대(전날·다음날·달력), 편 목록.
 import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, storeGet, storeSet, tryLater, distText } from "./core.js";
@@ -7,6 +7,7 @@ import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
+import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -388,6 +389,21 @@ async function coachTrips(dep, arr, day) {
     return { depMin: d, arrMin: a, grade: (r.gradenm || "").trim() || "일반", fare: parseInt(r.charge, 10) > 0 ? parseInt(r.charge, 10) : null };
   }).filter((x) => x && !seen.has(x.depMin + "|" + x.grade) && seen.add(x.depMin + "|" + x.grade)).sort((a, b) => a.depMin - b.depMin);
 }
+// 국토교통부가 0편이면(시외는 당일만·고속은 3일만 주고 빠진 터미널도 있음) 국가교통DB 평일 시간표 (coachweekday.js)
+let weekdayP = null;
+async function coachWeekday(dep, arr) {
+  if (!weekdayP) weekdayP = cachedText("data/files/coach_weekday.tsv").then(parseWeekday).catch((e) => { weekdayP = null; throw e; });
+  return weekdayTrips(await weekdayP, dep.id, arr.id).map((x) => ({ depMin: x.depMin, arrMin: x.arrMin, grade: "평일 기준", fare: null, route: x.route, weekday: true }));
+}
+async function coachAll(dep, arr, day) {
+  let live = [], err = null;
+  try { live = await coachTrips(dep, arr, day); } catch (e) { err = e; }
+  if (live.length) return live;
+  let wk = [];
+  try { wk = await coachWeekday(dep, arr); } catch (e) { if (err) throw err; }
+  if (!wk.length && err) throw err;
+  return wk;
+}
 
 const coach = blank();
 export function coachScreen(root, chipsHtml) {
@@ -398,7 +414,7 @@ export function coachScreen(root, chipsHtml) {
   const load = async () => {
     trips = null; failed = false; draw();
     if (!coach.dep || !coach.arr) return;
-    try { trips = await coachTrips(coach.dep, coach.arr, ymd(dayOf(coach))); } catch (e) { failed = true; trips = []; }
+    try { trips = await coachAll(coach.dep, coach.arr, ymd(dayOf(coach))); } catch (e) { failed = true; trips = []; }
     draw();
   };
   const redraw = () => { if (coach.searched && !coach.editing) load(); else draw(); };
@@ -433,9 +449,10 @@ export function coachScreen(root, chipsHtml) {
     if (failed) return done(note("시간표를 받지 못했어요. " + tryLater()));
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (!trips.length) return done(note(`${coach.dep.name} → ${coach.arr.name} 그날 버스가 없어요`));
-    const r = tripList(root, trips, nowMin(coach), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + clock(x.arrMin) : ""}</b>${x.arrMin != null ? `<small>${duration(x.arrMin - x.depMin)}</small>` : ""}</span>
+    const wk = trips[0].weekday;
+    const r = tripList(root, trips, nowMin(coach), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + (x.weekday ? "약 " : "") + clock(x.arrMin) : ""}</b>${x.arrMin != null ? `<small>${x.weekday ? "약 " : ""}${duration(x.arrMin - x.depMin)}${x.route ? " · " + esc(x.route) : ""}</small>` : ""}</span>
       <span class="right"><b class="sm">${esc(x.grade)}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done(r.html);
+    done((wk ? note(`국토교통부 시간표에 이 날 편이 없어 ${WEEKDAY_SOURCE} 기준 시간표를 보여 드려요. 실제와 다를 수 있으니 터미널에 확인하세요.`) : "") + r.html);
     r.after();
   }
   coach.searched && coach.dep && coach.arr ? load() : draw();
