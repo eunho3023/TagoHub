@@ -60,4 +60,5 @@ object Graph {
     val seoulBus: SeoulBusRepository by lazy { SeoulBusRepository.create() }
     val klidBus: KlidBusRepository by lazy { KlidBusRepository() }
     val regionalBus: RegionalBusRepository by lazy { RegionalBusRepository() }
+    val tsbis: TsbisRepository by lazy { TsbisRepository() }
 }

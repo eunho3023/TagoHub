@@ -1576,6 +1576,9 @@ export async function positions(r, { background = false } = {}) {
     if (!rows.length) {
       const kb = await klidRoutePositions(r).catch(() => null);
       if (kb && kb.length) return { state: "ok", buses: kb };
+      // 교통안전공단 노선(TSB)은 교통안전공단 버스정보시스템(tsbis.kr): 홍천·봉화·합천은 TAGO 0대일 때 여기에 버스가 있었음 (2026-12-08)
+      const tb = /^TSB\d{9}$/.test(r.id) ? await tsbisPositions(r).catch(() => null) : null;
+      if (tb && tb.length) return { state: "ok", buses: tb };
     }
     if (tagoBad) return { state: "failed", buses: [] };
     // 지역 BIS 를 못 받았는데(광주 BIS 하루 한도 초과 등) TAGO 도 비었으면 "다니는 버스 없음"이 아니라 받지 못함:
@@ -1879,6 +1882,36 @@ export function klidRouteBuses(rows, rteId, stops = [], now = Date.now()) {
     out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at });
   }
   return out;
+}
+/** tsbis 시각 "20261208183353"(한국 시각) → ms */
+export const tsbisTime = (s) => { const t = String(s ?? ""); if (!/^\d{14}$/.test(t)) return null; const v = Date.parse(`${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}T${t.slice(8, 10)}:${t.slice(10, 12)}:${t.slice(12, 14)}+09:00`); return Number.isFinite(v) ? v : null; };
+/** 이보다 오래된 위치는 지금 안 다니는 차 (철원 노선에 4월에 멈춘 차가 그대로 옴) */
+export const TSBIS_FRESH_MS = 5 * 60 * 1000;
+/**
+ * tsbis.kr 노선 버스 응답 → [{nodeId, ord, vehicleNo, lat, lng, dataAt, kind}] (최근 위치만).
+ * 지금 정류장(curStationId)이 있으면 그것, 없으면 노선 정류장 중 300m 안 가장 가까운 곳
+ */
+export function tsbisBuses(j, stops = [], now = Date.now()) {
+  if (!j || j.success !== true || !Array.isArray(j.data)) return null;
+  const out = [];
+  for (const v of j.data) {
+    const lat = num(v.coordsY), lng = num(v.coordsX), at = tsbisTime(v.eventTime);
+    if (lat == null || lng == null || at == null || now - at > TSBIS_FRESH_MS) continue;
+    let nodeId = v.curStationId ? "TSB" + v.curStationId : null, ord = int(v.curPnodeRouteSeq);
+    if (!nodeId) {
+      let bd = 300;
+      for (const s of stops || []) {
+        if (s.lat == null || s.lng == null) continue;
+        const d = meters(lat, lng, s.lat, s.lng);
+        if (d < bd) { bd = d; nodeId = s.id; ord = s.seq ?? null; }
+      }
+    }
+    out.push({ nodeId, ord, vehicleNo: str(v.plateNo) || str(v.vehId), lat, lng, dataAt: at, kind: v.lowYn === "Y" ? "저상" : v.lowYn === "N" ? "일반" : null });
+  }
+  return out;
+}
+async function tsbisPositions(r) {
+  return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops) || [];
 }
 async function klidRoutePositions(r) {
   for (const reg of klidRegionsFor(r)) {

@@ -11,7 +11,7 @@ globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); 
 const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, declutterCaptions, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
 const { slotOf, timeScore, byTime } = await import("../site/js/store.js");
 const { dotKey } = await import("../site/js/mapdiff.js");
-const { klidWebRequest } = await import("../src/proxy.js");
+const { klidWebRequest, tsbisWebRequest } = await import("../src/proxy.js");
 
 const head = (cd) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><ServiceResult><msgHeader><currentPage>1</currentPage><headerCd>${cd}</headerCd><headerMsg>정상적으로 처리되었습니다.</headerMsg></msgHeader><msgBody>`;
 
@@ -169,4 +169,11 @@ test("경기 노선 정보 → 요약: 기점 평일 첫차·막차, 평일·토
   assert.equal(ts[0], 4 * 60 + 40 + 15);
   assert.equal(ts[1] - ts[0], 10);
   assert.equal(ggInfoSum({ response: { msgHeader: { resultCode: 4 } } }, "GGB1"), null);
+});
+
+test("교통안전공단 버스정보시스템 노선 버스 주소: 9자리 노선만 (2026-12-08)", () => {
+  assert.deepEqual(tsbisWebRequest("/w/tsbis/vehicles/371000011"), { id: "371000011", url: "https://www.tsbis.kr/api/routes/371000011/vehicles", ttl: 4 });
+  assert.equal(tsbisWebRequest("/w/tsbis/vehicles/37100001"), null);
+  assert.equal(tsbisWebRequest("/w/tsbis/vehicles/371000011/../x"), null);
+  assert.equal(tsbisWebRequest("/w/tsbis/stations/371000011"), null);
 });
