@@ -50,6 +50,29 @@ def test_route_line_detour_and_wide_snap():
     assert not n.accept(line, share, gap, stops)
 
 
+class PlazaRoads(FakeRoads):
+    """역 광장 정류장(35.004, 128.0): 150m 로 넓히고 광장을 돌아 나오는 넉넉한 기준이어야만 찾음"""
+
+    def snaps(self, q, k=4):
+        return [(0, 0, 0, q, 0)]
+
+    def between(self, a, b, factor=1.25, slack=60.0, dev=0.3):
+        if self.SNAP_M == n.FAR_SNAP_M and factor >= n.FAR_LIMITS[0] and dev >= n.FAR_LIMITS[2]:
+            return [(35.0025, 128.001), (35.0035, 128.001)]
+        return None
+
+
+def test_far_line_only_when_everything_else_fails():
+    stops = [(35.0, 128.0), (35.004, 128.0)]
+    line, share, gap = n.route_line(stops, PlazaRoads())
+    assert share == 1.0 and gap == 0
+    assert line == [stops[0], (35.0025, 128.001), (35.0035, 128.001), stops[1]]
+    # 보통 기준으로 찾히는 구간은 그 길 그대로 (넉넉한 기준을 쓰지 않음)
+    line, share, _ = n.route_line([(35.0, 128.0), (35.002, 128.0)], FakeRoads())
+    assert share == 1.0 and (35.001, 128.001) in line
+    assert not hasattr(PlazaRoads(), "SNAP_M") or PlazaRoads().SNAP_M == 35   # 넓힌 기준은 끝나면 되돌림
+
+
 # ── 도로중심선 (연속수치지형도 N3L_A0020000, UTM-K) ──
 def _shp_dbf(lines):
     """[(UTM-K 점들, 폭 m, 도로 구분)] → (shp 바이트, dbf 바이트): 실제 파일과 같은 모양의 작은 가짜"""

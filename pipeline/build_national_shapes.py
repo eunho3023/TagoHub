@@ -301,6 +301,26 @@ def pair_line(a, b, roads):
     return [a] + seg + [b] if seg else None
 
 
+FAR_SNAP_M = 150       # 역 광장·터미널 안 정류장(오송역 버스 승강장은 표준 도로에서 110~120m): 마지막에만 이만큼까지
+FAR_LIMITS = (1.0, 1000.0, 2.0)  # 그때는 광장을 돌아 나오는 길도: 직선보다 1km 더까지 (오송역 → 오송역북문삼거리: 직선 341m, 실제 약 1.26km).
+# 배수로 주면 긴 구간에서 엉뚱하게 크게 도는 길이 들어옴 (세종 430: 직선 1.6km → 5.8km)
+
+
+def far_line(a, b, roads):
+    """표준노드링크·도로중심선 둘 다 못 이은 구간만: 정류장을 FAR_SNAP_M 안 도로에 붙이고 넉넉한 기준으로 다시 찾음.
+    세종 1003·1005(반석역~오송역)가 오송역 정류장 몇 개 때문에 노선 길을 통째로 못 얻어 앱이 직선으로 그렸음 (2026-12-08).
+    다른 방법이 다 실패한 곳에만 써서 이미 그려지던 노선은 그대로"""
+    if roads is None:
+        return None
+    roads.SNAP_M = FAR_SNAP_M
+    try:
+        f, s, d = FAR_LIMITS
+        seg = roads.between(a, b, factor=f, slack=s, dev=d)
+    finally:
+        del roads.SNAP_M
+    return [a] + seg + [b] if seg else None
+
+
 def route_line(stops, roads, extra=None):
     """정류장 차례대로 도로로 이은 선, 도로로 이은 칸의 몫, 도로를 못 찾아 직선으로 남은 가장 긴 도로 밖 길이(m) (build_daegu_shapes.route_line 과 같은 모양).
     extra(도로중심선): 표준노드링크로 못 이은 정류장 사이만 이것으로 (도로 밖 길이도 촘촘한 이것으로 잼)"""
@@ -309,6 +329,8 @@ def route_line(stops, roads, extra=None):
         seg = pair_line(a, b, roads) if ic.meters(a, b) > 30 else [a, b]
         if not seg and extra is not None:
             seg = pair_line(a, b, extra)
+        if not seg:
+            seg = far_line(a, b, roads) or far_line(a, b, extra)
         if seg:
             matched += 1
         else:
