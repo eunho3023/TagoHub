@@ -145,6 +145,75 @@ def test_keep_reads_previous_shapes():
         assert n.read_shapes(pathlib.Path(d) / "없음.tsv") == {}
 
 
+# ── 전주 공식 그림 고치기: 회전교차로 한가운데를 가로지르는 구간만 도로로 ──
+C0 = (35.8135, 127.1476)            # 풍남문 언저리
+
+
+def _off(dx, dy):
+    """C0 에서 동쪽 dx m, 북쪽 dy m"""
+    return (C0[0] + dy / 111_000, C0[1] + dx / 88_000)
+
+
+RING = [_off(30 * n.math.cos(t * n.math.pi / 12), 30 * n.math.sin(t * n.math.pi / 12)) for t in range(25)]   # 반지름 30m
+
+
+class RingRoads:
+    """서쪽·동쪽 길 + 반지름 30m 회전교차로. detour: between 이 돌려줄 길 (None 이면 링 북쪽 반 바퀴)"""
+    CELL = (0.002, 0.0025)
+    SNAP_M = 35
+
+    def __init__(self, detour=None):
+        self.detour = detour
+        self.lines = [[_off(-300, 0), _off(-30, 0)], [_off(30, 0), _off(300, 0)], RING]
+
+    def snaps(self, q, k=4):
+        d = min(n.ic.dist_to_path(q, ln) for ln in self.lines)
+        return [(d, 0, 0, q, 0)] if d <= self.SNAP_M else []
+
+    def between(self, a, b, factor=1.25, slack=60.0, dev=0.3):
+        if self.detour is not None:
+            return self.detour
+        north = [p for p in reversed(RING[:13])]      # 서쪽(180도) → 북쪽 → 동쪽(0도)
+        return [a] + north + [b]
+
+
+def test_fix_cuts_goes_round_the_roundabout():
+    line = [_off(-200, 0), _off(200, 0)]            # 공식 그림: 섬 한가운데를 곧게
+    new, fixed = n.fix_cuts(line, RingRoads())
+    assert fixed == 1
+    assert min(n.ic.dist_to_path(C0, [p, q]) for p, q in zip(new, new[1:])) > 25     # 섬을 가로지르지 않음
+    assert m(new[0], line[0]) < 1 and m(new[-1], line[-1]) < 1                      # 앞뒤는 공식 그림 그대로
+    # 이쪽저쪽 오가는 길(지그재그)이면 고치지 않고 공식 그림 그대로
+    zig = [_off(-60, 0), _off(-20, 25), _off(20, -25), _off(60, 0)]
+    assert n.fix_cuts(line, RingRoads(detour=zig)) == (line, 0)
+    # 도로 위만 지나는 선은 그대로
+    on = [_off(-300, 0), _off(-40, 0)]
+    assert n.fix_cuts(on, RingRoads()) == (on, 0)
+
+
+def test_turns_back_and_jeonju_drawing():
+    assert n.turns_back([_off(0, 0), _off(100, 0), _off(100, 5), _off(0, 5)])          # U턴
+    assert not n.turns_back(RING[:19])                                                 # 회전교차로 3/4 바퀴
+    xml = ('<RFC30><routeList class="array"><list class="object"><linkId>1</linkId><vtxx type="string">127.1</vtxx>'
+           '<vtxy type="string">35.8</vtxy></list><list><vtxx>127.2</vtxx><vtxy>35.9</vtxy></list><list><vtxx>x</vtxx></list></routeList></RFC30>')
+    assert n.jeonju_drawing(xml) == [(35.8, 127.1), (35.9, 127.2)]
+    assert n.jeonju_drawing("<RFC30/>") is None
+
+
+def test_jeonju_lines_keeps_previous_without_centerlines():
+    """도로중심선이 없으면(노트북 러너) 고치지 않고, 지난 파일의 전주 줄을 지금 있는 노선만 그대로"""
+    import sqlite3, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        db = pathlib.Path(d) / "s.db"
+        c = sqlite3.connect(db)
+        c.executescript("CREATE TABLE stops (id TEXT, lat REAL, lng REAL); CREATE TABLE route_stops (route_id TEXT, seq INT, stop_id TEXT, lat REAL, lng REAL);"
+                        "INSERT INTO route_stops VALUES ('JUB305001814', 1, 's1', 35.81, 127.14), ('JUB305001814', 2, 's2', 35.82, 127.15);")
+        c.commit(); c.close()
+        prev = {"JUB305001814": "JUB305001814\tx\ty", "JUB305009999": "JUB305009999\tx\ty", "TSB1": "TSB1\tx\ty"}
+        got = n.jeonju_lines(None, None, db, "key", prev, log=lambda _m: None)
+        assert got == {"JUB305001814": prev["JUB305001814"]}
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

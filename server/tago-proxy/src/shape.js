@@ -705,9 +705,13 @@ async function gpsStored(db, id) {
  * 자료 조각 shapes/ 의 공공 자료 노선 길을 앱이 올린 모양보다 먼저 쓰는 노선 (2026-12-01):
  * 인천(ICB, 인천 BIS 링크 + 표준노드링크), 대구(DGB, 대구 버스 도로를 먼저 고른 표준노드링크),
  * 그 밖의 전국 노선(pipeline/build_national_shapes.py, 표준노드링크로 정류장 사이를 이은 길 — 조각에 있는 노선만).
- * 서울·경기·전주는 공식 경로 API 가 먼저(OFFICIAL_FIRST)
+ * 서울·경기는 공식 경로 API 가 먼저(OFFICIAL_FIRST).
+ * 전주(JUB)는 조각에 있으면 그것이 버스 위치(gps)·공식 그림보다 먼저: 전주시 공식 그림을 받아 풍남문 회전교차로처럼
+ * 도로 밖을 가로지르는 구간만 도로로 고친 선 (build_national_shapes.jeonju_lines, 2026-12-08). 고칠 곳이 없는 노선은 조각에 없어 공식 그림 그대로
  */
-export const FILE_FIRST = /^(?!SEB|GGB|JUB)[A-Z]{3}[0-9A-Za-z_-]{1,29}$/;
+export const FILE_FIRST = /^(?!SEB|GGB)[A-Z]{3}[0-9A-Za-z_-]{1,29}$/;
+/** 조각에 있으면 gps·공식 그림보다 먼저 쓰는 노선 (전주: 회전교차로를 고친 공식 그림) */
+export const FILE_BEFORE_GPS = /^JUB\d{9}$/;
 /** 자료 조각 shapes/{묶음}.json 의 공식 노선 길 (정류장 90% 가 100m 안을 지날 때만, 노선이 바뀌었으면 null) */
 export async function fileShape(env, id) {
   if (!FILE_FIRST.test(id) || !env.ASSETS) return null;
@@ -727,6 +731,12 @@ export async function handleShape(request, url, env, ctx, fetcher = fetch) {
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) return new Response("not allowed", { status: 404, headers: HEAD });
   // D1 이 안 되면(하루 읽기 한도 초과 등) 저장 없이 모양만 만들어 줌. 예전엔 표 만들기에서 오류가 나 노선 선이 아예 안 나왔음 (2026-12-02)
   const db = env.DB ? await ensureTable(env.DB).then(() => env.DB, () => null) : null;
+  // 전주: 회전교차로를 고친 공식 그림(자료 조각)이 있으면 가장 먼저 (버스 위치로 만든 모양도 풍남문 섬을 가로질렀음, 61번)
+  const fixedFile = FILE_BEFORE_GPS.test(id) ? await fileShape(env, id) : null;
+  if (fixedFile) {
+    if (url.searchParams.get("only") === "app") return new Response("official file shape", { status: 404, headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });
+    return new Response(JSON.stringify({ poly: fixedFile, src: "official" }), { headers: { ...HEAD, "Cache-Control": "public, max-age=3600" } });
+  }
   // 버스가 실제로 지나간 자리로 만든 모양(src/gps.js, sig 끝 ":g")이 있으면 그것이 가장 먼저 (실제 길·차로·회전교차로 그대로)
   const fromGps = db ? await gpsStored(db, id).catch(() => null) : null;
   if (fromGps) return new Response(JSON.stringify({ poly: fromGps, src: "gps" }), { headers: { ...HEAD, "Cache-Control": "public, max-age=300" } });

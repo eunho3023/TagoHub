@@ -408,9 +408,26 @@ test("인천: 자료 조각 공식 길이 정류장과 맞으면 앱 모양보�
   // 대구(DGB…)도 같은 방식
   const { FILE_FIRST } = await import("../src/shape.js");
   assert.ok(FILE_FIRST.test("DGB3000650005") && FILE_FIRST.test("ICB165000306") && !FILE_FIRST.test("SEB100100118"));
-  // 전국 노선(조각에 있을 때만 씀), 서울·경기·전주는 공식 경로가 먼저라 빼고
-  assert.ok(FILE_FIRST.test("TSB316000042") && FILE_FIRST.test("GMB10-230") && FILE_FIRST.test("BSB5200017000"));
-  assert.ok(!FILE_FIRST.test("GGB200000013") && !FILE_FIRST.test("JUB305001001") && !FILE_FIRST.test("../x"));
+  // 전국 노선(조각에 있을 때만 씀), 서울·경기는 공식 경로가 먼저라 빼고. 전주는 회전교차로를 고친 공식 그림이 조각에 있을 때 (2026-12-08)
+  assert.ok(FILE_FIRST.test("TSB316000042") && FILE_FIRST.test("GMB10-230") && FILE_FIRST.test("BSB5200017000") && FILE_FIRST.test("JUB305001001"));
+  assert.ok(!FILE_FIRST.test("GGB200000013") && !FILE_FIRST.test("SEB100100118") && !FILE_FIRST.test("../x"));
+});
+
+test("전주: 회전교차로를 고친 공식 그림(자료 조각)이 버스 위치 모양·전주시 그림보다 먼저, 없으면 예전 그대로", async () => {
+  const id = "JUB305001814";
+  const fixed = encode([[35.8133, 127.1472], [35.8137, 127.1474], [35.8138, 127.1479]], 5);
+  // 버스 위치로 만든 모양(sig 끝 :g)이 저장돼 있어도
+  const db = { prepare: (sql) => ({ run: async () => ({}), bind: () => ({ first: async () => (sql.includes("FROM shapes") ? { sig: "v7:a:g", poly: "gpspoly", made: 1 } : null) }) }) };
+  const envFor = (shapes) => ({ DB: db, ASSETS: { fetch: async (req) => ({ ok: true, json: async () => (req.url.includes("/shapes/") ? shapes : {}) }) } });
+  const ctx = { waitUntil() {} };
+  const noFetch = async () => { throw new Error("전주시 그림을 받으면 안 됨"); };
+  const got = await handleShape(null, new URL("https://x/w/shape/" + id), envFor({ [id]: fixed }), ctx, noFetch);
+  assert.deepEqual(await got.json(), { poly: fixed, src: "official" });
+  // 웹의 앱 모양 물음(only=app)은 404 → 웹이 자료 조각을 바로 씀
+  assert.equal((await handleShape(null, new URL("https://x/w/shape/" + id + "?only=app"), envFor({ [id]: fixed }), ctx, noFetch)).status, 404);
+  // 조각에 없으면(고칠 곳이 없던 노선) 예전처럼 버스 위치 모양
+  const old = await handleShape(null, new URL("https://x/w/shape/" + id), envFor({}), ctx, noFetch);
+  assert.deepEqual(await old.json(), { poly: "gpspoly", src: "gps" });
 });
 
 test("정류장이 바뀌어 저장 모양이 새 정류장을 안 지나면 열 때 다시 만듦 (movedStops)", async () => {

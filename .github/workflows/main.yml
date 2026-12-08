@@ -69,10 +69,12 @@ jobs:
         # 표준노드링크로 못 이은 정류장 사이를 그것으로 이음 (처음 한 번 시도마다 줄인 .cl 파일을 같은 폴더에 만듦).
         # 도로중심선은 메모리를 4GB 넘게 써서 노트북 러너(4GB)에는 두지 않고 큰 PC 에서 따로 돌려 올림 (2026-12-08).
         # 그래서 지금 Release 에 있는 길을 받아 --keep 으로 넘김: 이번에 못 그린 노선은 지난 길이 지금 정류장에 맞으면 그대로
+        # 전주: 전주시 공식 그림에서 회전교차로 등 도로 밖을 가로지르는 구간만 고친 선 (인증키 + 도로중심선이 있을 때만, 없으면 지난 줄 그대로)
         continue-on-error: true
         timeout-minutes: 240
         env:
           GH_TOKEN: ${{ github.token }}
+          TAGO_SERVICE_KEY: ${{ secrets.TAGO_SERVICE_KEY }}
         run: |
           zip="$TAGO_CACHE_DIR/NODELINKDATA.zip"
           cl="$TAGO_CACHE_DIR/centerlines"
