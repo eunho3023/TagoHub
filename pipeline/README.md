@@ -41,13 +41,17 @@
 
 ## 전국 노선 길 (자료 새로고침 때 자동)
 
-    python pipeline/build_national_shapes.py --nodelink NODELINKDATA.zip --db pipeline/out/bus_stops.db --out bus_route_shapes_kr.tsv
+    python pipeline/build_national_shapes.py --nodelink NODELINKDATA.zip --db pipeline/out/bus_stops.db --out bus_route_shapes_kr.tsv --centerlines 도로중심선폴더
     python pipeline/test_build_national_shapes.py
 
 - 서울·경기·전주(공식 경로 API)·인천·대구·시외(F…)를 뺀 전국 노선을 표준노드링크 도로로 정류장 사이를 이어 만듦.
   정류장 사이 90% 이상을 도로로 잇고 도로 밖 직선이 60m 안, 정류장이 모두 선 가까이일 때만 저장 (나머지는 서버가 카카오로)
 - `main.yml` 이 `_work\tagohub-cache\NODELINKDATA.zip` 이 있으면 돌려 Release `data-latest` 에 `bus_route_shapes_kr.tsv.gz` 로 올림 (약 40분).
   표준노드링크는 매달 새 파일을 그 자리에 바꿔 넣음
+- 마을길: 표준노드링크는 큰길 위주라 시골 노선의 절반쯤을 못 이음. 국토지리정보원 국토정보플랫폼(map.ngii.go.kr)의
+  연속수치지도 → 교통 → 도로중심선(`N3L_A0020000`)을 시도마다 받아 `_work\tagohub-cache\centerlines\` 에 두면,
+  표준노드링크로 못 이은 정류장 사이만 그것으로 이음 (폭 3m 넘는 길, 4m 안 되는 길은 멀게 침).
+  처음 한 번 시도마다 줄인 `.cl` 파일을 같은 폴더에 만들고 다음부터 그것을 씀. 해마다 새 판으로 바꿔 넣음
 - 웹 자료(`build_web_data.py`)가 받아 shapes/ 에 넣고, 서버(`FILE_FIRST`)·웹은 정류장과 맞을 때만 앱·카카오 모양보다 먼저 씀. 앱은 아직 카카오
 
 ## 지도 레이어 정보 저장본 (돌발·재난·CCTV 목록)
