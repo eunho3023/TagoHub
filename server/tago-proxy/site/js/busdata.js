@@ -237,6 +237,16 @@ export async function searchStopsByNo(query, limit = 20) {
 /** 노선 번호 표기 맞추기: 띄어쓰기·"-" 빼고 대문자 ("m 4108" → "M4108") */
 const routeKey = (s) => String(s || "").replace(/[\s-]/g, "").toUpperCase();
 /**
+ * 노선 번호가 검색어에 맞는지: 0 똑같음, 1 그 번호로 시작, -1 아님.
+ * 검색어에 "-" 가 있으면 "-" 까지 맞아야 함: 예전엔 "3-1" 을 "31" 로 바꿔 찾아 31번이 똑같은 번호로 줄줄이 나왔음 (2026-12-08)
+ */
+export function routeMatch(no, query) {
+  const dash = (s) => String(s || "").replace(/\s/g, "").toUpperCase();
+  const q = /-/.test(query) ? dash(query) : routeKey(query);
+  const k = /-/.test(query) ? dash(no) : routeKey(no);
+  return k === q ? 0 : k.startsWith(q) ? 1 : -1;
+}
+/**
  * 노선 번호로 (숫자가 든 검색어만, data/routes_by_no.json — 경기 노선은 "GG" 아래).
  * 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것. [{id, no, city, start, end, type, cityName}]
  */
@@ -248,9 +258,9 @@ export async function searchRoutes(query, limit = 30) {
   const hits = [];
   for (const [city, nos] of Object.entries(all || {})) {
     for (const [no, ids] of Object.entries(nos || {})) {
-      const k = routeKey(no);
-      if (!k.startsWith(q)) continue;
-      for (const id of ids) hits.push({ id, no, city: city === "GG" ? null : city, exact: k === q });
+      const m = routeMatch(no, query);
+      if (m < 0) continue;
+      for (const id of ids) hits.push({ id, no, city: city === "GG" ? null : city, exact: m === 0 });
     }
   }
   hits.sort((a, b) => (a.exact ? 0 : 1) - (b.exact ? 0 : 1) || a.no.length - b.no.length || naturalCompare(a.no, b.no));
