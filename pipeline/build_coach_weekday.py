@@ -1,0 +1,147 @@
+"""
+고속·시외버스 평일 시간표를 국가교통DB 대중교통 GTFS 에서 뽑아 앱·웹이 읽는 파일로 만든다.
+
+  python pipeline/build_coach_weekday.py [GTFS 폴더]      # 기본: pipeline/cache/gtfs (압축을 푼 폴더)
+
+- 자료: 한국교통연구원 국가교통DB(KTDB) "대중교통 GTFS 기반정보 (2025년 3월 평일 1일)", 정보공개 > 자료신청 > 교통분석자료로 받음.
+  기관이 밝힌 대로 ID 체계가 표준화되지 않은 파일럿 자료이고, 평일 하루치다. 도착 시각은 일부 계산한 값(초 단위가 붙음)이라 "약"으로 쓴다.
+- 국토교통부 고속·시외버스 API 는 고속은 오늘부터 3일, 시외는 당일만 주고 전주시외터미널 출발편 등은 빠져 있다 (2026-12-08 확인).
+  앱·웹은 그 API 가 0편일 때만 이 파일을 "평일 기준 시간표"로 보여 준다.
+- 고속·시외 노선: routes.txt 의 route_id 가 BR_ACC3_ 로 시작 (route_type 3).
+- 우리 터미널(app/src/main/assets/coach_terminals.tsv, 국토교통부 터미널 ID)과 GTFS 정류장은 좌표로 잇는다:
+  MATCH_M 안에서, 고속 터미널(NAEK…)은 "<시외>" 가 아닌 곳, 시외 터미널(NAI…)은 "<고속>" 이 아닌 곳 중 가장 가까운 곳
+  (우리 이름에 "시외"/"고속" 이 들어 있으면 그쪽을 따른다: NAEK609 전주시외 = 전주<시외>)
+  (전주 고속·시외 터미널은 312m 떨어진 다른 터미널). 이름에 "복합" 이 들어간 터미널은 MATCH_M 안 모두 (유성복합 = 유성 고속·시외).
+  고른 곳에서 SAME_M 안의 다른 정류장도 같은 곳으로 본다.
+
+결과 (app/src/main/assets/coach_weekday.tsv, 웹은 data/files 로 그대로):
+  V	202503
+  M	터미널ID	정류장번호,…
+  T	노선 이름	정류장번호@출발분@도착분;…      (분은 그날 0시부터, 자정 넘으면 1440 이상)
+"""
+import csv
+import math
+import os
+import sys
+from collections import defaultdict
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_GTFS = os.path.join(ROOT, "pipeline", "cache", "gtfs")
+TERMINALS = os.path.join(ROOT, "app", "src", "main", "assets", "coach_terminals.tsv")
+OUT = os.path.join(ROOT, "app", "src", "main", "assets", "coach_weekday.tsv")
+VERSION = "202503"
+PREFIX = "BR_ACC3_"
+MATCH_M = 800
+SAME_M = 100
+
+
+def meters(a, b):
+    x = (b[1] - a[1]) * 111320 * math.cos(math.radians((a[0] + b[0]) / 2))
+    y = (b[0] - a[0]) * 110540
+    return math.hypot(x, y)
+
+
+def minute(t):
+    """ "25:10:39" → 1510.65 → 반올림 1511 """
+    h, m, s = (int(x) for x in t.split(":"))
+    return round(h * 60 + m + s / 60)
+
+
+def rows(path):
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        yield from csv.DictReader(f)
+
+
+def match(terminals, stops):
+    """terminals [(id, 이름, 위도, 경도)], stops [(번호, 이름, 위도, 경도)] → {터미널ID: [정류장번호…]}"""
+    out = {}
+    for tid, name, la, lo in terminals:
+        near = sorted((meters((la, lo), (s[2], s[3])), s) for s in stops)
+        near = [(d, s) for d, s in near if d <= MATCH_M]
+        if not near:
+            continue
+        if "복합" in name:
+            picked = [s for _, s in near]
+        else:
+            if "시외" in name:
+                bad = "<고속>"
+            elif "고속" in name:
+                bad = "<시외>"
+            else:
+                bad = "<시외>" if tid.startswith("NAEK") else "<고속>"
+            ok = [(d, s) for d, s in near if bad not in s[1]] or near
+            first = ok[0][1]
+            picked = [s for _, s in near if s is first or (meters((first[2], first[3]), (s[2], s[3])) <= SAME_M and bad not in s[1])]
+        out[tid] = sorted({s[0] for s in picked})
+    return out
+
+
+def build(gtfs_dir, terminals):
+    """→ (터미널 묶음, 운행 [(노선 이름, [(정류장번호, 출발분, 도착분)…])…])"""
+    routes = {r["route_id"]: r["route_short_name"].strip() for r in rows(os.path.join(gtfs_dir, "routes.txt")) if r["route_id"].startswith(PREFIX)}
+    trips = {t["trip_id"]: t["route_id"] for t in rows(os.path.join(gtfs_dir, "trips.txt")) if t["route_id"] in routes}
+    times = defaultdict(list)
+    used = set()
+    with open(os.path.join(gtfs_dir, "stop_times.txt"), encoding="utf-8-sig", newline="") as f:
+        r = csv.reader(f)
+        head = next(r)
+        ti, ai, di, si, qi = (head.index(k) for k in ("trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence"))
+        for row in r:
+            if row[ti] in trips:
+                times[row[ti]].append((int(row[qi]), row[si], minute(row[ai]), minute(row[di])))
+                used.add(row[si])
+    stops = []
+    for s in rows(os.path.join(gtfs_dir, "stops.txt")):
+        if s["stop_id"] in used:
+            stops.append((s["stop_id"], s["stop_name"].strip(), float(s["stop_lat"]), float(s["stop_lon"])))
+    stops.sort()
+    index = {s[0]: i for i, s in enumerate(stops)}
+    numbered = [(index[s[0]], s[1], s[2], s[3]) for s in stops]
+    groups = match(terminals, numbered)
+    out = []
+    seen = set()
+    for tid in sorted(times, key=lambda t: (trips[t], t)):
+        seq = sorted(times[tid])
+        legs = tuple((index[s], dep, min(arr, dep)) for _, s, arr, dep in seq)
+        key = (routes[trips[tid]], legs)
+        if len(legs) < 2 or key in seen:
+            continue
+        seen.add(key)
+        out.append((routes[trips[tid]], list(legs)))
+    return groups, out
+
+
+def read_terminals(path=TERMINALS):
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            p = line.rstrip("\n").split("\t")
+            if len(p) >= 5 and p[0].startswith("NA"):
+                try:
+                    out.append((p[0], p[1].strip(), float(p[3]), float(p[4])))
+                except ValueError:
+                    pass
+    return out
+
+
+def write(path, groups, trips):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"V\t{VERSION}\n")
+        for tid in sorted(groups):
+            f.write(f"M\t{tid}\t{','.join(map(str, groups[tid]))}\n")
+        for name, legs in trips:
+            f.write(f"T\t{name}\t{';'.join(f'{s}@{d}@{a}' for s, d, a in legs)}\n")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    gtfs = argv[0] if argv else DEFAULT_GTFS
+    if not os.path.exists(os.path.join(gtfs, "stop_times.txt")):
+        raise SystemExit(f"{gtfs} 에 GTFS(stop_times.txt 등)가 없습니다. 국가교통DB 자료 압축을 그 폴더에 풀어 주세요.")
+    groups, trips = build(gtfs, read_terminals())
+    write(OUT, groups, trips)
+    print(f"터미널 {len(groups)}곳 연결, 운행 {len(trips)}회 → {OUT} ({os.path.getsize(OUT) // 1024}KB)")
+
+
+if __name__ == "__main__":
+    main()

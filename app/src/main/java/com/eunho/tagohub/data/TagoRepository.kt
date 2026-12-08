@@ -420,9 +420,21 @@ class TagoRepository(private val api: TagoApi) {
         cached("expGrades") { all(listOf(100)) { p, n -> api.expGrades(p, n) }.map(Mappers::grade) }
     }
 
-    suspend fun expTrips(dep: String, arr: String, date: LocalDate, grade: String?) = run {
-        all(listOf(300, 100), 5) { p, n -> api.expTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
-            .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
+    suspend fun expTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = "") =
+        weekdayIfEmpty(run {
+            all(listOf(300, 100), 5) { p, n -> api.expTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
+                .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
+        }, dep, arr, date, grade, depName, arrName)
+
+    /**
+     * 국토교통부 고속·시외 시간표가 0편(또는 실패)이면 국가교통DB 평일 기준 시간표 (CoachWeekday).
+     * 시외는 당일만·고속은 3일만 주고, 전주시외 출발편처럼 아예 빠진 터미널도 있음 (2026-12-08 확인). 등급을 고른 때는 쓰지 않음
+     */
+    private suspend fun weekdayIfEmpty(r: TagoResult<List<Trip>>, dep: String, arr: String, date: LocalDate, grade: String?, depName: String, arrName: String): TagoResult<List<Trip>> {
+        if (grade != null || (r is TagoResult.Success && r.data.isNotEmpty())) return r
+        val db = withContext(Dispatchers.IO) { runCatching { CoachWeekday.db() }.getOrNull() } ?: return r
+        val wk = CoachWeekday.trips(db, dep, arr, depName, arrName, date)
+        return if (wk.isEmpty()) r else TagoResult.Success(wk)
     }
 
     // ───────────────────────── 시외버스 ─────────────────────────
@@ -440,10 +452,11 @@ class TagoRepository(private val api: TagoApi) {
         cached("suburbGrades") { all(listOf(100)) { p, n -> api.suburbGrades(p, n) }.map(Mappers::grade) }
     }
 
-    suspend fun suburbTrips(dep: String, arr: String, date: LocalDate, grade: String?) = run {
-        all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
-            .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
-    }
+    suspend fun suburbTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = "") =
+        weekdayIfEmpty(run {
+            all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
+                .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
+        }, dep, arr, date, grade, depName, arrName)
 
     // ───────────────────────── 고속버스 실시간 도착 ─────────────────────────
 
