@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -246,7 +246,7 @@ test("누른 곳 이름: 마트는 업종이 마트인 것 먼저, 마트 안 �
 test("누른 곳 이름: 물어볼 말·지번·이름 다듬기", () => {
   assert.deepEqual(landmarkQueries("전주시청"), []);
   assert.deepEqual(landmarkQueries("E마트").map((q) => q[0]), ["마트", "홈플러스", "백화점"]);
-  assert.deepEqual(landmarkQueries("").map((q) => q[0]), ["학교", "마트", "홈플러스", "백화점"]);
+  assert.deepEqual(landmarkQueries("").map((q) => q[0]), ["학교", "아파트", "마트", "홈플러스", "백화점"]);
   assert.deepEqual(landmarkQueries("101동").map((q) => q[0])[0], "학교");
   assert.equal(parcelKey("전북특별자치도 전주시 완산구 효자동1가 431-5 대"), "효자동1가 431-5");
   assert.equal(parcelKey("경기도 화성시 서신면 상안리 산 872"), "상안리 산872");
@@ -268,7 +268,21 @@ test("/w/pub/where: 건물 이름 없는 학교 땅이면 장소 검색으로 �
     const w = await pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137").run({ VWORLD_KEY: "k" }, get);
     return { name: w.name, asked: asked.length };
   };
-  assert.deepEqual(await run(""), { name: "전주중앙초등학교", asked: 5 });
+  assert.deepEqual(await run(""), { name: "전주중앙초등학교", asked: 6 });
   assert.deepEqual(await run("전주중앙초등학교"), { name: "전주중앙초등학교", asked: 1 });
-  assert.deepEqual(await run("2동"), { name: "전주중앙초등학교", asked: 5 });
+  assert.deepEqual(await run("2동"), { name: "전주중앙초등학교", asked: 6 });
+});
+
+test("누른 곳 이름: 아파트 단지 이름 글자(건물 밖)를 누르면 단지 이름, 단지 안이면 옆 학교보다 그 땅 건물 이름", () => {
+  const apt = poi("에코시티더샵아파트", "시설구역경계 > 아파트단지", 35.872076, 127.128663, "전북특별자치도 전주시 덕진구 송천동2가 1338");
+  const at = { parcel: "전북특별자치도 전주시 덕진구 송천동2가 1338" };
+  assert.equal(whereLandmark([apt], 35.87210, 127.12870, at), "에코시티더샵아파트");
+  // 다른 땅·건물이 있는 곳에서는 단지 이름을 쓰지 않음
+  assert.equal(whereLandmark([apt], 35.87210, 127.12870, { parcel: "송천동2가 1400", road: "세병로 1" }), null);
+  // 단지 안(건물 없는 땅): 100m 떨어진 다른 땅 학교보다 그 땅에 등록된 건물 이름
+  const school = poi("단국공업고등학교", "중앙행정기관 > 교육부 > 고등학교", 37.4956, 127.0570, "서울특별시 강남구 대치동 1000");
+  assert.equal(whereLandmark([school], 37.4947, 127.0570, { parcel: "서울특별시 강남구 대치동 1027", parcelName: "래미안 대치 팰리스" }), "래미안 대치 팰리스");
+  assert.equal(whereLandmark([school], 37.4947, 127.0570, { parcel: "서울특별시 강남구 대치동 1027" }), "단국공업고등학교");
+  assert.equal(parcelBuilding(vw([{ address: { bldnm: "", parcel: "대치동 1027-1" } }, { address: { bldnm: "래미안 대치 팰리스", parcel: "서울특별시 강남구 대치동 1027" } }]), "서울특별시 강남구 대치동 1027"), "래미안 대치 팰리스");
+  assert.equal(parcelBuilding(vw([{ address: { bldnm: "래미안", parcel: "대치동 1027-1" } }]), "서울특별시 강남구 대치동 1027"), null);
 });
