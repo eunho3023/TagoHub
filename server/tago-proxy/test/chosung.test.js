@@ -27,3 +27,14 @@ test("검색 파일: 앞 두 글자의 초성", () => {
   assert.ok(hasInitials("ㄱㄴ") && !hasInitials("강남"));
 });
 
+
+test("노선 번호 검색: '-' 가 있으면 '-' 까지 맞아야 함 (3-1 → 31번 안 나옴)", async () => {
+  const { routeMatch } = await import("../site/js/busdata.js");
+  assert.equal(routeMatch("31", "3-1"), -1);
+  assert.equal(routeMatch("3-1", "3-1"), 0);
+  assert.equal(routeMatch("3-1(고산)", "3-1"), 1);
+  assert.equal(routeMatch("13-1", "3-1"), -1);
+  assert.equal(routeMatch("M4108", "m 4108"), 0);
+  assert.equal(routeMatch("3-1", "31"), 0);   // '-' 없이 쳐도 3-1 은 나옴
+  assert.equal(routeMatch("310", "31"), 1);
+});
