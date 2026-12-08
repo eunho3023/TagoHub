@@ -286,6 +286,37 @@ async function kakaoPiece(part, routeNo, key, fetcher) {
     return length(p) <= length(part) * 2.2 + 300 ? p : null;
   } catch (_) { return null; }
 }
+// ── 카카오 하루 사용량 (앱·웹 대중교통 길찾기와 같은 키라, 예약 작업이 다 쓰면 사용자 길찾기가 "API limit has been exceeded" 로 막힘, 2026-12-08) ──
+// 예약 작업은 하루(한국 날짜)에 KAKAO_SHAPE_DAILY 번까지만 카카오를 묻고, 카카오가 한도 초과라고 하면 그날 밤 12시까지 묻지 않음.
+// 기록은 D1 shape_meta 'kakao' = {"day":"2026-12-08","n":123,"off":false}
+export const KAKAO_SHAPE_DAILY = 300;
+export const kstDay = (now) => new Date(now + 9 * 3600e3).toISOString().slice(0, 10);
+export const kakaoLimitText = (t) => /limit/i.test(String(t || "")) || /"code"\s*:\s*-10\b/.test(String(t || ""));
+export async function kakaoQuota(db, now) {
+  const row = await db.prepare("SELECT v FROM shape_meta WHERE k = 'kakao'").first().catch(() => null);
+  let q = null;
+  try { q = JSON.parse(row?.v || "null"); } catch (_) { q = null; }
+  const day = kstDay(now);
+  return q && q.day === day ? { day, n: +q.n || 0, off: !!q.off } : { day, n: 0, off: false };
+}
+export const kakaoSpent = (q, budget) => !!q && (q.off || q.n >= budget);
+/** 카카오 요청을 세고, 한도에 닿았거나 카카오가 한도 초과라고 하면 더 묻지 않는 fetcher */
+export function kakaoCounter(fetcher, q, budget) {
+  return async (u, o) => {
+    if (!String(u).includes("dapi.kakao.com")) return fetcher(u, o);
+    if (kakaoSpent(q, budget)) return { ok: false, status: 429, json: async () => ({}), text: async () => "" };
+    q.n++;
+    const r = await fetcher(u, o);
+    if (r && !r.ok && r.status !== 401 && typeof r.clone === "function") {
+      const t = await r.clone().text().catch(() => "");
+      if (kakaoLimitText(t)) q.off = true;
+    }
+    return r;
+  };
+}
+async function saveQuota(db, q) {
+  await db.prepare("INSERT OR REPLACE INTO shape_meta (k, v) VALUES ('kakao', ?)").bind(JSON.stringify(q)).run();
+}
 /** 구간 하나: 카카오 경로, 못 받으면 OSRM, 그것도 못 받으면 직선 */
 async function kakaoPart(part, routeNo, key, fetcher) {
   const k = await kakaoPiece(part, routeNo, key, fetcher);
@@ -897,37 +928,49 @@ export async function shapeCron(env, fetcher = fetch, now = Date.now()) {
   const routeNo = cleanNo(job.no) || (await dataRouteNo(env, id));
   const useKakao = !!(routeNo && (env.KAKAO_REST_KEY || "").trim());
   const sig = signature(stops) + (useKakao ? ":k" : "");
-  const have = await storedShape(env.DB, id, sig);
-  if (have && !have.interim && !have.stale) {
-    await env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
-    return { id, already: true };
+  // 카카오를 쓰는 노선은 오늘 몫을 다 썼으면 기다림 (OSRM 으로 만들면 다음 날 다시 카카오로 만들어야 해서 줄에 그대로 둠)
+  const budget = +env.KAKAO_SHAPE_DAILY || KAKAO_SHAPE_DAILY;
+  const quota = useKakao ? await kakaoQuota(env.DB, now) : null;
+  if (kakaoSpent(quota, budget)) return { id, kakaoWait: true };
+  if (quota) fetcher = kakaoCounter(fetcher, quota, budget);
+  try {
+    return await shapeJob();
+  } finally {
+    if (quota) await saveQuota(env.DB, quota).catch(() => {});
   }
-  const save = async (poly, s) => env.DB.prepare("INSERT OR REPLACE INTO shapes (route_id, sig, poly, made) VALUES (?, ?, ?, ?)").bind(id, s, poly, Math.floor(Date.now() / 1000)).run();
-  const dequeue = async () => env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
-  // 긴 노선: 공식 모양이 맞으면 그것, 아니면 카카오 경로를 여러 분에 나눠 이어 만듦
-  if (useKakao && longForKakao(stops)) {
-    let used = 0;
-    const limited = async (u, o) => (++used > SUBREQ_BUDGET ? { ok: false } : fetcher(u, o));
-    if (!have || have.stale) {
-      const official = await officialShape(env, id, limited);
-      if (official && fitsStops(official, stops, 120, 0.8)) { await save(encode(official, 5), sig); await dequeue(); return { id, saved: true, official: true }; }
+  async function shapeJob() {
+    const have = await storedShape(env.DB, id, sig);
+    if (have && !have.interim && !have.stale) {
+      await env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
+      return { id, already: true };
     }
-    const step = await kakaoStep(env.DB, id, sig, stops, routeNo, (env.KAKAO_REST_KEY || "").trim(), limited);
-    if (!step.done) return { id, step: step.next, of: step.of };
-    if (step.shape && fitsStops(step.shape, stops)) { await save(encode(step.shape, 5), sig); await dequeue(); return { id, saved: true, kakao: true }; }
-    // 카카오로 못 만듦: 임시 모양이 있으면 그대로 두고, 없으면 아래에서 OSRM 으로
-    if (have && !have.stale) { await dequeue(); return { id, kept: true }; }
+    const save = async (poly, s) => env.DB.prepare("INSERT OR REPLACE INTO shapes (route_id, sig, poly, made) VALUES (?, ?, ?, ?)").bind(id, s, poly, Math.floor(Date.now() / 1000)).run();
+    const dequeue = async () => env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
+    // 긴 노선: 공식 모양이 맞으면 그것, 아니면 카카오 경로를 여러 분에 나눠 이어 만듦
+    if (useKakao && longForKakao(stops)) {
+      let used = 0;
+      const limited = async (u, o) => (++used > SUBREQ_BUDGET ? { ok: false } : fetcher(u, o));
+      if (!have || have.stale) {
+        const official = await officialShape(env, id, limited);
+        if (official && fitsStops(official, stops, 120, 0.8)) { await save(encode(official, 5), sig); await dequeue(); return { id, saved: true, official: true }; }
+      }
+      const step = await kakaoStep(env.DB, id, sig, stops, routeNo, (env.KAKAO_REST_KEY || "").trim(), limited);
+      if (!step.done) return { id, step: step.next, of: step.of };
+      if (step.shape && fitsStops(step.shape, stops)) { await save(encode(step.shape, 5), sig); await dequeue(); return { id, saved: true, kakao: true }; }
+      // 카카오로 못 만듦: 임시 모양이 있으면 그대로 두고, 없으면 아래에서 OSRM 으로
+      if (have && !have.stale) { await dequeue(); return { id, kept: true }; }
+    }
+    const made = await makeShape(id, stops, routeNo, env, fetcher);
+    // 다 만들었거나 여러 번 해도 직선이 남으면(그 구간은 길이 없음) 저장하고 줄에서 뺌
+    if (made.shape && (!made.partial || job.tries + 1 >= MAX_TRIES)) {
+      await save(encode(made.shape, 5), sig);
+      await env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
+      // 직선이 남은 채 저장: 그 조각만 다른 차례(바깥 요청을 새로 받음)에 길로
+      if (made.partial) await noteFix(env.DB, id, job.city);
+      return { id, saved: true, partial: made.partial };
+    }
+    if (job.tries + 1 >= MAX_TRIES) await env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
+    else await env.DB.prepare("UPDATE shape_queue SET tries = tries + 1, at = ? WHERE route_id = ?").bind(Math.floor(Date.now() / 1000), id).run();
+    return { id, retry: true };
   }
-  const made = await makeShape(id, stops, routeNo, env, fetcher);
-  // 다 만들었거나 여러 번 해도 직선이 남으면(그 구간은 길이 없음) 저장하고 줄에서 뺌
-  if (made.shape && (!made.partial || job.tries + 1 >= MAX_TRIES)) {
-    await save(encode(made.shape, 5), sig);
-    await env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
-    // 직선이 남은 채 저장: 그 조각만 다른 차례(바깥 요청을 새로 받음)에 길로
-    if (made.partial) await noteFix(env.DB, id, job.city);
-    return { id, saved: true, partial: made.partial };
-  }
-  if (job.tries + 1 >= MAX_TRIES) await env.DB.prepare("DELETE FROM shape_queue WHERE route_id = ?").bind(id).run();
-  else await env.DB.prepare("UPDATE shape_queue SET tries = tries + 1, at = ? WHERE route_id = ?").bind(Math.floor(Date.now() / 1000), id).run();
-  return { id, retry: true };
 }

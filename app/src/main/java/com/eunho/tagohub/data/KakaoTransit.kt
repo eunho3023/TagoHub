@@ -112,8 +112,16 @@ object KakaoTransit {
         return plans.map(::key).distinct().mapNotNull { best[it] }
     }
 
+    /** 카카오 하루 사용 한도를 넘었을 때의 결과 코드 (응답 HTTP 400 {"errorType":"BadRequest","message":"API limit has been exceeded.","code":-10}) */
+    const val LIMIT = "LIMIT"
+
+    /** 오류 응답이 하루 한도 초과인지 */
+    fun limited(body: String): Boolean =
+        body.contains("API limit has been exceeded", ignoreCase = true) || Regex(""""code"\s*:\s*-10\b""").containsMatchIn(body)
+
     /** 결과 코드를 사용자 문구로 (경로가 없을 때) */
     fun message(status: String): String? = when (status) {
+        LIMIT -> "오늘 카카오 대중교통 길찾기 사용량이 다 찼어요. 밤 12시가 지나면 다시 찾을 수 있어요."
         "EQUAL_POINTS" -> "출발지와 도착지가 같습니다."
         "STARTNODES_NULL" -> "출발지 근처에 대중교통이 없습니다."
         "ENDNODES_NULL" -> "도착지 근처에 대중교통이 없습니다."

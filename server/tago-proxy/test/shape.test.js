@@ -444,3 +444,60 @@ test("카카오 모양: 길찾기가 끊긴 자리에서 정류장까지 곧게 
   assert.equal(r.fixed, 1);
   assert.equal(r.line.length, 4);
 });
+
+test("예약 작업의 카카오 하루 사용량: 정한 수까지만 묻고, 한도 초과라고 하면 그날은 더 묻지 않음", async () => {
+  const { kakaoCounter, kakaoQuota, kakaoSpent, kakaoLimitText, kstDay } = await import("../src/shape.js");
+  assert.equal(kstDay(Date.UTC(2026, 11, 7, 15, 30)), "2026-12-08");   // 한국 0시 30분
+  assert.ok(kakaoLimitText('{"errorType":"BadRequest","message":"API limit has been exceeded.","code":-10}'));
+  assert.ok(!kakaoLimitText('{"errorType":"InvalidArgument","code":-2}'));
+  let asked = 0;
+  const kakaoOk = async (u) => { if (u.includes("dapi.kakao.com")) asked++; return { ok: true, status: 200 }; };
+  const q = { day: "2026-12-08", n: 0, off: false };
+  const f = kakaoCounter(kakaoOk, q, 2);
+  await f("https://dapi.kakao.com/v2/routing/publictraffic?a");
+  await f("https://router.project-osrm.org/x");   // 카카오가 아닌 것은 세지 않음
+  await f("https://dapi.kakao.com/v2/routing/publictraffic?b");
+  const r = await f("https://dapi.kakao.com/v2/routing/publictraffic?c");
+  assert.equal(r.ok, false);
+  assert.equal(asked, 2);
+  assert.ok(kakaoSpent(q, 2));
+  // 카카오가 한도 초과라고 하면 남은 몫이 있어도 멈춤
+  const limitRes = () => ({ ok: false, status: 400, clone: () => ({ text: async () => '{"message":"API limit has been exceeded.","code":-10}' }) });
+  const q2 = { day: "2026-12-08", n: 0, off: false };
+  const g = kakaoCounter(async () => limitRes(), q2, 100);
+  await g("https://dapi.kakao.com/v2/routing/publictraffic?a");
+  assert.equal(q2.off, true);
+  assert.ok(kakaoSpent(q2, 100));
+  // 날이 바뀌면 새로
+  const db = { prepare: () => ({ first: async () => ({ v: JSON.stringify({ day: "2026-12-07", n: 300, off: true }) }) }) };
+  assert.deepEqual(await kakaoQuota(db, Date.UTC(2026, 11, 7, 15, 30)), { day: "2026-12-08", n: 0, off: false });
+  assert.deepEqual(await kakaoQuota(db, Date.UTC(2026, 11, 7, 14, 30)), { day: "2026-12-07", n: 300, off: true });
+});
+
+test("예약 작업: 카카오 몫을 다 쓴 날은 카카오 노선을 만들지 않고 줄에 그대로 둠", async () => {
+  const { shapeCron } = await import("../src/shape.js");
+  const queue = new Map([["R1", { route_id: "R1", city: "35010", no: "104", prio: 0, tries: 0 }]]);
+  const meta = new Map([["ver", "13"], ["kakao", JSON.stringify({ day: "2026-12-08", n: 0, off: true })]]);
+  const route = { no: "104", city: "35010", stops: [[1, "A", "가", 36.0, 127.0, "0"], [2, "B", "나", 36.01, 127.0, "0"]] };
+  let fetched = 0;
+  const db = {
+    prepare: (sql) => {
+      const exec = (a) => ({
+        first: async () => {
+          if (sql.startsWith("SELECT v FROM shape_meta")) { const k = /k = '(\w+)'/.exec(sql)[1]; return meta.has(k) ? { v: meta.get(k) } : null; }
+          if (sql.startsWith("SELECT route_id, city, no, tries FROM shape_queue")) return [...queue.values()][0] || null;
+          return null;
+        },
+        all: async () => ({ results: [] }),
+        run: async () => { if (sql.startsWith("DELETE FROM shape_queue")) queue.delete(a[0]); },
+      });
+      return { bind: (...a) => exec(a), run: async () => {}, first: async () => exec([]).first(), all: async () => exec([]).all() };
+    },
+  };
+  const env = { DB: db, KAKAO_REST_KEY: "k", ASSETS: { fetch: async (req) => ({ ok: true, json: async () => (req.url.includes("/routes/") ? { R1: route } : {}) }) } };
+  // 홀수 분 + 한국 2026-12-08 낮
+  const r = await shapeCron(env, async () => { fetched++; return { ok: false }; }, Date.UTC(2026, 11, 8, 3, 1));
+  assert.equal(r.kakaoWait, true);
+  assert.ok(queue.has("R1"));
+  assert.equal(fetched, 0);
+});
