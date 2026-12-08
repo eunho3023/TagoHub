@@ -17,8 +17,6 @@ data class Trip(
     /** 기차: 조회한 출발·도착역 ID (정차역·환승 찾기에 씀) */
     val depId: String? = null,
     val arrId: String? = null,
-    /** 고속·시외 평일 기준 시간표(CoachWeekday)처럼 국토교통부 자료가 아닐 때 요금 칸 대신 보여 줄 말. 있으면 도착은 "약" */
-    val note: String? = null,
 )
 
 // ── 고속버스 실시간 도착 ───────────────────────────────────
