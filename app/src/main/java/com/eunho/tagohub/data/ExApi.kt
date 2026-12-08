@@ -173,6 +173,8 @@ object ExMapLayers {
 
     /** VDS(차량 검지기) 위치 파일 assets/ex_vds.json 내용을 읽는 방법. 앱 시작 때 지정 (pipeline/build_ex_vds.py 가 만듦) */
     @Volatile var vdsJson: (() -> String)? = null
+    /** 두 검지기 사이를 고속도로 위로 잇는 선 (앱 시작 때 지정, RoadLinkIndex.highwayPath). 못 이으면 null */
+    @Volatile var roadRoute: ((LatLng, LatLng) -> List<LatLng>?)? = null
     private var vdsCache: Map<String, Pair<Double, Double>>? = null
 
     /** 위치 목록은 10분, 실시간 정보(전광판 문구·정체)는 짧게 */
@@ -187,10 +189,32 @@ object ExMapLayers {
     private val cache = HashMap<String, Pair<Long, List<ItsRoadFeature>>>()
 
     /** 큰 목록(수백~천 건)이라 10분 동안 메모리에 둠 */
+    /** 고속도로 소통 실시간 행 (2분 기억) */
+    private var flowRows: Pair<Long, List<Map<String, String>>>? = null
+
+    /** 이보다 좁은 화면에서만 소통 선을 도로 위로 이음 (넓으면 검지기가 많아 계산이 길고, 직선도 티가 안 남) */
+    private const val FLOW_ROUTE_MAX_SPAN = 0.6
+
+    /**
+     * 고속도로 소통을 지도 범위 [box] (남, 서, 북, 동) 안만: 좁은 화면이면 검지기 사이를 고속도로 위로 이음.
+     * 전국을 한 번에 이으면 처음 계산이 길어(휴대폰에서 수 초) 화면 둘레의 검지기만 씀
+     */
+    suspend fun flowIn(box: DoubleArray, repo: ExRepository = ExRepository()): List<ItsRoadFeature> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val rows = synchronized(cache) { flowRows?.takeIf { now - it.first < cacheMs(FLOW) }?.second }
+            ?: repo.all("/openapi/odtraffic/trafficAmountByRealtime").also { synchronized(cache) { flowRows = now to it } }
+        val coords = vdsCoords()
+        val dLat = (box[2] - box[0]) * 0.3
+        val dLng = (box[3] - box[1]) * 0.3
+        val near = coords.filterValues { (la, ln) -> la in (box[0] - dLat)..(box[2] + dLat) && ln in (box[1] - dLng)..(box[3] + dLng) }
+        val narrow = box[2] - box[0] <= FLOW_ROUTE_MAX_SPAN && box[3] - box[1] <= FLOW_ROUTE_MAX_SPAN
+        flowFeatures(rows.filter { it["vdsId"] in near }, near, roadRoute.takeIf { narrow })
+    }
+
     suspend fun features(layer: String, repo: ExRepository = ExRepository()): List<ItsRoadFeature> {
         val now = System.currentTimeMillis()
         synchronized(cache) { cache[layer]?.takeIf { now - it.first < cacheMs(layer) }?.let { return it.second } }
-        val list = when (layer) {
+        val list = withContext(Dispatchers.IO) { when (layer) {
             // 위치(휴게소·영업소·IC)는 앱 안 파일 먼저 (pipeline/build_api_files.py), 없으면 API
             REST -> rest(placeRows(REST) ?: repo.all("/openapi/locationinfo/locationinfoRest"))
             TOLL -> toll(placeRows(TOLL) ?: repo.all("/openapi/locationinfo/locationinfoUnit"))
@@ -201,7 +225,7 @@ object ExMapLayers {
             FLOW -> flowFeatures(repo.all("/openapi/odtraffic/trafficAmountByRealtime"), vdsCoords())
             SAFE -> safe(repo.all("/openapi/safeDriving/safeDrivingSupport"))
             else -> emptyList()
-        }
+        } }
         synchronized(cache) { cache[layer] = now to list }
         return list
     }
@@ -313,12 +337,34 @@ object ExMapLayers {
      * 고속도로 소통을 도로 위의 색 선으로. 검지기 ID(노선·방향 + 순번)가 같은 노선·방향끼리 순번대로 이어지므로,
      * 이웃한 두 검지기 사이를 가운데에서 반씩 나눠 각자 자기 소통등급 색으로 칠한다. 선으로 못 잇는 검지기(이웃이 없음)는 [flow] 의 점으로.
      */
-    fun flowFeatures(rows: List<Map<String, String>>, coords: Map<String, Pair<Double, Double>>): List<ItsRoadFeature> {
-        val (lines, used) = flowLines(rows, coords)
+    fun flowFeatures(rows: List<Map<String, String>>, coords: Map<String, Pair<Double, Double>>, route: ((LatLng, LatLng) -> List<LatLng>?)? = null): List<ItsRoadFeature> {
+        val (lines, used) = flowLines(rows, coords, route)
         return lines + flow(rows.filter { it["vdsId"] !in used }, coords)
     }
 
-    fun flowLines(rows: List<Map<String, String>>, coords: Map<String, Pair<Double, Double>>): Pair<List<ItsRoadFeature>, Set<String>> {
+    /** 선을 길이로 반 나눔 (앞 반, 뒤 반: 가운데 점을 둘 다 가짐) */
+    fun splitHalf(pts: List<LatLng>): Pair<List<LatLng>, List<LatLng>> {
+        if (pts.size < 2) return pts to pts
+        val seg = (0 until pts.size - 1).map { com.eunho.tagohub.core.Geo.meters(pts[it].lat, pts[it].lng, pts[it + 1].lat, pts[it + 1].lng) }
+        var left = seg.sum() / 2
+        for (i in seg.indices) {
+            if (left <= seg[i] || i == seg.lastIndex) {
+                val f = if (seg[i] == 0.0) 0.0 else (left / seg[i]).coerceIn(0.0, 1.0)
+                val mid = LatLng(pts[i].lat + (pts[i + 1].lat - pts[i].lat) * f, pts[i].lng + (pts[i + 1].lng - pts[i].lng) * f)
+                return (pts.subList(0, i + 1) + mid) to (listOf(mid) + pts.subList(i + 1, pts.size))
+            }
+            left -= seg[i]
+        }
+        return pts to pts
+    }
+
+    /** 고속도로 위로 못 이은 두 검지기는 이보다 가까울 때만 직선으로 (먼 직선은 산·마을을 가로질러 보였음, 사용자 제보 2026-12-08) */
+    private const val FLOW_STRAIGHT_MAX_M = 1_500.0
+
+    /**
+     * [route] 가 있으면 이웃 검지기 사이를 고속도로 위의 선으로 (없거나 못 이으면 [FLOW_STRAIGHT_MAX_M] 안에서만 직선).
+     */
+    fun flowLines(rows: List<Map<String, String>>, coords: Map<String, Pair<Double, Double>>, route: ((LatLng, LatLng) -> List<LatLng>?)? = null): Pair<List<ItsRoadFeature>, Set<String>> {
         // 검지기마다 가장 나쁜 등급(같으면 가장 느린 것) 한 줄
         val byVds = rows.filter { it["grade"] in setOf("1", "2", "3") && (it["vdsId"]?.length ?: 0) > 5 && it["vdsId"] in coords }
             .groupBy { it["vdsId"]!! }
@@ -332,6 +378,7 @@ object ExMapLayers {
             var grade = 0
             var first: Map<String, String>? = null
             var part = 0
+            var steps = 0
             fun flush() {
                 if (path.size >= 2 && first != null) {
                     val r = first!!
@@ -350,23 +397,33 @@ object ExMapLayers {
                 }
                 path = ArrayList()
                 first = null
+                steps = 0
             }
             fun add(g: Int, row: Map<String, String>, pts: List<LatLng>) {
-                if (path.isNotEmpty() && (g != grade || path.size >= FLOW_MAX_POINTS || path.last() != pts.first())) flush()
+                // 한 선은 검지기 반 구간 [FLOW_MAX_POINTS]-1 개까지 (도로 모양 점 수와 상관없이)
+                if (path.isNotEmpty() && (g != grade || steps >= FLOW_MAX_POINTS - 1 || path.last() != pts.first())) flush()
                 if (path.isEmpty()) { grade = g; first = row; path.add(pts.first()) }
                 path.addAll(pts.drop(1))
+                steps++
             }
             for (i in 0 until chain.size - 1) {
                 val a = chain[i]
                 val b = chain[i + 1]
                 val pa = coords[a]!!
                 val pb = coords[b]!!
-                if (com.eunho.tagohub.core.Geo.meters(pa.first, pa.second, pb.first, pb.second) > FLOW_MAX_GAP_M) { flush(); continue }
+                val gap = com.eunho.tagohub.core.Geo.meters(pa.first, pa.second, pb.first, pb.second)
+                if (gap > FLOW_MAX_GAP_M) { flush(); continue }
+                val la = LatLng(pa.first, pa.second)
+                val lb = LatLng(pb.first, pb.second)
+                val onRoad = route?.invoke(la, lb)?.takeIf { it.size >= 2 }
+                if (onRoad == null && route != null && gap > FLOW_STRAIGHT_MAX_M) { flush(); continue }
+                // 도로 위 선의 양 끝을 검지기 자리로 (이웃 구간과 끝점이 같아야 한 선으로 이어짐)
+                val line = onRoad?.let { listOf(la) + it.subList(1, it.size - 1) + lb } ?: listOf(la, lb)
+                val (h1, h2) = splitHalf(line)
                 val ra = byVds[a]!!
                 val rb = byVds[b]!!
-                val mid = LatLng((pa.first + pb.first) / 2, (pa.second + pb.second) / 2)
-                add(ra["grade"]!!.toInt(), ra, listOf(LatLng(pa.first, pa.second), mid))
-                add(rb["grade"]!!.toInt(), rb, listOf(mid, LatLng(pb.first, pb.second)))
+                add(ra["grade"]!!.toInt(), ra, h1)
+                add(rb["grade"]!!.toInt(), rb, h2)
                 used += a
                 used += b
             }

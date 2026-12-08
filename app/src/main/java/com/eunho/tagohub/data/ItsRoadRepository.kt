@@ -316,6 +316,12 @@ class ItsRoadRepository(
     suspend fun features(layer: String, south: Double, west: Double, north: Double, east: Double): List<ItsRoadFeature> {
         validateBounds(south, west, north, east)
         // 한국도로공사 위치 데이터(휴게소·영업소·IC·전광표지판): 전국 목록을 받아 지도 범위만
+        // 고속도로 소통: 화면 둘레만, 좁으면 고속도로 위로 이은 선 (선 가운데가 범위 밖이어도 걸치면 보임)
+        if (layer == ExMapLayers.FLOW) {
+            return ExMapLayers.flowIn(doubleArrayOf(south, west, north, east)).filter { f ->
+                f.path?.any { it.lat in south..north && it.lng in west..east } ?: (f.lat in south..north && f.lng in west..east)
+            }
+        }
         if (layer in ExMapLayers.IDS) {
             return ExMapLayers.features(layer).filter { it.lat in south..north && it.lng in west..east }
         }

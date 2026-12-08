@@ -148,6 +148,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         com.eunho.tagohub.data.ExMapLayers.vdsJson = {
             app.assets.open("ex_vds.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
         }
+        // 고속도로 소통 선을 검지기 사이 직선 대신 고속도로 위로 (앱 안 도로 조각, 처음 쓸 때 읽음)
+        com.eunho.tagohub.data.ExMapLayers.roadRoute = { a, b -> com.eunho.tagohub.data.RoadLinkIndex.load(app)?.highwayPath(a, b) }
         // 설정에서 내 위치 아이콘을 바꾸면 지도에 바로 반영
         viewModelScope.launch { com.eunho.tagohub.data.VehicleSettings.selected.collect { canvas?.setVehicle(it) } }
     }
