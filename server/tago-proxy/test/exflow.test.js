@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { exFlowCompact } from "../src/proxy.js";
+import { exFlowCompact, exFlowGrade } from "../src/proxy.js";
 
 const noop = { addEventListener() {}, removeEventListener() {} };
 globalThis.location = { search: "", href: "http://localhost/" };
@@ -55,14 +55,28 @@ test("고속도로 소통 선: 자료 없는 검지기는 4km 안 가장 가까�
   const chains = neighbourChains(vds);
   const flow = { "0010VDE00100": [1], "0010VDE00400": [2], "0010VDE00600": [3] };
   const g = chainGrades(vds, chains[0], flow);
-  assert.equal(g["0010VDE00200"], 1);   // 00100 이 더 가까움
-  assert.equal(g["0010VDE00300"], 2);   // 00400 이 더 가까움
+  assert.equal(g["0010VDE00200"], 1);   // 앞 00100(1)·뒤 00400(2) 중 나은 것
+  assert.equal(g["0010VDE00300"], 1);   // 한쪽 서행이 모르는 칸으로 번지지 않음
   assert.equal(g["0010VDE00500"], 3);   // 끊긴 뒤 줄: 00600 (00400 은 7km 넘어 안 씀)
   const segs = flowSegments(vds, chains, flow, { s: 36, n: 38, w: 126, e: 128 }, () => null);
   // 00100~00400 이 비지 않고 1 → 2 두 선으로 이어짐
   const first = segs.filter((x) => x.pts[0][1] < 127.05);
   assert.deepEqual(first.map((x) => x.grade), [1, 2]);
   assert.deepEqual(first[0].pts[first[0].pts.length - 1], first[1].pts[0]);
-  // 줄 전체에 자료가 없으면 그리지 않음
+  // 소통 자료를 아예 못 받았으면 그리지 않음 (전국 회색 X)
   assert.equal(flowSegments(vds, chains, {}, { s: 36, n: 38, w: 126, e: 128 }, () => null).length, 0);
+  // 4km 안에 자료가 없는 줄은 회색(등급 0)으로 그림 (익산장수선처럼 검지기가 줄줄이 자료를 안 보내는 곳)
+  const gray = flowSegments(vds, chains, { "0010VDE00600": [3] }, { s: 36, n: 38, w: 126, e: 128 }, () => null);
+  assert.ok(gray.some((x) => x.grade === 0 && x.pts[0][1] < 127.05));
+});
+
+test("고속도로 소통 등급: 속도로 매기고, 차가 몇 대 없으면 정체로 보지 않음 (호남선 서전주IC 밤 3대)", () => {
+  const row = (grade, speed, cars, share) => ({ grade: String(grade), speed: String(speed), trafficAmout: String(cars), shareRatio: String(share) });
+  assert.equal(exFlowGrade(row(2, 93, 1, 0)), 1);    // 도로공사는 '서행'인데 시속 93km
+  assert.equal(exFlowGrade(row(3, 28, 3, 2)), 1);    // 5분에 3대: 한두 대가 느린 것
+  assert.equal(exFlowGrade(row(3, 25, 5, 5)), 3);    // 경부선 회덕JC→대전IC: 정체
+  assert.equal(exFlowGrade(row(2, 52, 20, 45)), 2);  // 차 많고 점유율 높음: 서행
+  assert.equal(exFlowGrade(row(1, 35, 2, 30)), 3);   // 차는 적어도 점유율이 높으면 (서 있는 차) 정체
+  assert.equal(exFlowGrade({ grade: "2" }), 2);       // 속도 없으면 도로공사 등급
+  assert.equal(exFlowGrade(row(0, 0, 0, 0)), 0);
 });

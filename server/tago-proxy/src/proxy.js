@@ -229,10 +229,30 @@ export function exWebRequest(pathname, search) {
   return { path, page: p, ttl, extra };
 }
 
+/** 속도(km/h)로 매기는 등급: 이 이상 원활, 이 이상 서행, 그 밑 정체 */
+export const EX_FREE_KMH = 70, EX_SLOW_KMH = 40;
+/** 5분 동안 지나간 차가 이보다 적고 점유율(%)도 이보다 낮으면 정체로 보지 않음 (한두 대가 느린 것) */
+export const EX_FEW_CARS = 5, EX_FEW_SHARE = 5;
+/**
+ * 검지기 한 줄의 등급 (0 자료 없음). 도로공사 grade 를 그대로 쓰면 밤에 차가 몇 대 없을 때 엉뚱했음 (사용자 보고 2026-12-08:
+ * 호남선 서전주IC→전주IC 가 안 밀리는데 빨강 — 5분에 3대, 그 몇 대가 느려 정체. 시속 77~95km 인데 '서행'인 줄도 전국 수백 개) →
+ * 속도로 매기고, 차가 너무 적으면 원활. 속도가 없으면 도로공사 등급
+ */
+export function exFlowGrade(r) {
+  const g = parseInt(r.grade, 10);
+  if (!(g >= 1 && g <= 3)) return 0;
+  const sp = parseInt(r.speed, 10);
+  if (!(sp > 0)) return g;
+  const mine = sp >= EX_FREE_KMH ? 1 : sp >= EX_SLOW_KMH ? 2 : 3;
+  const cars = parseInt(r.trafficAmout, 10), share = parseInt(r.shareRatio, 10);
+  if (mine > 1 && Number.isFinite(cars) && cars < EX_FEW_CARS && !(share >= EX_FEW_SHARE)) return 1;
+  return mine;
+}
+
 /**
  * 웹 고속도로 소통 (/w/ex/flow): 한국도로공사 실시간 구간 소통(odtraffic/trafficAmountByRealtime)은 쪽 수와 상관없이
  * 전국 약 8천 건(2.2MB)을 한 번에 줌 → 검지기마다 [등급, 속도, 구간 번호] 와 구간 이름만 남김 (약 수백 KB).
- * 등급 1 원활·2 서행·3 정체, 0(자료 없음)은 뺌. 같은 검지기가 여럿이면 나쁜 등급(같으면 느린 것)
+ * 등급 1 원활·2 서행·3 정체, 0(자료 없음)은 뺌. 같은 검지기가 여럿이면 나쁜 등급(같으면 느린 것). 등급은 [exFlowGrade]
  */
 export function exFlowCompact(body) {
   const root = JSON.parse(body);
@@ -241,8 +261,8 @@ export function exFlowCompact(body) {
   const v = {}, z = {};
   let t = null;
   for (const r of rows) {
-    const g = parseInt(r.grade, 10), id = String(r.vdsId || "").trim();
-    if (!(g >= 1 && g <= 3) || id.length < 6) continue;
+    const g = exFlowGrade(r), id = String(r.vdsId || "").trim();
+    if (!g || id.length < 6) continue;
     const sp = parseInt(r.speed, 10);
     const old = v[id];
     if (old && (old[0] > g || (old[0] === g && (old[1] ?? 1e9) <= (sp ?? 1e9)))) continue;
