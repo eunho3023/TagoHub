@@ -287,6 +287,12 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 (out / "files").mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out / "files" / f.name)
                 copied += 1
+    # 고속도로 소통 선 모양 (이웃 검지기 사이를 고속도로 위로, pipeline/ex_flow_paths.py): 웹 '고속도로 소통' 레이어
+    if (assets / "road_links.bin").exists() and (assets / "ex_vds.json").exists():
+        import ex_flow_paths
+        (out / "files").mkdir(parents=True, exist_ok=True)
+        dump(out / "files" / "ex_flow_paths.json", ex_flow_paths.build(assets / "road_links.bin", assets / "ex_vds.json", encode_polyline))
+        copied += 1
     meta = dict(db.execute("SELECT k, v FROM meta").fetchall()) if "meta" in tables else {}
     version = meta.get("version")
     try:

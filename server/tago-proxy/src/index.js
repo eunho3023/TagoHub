@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -150,6 +150,7 @@ async function web(request, url, env, ctx) {
     return new Response(JSON.stringify(body), { headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   }
   if (url.pathname === "/w/poll/status") return new Response(JSON.stringify(await pollStatus(env)), { headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+  if (url.pathname === "/w/ex/flow") return exFlowWeb(env, ctx);
   if (url.pathname.startsWith("/w/ex/")) return exWeb(request, url, env, ctx);
   // 서울시 교통정보(TOPIS): 실시간 도로 소통·돌발·교통량 (src/seoultraffic.js)
   if (url.pathname.startsWith("/w/topis/")) return handleSeoulTraffic(url, env, ctx);
@@ -359,6 +360,24 @@ async function cachedJson(request, env, ctx, cacheUrl, upstream, ttl, ok, extraH
   if (sk) ctx.waitUntil(putStored(env.DB, sk, body));
   if (env.DB) ctx.waitUntil(clearQuota(env, upstream));
   return stored;
+}
+
+/** 웹 고속도로 소통: 전국 구간 소통을 받아 검지기별 등급·속도로 줄여 2분 저장 (proxy.js exFlowCompact) */
+async function exFlowWeb(env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  const cache = caches.default, key = new Request("https://cache.tagohub/ex/flow");
+  const hit = await cache.match(key);
+  if (hit) { const out = new Response(hit.body, hit); out.headers.set("X-Cache", "HIT"); return out; }
+  if (!env.EX_API_KEY) return new Response("server key missing", { status: 500, headers });
+  try {
+    const res = await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env);
+    const body = JSON.stringify(exFlowCompact(await res.text()));
+    const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=120", "X-Cache": "MISS" } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch {
+    return new Response("{\"code\":\"ERROR\",\"message\":\"upstream fetch failed\"}", { status: 502, headers });
+  }
 }
 
 /** 웹 버전 한국도로공사: 허락한 기능만, 서버 키로 묻고 잠시 저장 (proxy.js exWebRequest) */

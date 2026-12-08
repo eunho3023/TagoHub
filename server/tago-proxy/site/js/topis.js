@@ -9,6 +9,7 @@ import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight } from "./sideline.js";
+import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
@@ -20,6 +21,7 @@ const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 (
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
+  ["exflow", "고속도로 소통", "구간 속도 (한국도로공사) · 초록 원활 · 주황 서행 · 빨강 정체"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
@@ -127,6 +129,8 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
   let cctvs = [], rests = [], gases = [], gasSeq = 0;
+  // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
+  let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
   const speeds = new Map(); // 링크 id → [km/h, 초]
   const groupAt = new Map(); // 묶음 번호 → 받은 때 (받는 중이면 -1)
@@ -209,6 +213,11 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       const seq = placeSeq[kind] = (placeSeq[kind] || 0) + 1;
       placesIn(kind, b).then((v) => { if (seq !== placeSeq[kind]) return; places[kind] = v; if (alive) onChange(); }).catch(() => {});
     }
+    // 고속도로 소통: 2분마다 등급, 선 모양은 한 번
+    if (L("exflow") && MapView.zoom() >= EXFLOW_ZOOM && now - exAt > 120000) {
+      exAt = now;
+      Promise.all([exflowNow(), exflowStatic()]).then(([v, st]) => { exNow = v; exStatic = st; if (alive) onChange(); }).catch(() => { exAt = 0; });
+    }
     if (!L("traffic") || !inSeoul(b)) { visible = []; onChange(); return; }
     if (now - accAt > 120000) {
       accAt = now;
@@ -255,6 +264,21 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       });
     }
     onChange();
+  }
+  /** 고속도로 소통 선 (켜져 있고 확대했을 때). 상·하행은 진행 방향 오른쪽으로 비켜 나란히 */
+  function exflowLines() {
+    const b = MapView.bounds();
+    if (!L("exflow") || !exNow || !exNow.v || !exStatic || !b || MapView.zoom() < EXFLOW_ZOOM) return [];
+    const z = MapView.zoom();
+    const side = Math.max(1, Math.round(156543.03 * Math.cos((36.5 * Math.PI) / 180) / 2 ** z * 3));
+    const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
+    const key = [box.s, box.n, box.w, box.e, exNow.t, side, exStatic.chains.length].join("|");
+    if (key !== exKey) {
+      exKey = key;
+      exLines = flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line)
+        .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
+    }
+    return exLines;
   }
   let retries = 0;
   const timer = setInterval(refresh, 120000);
@@ -376,7 +400,8 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     get on() { return on; },
     /** 그릴 소통 선 [{pts, color, width}] (한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히) */
     lines() {
-      if (!L("traffic") || !visible.length) return [];
+      const ex = exflowLines();
+      if (!L("traffic") || !visible.length) return ex;
       // 비키는 거리는 확대 단계로만 정함 (서울 위도에서 3px): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
       // 수천 개 선을 모두 지우고 새로 그렸음 (map.js 는 꼭짓점이 같은 선만 그대로 둠)
       const side = Math.max(0.5, Math.round(156543.03 * Math.cos((37.55 * Math.PI) / 180) / 2 ** MapView.zoom() * 3 * 2) / 2);
@@ -387,7 +412,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         if (l.offAt !== side) { l.off = offsetRight(l.pts, side); l.offAt = side; }   // 같은 거리면 지난번에 비킨 선 그대로
         out.push({ pts: l.off, color, width: 4, casing: false });
       }
-      return out;
+      return out.concat(ex);
     },
     /** 돌발 점(서울일 때), 확대했으면 공영자전거 대여소·주차장·편의시설·주유소·휴게소·CCTV 점(어디서나) — 켜져 있을 때 */
     dots() {
