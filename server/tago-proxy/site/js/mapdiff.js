@@ -8,16 +8,32 @@
 // (줌 15 아래에서 이름표 없이 그린 버스가 확대해도 이름표 없이 남다가, 버스가 움직이면 생겼다 없어졌다 함, 2026-11-25)
 const bus3dKey = (b) => (b ? [b.no, b.caption || "", b.dir != null && Number.isFinite(b.dir) ? Math.round(b.dir / 15) : ""].join("/") : "");
 export const dotKey = (d) => [d.id, d.lat, d.lng, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, d.dir, d.arrow, d.chevron, bus3dKey(d.bus3d)].join("|");
+/**
+ * 움직이는 점 열쇠: 위치를 뺀 모양만. id 가 있는 점은 자리가 바뀌어도 같은 그림을 옮겨 씀 ([reconcile] 의 move).
+ * 예전엔 달리는 열차·버스가 2초마다 지워지고 새로 만들어져, 누르는 사이 바뀌면 눌러도 아무 반응이 없었음 (2026-12-08)
+ */
+// 진행 방향은 있는지만 (각도가 바뀌면 옮길 때 화살표만 돌림: map.js turnDot)
+const hasDir = (v) => (v != null && Number.isFinite(v) ? 1 : 0);
+export const dotShapeKey = (d) => [d.id, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, hasDir(d.dir), d.arrow, d.chevron,
+  d.bus3d ? [d.bus3d.no, d.bus3d.caption || "", d.bus3d.train ? 1 : 0, hasDir(d.bus3d.dir)].join("/") : ""].join("|");
+/** 이번 그리기의 점 열쇠 함수: id 가 처음 나온 점은 위치 뺀 열쇠, id 가 없거나 겹치면 위치까지 (서로 다른 점이 하나로 합쳐지지 않게) */
+export function dotKeys() {
+  const seen = new Set();
+  return (d) => (d.id != null && d.id !== "" && !seen.has(d.id) && seen.add(d.id) ? "m|" + dotShapeKey(d) : dotKey(d));
+}
 /** 선 열쇠: 색·굵기·점선·모든 꼭짓점 */
 export const lineKey = (l) => [l.color, l.width, l.dash ? 1 : 0, l.casing === false ? 0 : 1, l.pts.map((p) => p[0].toFixed(6) + "," + p[1].toFixed(6)).join(";")].join("|");
-/** 지난번 [prev] (열쇠 → 그린 것) 와 이번 [items] 를 맞춤: 같은 열쇠는 다시 쓰고, 새것만 [make], 남은 것은 [remove]. 이번 것을 돌려줌 */
-export function reconcile(prev, items, keyOf, make, remove) {
+/**
+ * 지난번 [prev] (열쇠 → 그린 것) 와 이번 [items] 를 맞춤: 같은 열쇠는 다시 쓰고, 새것만 [make], 남은 것은 [remove]. 이번 것을 돌려줌.
+ * [move]: 다시 쓰는 것에 이번 내용(자리 등)을 알려 줌 (위치 뺀 열쇠로 맞춘 점)
+ */
+export function reconcile(prev, items, keyOf, make, remove, move = null) {
   const next = new Map();
   for (const it of items) {
     const k = keyOf(it);
     if (next.has(k)) continue;
     const old = prev.get(k);
-    if (old !== undefined) { next.set(k, old); prev.delete(k); } else next.set(k, make(it));
+    if (old !== undefined) { next.set(k, old); prev.delete(k); if (move) move(old, it); } else next.set(k, make(it));
   }
   for (const o of prev.values()) remove(o);
   return next;
