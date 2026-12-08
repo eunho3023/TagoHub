@@ -9,6 +9,26 @@ export const EXFLOW_ZOOM = 9;
 export const EXFLOW_COLORS = { 1: "#16a34a", 2: "#f59e0b", 3: "#dc2626" };
 /** 이웃 검지기가 이보다 멀면 잇지 않음 / 고속도로 위로 못 이은 쌍은 이보다 가까울 때만 직선 (먼 직선은 산을 가로질렀음) */
 const MAX_GAP_M = 6000, STRAIGHT_MAX_M = 1500;
+/** 소통 자료가 없는 검지기(분기점·영업소 곁에 많음, 남원 언저리 62개 중 26개)는 같은 줄에서 이 거리 안 가장 가까운 검지기 등급으로 (없으면 그 칸만 비움) */
+export const FILL_M = 4000;
+
+/** 이웃 쌍 줄 하나 → {검지기: 등급}. 자료 없는 검지기는 줄을 따라 FILL_M 안 가장 가까운 자료 있는 검지기 등급 */
+export function chainGrades(vds, pairs, flow) {
+  // 6km 넘게 떨어진 곳은 쌍이 끊겨 있음 → 검지기를 차례대로 모아 거리로 잼 (끊긴 곳은 6km 넘어 채우지 않음)
+  const ids = [];
+  for (const [a, b] of pairs) { if (ids[ids.length - 1] !== a) ids.push(a); ids.push(b); }
+  const at = [0];
+  for (let i = 1; i < ids.length; i++) at.push(at[i - 1] + meters(vds[ids[i - 1]], vds[ids[i]]));
+  const own = ids.map((id) => (flow[id] && flow[id][0]) || 0);
+  const out = {};
+  ids.forEach((id, i) => {
+    if (own[i]) { out[id] = own[i]; return; }
+    let best = 0, bestD = FILL_M;
+    for (let j = 0; j < ids.length; j++) if (own[j] && Math.abs(at[j] - at[i]) <= bestD) { bestD = Math.abs(at[j] - at[i]); best = own[j]; }
+    out[id] = best;
+  });
+  return out;
+}
 
 export function meters(a, b) {
   const kx = 111000 * Math.cos((((a[0] + b[0]) / 2) * Math.PI) / 180);
@@ -61,6 +81,7 @@ export function flowSegments(vds, chains, flow, box, line) {
   const out = [];
   const hit = (p, q) => Math.max(p[0], q[0]) >= box.s && Math.min(p[0], q[0]) <= box.n && Math.max(p[1], q[1]) >= box.w && Math.min(p[1], q[1]) <= box.e;
   for (const pairs of chains) {
+    const grade = chainGrades(vds, pairs, flow);
     let cur = null;
     const flush = () => { if (cur && cur.pts.length >= 2) out.push(cur); cur = null; };
     const add = (g, pts, back) => {
@@ -80,8 +101,8 @@ export function flowSegments(vds, chains, flow, box, line) {
       }
       const [h1, h2] = splitHalf(pts);
       const back = a.charAt(6) === "S";
-      add(flow[a] && flow[a][0], h1, back);
-      add(flow[b] && flow[b][0], h2, back);
+      add(grade[a], h1, back);
+      add(grade[b], h2, back);
     }
     flush();
   }

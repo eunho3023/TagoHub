@@ -46,3 +46,23 @@ test("고속도로 소통 선: 반 나눠 앞뒤 등급 색, 같은 등급은 �
   // 화면 밖이면 없음
   assert.equal(flowSegments(vds, chains, flow, { s: 30, n: 31, w: 120, e: 121 }, () => null).length, 0);
 });
+
+test("고속도로 소통 선: 자료 없는 검지기는 4km 안 가장 가까운 검지기 색으로 이어 그림 (남원 언저리 끊김)", async () => {
+  const { chainGrades } = await import("../site/js/exflow.js");
+  // 0.01° ≈ 890m 간격 검지기 5개: 00200·00300 은 자료 없음, 00500 은 7km 넘게 떨어져 이웃 아님
+  const vds = { "0010VDE00100": [37, 127], "0010VDE00200": [37, 127.01], "0010VDE00300": [37, 127.02], "0010VDE00400": [37, 127.03],
+    "0010VDE00500": [37, 127.11], "0010VDE00600": [37, 127.12] };
+  const chains = neighbourChains(vds);
+  const flow = { "0010VDE00100": [1], "0010VDE00400": [2], "0010VDE00600": [3] };
+  const g = chainGrades(vds, chains[0], flow);
+  assert.equal(g["0010VDE00200"], 1);   // 00100 이 더 가까움
+  assert.equal(g["0010VDE00300"], 2);   // 00400 이 더 가까움
+  assert.equal(g["0010VDE00500"], 3);   // 끊긴 뒤 줄: 00600 (00400 은 7km 넘어 안 씀)
+  const segs = flowSegments(vds, chains, flow, { s: 36, n: 38, w: 126, e: 128 }, () => null);
+  // 00100~00400 이 비지 않고 1 → 2 두 선으로 이어짐
+  const first = segs.filter((x) => x.pts[0][1] < 127.05);
+  assert.deepEqual(first.map((x) => x.grade), [1, 2]);
+  assert.deepEqual(first[0].pts[first[0].pts.length - 1], first[1].pts[0]);
+  // 줄 전체에 자료가 없으면 그리지 않음
+  assert.equal(flowSegments(vds, chains, {}, { s: 36, n: 38, w: 126, e: 128 }, () => null).length, 0);
+});
