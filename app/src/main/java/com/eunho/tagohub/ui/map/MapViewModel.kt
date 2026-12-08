@@ -1072,10 +1072,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (mapEdit.value != null) { editTap(lat, lng); return }
         if (stopFix.value != null) { stopFixTap(lat, lng); return }
         if (panel.value == MapPanel.Plan && trip.editing.value != null) {
-            trip.pick(PlanPoint("선택한 위치", null, lat, lng))
+            val point = PlanPoint(UNNAMED, null, lat, lng)
+            trip.pick(point)
+            trip.nameByAddress(point)
             return
         }
-        val p = PickedPlace("선택한 위치", "주소 확인 중…", lat, lng)
+        val p = PickedPlace(UNNAMED, "주소 확인 중…", lat, lng)
         clearForPlace()
         picked.value = p
         nearby.value = null
@@ -1132,7 +1134,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun usePicked(asOrigin: Boolean) {
         val p = picked.value ?: return
-        setTripEndpoint(PlanPoint(p.name, p.sub, p.lat, p.lng), asOrigin)
+        // 이름 없는 자리: 받아 둔 주소가 있으면 그것을 이름으로, 아직이면 받아서 바꿈
+        val address = p.sub?.takeIf { p.name == UNNAMED && it.isNotBlank() && it != "주소 확인 중…" && !Regex("""^-?\d+\.\d+, -?\d+\.\d+$""").matches(it) }
+        val point = if (address != null) PlanPoint(address, null, p.lat, p.lng) else PlanPoint(p.name, p.sub, p.lat, p.lng)
+        setTripEndpoint(point, asOrigin)
+        trip.nameByAddress(point)
         closePick()
     }
 
@@ -1167,7 +1173,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         clearBusSearch()
         panel.value = MapPanel.Plan
         // 경유지는 모든 수단이 같은 목록 (5곳까지, TripController.carVias)
-        trip.addCarVia(PlanPoint(p.name, p.sub, p.lat, p.lng))
+        val via = PlanPoint(p.name, p.sub, p.lat, p.lng)
+        trip.addCarVia(via)
+        trip.nameByAddress(via)
         closePick()
     }
 

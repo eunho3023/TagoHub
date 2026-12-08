@@ -2727,7 +2727,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
         if (destination != null) {
             androidx.compose.foundation.lazy.LazyRow(
                 Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 items(PlanMode.entries) { option ->
@@ -2896,8 +2896,18 @@ private fun CarViaBar(t: TripController) {
                 TextButton(onClick = { t.removeCarVia(i) }) { Text("빼기") }
             }
         }
+        // 글자 줄 하나 높이로 (예전 TextButton 은 위아래 빈칸이 커서 수단 줄과 경로 사이가 휑했음, 2026-12-08)
         if (vias.size < com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS) {
-            TextButton(onClick = { t.edit(PlanField.Via) }) { Text(if (vias.isEmpty()) "경유지 추가" else "경유지 더 추가 (${vias.size}/${com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS})") }
+            Text(
+                if (vias.isEmpty()) "+ 경유지 추가" else "+ 경유지 더 추가 (${vias.size}/${com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { t.edit(PlanField.Via) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+            )
         }
     }
 }

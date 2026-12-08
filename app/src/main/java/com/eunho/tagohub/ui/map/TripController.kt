@@ -124,6 +124,9 @@ internal fun trafficSummary(roads: List<com.eunho.tagohub.data.DriveRoad>): Stri
  * 환승: 전주시 환승 경로검색 API.
  * 정렬: 걷기 + 정류장 수 + 환승 + 첫 버스 대기(실시간) 로 계산한 예상 시간.
  */
+/** 지도에서 고른 이름 없는 자리 (주소를 받으면 [TripController.nameByAddress] 가 바꿈) */
+const val UNNAMED = "선택한 위치"
+
 class TripController(
     private val scope: CoroutineScope,
     private val repo: TagoRepository,
@@ -443,6 +446,25 @@ class TripController(
                 onSuccess = { places -> Load.Ok(places.map { PlanPoint(it.name, it.address, it.lat, it.lng) }) },
                 onFailure = { Load.Fail("카카오 장소 검색 실패: ${it.message ?: "네트워크 오류"}") },
             )
+        }
+    }
+
+    /**
+     * 지도에서 고른 이름 없는 자리("선택한 위치")를 주소로: 공공기관 좌표→주소를 받아 출발·도착·경유 이름과
+     * 이미 받은 자동차 경로의 목적지 이름을 바꿈 (경로는 다시 찾지 않음)
+     */
+    fun nameByAddress(p: PlanPoint) {
+        if (p.name != UNNAMED) return
+        scope.launch {
+            val name = runCatching { com.eunho.tagohub.data.KakaoExtra.placeName(p.lat, p.lng) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@launch
+            fun same(q: PlanPoint?) = q != null && q.name == UNNAMED && q.lat == p.lat && q.lng == p.lng
+            if (same(origin.value)) origin.value = origin.value!!.copy(name = name)
+            if (same(dest.value)) dest.value = dest.value!!.copy(name = name)
+            if (carVias.value.any(::same)) carVias.value = carVias.value.map { if (same(it)) it.copy(name = name) else it }
+            val r = ridePlan.value
+            if (r is Load.Ok && r.value.destName == UNNAMED && r.value.destLat == p.lat && r.value.destLng == p.lng) {
+                ridePlan.value = Load.Ok(r.value.copy(destName = name))
+            }
         }
     }
 
