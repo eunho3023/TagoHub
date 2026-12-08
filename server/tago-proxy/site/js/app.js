@@ -8,10 +8,11 @@ import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js"
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
-import { stopsIn, stopRoutes, positions, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
+import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
+import { liveTracker, lineOf } from "./klidlive.js";
 import * as home from "./home.js";
 import * as bus from "./bus.js";
 import * as more from "./more.js";
@@ -158,6 +159,43 @@ export function stopsMap(host, focus) {
    */
   let busDots = [], busSeq = 0;
   const heading = headingTracker();
+  // 초정밀 버스: 1분마다 오는 위치를 노선 선 따라 매초 앞으로 (klidlive.js). 노선 선은 처음 보일 때 한 번 받음 (한 번에 4개씩)
+  const live = liveTracker(), liveLines = new Map(), lineWait = [], linePending = new Set();
+  let lineBusy = 0;
+  const lineKey = (g) => g.routeId || (g.no ? "no:" + g.city + ":" + g.no : null);
+  const loadLine = async (g) => {
+    const id = g.routeId || await routeIdByNo(g.city, g.no).catch(() => null);
+    if (!id) return null;
+    const r = await routeInfo(id, g.city).catch(() => null);
+    if (!r || !r.stops || r.stops.length < 2) return null;
+    const pts = await routeShape(id, g.city, r.stops, r.no).catch(() => null);
+    return pts && pts.length >= 2 ? lineOf(pts) : null;
+  };
+  const pumpLines = () => {
+    while (lineBusy < 4 && lineWait.length) {
+      const g = lineWait.shift(), k = lineKey(g);
+      lineBusy++;
+      loadLine(g).then((l) => { liveLines.set(k, l); }, () => {}).finally(() => { linePending.delete(k); lineBusy--; if (alive) pumpLines(); });
+    }
+  };
+  const lineGet = (g) => {
+    const k = lineKey(g);
+    if (!k) return null;
+    if (!liveLines.has(k)) { liveLines.set(k, null); linePending.add(k); lineWait.push(g); pumpLines(); }
+    return liveLines.get(k);
+  };
+  /** 지금 그릴 지도 버스 (초정밀 버스는 지금 자리로) */
+  const shownBuses = () => {
+    const now = Date.now();
+    return busDots.flatMap((d) => {
+      if (!d.live) return [d];
+      const l = lineGet(d.live);
+      // 막 보인 차는 노선 선을 받는 동안(4초까지) 숨김: 받은 자리에 그렸다가 선을 받으면 수백 m 뛰어 보였음
+      if (!l && linePending.has(lineKey(d.live)) && (live.age(d.live.key, now) ?? 0) < 4000) return [];
+      const p = live.pos(d.live.key, l, now);
+      return [p ? { ...d, lat: p.lat, lng: p.lng, bus3d: { ...d.bus3d, dir: p.dir ?? d.bus3d.dir } } : d];
+    });
+  };
   /** 화면 안 정류장(가운데부터)에 서는 노선들의 버스 위치 → 지도 점 */
   const viewBuses = async (b) => {
     const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, ids = [], city = new Map();
@@ -205,8 +243,12 @@ export function stopsMap(host, focus) {
           }
         }
       } else if (b && z >= 13) {
-        out = (await klidBuses(b)).map((k) => ({ id: "kb:" + k.key, lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
-          bus3d: { no: k.no || "버스", caption: null, dir: heading(k.key, k.lat, k.lng) }, go: { id: k.routeId, city: k.city, no: k.no, type: k.type } }));
+        const ks = await klidBuses(b);
+        for (const k of ks) live.update(k.key, { lat: k.lat, lng: k.lng, at: k.at || Date.now(), spd: k.spd, dir: k.dir });
+        live.keep(new Set(ks.map((k) => k.key)));
+        out = ks.map((k) => ({ id: "kb:" + k.key, lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
+          bus3d: { no: k.no || "버스", caption: null, dir: Number.isFinite(k.dir) ? k.dir : heading(k.key, k.lat, k.lng) }, go: { id: k.routeId, city: k.city, no: k.no, type: k.type },
+          live: { key: k.key, routeId: k.routeId, city: k.city, no: k.no } }));
         // 초정밀 버스가 없는 지역(서울 빼고), 줌 15부터: 화면 안 정류장에 서는 노선마다 버스 위치 (가운데 정류장 노선부터 VIEW_ROUTES 개)
         if (z >= VIEW_BUS_ZOOM && !klidCovers(b) && !inSeoulView(b)) out.push(...await viewBuses(b));
       }
@@ -279,7 +321,7 @@ export function stopsMap(host, focus) {
     // 정류장을 먼저 (교통 점보다 앞에), 고른 정류장(이름표)은 늘 남김
     MapView.dots(thinDots(
       // 지하철역이 맨 앞 (솎을 때 남게): 노선 색 점(정류장보다 크게), 줌 14부터 노선 색 이름표 (흰 점·흰 이름표는 지도에 묻혀 안 보였음)
-      [...declutterCaptions(busDots, MapView.zoom(), MapView.metersPerPx()), ...stations.map((g, i) => { const k = "station:" + g.keys.join("|"), at0 = stationPos(g, Edits.stationFix), at = movedAt(k, at0[0], at0[1]); return { id: "sub:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: moves.has(k) ? "#E08A00" : "#fff", r: 8, station: true, label: MapView.zoom() >= 14 ? g.name + "역" : null }; }),
+      [...declutterCaptions(shownBuses(), MapView.zoom(), MapView.metersPerPx()), ...stations.map((g, i) => { const k = "station:" + g.keys.join("|"), at0 = stationPos(g, Edits.stationFix), at = movedAt(k, at0[0], at0[1]); return { id: "sub:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: moves.has(k) ? "#E08A00" : "#fff", r: 8, station: true, label: MapView.zoom() >= 14 ? g.name + "역" : null }; }),
       ...[...stops.filter((s) => !picked || s.id !== picked.id), ...(picked && picked.name ? [picked] : [])]
         // 고른 정류장은 앱처럼 아이콘 위에 이름
         .map((s) => { const on = picked && s.id === picked.id, at = movedAt("stop:" + s.id, s.lat, s.lng); return { id: s.id, lat: at[0], lng: at[1], color: on ? "#D7262E" : moves.has("stop:" + s.id) ? "#E08A00" : BUS_STOP_COLOR, ring: "#fff", r: on ? 11 : 8, bus: true, label: on ? s.name : null, labelUp: on }; }),
@@ -376,7 +418,9 @@ export function stopsMap(host, focus) {
     picked = null; info = null; moving = null; busDots = []; busPoll?.now(); drawBanner(); draw();
   });
   MapView.ready.then(() => { load(); if (alive) busPoll = livePoll(busTick, MAP_BUS_MS); });
-  return () => { alive = false; busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
+  // 초정밀 버스가 보이면 1초마다 다시 그림 (움직이는 자리)
+  const liveTimer = setInterval(() => { if (alive && !document.hidden && busDots.some((d) => d.live)) draw(); }, 1000);
+  return () => { alive = false; clearInterval(liveTimer); busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
 }
 
 // ── 지도 오른쪽 클릭(PC)·꾹 누르기(폰·태블릿): 그 자리를 출발·경유·도착으로 (모든 지도 화면) ──
