@@ -338,6 +338,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var itsCctvJob: Job? = null
     private var itsCctvDebounceJob: Job? = null
     private var itsCctvRequestedAt = 0L
+    /** 마지막으로 CCTV 를 받은 범위 (이 안에서 옮기면 30초 간격, 밖으로 나가면 바로) */
+    private var itsCctvBox: DoubleArray? = null
     private var itsCctvGeneration = 0
     val itsRoadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val itsRoadLoading = MutableStateFlow<Set<String>>(emptySet())
@@ -348,6 +350,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private val itsRoadRequestedAt = mutableMapOf<String, Long>()
     private val itsRoadGenerations = mutableMapOf<String, Int>()
     private val itsRoadCoverage = mutableMapOf<String, DoubleArray>()
+    /** 받는 중에 지도를 옮겨 끝나면 다시 받을 레이어 */
+    private val itsRoadPending = mutableSetOf<String>()
     val itsMainlineSections = MutableStateFlow<List<ItsMainlineSection>>(emptyList())
     val itsFogSections = MutableStateFlow<List<ItsFogSection>>(emptyList())
     val itsTrafficRows = MutableStateFlow<List<ItsTrafficRow>>(emptyList())
@@ -444,11 +448,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             banner.value = "ITS CCTV를 불러오려면 지도에서 도로 주변을 더 확대하세요."
             return
         }
-        if (itsCctvJob?.isActive == true) return
-
-        val requestBox = box.copyOf()
         val now = android.os.SystemClock.elapsedRealtime()
-        val waitMs = (ITS_CCTV_REFRESH_INTERVAL_MS - (now - itsCctvRequestedAt)).coerceAtLeast(0L)
+        // 30초 간격은 이미 받은 범위 안에서 새로 받을 때만. 받지 않은 곳으로 옮기면 기다리던 것을 버리고 바로 받음 (예전엔 최대 30초 기다렸음)
+        val covered = itsCctvBox?.coversBounds(box) == true
+        if (itsCctvJob?.isActive == true) {
+            if (covered) return
+            itsCctvJob?.cancel()
+        }
+        val requestBox = box.padded(0.25)
+        val waitMs = if (covered) (ITS_CCTV_REFRESH_INTERVAL_MS - (now - itsCctvRequestedAt)).coerceAtLeast(0L) else 0L
         val generation = ++itsCctvGeneration
         itsCctvLoading.value = true
         itsCctvJob = viewModelScope.launch {
@@ -456,6 +464,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (waitMs > 0) delay(waitMs)
                 if (ITS_CCTV_OVERLAY !in overlays.value) return@launch
                 itsCctvRequestedAt = android.os.SystemClock.elapsedRealtime()
+                itsCctvBox = requestBox
                 itsCctvItems = itsCctvRepo.cctvs(
                     south = requestBox[0],
                     west = requestBox[1],
@@ -467,12 +476,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: IOException) {
                 itsCctvRequestedAt = 0L
+                itsCctvBox = null
                 banner.value = "ITS CCTV를 불러오지 못했어요: ${e.message}"
             } finally {
                 if (generation == itsCctvGeneration) {
                     itsCctvLoading.value = false
                     itsCctvJob = null
-                    if (ITS_CCTV_OVERLAY in overlays.value && lastBox?.contentEquals(requestBox) == false) {
+                    // 받는 사이 받은 범위 밖으로 옮겼으면 지금 화면으로 한 번 더
+                    if (ITS_CCTV_OVERLAY in overlays.value && lastBox?.let { requestBox.coversBounds(it) } == false) {
                         scheduleItsCctvRefresh()
                     }
                 }
@@ -509,7 +520,6 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshItsRoadLayer(id: String) {
         if (id !in overlays.value || id in STATIC_ITS_ROAD_LAYERS) return
         val box = lastBox ?: return
-        if (itsRoadJobs[id]?.isActive == true) return
         val seoul = id in com.eunho.tagohub.data.SeoulTopis.LAYERS
         if (!seoul && com.eunho.tagohub.BuildConfig.ITS_API_KEY.isBlank()) {
             banner.value = com.eunho.tagohub.core.DevMode.msg("ITS 도로정보를 사용하려면 local.properties에 ITS_API_KEY를 설정하세요.")
@@ -517,8 +527,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (box[2] - box[0] > ITS_ROAD_MAX_LAT_SPAN || box[3] - box[1] > ITS_ROAD_MAX_LNG_SPAN) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - (itsRoadRequestedAt[id] ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
-        val requestBox = box.copyOf()
+        // 1분에 한 번은 이미 받은 범위 안에서 새 값만 받을 때. 받지 않은 곳으로 옮기면 바로 받음
+        // (예전엔 옮겨도 1분을 기다려 휴게소·주차장 등이 늦게 떴음, 사용자 제보 2026-12-08: 웹은 바로 뜨는데 앱은 기다려야 뜸)
+        val covered = itsRoadCoverage[id]?.coversBounds(box) == true && itsRoadItems.containsKey(id)
+        if (covered && now - (itsRoadRequestedAt[id] ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
+        if (itsRoadJobs[id]?.isActive == true) { itsRoadPending += id; return }
+        val wide = box.padded(0.25)
+        val requestBox = if (wide[2] - wide[0] <= ITS_ROAD_MAX_LAT_SPAN && wide[3] - wide[1] <= ITS_ROAD_MAX_LNG_SPAN) wide else box.copyOf()
         itsRoadRequestedAt[id] = now
         itsRoadLoading.value = itsRoadLoading.value + id
         val generation = (itsRoadGenerations[id] ?: 0) + 1
@@ -541,6 +556,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (itsRoadGenerations[id] == generation) {
                     itsRoadJobs.remove(id)
                     itsRoadLoading.value = itsRoadLoading.value - id
+                    // 받는 사이 지도를 옮겼으면 지금 화면으로 한 번 더
+                    if (itsRoadPending.remove(id)) refreshItsRoadLayer(id)
                 }
             }
         }
@@ -720,6 +737,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             this[0] in -90.0..90.0 && this[2] in -90.0..90.0 &&
             this[1] in -180.0..180.0 && this[3] in -180.0..180.0 &&
             this[0] <= this[2] && this[1] <= this[3]
+
+    /** 이 범위가 [inner] 를 다 덮는지 */
+    private fun DoubleArray.coversBounds(inner: DoubleArray): Boolean =
+        isValidItsRoadBounds() && inner.isValidItsRoadBounds() &&
+            this[0] <= inner[0] && this[2] >= inner[2] && this[1] <= inner[1] && this[3] >= inner[3]
+
+    /** 화면 범위를 사방으로 [frac] 만큼 넓힘 (조금 옮겨도 다시 받지 않게) */
+    private fun DoubleArray.padded(frac: Double): DoubleArray {
+        val dLat = (this[2] - this[0]) * frac
+        val dLng = (this[3] - this[1]) * frac
+        return doubleArrayOf((this[0] - dLat).coerceAtLeast(-90.0), (this[1] - dLng).coerceAtLeast(-180.0),
+            (this[2] + dLat).coerceAtMost(90.0), (this[3] + dLng).coerceAtMost(180.0))
+    }
 
     private fun DoubleArray.intersectsBounds(other: DoubleArray): Boolean =
         isValidItsRoadBounds() && other.isValidItsRoadBounds() &&
@@ -3843,7 +3873,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val UTIC_SAFETY_REFRESH_MS = 30L * 24 * 60 * 60 * 1_000
         const val UTIC_SAFETY_MAX_MARKERS = 500
         const val ITS_CCTV_REFRESH_INTERVAL_MS = 30_000L
-        const val ITS_CCTV_DEBOUNCE_MS = 600L
+        const val ITS_CCTV_DEBOUNCE_MS = 250L
         const val ITS_CCTV_MAX_LAT_SPAN = 1.5
         const val ITS_CCTV_MAX_LNG_SPAN = 2.0
         const val ITS_CCTV_MAX_MARKERS = 300
