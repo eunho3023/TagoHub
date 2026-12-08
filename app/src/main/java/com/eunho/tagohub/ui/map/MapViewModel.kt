@@ -1225,6 +1225,28 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var klidBusJob: Job? = null
     private var klidBusCityCode: String? = null
     private var klidBusPositions: List<KlidBusPosition> = emptyList()
+    /** 초정밀 버스를 노선 선 따라 앞으로 (KlidLive): 차마다 선에 붙인 자리·평균 속도, 노선 선(처음 보일 때 한 번, 4개씩) */
+    private val klidLive = com.eunho.tagohub.data.KlidLive.Tracker()
+    private val klidLines = HashMap<String, com.eunho.tagohub.data.KlidLive.Line?>()
+    private val klidLineGate = kotlinx.coroutines.sync.Semaphore(4)
+
+    private fun klidLine(routeId: String): com.eunho.tagohub.data.KlidLive.Line? {
+        if (klidLines.containsKey(routeId)) return klidLines[routeId]
+        klidLines[routeId] = null
+        viewModelScope.launch {
+            val pts = klidLineGate.withPermit {
+                runCatching {
+                    withContext(Dispatchers.IO) { com.eunho.tagohub.data.StaticCache.shape(routeId) }?.takeIf { it.size >= 2 }
+                        ?: com.eunho.tagohub.data.AppShapes.publicShape(routeId)
+                }.getOrNull()
+            }
+            if (pts != null && pts.size >= 2) {
+                klidLines[routeId] = com.eunho.tagohub.data.KlidLive.Line(pts)
+                pushKlidBuses()
+            }
+        }
+        return null
+    }
     /** 마지막 검색에 쓴 지역 (노선 열 때 사용) */
     private var searchCity: City? = null
 
@@ -1722,12 +1744,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .sortedBy { Geo.meters(centerLat, centerLng, it.latitude, it.longitude) }
             .take(MAX_KLID_BUS_PINS)
             .map {
+                // 노선 선이 있으면 그 선 따라 앞으로 갈 길 (지도가 그 길을 따라 움직임), 없으면 받은 자리
+                val line = com.eunho.tagohub.data.KlidLive.routeId(it.stdgCode, it.rteId)?.let(::klidLine)
+                val at = it.atMs
+                val placed = if (line != null && at != null) klidLive.place(it.id, line, it.latitude, it.longitude, at, it.speedKmh, it.headingDeg) else null
+                val mv = if (line != null && at != null && placed != null) com.eunho.tagohub.data.KlidLive.move(line, placed.first, placed.second, at, now) else null
                 VehiclePin(
                     id = "klid:${it.id}",
-                    path = listOf(LatLng(it.latitude, it.longitude)),
-                    startFrac = 1.0,
+                    path = mv?.path ?: listOf(LatLng(it.latitude, it.longitude)),
+                    startFrac = mv?.startFrac ?: 1.0,
                     endFrac = 1.0,
-                    durationMs = 0L,
+                    durationMs = mv?.durationMs ?: 0L,
                     color = it.routeType?.let { t -> busRouteColor(t).toArgb() } ?: KLID_BUS_COLOR,
                     label = it.routeNo,
                     glyph = "실",
@@ -1736,6 +1763,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             .toList()
+        klidLive.keep(pins.mapTo(HashSet()) { it.id.removePrefix("klid:") })
         canvas?.setKlidBuses(pins)
     }
 
