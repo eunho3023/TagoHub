@@ -150,6 +150,8 @@ export async function openStation(g, line) {
 const MAP_BUS_MS = 15000;
 /** 초정밀 버스가 없는 지역: 이 확대부터 화면 안 정류장 노선마다 버스 위치를 물음, 노선은 가운데 정류장부터 이만큼 (한 번에 묻는 수) */
 const VIEW_BUS_ZOOM = 15, VIEW_ROUTES = 40;
+/** 노선 버스 위치를 다시 묻지 않는 시간 (지도를 옮길 때) */
+const POS_MEMO_MS = 12000;
 export function stopsMap(host, focus) {
   let stops = [], picked = focus, stations = [];
   let timer = null, alive = true;
@@ -196,31 +198,44 @@ export function stopsMap(host, focus) {
       return [p ? { ...d, lat: p.lat, lng: p.lng, bus3d: { ...d.bus3d, dir: p.dir ?? d.bus3d.dir } } : d];
     });
   };
-  /** 화면 안 정류장(가운데부터)에 서는 노선들의 버스 위치 → 지도 점 */
-  const viewBuses = async (b) => {
+  // 노선 버스 위치는 POS_MEMO_MS 동안 다시 묻지 않음: 지도를 조금씩 옮길 때마다 같은 노선 40개를 다시 물어 버스가 늦게 떴음 (사용자 보고 2026-12-08).
+  // 15초마다 새로 받는 것(MAP_BUS_MS)보다 짧아 정해진 새로고침은 그대로 새 위치
+  const posMemo = new Map();
+  const routePos = (id, c) => {
+    const now = Date.now(), m = posMemo.get(id);
+    if (m && now - m.at < POS_MEMO_MS) return m.p;
+    const p = positions({ id, city: c }, { background: true }).catch(() => null);
+    posMemo.set(id, { at: now, p });
+    p.then((r) => { if (!r || r.state !== "ok") posMemo.delete(id); });
+    if (posMemo.size > 400) for (const [k, v] of posMemo) if (now - v.at > POS_MEMO_MS) posMemo.delete(k);
+    return p;
+  };
+  /**
+   * 화면 안 정류장(가운데부터)에 서는 노선들의 버스 위치 → 지도 점. 노선마다 답이 오는 대로 [onRoute](노선 id, 그 노선 점들)
+   * (전엔 40개 노선 답을 모두 기다렸다 한꺼번에 그려 가장 늦은 답만큼 늦었음). 물은 노선 id 들을 돌려줌
+   */
+  const viewBuses = async (b, onRoute) => {
     const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, ids = [], city = new Map();
     for (const s of [...stops].sort((x, y) => Math.hypot(x.lat - cla, x.lng - clo) - Math.hypot(y.lat - cla, y.lng - clo))) {
       // 경기 노선(GGB)은 위치 좌표를 주지 않아 지도에 못 그림: 묻지 않음
       for (const id of s.routes || []) if (!city.has(id) && !id.startsWith("GGB") && ids.length < VIEW_ROUTES) { ids.push(id); city.set(id, s.city); }
       if (ids.length >= VIEW_ROUTES) break;
     }
-    if (!ids.length) return [];
+    if (!ids.length) return ids;
     const sums = await routeSums(ids).catch(() => ({}));
-    const got = await Promise.all(ids.map((id) => positions({ id, city: city.get(id) }, { background: true }).then((r) => ({ id, r })).catch(() => null)));
-    const out = [];
-    for (const g of got) {
-      if (!g || g.r.state !== "ok") continue;
-      const s = sums[g.id] || {};
-      for (const x of g.r.buses) {
+    await Promise.all(ids.map((id) => routePos(id, city.get(id)).then((r) => {
+      const out = [], s = sums[id] || {};
+      if (r && r.state === "ok") for (const x of r.buses) {
         if (x.lat == null || x.lng == null || x.lat < b.s || x.lat > b.n || x.lng < b.w || x.lng > b.e) continue;
         if (LowFloor.on() && x.kind && x.kind !== "저상") continue;
-        const key = g.id + "|" + (x.vehicleNo || out.length);
+        const key = id + "|" + (x.vehicleNo || out.length);
         out.push({ id: "vb:" + key, lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8,
           bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: heading(key, x.lat, x.lng) },
-          go: { id: g.id, city: city.get(g.id), no: s.no, type: s.type } });
+          go: { id, city: city.get(id), no: s.no, type: s.type } });
       }
-    }
-    return out;
+      onRoute(id, out);
+    })));
+    return ids;
   };
   const busTick = async () => {
     if (!alive) return true;
@@ -249,8 +264,28 @@ export function stopsMap(host, focus) {
         out = ks.map((k) => ({ id: "kb:" + k.key, lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
           bus3d: { no: k.no || "버스", caption: null, dir: Number.isFinite(k.dir) ? k.dir : heading(k.key, k.lat, k.lng) }, go: { id: k.routeId, city: k.city, no: k.no, type: k.type },
           live: { key: k.key, routeId: k.routeId, city: k.city, no: k.no } }));
-        // 초정밀 버스가 없는 지역(서울 빼고), 줌 15부터: 화면 안 정류장에 서는 노선마다 버스 위치 (가운데 정류장 노선부터 VIEW_ROUTES 개)
-        if (z >= VIEW_BUS_ZOOM && !klidCovers(b) && !inSeoulView(b)) out.push(...await viewBuses(b));
+        // 초정밀 버스가 없는 지역(서울 빼고), 줌 15부터: 화면 안 정류장에 서는 노선마다 버스 위치 (가운데 정류장 노선부터 VIEW_ROUTES 개).
+        // 노선마다 답이 오는 대로 그림. 그 사이 지난번에 그린 이 화면 안 버스는 그 노선 답이 올 때까지 그대로 둠 (옮길 때마다 비었다 다시 뜨지 않게)
+        if (z >= VIEW_BUS_ZOOM && !klidCovers(b) && !inSeoulView(b)) {
+          const inView = (d) => d.lat >= b.s && d.lat <= b.n && d.lng >= b.w && d.lng <= b.e;
+          const byRoute = new Map();
+          for (const d of busDots) if (d.id.startsWith("vb:") && inView(d)) { if (!byRoute.has(d.go.id)) byRoute.set(d.go.id, []); byRoute.get(d.go.id).push(d); }
+          const klid = out;
+          let drawT = null;
+          const publish = () => {
+            drawT = null;
+            if (my !== busSeq || !alive || picked !== p0) return;
+            busDots = [...klid, ...[...byRoute.values()].flat()];
+            draw();
+          };
+          if (klid.length || byRoute.size) publish();
+          const asked = await viewBuses(b, (id, dots) => { byRoute.set(id, dots); if (!drawT) drawT = setTimeout(publish, 120); });
+          // 이번에 묻지 않은 노선(화면 밖으로 나간 정류장 것)의 지난 버스는 뺌
+          const keep = new Set(asked);
+          for (const id of [...byRoute.keys()]) if (!keep.has(id)) byRoute.delete(id);
+          clearTimeout(drawT);
+          out = [...klid, ...[...byRoute.values()].flat()];
+        }
       }
     } catch (e) { return false; }
     if (my !== busSeq || !alive || picked !== p0) return true;
@@ -397,8 +432,9 @@ export function stopsMap(host, focus) {
       ]);
       if (focus && !picked?.name) picked = stops.find((s) => s.id === focus.id) || picked;
       if (alive) draw();
-      // 지도를 옮기면 지도 범위 버스도 바로 (정류장 노선 버스는 15초마다 그대로)
-      if (alive && !picked?.name) busPoll?.now();
+      // 지도를 옮기면 지도 범위 버스도 바로 (정류장 노선 버스는 15초마다 그대로).
+      // 앞 화면 것을 받는 중이어도 기다리지 않고 새로 시작 (앞 것은 busSeq 로 버려짐: 전엔 앞 화면 노선 40개 답을 다 기다려 4초 넘게 늦었음)
+      if (alive && !picked?.name) busTick();
     }, 300);
   };
   let busPoll = null;

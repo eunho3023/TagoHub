@@ -1836,10 +1836,11 @@ async function klidRegionBuses(reg, b, now) {
   return klidPick(rows, routes, reg, b, now);
 }
 const klidRowsMemo = new Map();
-/** 그 지역 위치 줄 모두 (지도 버스·노선 버스가 같이 씀, 5초 동안 다시 묻지 않음) */
+export const KLID_ROWS_MS = 12000;
+/** 그 지역 위치 줄 모두 (지도 버스·노선 버스가 같이 씀, KLID_ROWS_MS 동안 다시 묻지 않음: 자료는 1분마다 오는데 지도를 옮길 때마다 30쪽까지 다시 받아 늦었음) */
 function klidRegionRows(reg) {
   const m = klidRowsMemo.get(reg.code);
-  if (m && Date.now() - m.at < 5000) return m.p;
+  if (m && Date.now() - m.at < KLID_ROWS_MS) return m.p;
   const p = (async () => {
     const first = JSON.parse(await getText(`w/klid/pos/${reg.code}/1`));
     const rows = klidItems(first);
