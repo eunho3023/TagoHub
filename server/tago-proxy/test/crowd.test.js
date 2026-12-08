@@ -204,11 +204,20 @@ test("광주 버스 위치는 광주 BIS 응답에서 (정류장 id KJB+CURR_STO
 
 test("완주 고산북부권은 시간표를 옮기지 않고 원본(완주군시설관리공단) 링크만 (공공누리 제4유형, 2026-11-27)", async () => {
   const { outsideTimes, routeDeps } = await import("../site/js/busdata.js");
-  const at = outsideTimes(36.09, 127.28);   // 운주터미널
+  const at = outsideTimes(36.09, 127.28, "TS312");   // 운주터미널
   assert.equal(at.length, 1);
   assert.ok(at[0].url.startsWith("https://www.wjss.or.kr/") && at[0].label.includes("완주"));
   assert.deepEqual(outsideTimes(35.82, 127.15), []);   // 전주 시내
   assert.deepEqual(outsideTimes(null, null), []);
+  // 같은 사각형 안이어도 완주군 정류장만: 금산 용진·논산·대전·익산·진안은 아님 (2026-12-08)
+  assert.deepEqual(outsideTimes(36.073, 127.391, "34310"), []);
+  assert.deepEqual(outsideTimes(36.08, 127.10, "34060"), []);
+  assert.deepEqual(outsideTimes(36.196, 127.271, "25"), []);
+  assert.deepEqual(outsideTimes(35.99, 127.105, "35030"), []);
+  assert.deepEqual(outsideTimes(35.974, 127.37, "35320"), []);
+  // 전주 자료로 들어온 완주 정류장: 고산터미널은 붙고 봉동은 안 붙음
+  assert.equal(outsideTimes(35.975, 127.206, "35010").length, 1);
+  assert.deepEqual(outsideTimes(35.995, 127.13, "35010"), []);
   // 영덕은 정류장 도시 코드로만 (CC 저작자표시-비영리-변경금지, 2026-11-30). 이웃 청송(37330)·포항 정류장엔 안 붙음
   const yd = outsideTimes(36.41, 129.36, "37350");
   assert.equal(yd.length, 1);
