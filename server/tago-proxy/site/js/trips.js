@@ -315,6 +315,9 @@ export function trainScreen(root, chipsHtml) {
       `<div class="flexrow"><button class="link" ${act(() => { history.back(); })}>지도로 돌아가기</button><button class="link" ${act(() => { clearTrain(); draw(); })}>닫기</button></div></div>`;
   };
   const pickTimer = setInterval(() => { if (alive && pickedTrain() && !train.editing && !document.hidden) draw(); }, 15000);
+  // 기차 탭에 있을 때 지도에서 다른 열차를 누르면 바로 (trainpick.js)
+  const onPick = () => { if (alive) draw(); };
+  window.addEventListener("trainpick", onPick);
   const transferHtml = () => {
     if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trains(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
@@ -360,7 +363,7 @@ export function trainScreen(root, chipsHtml) {
   train.searched && train.dep && train.arr ? load() : draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
   const offReturn = onReturn(() => { if (alive && failed) load(); });
-  return () => { alive = false; offReturn(); clearInterval(pickTimer); };
+  return () => { alive = false; offReturn(); clearInterval(pickTimer); window.removeEventListener("trainpick", onPick); };
 }
 
 // ── 고속·시외버스 ──
