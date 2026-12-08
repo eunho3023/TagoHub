@@ -129,6 +129,22 @@ def test_centerlines_fill_gaps_left_by_nodelink():
         c2.loaded.clear(); c.loaded.clear()
 
 
+def test_keep_reads_previous_shapes():
+    """--keep: 지난 노선 길 TSV(.gz)를 읽고, 한 줄을 점으로 되돌리면 tsv_line 과 같은 점 (주간 갱신이 도로중심선 길을 잃지 않게)"""
+    import gzip, tempfile
+    pts = [(35.81491, 127.15137), (35.81502, 127.15201), (35.81388, 127.15333)]
+    line = n.ic.tsv_line("JJB1", pts)
+    assert n.line_points(line) == pts
+    with tempfile.TemporaryDirectory() as d:
+        p = pathlib.Path(d) / "prev.tsv.gz"
+        with gzip.open(p, "wt", encoding="utf-8") as f:
+            f.write(line + "\n" + "잘못된 줄\n")
+        got = n.read_shapes(p)
+        assert got == {"JJB1": line}
+        assert n.ic.fits(n.line_points(got["JJB1"]), pts, 40, 0.95)
+        assert n.read_shapes(pathlib.Path(d) / "없음.tsv") == {}
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

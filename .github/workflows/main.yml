@@ -66,14 +66,20 @@ jobs:
         # 서울·경기·전주·인천·대구 밖 노선을 국가교통정보센터 표준노드링크로 정류장 사이를 이어 미리 만듦 (2026-12-01).
         # 표준노드링크(약 250MB, 매달)는 _work/tagohub-cache/NODELINKDATA.zip 에 둠. 없거나 실패하면 지난 것 그대로
         # 마을길: 국토지리정보원 연속수치지형도 도로중심선(시도별 N3L_A0020000.zip, 약 1.8GB, 해마다)을 _work/tagohub-cache/centerlines/ 에 두면
-        # 표준노드링크로 못 이은 정류장 사이를 그것으로 이음 (처음 한 번 시도마다 줄인 .cl 파일을 같은 폴더에 만듦)
+        # 표준노드링크로 못 이은 정류장 사이를 그것으로 이음 (처음 한 번 시도마다 줄인 .cl 파일을 같은 폴더에 만듦).
+        # 도로중심선은 메모리를 4GB 넘게 써서 노트북 러너(4GB)에는 두지 않고 큰 PC 에서 따로 돌려 올림 (2026-12-08).
+        # 그래서 지금 Release 에 있는 길을 받아 --keep 으로 넘김: 이번에 못 그린 노선은 지난 길이 지금 정류장에 맞으면 그대로
         continue-on-error: true
         timeout-minutes: 240
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           zip="$TAGO_CACHE_DIR/NODELINKDATA.zip"
           cl="$TAGO_CACHE_DIR/centerlines"
           extra=""
           if [ -d "$cl" ]; then extra="--centerlines $cl"; fi
+          rm -f pipeline/out/prev_shapes_kr.tsv.gz
+          if gh release download data-latest -p bus_route_shapes_kr.tsv.gz -O pipeline/out/prev_shapes_kr.tsv.gz; then extra="$extra --keep pipeline/out/prev_shapes_kr.tsv.gz"; fi
           if [ -f "$zip" ]; then
             python pipeline/build_national_shapes.py --nodelink "$zip" --db pipeline/out/bus_stops.db --out pipeline/out/bus_route_shapes_kr.tsv $extra
             gzip -kf pipeline/out/bus_route_shapes_kr.tsv
