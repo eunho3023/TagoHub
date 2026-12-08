@@ -9,7 +9,9 @@ let picked = null;
  */
 export function pickTrain(get, snap) {
   picked = { get, snap, at: Date.now() };
-  location.hash = "#/transit/train";
+  // 이미 기차 탭이면 주소가 같아 화면이 안 바뀜 → 15초 갱신까지 늦게 떴음. 탭에 알려 바로 다시 그림
+  if (location.hash === "#/transit/train") window.dispatchEvent(new Event("trainpick"));
+  else location.hash = "#/transit/train";
 }
 export const pickedTrain = () => picked;
 export function clearTrain() { picked = null; }
