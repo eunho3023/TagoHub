@@ -184,7 +184,7 @@ const MART_NAME = /(마트|홈플러스|코스트코|트레이더스|백화점|�
 const BRAND = /^(이마트에브리데이|이마트|홈플러스익스프레스|홈플러스|롯데마트|롯데슈퍼|코스트코|트레이더스|농협하나로마트|하나로마트|메가마트|GS더프레시|노브랜드|롯데백화점|현대백화점|신세계백화점|갤러리아백화점|NC백화점|뉴코아아울렛|롯데아울렛|현대아울렛)/i;
 // 학교 안 건물 이름처럼 그것만으론 어딘지 모르는 이름
 const GENERIC_BUILDING = /^(본관|별관|신관|구관|후관|강당|체육관|관리동|경비실|창고|주택|기숙사|[가-힣A-Za-z0-9]{0,3}동|제?\d+(호관|관|동))$/;
-export const SCHOOL_M = 120, MART_M = 50, NEAR_M = 25, APT_M = 80;
+export const SCHOOL_M = 120, MART_M = 50, NEAR_M = 25;
 
 /** 건물 이름에 따라 물어볼 [검색어, 반경 m] (건물 이름이 제대로 있고 마트가 아니면 묻지 않음) */
 export function landmarkQueries(building) {
@@ -223,14 +223,14 @@ export function tidyName(s) {
  * 장소 검색 결과(누른 자리 둘레) → 누른 곳 이름 (학교·마트, 없으면 null).
  * at: {building 건물 이름, parcel 누른 곳 지번 주소, road 도로명 주소(건물이 있는 땅이면 있음)}
  * - 학교·마트가 누른 곳과 같은 땅(지번)에 있으면 그것
- * - 아니면 건물 없는 땅(운동장·주차장)을 눌렀을 때만 거리로: 학교 SCHOOL_M, 마트 MART_M 안
- * - 마트는 NEAR_M 안이면 건물이 있어도 (마트가 여러 필지에 걸침). 아파트 단지는 같은 땅이거나 건물 없는 땅에서 APT_M 안
+ * - 다른 땅이면 쓰지 않음: 학교·단지 둘레 길·공터를 눌러도 학교 이름이 나왔음 (2026-12-08). 둘레는 주소로
+ * - 다만 마트는 건물을 눌렀고 NEAR_M 안이면 (큰 마트 건물이 여러 필지에 걸침)
  * - 같은 땅에서 못 찾았고 at.parcelName(건물 없는 땅을 눌렀을 때 그 땅에 등록된 건물 이름)이 있으면 그것
  * 옆집을 눌렀는데 학교 이름이 나오지 않게 (2026-12-08 시험: 전주중앙초 옆 주택)
  */
 export function whereLandmark(items, lat, lng, at = {}) {
   const realBuilding = at.building && !GENERIC_BUILDING.test(at.building);
-  const here = parcelKey(at.parcel), open = !at.road;
+  const here = parcelKey(at.parcel), onBuilding = !!at.road;
   let best = null;
   for (const it of items || []) {
     const la = num(it.point && it.point.y), lo = num(it.point && it.point.x), name = String(it.title || "").trim(), cat = String(it.category || "");
@@ -239,7 +239,7 @@ export function whereLandmark(items, lat, lng, at = {}) {
     const martCat = MART_CAT.test(cat) && MART_NAME.test(name), mart = martCat || BRAND.test(tidyName(name)), apt = APT_CAT.test(cat);
     if (!(mart || ((school || apt) && !realBuilding))) continue;
     const m = meters(lat, lng, la, lo), same = here && parcelKey(it.address && it.address.parcel) === here;
-    if (!(same || (open && m <= (mart ? MART_M : apt ? APT_M : SCHOOL_M)) || (mart && m <= NEAR_M))) continue;
+    if (!(same || (mart && onBuilding && m <= NEAR_M))) continue;
     // 같은 땅 먼저, 그다음 마트(업종이 마트인 것 먼저: 마트 안 화장품 가게 "이마트전주송희"보다 "이마트전주점"), 가까운 곳, 짧은 이름
     const rank = [same ? 0 : 1, mart ? 0 : school ? 1 : 2, martCat ? 0 : 1, Math.round(m / 10), name.length];
     if (!best || less(rank, best.rank)) best = { rank, name };
@@ -315,8 +315,8 @@ export function pubRequest(pathname, search) {
     // 약 10m 칸으로 맞춰 같은 자리 요청끼리 저장을 같이 씀
     const la = (+lat).toFixed(4), lo = (+lng).toFixed(4);
     return {
-      // where2: 학교·마트 이름을 넣기 전(주소만) 저장한 답을 쓰지 않게 (2026-12-08)
-      cacheKey: `where2?lat=${la}&lng=${lo}`, ttl: 86400,
+      // where3: 학교 둘레를 눌러도 학교라 하던 답(where2)을 쓰지 않게 (2026-12-08)
+      cacheKey: `where3?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
         const body = await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY));
         const w = vworldWhere(body) || { name: null, road: null, parcel: null, legal: null, region: null };
