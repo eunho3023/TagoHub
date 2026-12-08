@@ -415,6 +415,8 @@ fun MapScreen(
                         Icon(Icons.Filled.Layers, contentDescription = "지도 종류와 레이어")
                     }
                 }
+                // 홈: 레이어 버튼 아래 현 위치 날씨 (누르면 자세히, 홈 위 카드에서 옮겨 옴)
+                if (homeTop != null && !driving) com.eunho.tagohub.ui.home.WeatherPill()
             }
         }
 

@@ -45,6 +45,13 @@ import androidx.compose.material.icons.outlined.Traffic
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material.icons.outlined.Work
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Umbrella
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.WbCloudy
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -64,6 +71,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -139,7 +148,7 @@ fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier 
 
 private class Tile(val label: String, val icon: ImageVector, val light: Color, val dark: Color, val onClick: () -> Unit)
 
-/** 홈 위쪽 카드: 앱 이름 + 검색 (누르면 전체 화면 검색). 지도 위에 떠 있음 */
+/** 홈 위쪽 카드: 검색 (누르면 전체 화면 검색). 지도 위에 떠 있음. 앱 이름은 설정으로, 날씨는 지도 버튼 아래 [WeatherPill] 로 옮김 */
 @Composable
 fun HomeTopCard(modifier: Modifier = Modifier) {
     Surface(
@@ -148,17 +157,18 @@ fun HomeTopCard(modifier: Modifier = Modifier) {
         color = com.eunho.tagohub.ui.theme.glassColor(),
         shadowElevation = 2.dp,
     ) {
-        Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp)) {
-            BrandHeader(Modifier.riseIn(0), trailing = { WeatherNow() })
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.riseIn(2)) { SearchBarButton() }
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Box(Modifier.riseIn(0)) { SearchBarButton() }
         }
     }
 }
 
-/** 홈 위쪽 오른쪽: 내 위치의 지금 기온·비/눈과 미세먼지 (기상청 초단기실황·에어코리아, data/HomeWeather.kt). 위치 권한이 없거나 못 받으면 비움 */
+/**
+ * 홈 지도 버튼(레이어) 아래: 내 위치의 지금 날씨 아이콘·기온과 미세먼지 등급 색 (기상청 초단기실황·초단기예보·에어코리아, data/HomeWeather.kt).
+ * 폭은 지도 버튼과 같고 세로로 길게. 누르면 현 위치 날씨 자세히. 위치 권한이 없거나 못 받으면 안 보임
+ */
 @Composable
-private fun WeatherNow() {
+fun WeatherPill(modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val now by androidx.compose.runtime.produceState<com.eunho.tagohub.data.HomeWeather.Now?>(null) {
         while (true) {
@@ -169,10 +179,103 @@ private fun WeatherNow() {
             kotlinx.coroutines.delay(10 * 60_000L)
         }
     }
-    val (a, b) = now?.let(com.eunho.tagohub.data.HomeWeather::lines) ?: return
-    Column(horizontalAlignment = Alignment.End) {
-        if (a != null) Text(a, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-        if (b != null) Text(b, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val n = now ?: return
+    var open by rememberSaveable { mutableStateOf(false) }
+    val night = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Seoul")).hour.let { it < 6 || it >= 19 }
+    val (icon, tint) = weatherIcon(n.rain, n.detail?.sky, night)
+    val temp = n.temp?.let { "${Math.round(it)}°" } ?: "–"
+    val desc = listOfNotNull("현 위치 날씨", n.detail?.sky ?: n.rain, n.temp?.let { "기온 ${Math.round(it)}도" }, n.air?.let { "미세먼지 $it" }).joinToString(", ")
+    Surface(
+        onClick = { open = true },
+        modifier = modifier.width(40.dp).semantics { contentDescription = desc },
+        shape = RoundedCornerShape(20.dp),
+        color = androidx.compose.material3.FloatingActionButtonDefaults.containerColor,
+        contentColor = androidx.compose.material3.contentColorFor(androidx.compose.material3.FloatingActionButtonDefaults.containerColor),
+        shadowElevation = 3.dp,
+    ) {
+        Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Text(temp, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            if (n.air != null) {
+                Box(Modifier.width(32.dp).background(airColor(n.air), RoundedCornerShape(8.dp)).padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
+                    Text("미세", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+    }
+    if (open) WeatherDialog(n, night) { open = false }
+}
+
+/** 미세먼지 등급 색 (좋음 파랑 · 보통 초록 · 나쁨 주황 · 매우 나쁨 빨강) */
+internal fun airColor(grade: String?): Color = when (grade) {
+    "좋음" -> Color(0xFF2F7FE0)
+    "보통" -> Color(0xFF2E9B57)
+    "나쁨" -> Color(0xFFE8812A)
+    "매우 나쁨" -> Color(0xFFD7262E)
+    else -> Color(0xFF8A94A6)
+}
+
+/** 강수 형태·하늘 상태·밤낮 → 아이콘과 색 */
+internal fun weatherIcon(rain: String?, sky: String?, night: Boolean): Pair<ImageVector, Color> = when {
+    rain != null && "눈" in rain -> androidx.compose.material.icons.Icons.Filled.AcUnit to Color(0xFF5B9BD5)
+    rain != null -> androidx.compose.material.icons.Icons.Filled.Umbrella to Color(0xFF3D6FD8)
+    sky == "맑음" && night -> androidx.compose.material.icons.Icons.Filled.NightsStay to Color(0xFF6B6FC8)
+    sky == "맑음" -> androidx.compose.material.icons.Icons.Filled.WbSunny to Color(0xFFF2A516)
+    sky == "구름많음" -> androidx.compose.material.icons.Icons.Filled.WbCloudy to Color(0xFF9AA6B8)
+    sky == "흐림" -> androidx.compose.material.icons.Icons.Filled.Cloud to Color(0xFF8592A6)
+    else -> androidx.compose.material.icons.Icons.Filled.Thermostat to Color(0xFF8592A6)
+}
+
+/** 현 위치 날씨 자세히: 하늘·기온·체감·습도·강수량·바람, 미세먼지·초미세먼지 값과 등급, 기준 시각·출처 */
+@Composable
+private fun WeatherDialog(n: com.eunho.tagohub.data.HomeWeather.Now, night: Boolean, onClose: () -> Unit) {
+    val w = com.eunho.tagohub.data.HomeWeather
+    val d = n.detail
+    val o = d?.obs
+    val a = d?.air
+    val (icon, tint) = weatherIcon(n.rain, d?.sky, night)
+    fun num(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else "%.1f".format(v)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("닫기") } },
+        title = { Text("현 위치 날씨") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(n.temp?.let { "${num(Math.round(it * 10) / 10.0)}°" } ?: "–", fontSize = 28.sp, fontWeight = FontWeight.Black)
+                        listOfNotNull(d?.sky, n.rain).joinToString(" · ").ifBlank { null }?.let { Text(it, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+                val rows = buildList {
+                    w.feelsLike(o?.temp, o?.wind)?.let { add("체감 온도" to "${num(Math.round(it * 10) / 10.0)}°") }
+                    o?.humidity?.let { add("습도" to "$it%") }
+                    o?.rain1h?.let { add("1시간 강수량" to "${num(it)}mm") }
+                    o?.wind?.let { add("바람" to listOfNotNull(w.windName(o.windDeg), "${num(it)}m/s").joinToString(" ")) }
+                }
+                rows.forEach { (k, v) -> WeatherRow(k, v) }
+                if (a != null) {
+                    androidx.compose.material3.HorizontalDivider()
+                    WeatherRow("미세먼지", listOfNotNull(a.pm10?.let { "${num(it)}㎍/㎥" }, a.pm10Grade ?: a.grade.takeIf { a.pm10 == null && a.pm25 == null }).joinToString(" · "), airColor(a.pm10Grade ?: a.grade))
+                    if (a.pm25 != null) WeatherRow("초미세먼지", "${num(a.pm25)}㎍/㎥ · ${a.pm25Grade}", airColor(a.pm25Grade))
+                    a.station?.let { WeatherRow("측정소", listOfNotNull(it, a.time).joinToString(" · ")) }
+                }
+                Text(
+                    listOfNotNull(d?.baseTime?.let { "$it 기준" }, "기상청 초단기실황·예보, 에어코리아").joinToString(" · "),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun WeatherRow(label: String, value: String, valueColor: Color? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = valueColor ?: MaterialTheme.colorScheme.onSurface)
     }
 }
 

@@ -157,6 +157,8 @@ fun MorePage(
         ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
                 val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                // 앱 로고·부제목 (홈 위 카드에서 옮겨 옴, 사용자 요청 2026-12-08)
+                BrandHeader(Modifier.padding(top = 4.dp, bottom = 12.dp))
 
                 // 화면: 보이는 것부터 (테마·야간 모드·내 위치 아이콘)
                 com.eunho.tagohub.ui.common.SettingsGroup("화면", "테마와 지도 표시") {

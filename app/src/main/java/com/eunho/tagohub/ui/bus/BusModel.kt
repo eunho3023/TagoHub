@@ -223,6 +223,12 @@ private fun localArrivals(s: BusStop): (suspend () -> TagoResult<List<BusArrival
 }
 
 internal suspend fun arrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null): TagoResult<List<BusArrival>> {
+    val r = arrivalsRaw(repo, s, quickMs)
+    // 전주: TAGO 가 먼저 오면 간선(4000·6001 등 4자리)도 "일반버스"라 홈 카드 색이 정류장 화면(전주시 API, 간선 파랑)과 달랐음
+    return if (Jeonju.isJeonju(s.nodeId) && r is TagoResult.Success) TagoResult.Success(r.data.map(JeonjuMappers::normalizeType)) else r
+}
+
+private suspend fun arrivalsRaw(repo: TagoRepository, s: BusStop, quickMs: Long?): TagoResult<List<BusArrival>> {
     if (SeoulBus.isSeoul(s.nodeId)) return s.nodeNo?.let { Graph.seoulBus.arrivals(it) } ?: TagoResult.Success(emptyList())
     val fetchLocal = localArrivals(s) ?: return repo.stopArrivals(tagoCity(repo, s), s.nodeId)
     return kotlinx.coroutines.coroutineScope {
