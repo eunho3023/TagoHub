@@ -48,10 +48,11 @@ object AppShapes {
     /**
      * 서버 자료 조각(data/shapes/{묶음}.json)의 공공 자료 노선 길 (2026-12-01, 웹과 같은 선):
      * 국가교통정보센터 표준노드링크로 정류장 사이를 이은 전국 노선 길 (pipeline/build_national_shapes.py, 자료 새로고침 때마다).
-     * 서울·경기·전주는 공식 경로 API 가 따로 있어 묻지 않음. 없거나 못 받으면 null (그 노선은 지금처럼 카카오로)
+     * 서울·경기는 공식 경로 API 가 따로 있어 묻지 않음. 전주는 전주시 공식 그림에서 풍남문 회전교차로처럼 도로 밖을 가로지르는
+     * 구간만 도로로 고친 선이 조각에 있으면 그것 (없으면 null → 공식 그림 그대로, 2026-12-08). 없거나 못 받으면 null
      */
     suspend fun publicShape(routeId: String): List<LatLng>? {
-        if (routeId.startsWith("SEB") || routeId.startsWith("GGB") || routeId.startsWith("JUB")) return null
+        if (routeId.startsWith("SEB") || routeId.startsWith("GGB")) return null
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         val id = TagoIds.legacy(routeId)
         val b = bucket(id)

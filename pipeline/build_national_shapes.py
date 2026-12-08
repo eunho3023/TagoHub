@@ -16,6 +16,7 @@
 import argparse
 import gzip
 import math
+import os
 import pathlib
 import sqlite3
 import struct
@@ -345,6 +346,180 @@ def line_points(tsv):
     return pts
 
 
+# ── 전주 공식 노선 그림 고치기 (2026-12-08) ──
+# 전주시 노선 그림(bus_nosun_drawing_common)은 점이 듬성듬성하고 예전 도로 모양이라, 풍남문 회전교차로처럼
+# 섬 한가운데를 곧게 가로지름 (풍남문을 지나는 29개 노선 모두). 그림은 그대로 두고, 도로(표준노드링크·도로중심선)에서
+# CUT_OFF_M 넘게 떨어진 짧은 구간만 표준노드링크의 방향 있는 도로로 바꿈 → 회전교차로를 실제처럼 돎.
+# 바꾼 길이 공식 그림에서 많이 벗어나거나 되돌아가거나(지그재그) 다른 차로로 건너뛰면 그 구간은 공식 그림 그대로.
+JEONJU_DRAWING = "https://apis.data.go.kr/4641000/nosun/bus_nosun_drawing_common?brtStdid={}&serviceKey={}"
+CUT_STEP_M = 10.0     # 공식 그림을 이 간격의 점으로 나눠 도로에서 먼지 봄
+CUT_OFF_M = 12.0      # 표준노드링크·도로중심선 모두에서 이만큼 넘게 떨어진 점 = 도로 밖
+CUT_PAD = 3           # 도로 밖 구간 앞뒤로 점 3개(30m)씩 넓혀 그 사이를 도로로 다시 이음
+CUT_MAX = 20          # 도로 밖 점이 이보다 많이 이어지면(200m) 고치지 않음 (회전교차로·모퉁이만)
+CUT_END_M = 20.0      # 다시 이은 길의 끝이 넓힌 점에서 이만큼 넘게 떨어지면(다른 길로 건너뜀) 쓰지 않음
+
+
+def jeonju_drawing(xml):
+    """전주시 노선 그림 XML → [(위도, 경도)...] (응답 차례, 서버 shape.js jeonjuDrawing 과 같음)"""
+    import re
+    pts = []
+    for m in re.finditer(r"<list[^>]*>([\s\S]*?)</list>", xml):
+        y = re.search(r"<vtxy[^>]*>([^<]*)</vtxy>", m.group(1))
+        x = re.search(r"<vtxx[^>]*>([^<]*)</vtxx>", m.group(1))
+        try:
+            pts.append((float(y.group(1)), float(x.group(1))))
+        except (AttributeError, ValueError):
+            continue
+    return pts if len(pts) >= 2 else None
+
+
+def fetch_jeonju(rid, key, opener=None):
+    """전주 노선(JUB + 9자리)의 공식 노선 그림, 못 받으면 None"""
+    import urllib.parse
+    import urllib.request
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=30))
+    k = key if "%" in key else urllib.parse.quote(key, safe="")
+    req = urllib.request.Request(JEONJU_DRAWING.format(rid[3:], k), headers={"User-Agent": "TagoHub-build"})
+    for _ in range(3):
+        try:
+            with opener(req) as r:
+                return jeonju_drawing(r.read().decode("utf-8", "replace"))
+        except Exception:
+            time.sleep(2)
+    return None
+
+
+def dense(line, step=CUT_STEP_M):
+    """선을 step m 간격 점으로 (원래 점 포함)"""
+    out = [line[0]]
+    for a, b in zip(line, line[1:]):
+        k = max(1, int(ic.meters(a, b) / step))
+        out += [(a[0] + (b[0] - a[0]) * j / k, a[1] + (b[1] - a[1]) * j / k) for j in range(1, k + 1)]
+    return out
+
+
+def turns_back(seg, win=50.0, lim=140.0, step=5.0):
+    """win m 안에서 lim 도 넘게 꺾여 되돌아가면 True (U턴·지그재그. 반지름 30m 회전교차로는 50m 에 95도쯤)"""
+    d = dense(seg, step)
+    legs = [(math.degrees(math.atan2((b[0] - a[0]) * 111_000, (b[1] - a[1]) * 88_000)), ic.meters(a, b))
+            for a, b in zip(d, d[1:]) if ic.meters(a, b) > 0.5]
+    turns = [(((y[0] - x[0] + 180) % 360) - 180, x[1]) for x, y in zip(legs, legs[1:])]   # (꺾인 각, 꺾이기 전 길이)
+    for i in range(len(turns)):
+        tot, run = 0.0, 0.0
+        for t, ln in turns[i:]:
+            tot += t
+            if abs(tot) > lim:
+                return True
+            run += ln
+            if run > win:
+                break
+    return False
+
+
+def both_sides(seg, a, b, lim=10.0):
+    """a→b 직선 양쪽으로 lim m 넘게 나가면 True (한쪽으로 도는 회전교차로가 아니라 이쪽저쪽 오가는 길)"""
+    bx, by = (b[1] - a[1]) * 88_000, (b[0] - a[0]) * 111_000
+    n = math.hypot(bx, by) or 1.0
+    side = [((p[1] - a[1]) * 88_000 * by - (p[0] - a[0]) * 111_000 * bx) / n for p in seg]
+    return max(side) > lim and min(side) < -lim
+
+
+def fix_cuts(line, roads, extra=None):
+    """공식 그림 line 에서 도로 밖을 가로지르는 짧은 구간을 roads(방향 있는 표준노드링크) 길로 바꿈 → (새 선, 바꾼 구간 수).
+    extra(도로중심선)는 '도로 밖'을 가릴 때만 씀 (양방향이라 회전교차로를 거꾸로 돌 수 있어 길 찾기엔 안 씀)"""
+    def on_road(p):
+        for r in (roads, extra):
+            if r is not None:
+                s = r.snaps(p, k=1)
+                if s and s[0][0] <= CUT_OFF_M:
+                    return True
+        return False
+
+    d = dense(line)
+    off = [not on_road(p) for p in d]
+    # 처음·끝이 도로 밖이면(풍남문 섬 한가운데에서 시작하는 노선) 그 점은 버림
+    lo, hi = 0, len(d)
+    while lo < hi and off[lo]:
+        lo += 1
+    while hi > lo and off[hi - 1]:
+        hi -= 1
+    if lo > CUT_MAX or hi == lo:          # 길게 도로 밖(차고지 등)이면 그대로
+        lo = 0
+    if len(d) - hi > CUT_MAX:
+        hi = len(d)
+    out, fixed, i, done = [], 0, lo, lo     # done: 여기까지는 다시 이은 길이라 넓히지 않음
+    while i < hi:
+        if not off[i]:
+            out.append(d[i])
+            i += 1
+            continue
+        j = i
+        while j < hi and off[j]:
+            j += 1
+        a, b = max(done, i - CUT_PAD), min(hi - 1, j - 1 + CUT_PAD)
+        seg = None
+        if j - i <= CUT_MAX and i > done and j < hi:
+            seg = roads.between(d[a], d[b], factor=2.0, slack=60.0, dev=0.35)
+            if seg and (ic.meters(seg[0], d[a]) > CUT_END_M or ic.meters(seg[-1], d[b]) > CUT_END_M
+                        or turns_back(seg) or both_sides(seg, d[a], d[b])):
+                seg = None
+        if seg:
+            del out[len(out) - (i - a):]
+            out += seg
+            fixed += 1
+            i = done = b + 1
+        else:
+            out += d[i:j]
+            i = j
+    pts = []
+    for p in out:
+        if not pts or ic.meters(pts[-1], p) > 0.5:
+            pts.append(p)
+    fixed += (lo > 0) + (hi < len(d))
+    return (simplify(pts) if fixed else line), fixed
+
+
+def jeonju_stops(db_path):
+    """{전주 노선 id: [(위도, 경도)...]} (정류장 차례)"""
+    db = sqlite3.connect(db_path)
+    per = {}
+    for rid, la, ln in db.execute("""SELECT rs.route_id, COALESCE(s.lat, rs.lat), COALESCE(s.lng, rs.lng) FROM route_stops rs
+                                     LEFT JOIN stops s ON s.id = rs.stop_id WHERE rs.route_id LIKE 'JUB%' ORDER BY rs.route_id, rs.seq"""):
+        if la is not None and ln is not None:
+            per.setdefault(rid, []).append((la, ln))
+    db.close()
+    return per
+
+
+def jeonju_lines(net, centers, db_path, key, prev, log=print, fetch=None):
+    """전주 노선마다 공식 그림을 받아 도로 밖 구간을 고친 선 → {노선 id: TSV 한 줄} (고친 곳이 있는 노선만).
+    그림을 못 받은 노선은 지난 줄(prev)을 그대로. 도로중심선이 없으면(노트북 러너) 고치지 않고 지난 줄만
+    (표준노드링크만으로는 작은 길 위 그림도 '도로 밖'으로 보여 잘못 고침)"""
+    routes = jeonju_stops(db_path)
+    old = {rid: ln for rid, ln in prev.items() if rid.startswith("JUB") and rid in routes}
+    if not routes or not key or centers is None:
+        log(f"전주 공식 그림 고치기: {'인증키' if not key else '도로중심선' if centers is None else '노선'}가 없어 지난 길 {len(old)}개 그대로")
+        return old
+    t0 = time.time()
+    pts = [p for st in routes.values() for p in st]
+    roads, extra = net.roads(tm_box(pts)), centers.roads(pts)
+    fetch = fetch or (lambda rid: fetch_jeonju(rid, key))
+    out, got, runs = {}, 0, 0
+    for rid, stops in sorted(routes.items()):
+        draw = fetch(rid)
+        if not draw:
+            if rid in old:
+                out[rid] = old[rid]
+            continue
+        got += 1
+        line, fixed = fix_cuts(draw, roads, extra)
+        if fixed and ic.fits(line, stops, 120, 0.95):
+            out[rid] = ic.tsv_line(rid, line)
+            runs += fixed
+    log(f"전주 공식 그림 고치기: 노선 {len(routes)}개 중 그림 {got}개, 고친 노선 {len(out)}개 (구간 {runs}곳, {time.time() - t0:.0f}초)")
+    return out
+
+
 def route_groups(db_path, only=None):
     """{지역: {노선 id: [(위도, 경도)...]}} (SKIP 지역 빼고)"""
     db = sqlite3.connect(db_path)
@@ -371,6 +546,8 @@ def main(argv=None):
     ap.add_argument("--keep", help="지난 노선 길 TSV(.gz 도 됨). 이번에 못 그린 노선은 지난 길이 지금 정류장에 맞으면 그대로 둠 "
                                    "(도로중심선 없이 돌 때 도로중심선으로 그린 길을 잃지 않게)")
     ap.add_argument("--centerlines", help="연속수치지형도 도로중심선(N3L_A0020000 .zip) 시도 파일들이 든 폴더 (없으면 표준노드링크만)")
+    ap.add_argument("--jeonju-key", default=os.environ.get("TAGO_SERVICE_KEY", ""),
+                    help="공공데이터포털 인증키 (전주 공식 노선 그림, 기본: 환경변수 TAGO_SERVICE_KEY)")
     a = ap.parse_args(argv)
     groups = route_groups(a.db, set(a.only.split(",")) if a.only else None)
     t0 = time.time()
@@ -405,6 +582,11 @@ def main(argv=None):
             ok += got
             out.flush()
             print(f"{reg}: 노선 {len(routes)}개 중 {got}개 (도로 {len(roads.links)}개, 중심선 {len(extra.links) // 2 if extra else 0}개, {time.time() - t1:.0f}초)", flush=True)
+        if not a.only or "전주" in a.only.split(","):
+            jj = jeonju_lines(net, centers, a.db, a.jeonju_key, prev, log=lambda m: print(m, flush=True))
+            for ln in jj.values():
+                out.write(ln + "\n")
+            ok += len(jj)
     print(f"전국 노선 길: {tried}개 중 저장 {ok}개 (그중 지난 길 그대로 {kept}개) → {a.out}", flush=True)
     return 0
 
