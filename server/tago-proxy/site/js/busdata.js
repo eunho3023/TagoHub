@@ -1165,16 +1165,19 @@ const FILE_ONLY_AREAS = new Set(["andong", "geoje", "gangneung", "sokcho", "jech
  * 노선·시각을 옮기지 않고 원본으로 보냄 (사용자 결정 2026-11-27, 예전 PR 456a8b4 는 구간별 노선으로 옮겼었음)
  */
 export const OUTSIDE_TIMES = [
-  { box: [35.95, 36.20, 127.10, 127.45], label: "완주 고산북부권 마을버스 시간표 (완주군시설관리공단)", url: "https://www.wjss.or.kr/index.do?contentsSid=262" },
+  // 완주군 정류장만: 사각형만 보면 금산(용진)·논산·대전·익산·진안 정류장에도 떴음 (2026-12-08). 전주 자료(35010)로 들어온 완주 정류장은 고산 쪽(동경 127.17 이상)만 — 봉동은 아님
+  { areas: [{ box: [35.95, 36.20, 127.10, 127.45], cities: ["TS312", "35310"] }, { box: [35.95, 36.20, 127.17, 127.45], cities: ["35010"] }],
+    label: "완주 고산북부권 마을버스 시간표 (완주군시설관리공단)", url: "https://www.wjss.or.kr/index.do?contentsSid=262" },
   // 영덕군 시내버스 운행시간표 (영덕군 누리집, CC 저작자표시-비영리-변경금지라 옮기지 않음)
   { city: "37350", label: "영덕 시내버스 운행시간표 (영덕군)", url: "https://www.yd.go.kr/?p=32933" },
   // 곡성·무안 군내버스: 군청 누리집 표가 방면별 출발·회차표라 우리 노선(갈래 번호)과 1:1 로 안 맞음 → 틀린 시간을 넣지 않고 링크만 (2026-12-01)
   { city: "36320", label: "곡성 군내버스 시간표 (곡성군)", url: "https://gokseong.go.kr/kr/subPage.do?menuNo=103003001000" },
   { city: "36420", label: "무안 군내버스 운행시간표 (무안군)", url: "https://www.muan.go.kr/www/information/traffic" },
 ];
-/** 이 정류장에 붙일 원본 시간표 링크들: box 는 자리 사각형, city 는 정류장 도시 코드(이웃 군과 겹치지 않게) */
+/** 이 정류장에 붙일 원본 시간표 링크들: city 는 정류장 도시 코드, areas 는 [자리 사각형 + 그 안에서 맞는 도시 코드] 중 하나에 들면 (이웃 군과 겹치지 않게) */
+const inBox = (b, lat, lng) => lat != null && lng != null && lat >= b[0] && lat <= b[1] && lng >= b[2] && lng <= b[3];
 export const outsideTimes = (lat, lng, city) => OUTSIDE_TIMES.filter((x) => (x.city ? x.city === city :
-  lat != null && lng != null && lat >= x.box[0] && lat <= x.box[1] && lng >= x.box[2] && lng <= x.box[3]));
+  x.areas.some((a) => inBox(a.box, lat, lng) && a.cities.includes(String(city)))));
 /**
  * 노선의 공식 배차시간표 {weekday, sat, holi:[분], source, tables?} — 지자체 버스정보 사이트(서버 하루 저장) 또는 배포 때 받은 자료 조각. 없으면 null
  */
