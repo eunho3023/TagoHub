@@ -344,6 +344,15 @@ export function klidWebRequest(pathname) {
   return { op: m[1] === "routes" ? "mst_info" : "rtm_loc_info", code: m[2], page: +m[3], ttl: m[1] === "routes" ? 86400 : 4 };
 }
 
+/**
+ * 교통안전공단 버스정보시스템(tsbis.kr) 노선 버스 위치: /w/tsbis/vehicles/<노선 9자리> (우리 TSB 노선 id 에서 TSB 뺀 것).
+ * TAGO 에 안 오는 시골 노선 버스가 여기에는 있음 (홍천·봉화·합천, 2026-12-08). 4초 저장
+ */
+export function tsbisWebRequest(pathname) {
+  const m = /^\/w\/tsbis\/vehicles\/(\d{9})$/.exec(pathname);
+  return m ? { id: m[1], url: `https://www.tsbis.kr/api/routes/${m[1]}/vehicles`, ttl: 4 } : null;
+}
+
 export function signalWebRequest(pathname) {
   let m = /^\/w\/signal\/seoul\/(\d{1,10})$/.exec(pathname);
   if (m) return { kind: "seoul", id: m[1], ttl: 3 };

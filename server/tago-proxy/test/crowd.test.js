@@ -413,3 +413,21 @@ test("초정밀 버스: TAGO 가 빈 노선은 지역 자료에서 이 노선 �
   assert.deepEqual(klidRegionsFor({ id: "GGB234000001", city: "31100" }), []);
   assert.deepEqual(klidRegionsFor({ id: "CCB250000900", city: "32010" }).map((g) => g.name), ["춘천"]);
 });
+
+test("교통안전공단 버스정보시스템(tsbis): 최근 위치만, 지금 정류장 없으면 가까운 정류장, 저상 여부 (홍천·봉화, 2026-12-08)", async () => {
+  const { tsbisBuses, tsbisTime } = await import("../site/js/busdata.js");
+  const now = Date.parse("2026-12-08T18:35:00+09:00");
+  assert.equal(tsbisTime("20261208183353"), Date.parse("2026-12-08T18:33:53+09:00"));
+  assert.equal(tsbisTime("2026"), null);
+  const j = { success: true, data: [
+    { vehId: "371000001", plateNo: "경북70자9508", lowYn: "N", coordsX: 128.7301, coordsY: 36.8931, eventTime: "20261208183353", curPnodeRouteSeq: null, curStationId: null },
+    { vehId: "371000002", plateNo: "경북70자9509", lowYn: "Y", coordsX: 128.75, coordsY: 36.9, eventTime: "20261208183400", curPnodeRouteSeq: 7, curStationId: "371000777" },
+    { vehId: "262000026", plateNo: "강원74자7107", lowYn: "N", coordsX: 127.21, coordsY: 38.2, eventTime: "20260421111223" },   // 4월에 멈춘 차
+  ] };
+  const stops = [{ id: "TSB371000100", seq: 3, lat: 36.8932, lng: 128.7302 }];
+  const b = tsbisBuses(j, stops, now);
+  assert.equal(b.length, 2);
+  assert.deepEqual([b[0].nodeId, b[0].ord, b[0].vehicleNo, b[0].kind], ["TSB371000100", 3, "경북70자9508", "일반"]);
+  assert.deepEqual([b[1].nodeId, b[1].ord, b[1].kind], ["TSB371000777", 7, "저상"]);
+  assert.equal(tsbisBuses({ success: false, data: null }, stops, now), null);
+});

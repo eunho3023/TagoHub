@@ -819,6 +819,16 @@ private suspend fun fetchBusData(repo: TagoRepository, d: BusDest.Route) {
     }
     // 자체 API 가 없는 지역은 TAGO
     val tago = repo.busLocations(d.cityCode, d.routeId)
+    // 교통안전공단 노선(TSB)에서 TAGO 가 비거나 못 받으면 교통안전공단 버스정보시스템 (홍천·봉화·합천, 2026-12-08)
+    if (com.eunho.tagohub.data.Tsbis.isTsbis(d.routeId) && (tago as? TagoResult.Success)?.data.isNullOrEmpty()) {
+        val t = Graph.tsbis.buses(d.routeId, d.stops.value.valueOrNull().orEmpty())
+        if (t is TagoResult.Success && t.data.isNotEmpty()) {
+            d.buses.value = mergeWithGrace(d, guard(d, t.data))
+            updateGps(d)
+            d.updated.value = LocalTime.now()
+            return
+        }
+    }
     if (tago is TagoResult.Success) {
         d.buses.value = mergeWithGrace(d, guard(d, tago.data))
         updateGps(d)
