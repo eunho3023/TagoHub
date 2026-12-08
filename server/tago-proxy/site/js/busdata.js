@@ -1564,7 +1564,8 @@ export async function positions(r, { background = false } = {}) {
     // 교통안전공단 노선(TSB…)도 TAGO 도시 코드가 있으면 TAGO 에 물음: 구례(36330) 6-1번처럼 TAGO 가 같은 id 로 버스 위치를 줌
     // (예전엔 TSB 를 통째로 막아 "실시간 버스 위치는 웹 버전에서 볼 수 없어요"로 보였음, 2026-11-27)
     if (!r.city || !/^\d+$/.test(r.city) || metroId(r.id, r.city)) return { state: "unsupported", buses: [] };
-    const text = await tagoPositions(r.city, r.id, !background);
+    // 인천: 정류장 조각·DB 의 노선 id 는 옛 번호(ICB1…/ICB2…)라 그대로 물으면 TAGO 가 늘 빈 답 → 지도에 인천 버스가 하나도 안 보였음 (2026-12-08)
+    const text = await tagoPositions(r.city, currentId(r.id), !background);
     // 한도 오류(OpenAPI_ServiceResponse·errMsg)는 줄이 없어 예전엔 "다니는 버스 없음"처럼 보였음 → 받지 못함으로 (다음 갱신 때 다시 물음)
     if (/<errMsg>|<returnReasonCode>/.test(text.slice(0, 2000))) return { state: "failed", buses: [] };
     const rows = xmlRows(text);

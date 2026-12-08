@@ -371,3 +371,20 @@ test("지역 도착: 부산 BIMS(앞차·뒷차, 분)·광주 BIS(JSON)·여수 
   assert.ok(webRequest("/w/dg/4810000/arrive/getArrInfoByStopID", "?busStopID=325099253"));
   assert.equal(webRequest("/w/dg/6260000/BusanBIMS/stopArrByBstopid", "?bstopid=abc"), null);
 });
+
+test("인천 옛 노선 id(ICB1…)로 불러도 버스 위치는 지금 id(ICB3…)로 물음 (2026-12-08)", async () => {
+  const { positions } = await import("../site/js/busdata.js");
+  const asked = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    const body = `<response><header><resultCode>00</resultCode></header><body><items><item><gpslati>37.47</gpslati><gpslong>126.63</gpslong>` +
+      `<nodeid>ICB389000123</nodeid><nodeord>5</nodeord><vehicleno>인천70바1234</vehicleno></item></items></body></response>`;
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => body };
+  };
+  let p;
+  try { p = await positions({ id: "ICB165000016", city: "23" }); } finally { globalThis.fetch = realFetch; }
+  const q = asked.find((u) => u.includes("getRouteAcctoBusLcList"));
+  assert.ok(q && q.includes("ICB365000016") && !q.includes("ICB165000016"), q);
+  assert.notEqual(p.state, "unsupported");
+});
