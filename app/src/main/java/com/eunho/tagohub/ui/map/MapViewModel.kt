@@ -2703,8 +2703,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (d.shape.value == null) {
             viewModelScope.launch {
                 val pts = d.stops.value.valueOrNull()?.mapNotNull { s -> s.lat?.let { la -> s.lng?.let { LatLng(la, it) } } }.orEmpty()
-                // 노선 선: 카카오 지도 도로를 따라 (카카오 대중교통 경로에서 이 노선 번호 구간).
-                // 카카오가 못 찾은 구간은 지역 공식 모양(서울시·경기·전주시)으로, 그것도 없으면 OSRM.
+                // 노선 선: 공공 자료 노선 길(서버 자료 조각, 인천·대구는 앱 안 파일) → 지역 공식 모양(서울시·경기·전주시) → OSRM.
+                // (카카오 길찾기로 만들던 것은 2026-12-08 에 끔, RoadShapeClient.KAKAO_SHAPES)
                 // 저장해 둔 모양도 지금 정류장과 맞을 때만 씀 (예전에 잘못 저장됐거나 노선이 바뀌었으면 새로 만듦)
                 // 1) 바로 그림: 손으로 고친 모양(받아 둔 것) 또는 폰에 저장된 모양 — 서버를 기다리지 않음 (노선을 열 때마다 늦던 문제)
                 val fixedNow = com.eunho.tagohub.data.MapEdits.busShape(d.routeId)
@@ -2752,7 +2752,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 이 폰이 가진(만든·저장한) 모양을 서버에 올려 웹·다른 폰도 같은 선을 쓰게 (서버에 이미 있으면 그대로).
                 // 서울·경기는 서버가 공식 경로를 주므로 올리지 않음 (서울 API 401 때 카카오·OSRM 으로 만든 엉뚱한 모양이 올라가 모두에게 퍼졌음)
                 val officialRegion = com.eunho.tagohub.data.SeoulBus.isSeoul(d.routeId) || com.eunho.tagohub.data.Gyeonggi.isGyeonggi(d.routeId) || incheon != null
-                if (fixed == null && shared == null && shape != null && !officialRegion) com.eunho.tagohub.data.AppShapes.upload(d.routeId, shape)
+                // 2026-12-08 부터 서버가 앱 모양을 받지 않음 (카카오로 만든 모양을 저장·공유하지 않게, RoadShapeClient.KAKAO_SHAPES)
+                if (com.eunho.tagohub.data.RoadShapeClient.KAKAO_SHAPES && fixed == null && shared == null && shape != null && !officialRegion) com.eunho.tagohub.data.AppShapes.upload(d.routeId, shape)
                 if (shape != null && shape != d.shape.value && route.value === d) {
                     d.shape.value = tidyShape(d, shape)
                     pushRoute()

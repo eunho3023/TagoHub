@@ -84,7 +84,7 @@ test("만든 모양은 저장하고 다음엔 저장한 것을 줌", async () =>
     prepare: (sql) => ({
       bind: (...a) => ({
         first: async () => store.get(a[0]) || null,
-        run: async () => { if (sql.startsWith("INSERT")) store.set(a[0], { sig: a[1], poly: a[2] }); },
+        run: async () => { if (sql.startsWith("INSERT")) store.set(a[0], { sig: a[1], poly: a[2], made: a[3] }); },
       }),
       run: async () => {},
     }),
@@ -173,13 +173,13 @@ test("예약 작업: 노선 묶음을 줄에 넣고, 1분마다 하나씩 만들
   assert.equal(r2.saved, true);
   assert.ok(shapes.get("R1").sig.startsWith("v7:"));
   assert.ok(!queue.has("R1"));
-  assert.equal(meta.get("ver"), "13");
+  assert.equal(meta.get("ver"), "14");
   // 모양 만드는 방식이 바뀌면(판) 노선 묶음을 처음부터 다시 훑고, 지금 방식이 아닌(v8) 모양은 다시 만듦
   meta.set("bucket", "1024"); meta.set("ver", "8");
   shapes.set("R1", { sig: "v8:2:36.0000,127.0000:36.0100,127.0000:k", poly: "x" });
   const r3 = await shapeCron(env, osrm);
   assert.equal(r3.bucket, 0);
-  assert.equal(meta.get("ver"), "13");
+  assert.equal(meta.get("ver"), "14");
   assert.ok(queue.has("R1"));
 });
 
@@ -194,7 +194,7 @@ test("예약 작업: 정류장이 바뀐 노선(줄 prio 2)은 버스 자리 작
         first: async () => {
           if (sql.startsWith("SELECT route_id FROM shape_queue WHERE prio")) return [...queue.values()].find((j) => j.prio >= 2) || null;
           if (sql.startsWith("SELECT route_id, city, no, tries FROM shape_queue")) return [...queue.values()][0] || null;
-          if (sql.startsWith("SELECT v FROM shape_meta")) return { v: "13" };
+          if (sql.startsWith("SELECT v FROM shape_meta")) return { v: "14" };
           return null;
         },
         all: async () => ({ results: [] }),
@@ -474,10 +474,10 @@ test("예약 작업의 카카오 하루 사용량: 정한 수까지만 묻고, �
   assert.deepEqual(await kakaoQuota(db, Date.UTC(2026, 11, 7, 14, 30)), { day: "2026-12-07", n: 300, off: true });
 });
 
-test("예약 작업: 카카오 몫을 다 쓴 날은 카카오 노선을 만들지 않고 줄에 그대로 둠", async () => {
+test("예약 작업: 카카오 노선 모양을 끈 뒤(KAKAO_SHAPES)에는 키가 있어도 카카오에 묻지 않고 OSRM 으로", async () => {
   const { shapeCron } = await import("../src/shape.js");
   const queue = new Map([["R1", { route_id: "R1", city: "35010", no: "104", prio: 0, tries: 0 }]]);
-  const meta = new Map([["ver", "13"], ["kakao", JSON.stringify({ day: "2026-12-08", n: 0, off: true })]]);
+  const meta = new Map([["ver", "14"], ["kakao", JSON.stringify({ day: "2026-12-08", n: 0, off: true })]]);
   const route = { no: "104", city: "35010", stops: [[1, "A", "가", 36.0, 127.0, "0"], [2, "B", "나", 36.01, 127.0, "0"]] };
   let fetched = 0;
   const db = {
@@ -496,8 +496,40 @@ test("예약 작업: 카카오 몫을 다 쓴 날은 카카오 노선을 만들�
   };
   const env = { DB: db, KAKAO_REST_KEY: "k", ASSETS: { fetch: async (req) => ({ ok: true, json: async () => (req.url.includes("/routes/") ? { R1: route } : {}) }) } };
   // 홀수 분 + 한국 2026-12-08 낮
-  const r = await shapeCron(env, async () => { fetched++; return { ok: false }; }, Date.UTC(2026, 11, 8, 3, 1));
-  assert.equal(r.kakaoWait, true);
-  assert.ok(queue.has("R1"));
-  assert.equal(fetched, 0);
+  const asked = [];
+  const r = await shapeCron(env, async (u) => { fetched++; asked.push(String(u)); return { ok: false }; }, Date.UTC(2026, 11, 8, 3, 1));
+  assert.equal(r.kakaoWait, undefined);
+  assert.ok(fetched > 0);
+  assert.ok(!asked.some((u) => u.includes("dapi.kakao.com")), "카카오에 묻지 않음");
+});
+
+test("카카오로 만들어 저장한 모양(sig 끝 :k)은 주지 않고 지금 다시 만듦 (KAKAO_SHAPES 끔, 2026-12-08)", async () => {
+  const { KAKAO_SHAPES, kakaoMade } = await import("../src/shape.js");
+  assert.equal(KAKAO_SHAPES, false);
+  assert.equal(kakaoMade({ sig: "v7:2:1,2:k" }), true);
+  assert.equal(kakaoMade({ sig: "v7:2:1,2:k:g" }), false);
+  assert.equal(kakaoMade(null), false);
+  globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
+  const route = { no: "104", stops: [[1, "A", "가", 36.0, 127.0, "0"], [2, "B", "나", 36.001, 127.0, "0"]] };
+  const store = new Map([["R1", { sig: "v7:old:k", poly: "KAKAO", made: Math.floor(Date.now() / 1000) }]]);
+  const db = {
+    prepare: (sql) => ({
+      bind: (...a) => ({
+        first: async () => (sql.includes("app_shapes") ? { poly: "APP" } : store.get(a[0]) || null),
+        run: async () => { if (sql.startsWith("INSERT")) store.set(a[0], { sig: a[1], poly: a[2], made: a[3] }); },
+      }),
+      run: async () => {},
+    }),
+  };
+  const env = { DB: db, KAKAO_REST_KEY: "k", ASSETS: { fetch: async (req) => ({ ok: req.url.includes("/routes/"), json: async () => ({ R1: route }) }) } };
+  const waits = [];
+  const asked = [];
+  const osrm = async (u) => { asked.push(String(u)); return { ok: true, json: async () => ({ code: "Ok", routes: [{ geometry: encode([[36.0, 127.0], [36.001, 127.0]], 6) }] }) }; };
+  const r = await handleShape(null, new URL("https://x/w/shape/R1?no=104"), env, { waitUntil: (p) => waits.push(p) }, osrm);
+  await Promise.all(waits);
+  const poly = (await r.json()).poly;
+  assert.notEqual(poly, "KAKAO");
+  assert.notEqual(poly, "APP");
+  assert.ok(!asked.some((u) => u.includes("dapi.kakao.com")));
+  assert.ok(!store.get("R1").sig.endsWith(":k"));
 });

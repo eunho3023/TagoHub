@@ -14,6 +14,14 @@ import java.util.concurrent.TimeUnit
  * 공개 데모 서버라 대량 사용에는 맞지 않는다 → 배포 시 자체 OSRM 이나 상용 길찾기 API 로 교체.
  */
 object RoadShapeClient {
+    /**
+     * 카카오 길찾기(대중교통·자동차)로 노선 모양 만들기: 끔 (2026-12-08). 카카오 운영정책은 길찾기 결과를 저장·공유하지 못하게 하고
+     * 하루 한도도 있음. 노선 모양은 서버 자료 조각의 공공 자료 길(표준노드링크 + 국토지리정보원 도로중심선, 노선의 94%)을 먼저 쓰고,
+     * 없으면 지역 공식 모양 → OSRM
+     */
+    const val KAKAO_SHAPES = false
+    private val useKakao: Boolean get() = KAKAO_SHAPES && KakaoExtra.available
+
     private val client = Http.builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -35,9 +43,9 @@ object RoadShapeClient {
         synchronized(cache) { cache[routeId]?.let { return it } }
         // 지역 공식 모양은 정류장과 맞을 때만 그대로 씀 (노선이 바뀌었거나 모양이 어긋나 있으면 아래에서 새로 만듦)
         val officialFits = fallback != null && Shapes.fitsStops(fallback, stops, FIT_M, FIT_RATIO)
-        if (fallback != null && officialFits && (routeNo == null || !KakaoExtra.available)) return fallback
+        if (fallback != null && officialFits && (routeNo == null || !useKakao)) return fallback
         val usable = fallback?.takeIf { officialFits }
-        val first = build(stops, routeNo, usable, KakaoExtra.available)
+        val first = build(stops, routeNo, usable, useKakao)
         // 만든 선이 정류장들과 어긋나면(카카오가 다른 길을 줬거나 OSRM 이 엉뚱하게 돌았을 때) 도로 탐색만으로 다시 만들어 더 잘 맞는 쪽을 씀
         var best = first
         if (first == null || !Shapes.fitsStops(first, stops, FIT_M, FIT_RATIO)) {
