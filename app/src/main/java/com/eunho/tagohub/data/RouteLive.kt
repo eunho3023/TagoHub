@@ -79,7 +79,8 @@ object RouteLive {
      */
     fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): String? {
         if (elapsedSec > OFFICIAL_MAX_AGE_SEC) return null
-        val live = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) }
+        // 정류장 수에 비해 말이 안 되게 짧은 시간(금산 940 "20정류장 전 · 곧 도착")은 머리줄에 안 씀 → 버스 위치 어림으로
+        val live = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) && !ArrivalText.implausible(it) }
             .sortedBy { it.arrSeconds }.take(2)
         if (live.isEmpty()) return null
         // 도착정보가 센 정류장 수가 지금 버스 위치와 1정류장 넘게 다르면(API 가 늦게 갱신됨) 쓰지 않음:

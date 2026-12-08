@@ -1602,11 +1602,13 @@ export const OFFICIAL_MAX_AGE_SEC = 120;
  * "○○까지 · 2정류장 전 · 2분 44초 / 다음 5정류장 전 · 11분", 서 있으면 "○○ 도착 / 다음 …".
  * 위치 어림(estimated)·배차 어림(scheduled)·지나간 버스는 빼고, 쓸 것이 없거나 오래됐으면 null (버스 위치 어림으로)
  */
-export function officialHeadline(name, list, elapsed) {
+export function officialHeadline(name, list, elapsed, aways = null) {
   if (elapsed > OFFICIAL_MAX_AGE_SEC) return null;
-  const live = (list || []).filter((a) => !a.estimated && !a.scheduled && a.arrSeconds != null && !passed(a, elapsed))
+  const live = (list || []).filter((a) => !a.estimated && !a.scheduled && a.arrSeconds != null && !passed(a, elapsed) && !implausibleTime(a))
     .sort((x, y) => x.arrSeconds - y.arrSeconds).slice(0, 2);
   if (!live.length) return null;
+  // 버스 위치로 센 정류장 수와 1정류장 넘게 다르면(다른 버스이거나 늦게 갱신됨) 쓰지 않음 (앱 RouteLive.useApiAtFocus 와 같음)
+  if (aways && !useApiAtFocus(live[0].prevStops, aways)) return null;
   const part = (a) => {
     const sec = Math.max(0, a.arrSeconds - elapsed);
     if (a.waiting) return "출발 대기";
@@ -1616,7 +1618,28 @@ export function officialHeadline(name, list, elapsed) {
   const first = part(live[0]), rest = live.slice(1).map((a) => " / 다음 " + part(a)).join("");
   return first === "도착" || first === "출발 대기" ? `${name} ${first}${rest}` : `${name}까지 · ${first}${rest}`;
 }
+/** 한 정류장에 이 초보다 덜 걸린다는 도착 시간은 믿지 않음 (앱 ArrivalText.MIN_SEC_PER_STOP) */
+export const MIN_SEC_PER_STOP = 20;
+/**
+ * 남은 정류장 수에 비해 말이 안 되게 짧은 도착 시간: 금산 940 "31정류장 전 · 43초", "20정류장 전 · 곧 도착"
+ * (TAGO 가 지난 예측을 그대로 줌, 2026-12-08). 시간은 버리고 정류장 수만 (앱 ArrivalText.implausible 과 같음)
+ */
+export const implausibleTime = (a) => a.arrSeconds != null && a.prevStops != null && !a.waiting && !a.departing && a.prevStops >= 3 && a.arrSeconds < a.prevStops * MIN_SEC_PER_STOP;
+/** 버스 위치로 가장 가까운 버스가 도착정보보다 3정류장 넘게 가깝거나 이미 와 있으면 위치를 따름 (앱 RouteLive.preferPosition) */
+export function preferPosition(apiPrev, aways) {
+  if (!aways.length) return false;
+  const nearest = Math.min(...aways);
+  if (apiPrev == null || nearest === 0 || nearest <= apiPrev - 3) return true;
+  return nearest < apiPrev && aways.some((x) => x !== nearest && Math.abs(x - apiPrev) <= 1);
+}
+/** 고른 정류장에 도착정보를 그대로 쓸지: 위치로 센 가장 가까운 버스와 1정류장 안으로 맞을 때만 (위치가 없으면 씀, 앱 RouteLive.useApiAtFocus) */
+export function useApiAtFocus(apiPrev, aways) {
+  if (!aways.length) return true;
+  if (preferPosition(apiPrev, aways)) return false;
+  return apiPrev != null && Math.abs(apiPrev - Math.min(...aways)) <= 1;
+}
 export function arrivalParts(a, elapsed = 0) {
+  if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
   const sec = a.arrSeconds == null ? null : Math.max(0, a.arrSeconds - elapsed);
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
   if (a.waiting) return ["출발 대기", low, a.crowd].filter(Boolean);

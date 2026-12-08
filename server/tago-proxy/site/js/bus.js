@@ -697,10 +697,11 @@ export function routeScreen(root, p, ctx) {
     const plan = B.planText(s, isoDay());
     const list = root.querySelector("#stops");
     // 들어온 정류장까지 오는 버스: "3정류장 전 · 5분 후" (앞 두 대, 걸리는 시간은 정류장 시간표와 같은 거리 어림)
-    let come = "";
+    let come = "", aways = null;
     const fi = p.from ? r.stops.findIndex((st) => st.id && B.legacyId(st.id) === B.legacyId(p.from)) : -1;
     if (fi >= 0 && pos && pos.buses) {
       const ids = new Set([r.stops[fi].id]);
+      if (pos.state === "ok") aways = pos.buses.map((b) => stopIdx(b)).filter((i) => i >= 0 && i <= fi).map((i) => fi - i);
       const near = pos.buses.map((b) => stopIdx(b)).filter((i) => i >= 0 && i <= fi)
         .map((i) => ({ n: fi - i, m: i === fi ? 0 : B.offsetMinutes(r.stops, ids, i) ?? 0 }))
         .sort((x, y) => x.m - y.m).slice(0, 2);
@@ -714,7 +715,7 @@ export function routeScreen(root, p, ctx) {
     const saved = fi >= 0 && STOP_LIVE.get(B.legacyId(p.from));
     if (saved) {
       const mine = saved.list.filter((a) => (a.routeId ? B.legacyId(a.routeId) === B.legacyId(r.id || p.id) : a.routeNo === (p.no || r.no)));
-      const official = B.officialHeadline(r.stops[fi].name, mine, Math.floor((Date.now() - saved.at) / 1000));
+      const official = B.officialHeadline(r.stops[fi].name, mine, Math.floor((Date.now() - saved.at) / 1000), aways);
       if (official) come = official;
     }
     // 버스 몰림·빈 구간 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)

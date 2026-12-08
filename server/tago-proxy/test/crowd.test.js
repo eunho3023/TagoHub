@@ -292,6 +292,19 @@ test("노선 화면 머리줄은 정류장 화면과 같은 도착 예정 시간
   assert.equal(officialHeadline(name, [], 0), null);
 });
 
+test("정류장 수에 비해 말이 안 되는 도착 시간은 버리고, 버스 위치와 안 맞으면 머리줄에 안 씀 (금산 940, 2026-12-08)", async () => {
+  const { officialHeadline, arrivalParts, implausibleTime, useApiAtFocus } = await import("../site/js/busdata.js");
+  const a = (prevStops, arrSeconds) => ({ routeId: "R", routeNo: "940", prevStops, arrSeconds });
+  assert.ok(implausibleTime(a(31, 43)) && implausibleTime(a(20, 10)));
+  assert.ok(!implausibleTime(a(15, 816)) && !implausibleTime(a(2, 20)));
+  assert.deepEqual(arrivalParts(a(31, 43)), ["31정류장 전"]);
+  assert.equal(officialHeadline("용진", [a(20, 10)], 0), null);
+  // 위치: 가장 가까운 버스가 2정류장 전인데 도착정보는 7정류장 전 → 위치를 따름 (앱 useApiAtFocus 와 같음)
+  assert.equal(officialHeadline("용진", [a(7, 600)], 0, [2]), null);
+  assert.equal(officialHeadline("용진", [a(3, 240)], 0, [3]), "용진까지 · 3정류장 전 · 4분");
+  assert.ok(useApiAtFocus(5, []));
+});
+
 test("전주 도착: 같은 자리 버스는 남은 시간을 이어 세고, 기점에 선 버스는 출발 시각표로, 멀면 '잠시 후' (앱과 같음, 2026-12-01)", () => {
   // 같은 정류장·같은 정류장 수로 다시 와도(95초) 다 줄어든 값을 되돌리지 않음 → 지나간 버스로 빠짐
   const at = 1_000_000;
