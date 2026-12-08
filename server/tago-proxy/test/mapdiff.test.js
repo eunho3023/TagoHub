@@ -47,3 +47,27 @@ test("빽빽한 점 솎기: 300개 넘을 때만, 화면 22px 칸마다 하나, 
   assert.ok(thinDots([...near, picked], 5).some((d) => d.id === "picked"));  // 고른 정류장은 남음
   assert.equal(thinDots(near, null), near);                                // 축척을 모르면 그대로
 });
+
+test("움직이는 점: id 가 같으면 자리만 옮겨 같은 그림을 씀 (달리는 열차를 눌러도 반응 없던 것, 2026-12-08)", async () => {
+  const { dotKeys } = await import("../site/js/mapdiff.js");
+  let made = 0;
+  const moved = [];
+  const make = (d) => ({ n: ++made, at: [d.lat, d.lng] });
+  const move = (o, d) => { o.at = [d.lat, d.lng]; moved.push(o.n); };
+  const t = { id: "tr:r:274", lat: 36.33, lng: 127.43, color: "#00f", ring: "#fff", r: 8, label: "KTX-산천 274", dir: 10 };
+  let cur = reconcile(new Map(), [t], dotKeys(), make, () => {}, move);
+  const first = [...cur.values()][0];
+  cur = reconcile(cur, [{ ...t, lat: 36.34 }], dotKeys(), make, () => {}, move);
+  assert.equal(made, 1);
+  assert.equal([...cur.values()][0], first);
+  assert.deepEqual(first.at, [36.34, 127.43]);
+  // 진행 방향 각도만 바뀌면 그대로 옮김 (화살표는 map.js 가 돌림), 모양(이름표)이 바뀌면 새로
+  cur = reconcile(cur, [{ ...t, lat: 36.35, dir: 200 }], dotKeys(), make, () => {}, move);
+  assert.equal(made, 1);
+  cur = reconcile(cur, [{ ...t, lat: 36.35, label: "KTX 274" }], dotKeys(), make, () => {}, move);
+  assert.equal(made, 2);
+  // id 가 없는 점·같은 id 가 두 번이면 위치까지 열쇠로 (서로 다른 점이 하나로 합쳐지지 않게)
+  const a = { lat: 37.5, lng: 127, color: "#0f0", ring: "#fff", r: 5 };
+  cur = reconcile(cur, [a, { ...a, lat: 37.6 }, { ...t, id: "x" }, { ...t, id: "x", lat: 1 }], dotKeys(), make, () => {}, move);
+  assert.equal(cur.size, 4);
+});

@@ -4,7 +4,7 @@
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
-import { reconcile, dotKey, lineKey } from "./mapdiff.js";
+import { reconcile, dotKeys, lineKey } from "./mapdiff.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -89,10 +89,20 @@ function dotEl(d) {
     const moved = Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]);
     down = null;
     e.stopPropagation();
-    if (moved < 8 && dotCb) dotCb(d);
+    if (moved < 8 && dotCb) dotCb(wrap._d || d);   // 옮겨 쓴 점은 지금 내용 (_d)
   });
   wrap.addEventListener("click", (e) => e.stopPropagation());
   return wrap;
+}
+
+/** 옮겨 쓰는 점(mapdiff dotShapeKey)의 지금 내용: 누를 때 쓸 내용과 진행 방향 화살표 각도 */
+function turnDot(el, d) {
+  if (!el || typeof el !== "object") return;
+  el._d = d;
+  const deg = d.bus3d ? d.bus3d.dir : d.dir;
+  if (deg == null || !Number.isFinite(deg)) return;
+  const a = d.bus3d ? el.querySelector(".mbus3d .dir") : el.querySelector(".mdot > svg");
+  if (a) a.style.transform = `rotate(${Math.round(deg)}deg)`;
 }
 
 /** 내 위치 점 (파란 점 + 퍼지는 테두리) */
@@ -137,9 +147,10 @@ async function kakaoImpl() {
       }, (o) => o.forEach((x) => x.setMap(null)));
     },
     dots(ds) {
-      dotObjs = reconcile(dotObjs, ds, dotKey,
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
         (d) => new K.CustomOverlay({ map, position: new K.LatLng(d.lat, d.lng), content: dotEl(d), xAnchor: 0.5, yAnchor: 0.5, zIndex: d.chevron != null ? 1 : d.label ? 3 : 2, clickable: d.chevron == null }),
-        (o) => o.setMap(null));
+        (o) => o.setMap(null),
+        (o, d) => { const p = o.getPosition(); if (p.getLat() !== d.lat || p.getLng() !== d.lng) o.setPosition(new K.LatLng(d.lat, d.lng)); turnDot(o.getContent(), d); });
     },
     bounds() { const b = map.getBounds(), sw = b.getSouthWest(), ne = b.getNorthEast(); return { s: sw.getLat(), w: sw.getLng(), n: ne.getLat(), e: ne.getLng() }; },
     zoom() { return 20 - map.getLevel(); },
@@ -234,9 +245,11 @@ async function leafletImpl() {
       ], (o) => o.forEach((x) => lineLayer.removeLayer(x)));
     },
     dots(ds) {
-      dotObjs = reconcile(dotObjs, ds, dotKey,
-        (d) => L.marker([d.lat, d.lng], { icon: L.divIcon({ html: dotEl(d), className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer),
-        (o) => dotLayer.removeLayer(o));
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
+        (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
+        (o) => dotLayer.removeLayer(o),
+        // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게)
+        (o, d) => { const p = o.getLatLng(); if (p.lat !== d.lat || p.lng !== d.lng) o.setLatLng([d.lat, d.lng]); turnDot(o._tagoEl, d); });
     },
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },
     zoom() { return map.getZoom(); },
