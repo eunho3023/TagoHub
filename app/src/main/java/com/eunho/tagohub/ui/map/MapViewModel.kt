@@ -1180,9 +1180,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closePick() {
+        dropPick()
+        canvas?.setPin(null, null)
+    }
+
+    /** 장소 카드만 닫음 (핀은 그대로: 역·정류장·열차를 열면 그쪽이 핀을 다시 꽂음) */
+    private fun dropPick() {
         nearby.value = null
         picked.value = null
-        canvas?.setPin(null, null)
         nearbyTransitJob?.cancel()
         nearbyTransit.value = null
     }
@@ -1845,6 +1850,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             if (!busLayer) return
         }
         val stop = stops[id] ?: routeStopAsBusStop(id) ?: return
+        dropPick()
         selected.value = BusDest.Stop(stop, merged[stop.nodeId]?.others)
         panel.value = MapPanel.Stop
         pushStops()
@@ -1874,7 +1880,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             id.startsWith("r:") -> railTrainView(id)
             id.startsWith("p:") -> plannedTrainView(id)
             else -> seoulTrainView(id)
-        }?.let(::showTrain)
+        }?.let { dropPick(); showTrain(it) }
     }
 
     /** KTX·ITX·무궁화 (id "r:번호"): 시간표의 모든 정차역과 도착·출발 시각 */
@@ -1991,6 +1997,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun openStation(g: StationGroup, line: String? = null) {
+        // 장소를 누른 뒤 역을 열면 장소 카드는 지움 (사용자 제보 2026-12-08: 도라산역 위에 "선택한 위치"가 남음)
+        dropPick()
         val existing = station.value?.takeIf { it.group.id == g.id }
         if (existing == null) station.value = stations.open(g).also { it.preferLine = line }
         else if (line != null) {
