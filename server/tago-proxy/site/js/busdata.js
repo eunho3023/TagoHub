@@ -1817,14 +1817,15 @@ const klidItems = (j) => { const it = j?.body?.items?.item; return Array.isArray
 export const klidTime = (s) => { const t = Date.parse(String(s || "").slice(0, 19).replace(" ", "T") + "+09:00"); return Number.isFinite(t) ? t : null; };
 const klidRouteMemo = new Map();
 /**
- * 지도 범위 안 버스 [{key, routeId, city, no, type, lat, lng}] — 최근 위치만, 노선 번호·종류는 노선 기준정보로 (위치 자료의 rteNo 는 비어 옴)
+ * 지도 범위 안 버스 [{key, routeId, city, no, type, lat, lng, at, spd(km/h), dir(도)}] — 최근 위치만, 노선 번호·종류는 노선 기준정보로 (위치 자료의 rteNo 는 비어 옴)
  * b: {s, w, n, e}. 자료를 주는 지역이 아니면 []
  */
 export async function klidBuses(b, now = Date.now()) {
   // 지도가 걸친 지역 모두 (목포·무안처럼 붙어 있는 곳). 같은 차는 한 번만
   const lists = await Promise.all(KLID_REGIONS.filter((r) => overlaps(r, b)).map((r) => klidRegionBuses(r, b, now).catch(() => [])));
   const seen = new Set();
-  return lists.flat().filter((x) => !seen.has(x.key) && seen.add(x.key));
+  // 지난 위치 줄이 섞여 있어 같은 차는 가장 새 것 (초정밀 버스를 앞으로 움직여 그릴 때 옛 자리에서 다시 시작하지 않게)
+  return lists.flat().sort((a, b) => (b.at || 0) - (a.at || 0)).filter((x) => !seen.has(x.key) && seen.add(x.key));
 }
 async function klidRegionBuses(reg, b, now) {
   if (!klidRouteMemo.has(reg.code)) {
@@ -1931,7 +1932,7 @@ export function klidPick(rows, routes, reg, b, now = Date.now()) {
     // 번호는 노선 기준정보 것 먼저: 위치 줄의 rteNo 는 구미·제천·충주에서 "355000175" 같은 내부 id 라 지도에 그대로 나오고
     // 구미·양산은 번호로 노선을 못 찾아 눌러도 안 열렸음 (2026-11-25). 위치 줄 번호는 id 꼴(9자리 이상 숫자)이 아닐 때만
     const posNo = str(x.rteNo);
-    out.push({ key: `${x.rteId}:${x.vhclNo}`, routeId: reg.prefix ? reg.prefix + x.rteId : null, city: reg.city, no: (r && str(r.rteNo)) || (posNo && !/^\d{9,}$/.test(posNo) ? posNo : ""), type: (r && str(r.rteType)) || null, lat, lng });
+    out.push({ key: `${x.rteId}:${x.vhclNo}`, routeId: reg.prefix ? reg.prefix + x.rteId : null, city: reg.city, no: (r && str(r.rteNo)) || (posNo && !/^\d{9,}$/.test(posNo) ? posNo : ""), type: (r && str(r.rteType)) || null, lat, lng, at, spd: num(x.oprSpd), dir: num(x.oprDrct) });
   }
   return out;
 }
