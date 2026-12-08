@@ -388,3 +388,28 @@ test("인천 옛 노선 id(ICB1…)로 불러도 버스 위치는 지금 id(ICB3
   assert.ok(q && q.includes("ICB365000016") && !q.includes("ICB165000016"), q);
   assert.notEqual(p.state, "unsupported");
 });
+
+test("초정밀 버스: TAGO 가 빈 노선은 지역 자료에서 이 노선 최근 위치를 가까운 정류장에 붙임 (춘천, 2026-12-08)", async () => {
+  const { klidRouteBuses, klidRegionsFor } = await import("../site/js/busdata.js");
+  const now = Date.parse("2026-12-08T18:00:00+09:00");
+  const rows = [
+    { rteId: "250000900", vhclNo: "강원70자1001", lat: "37.8800", lot: "127.7300", gthrDt: "2026-12-08 17:59:30.1" },
+    { rteId: "250000900", vhclNo: "강원70자1001", lat: "37.8800", lot: "127.7300", gthrDt: "2026-12-08 17:59:30.1" }, // 같은 차 두 줄
+    { rteId: "250000900", vhclNo: "강원70자1002", lat: "37.9000", lot: "127.7000", gthrDt: "2026-12-07 09:00:00" },     // 어제 마지막 위치
+    { rteId: "250001101", vhclNo: "강원70자1003", lat: "37.8800", lot: "127.7300", gthrDt: "2026-12-08 17:59:50" },     // 다른 노선
+  ];
+  const stops = [{ id: "CCB250001", seq: 1, lat: 37.8801, lng: 127.7302 }, { id: "CCB250002", seq: 2, lat: 37.89, lng: 127.74 }];
+  const b = klidRouteBuses(rows, "250000900", stops, now);
+  assert.equal(b.length, 1);
+  assert.equal(b[0].nodeId, "CCB250001");
+  assert.equal(b[0].ord, 1);
+  assert.equal(b[0].vehicleNo, "강원70자1001");
+  // 정류장 목록이 없으면 좌표만
+  assert.equal(klidRouteBuses(rows, "250000900", undefined, now)[0].nodeId, null);
+  // 어느 지역에 물을지: 목포·무안은 같은 MPB → 도시가 같은 곳 먼저, 교통안전공단(TSB)은 도시가 같을 때만, 경기는 묻지 않음
+  assert.deepEqual(klidRegionsFor({ id: "MPB324000100", city: "36420" }).map((g) => g.name), ["무안", "목포"]);
+  assert.deepEqual(klidRegionsFor({ id: "TSB396000038", city: "38380" }).map((g) => g.name), ["함양"]);
+  assert.deepEqual(klidRegionsFor({ id: "TSB262000053", city: "32360" }), []);
+  assert.deepEqual(klidRegionsFor({ id: "GGB234000001", city: "31100" }), []);
+  assert.deepEqual(klidRegionsFor({ id: "CCB250000900", city: "32010" }).map((g) => g.name), ["춘천"]);
+});
