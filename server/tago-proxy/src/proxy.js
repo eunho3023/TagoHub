@@ -229,6 +229,31 @@ export function exWebRequest(pathname, search) {
   return { path, page: p, ttl, extra };
 }
 
+/**
+ * 웹 고속도로 소통 (/w/ex/flow): 한국도로공사 실시간 구간 소통(odtraffic/trafficAmountByRealtime)은 쪽 수와 상관없이
+ * 전국 약 8천 건(2.2MB)을 한 번에 줌 → 검지기마다 [등급, 속도, 구간 번호] 와 구간 이름만 남김 (약 수백 KB).
+ * 등급 1 원활·2 서행·3 정체, 0(자료 없음)은 뺌. 같은 검지기가 여럿이면 나쁜 등급(같으면 느린 것)
+ */
+export function exFlowCompact(body) {
+  const root = JSON.parse(body);
+  if (String(root.code || "").toUpperCase() !== "SUCCESS") throw new Error(root.message || root.code || "응답 오류");
+  const rows = Array.isArray(root.list) ? root.list : [];
+  const v = {}, z = {};
+  let t = null;
+  for (const r of rows) {
+    const g = parseInt(r.grade, 10), id = String(r.vdsId || "").trim();
+    if (!(g >= 1 && g <= 3) || id.length < 6) continue;
+    const sp = parseInt(r.speed, 10);
+    const old = v[id];
+    if (old && (old[0] > g || (old[0] === g && (old[1] ?? 1e9) <= (sp ?? 1e9)))) continue;
+    const zone = String(r.conzoneId || "").trim();
+    v[id] = [g, Number.isFinite(sp) ? sp : null, zone];
+    if (zone && !z[zone]) z[zone] = [String(r.routeName || "").trim(), String(r.conzoneName || "").trim()];
+    if (!t && r.stdDate && r.stdHour) t = String(r.stdDate) + String(r.stdHour);
+  }
+  return { t, v, z };
+}
+
 /** 한국도로공사 요청 주소 (한 쪽 99건이 최대) */
 export function exUrl(path, page, key, extra = "") {
   return `https://data.ex.co.kr/openapi/${path}?key=${encodeURIComponent(key.trim())}&type=json&numOfRows=99&pageNo=${page}${extra}`;
