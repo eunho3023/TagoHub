@@ -404,7 +404,7 @@ fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
     com.eunho.tagohub.ui.common.RideCard(
         accent = kc,
         depText = t.dep?.let(TagoTime::hm) ?: "--:--",
-        arrText = (if (t.note != null && t.arr != null) "약 " else "") + (t.arr?.let(TagoTime::hm) ?: "--:--") + if (dayShift > 0) " +${dayShift}일" else "",
+        arrText = (t.arr?.let(TagoTime::hm) ?: "--:--") + if (dayShift > 0) " +${dayShift}일" else "",
         depLabel = t.depName,
         arrLabel = t.arrName,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -416,9 +416,7 @@ fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
         emphasized = next,
         headNote = if (next) "다음 출발" else null,
     ) {
-        if (t.note != null) {
-            Text(t.note, style = MaterialTheme.typography.bodySmall, color = variant)
-        } else if (t.prices.isEmpty()) {
+        if (t.prices.isEmpty()) {
             Text("요금 정보 없음", style = MaterialTheme.typography.bodySmall, color = variant)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
