@@ -27,7 +27,8 @@ export async function getText(path, query) {
   }
   const text = await r.text();
   // 공공데이터포털 하루 한도 초과: 오류 문구를 "잠시 뒤 다시"가 아니라 "밤 12시 뒤"로 (tryLater)
-  if (/LIMITED_NUMBER_OF_SERVICE/.test(text.slice(0, 4000))) quotaAt = Date.now();
+  // 카카오 하루 한도 초과(대중교통 길찾기 "API limit has been exceeded", code -10)도 같게
+  if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
   if (!r.ok) throw new Error("HTTP " + r.status);
   return text;
 }

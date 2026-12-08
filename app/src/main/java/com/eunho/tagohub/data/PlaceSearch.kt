@@ -66,7 +66,7 @@ object KakaoRoutes {
                 val body = res.body?.string().orEmpty()
                 if (!res.isSuccessful) {
                     Log.w("TagoMap", "카카오 길찾기 ${res.code}: ${KakaoLocal.error(body) ?: body.take(200)}")
-                    return@use "HTTP ${res.code}" to emptyList()
+                    return@use (if (KakaoTransit.limited(body)) KakaoTransit.LIMIT else "HTTP ${res.code}") to emptyList()
                 }
                 val r = KakaoTransit.parse(body)
                 r.status to KakaoTransit.dedupe(r.routes.mapNotNull(KakaoTransit::toPlan))

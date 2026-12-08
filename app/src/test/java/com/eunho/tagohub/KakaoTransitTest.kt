@@ -77,6 +77,10 @@ class KakaoTransitTest {
         assertEquals(0, KakaoTransit.parse("""{"status":"NO_RESULTS"}""").routes.size)
         assertEquals("출발지와 도착지가 같습니다.", KakaoTransit.message("EQUAL_POINTS"))
         assertEquals("INVALID_RESPONSE", KakaoTransit.parse("oops").status)
+        // 하루 한도 초과 (HTTP 400) → "HTTP 400" 대신 무슨 일인지 알림
+        assertTrue(KakaoTransit.limited("""{"errorType":"BadRequest","message":"API limit has been exceeded.","code":-10}"""))
+        assertTrue(!KakaoTransit.limited("""{"errorType":"InvalidArgument","message":"start_x is invalid","code":-2}"""))
+        assertTrue(KakaoTransit.message(KakaoTransit.LIMIT)!!.contains("밤 12시"))
         assertTrue(KakaoTransit.sameRouteNo("76", "76번") && KakaoTransit.sameRouteNo("마을 76", "마을76") && !KakaoTransit.sameRouteNo("76", "761"))
     }
 }
