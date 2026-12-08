@@ -4,7 +4,9 @@
 // PUT  /appshape/<노선 id> {poly}   (앱 토큰) → 처음 올린 것만 저장 (이미 있으면 그대로, kept:false)
 // 웹: /w/shape/<노선 id> 가 이 모양을 먼저 돌려줌 (src/shape.js handleShape)
 
-import { decode, distToPath, bucket, regionOfficial, OFFICIAL_FIRST } from "./shape.js";
+import { decode, distToPath, bucket, regionOfficial, OFFICIAL_FIRST, KAKAO_SHAPES } from "./shape.js";
+// 2026-12-08: 앱이 올린 모양은 대부분 앱이 카카오 길찾기로 만든 것이라(카카오 운영정책상 저장·공유 불가) 받지도 주지도 않음 (KAKAO_SHAPES).
+// 앱·웹은 자료 조각의 공공 자료 길(shapes/)과 서버가 OSRM 으로 만든 길을 씀
 
 const HEAD = { "Content-Type": "application/json; charset=utf-8" };
 const MAX_POINTS = 8000;
@@ -66,12 +68,13 @@ export async function handleAppShape(request, url, env, fetcher = fetch) {
       const official = await regionOfficial(env, id, fetcher).catch(() => null);
       return official ? new Response(JSON.stringify({ poly: official, src: "official" }), { headers: HEAD }) : new Response("none", { status: 404, headers: HEAD });
     }
-    const poly = await appShape(env.DB, id);
+    const poly = KAKAO_SHAPES ? await appShape(env.DB, id) : null;
     return poly ? new Response(JSON.stringify({ poly }), { headers: HEAD }) : new Response("none", { status: 404, headers: HEAD });
   }
   if (request.method !== "PUT" && request.method !== "POST") return new Response("GET, PUT only", { status: 405, headers: HEAD });
   // 서울·경기 노선은 공식 경로가 있어 앱 모양을 받지 않음 (한 번 잘못 올라가면 모두에게 퍼졌음)
   if (OFFICIAL_FIRST.test(id)) return new Response(JSON.stringify({ ok: true, kept: false, why: "official" }), { headers: HEAD });
+  if (!KAKAO_SHAPES) return new Response(JSON.stringify({ ok: true, kept: false, why: "off" }), { headers: HEAD });
   let body;
   try { body = JSON.parse(await request.text()); } catch { return new Response("bad json", { status: 400, headers: HEAD }); }
   const why = checkShape(body?.poly, await fileStops(env, id));
