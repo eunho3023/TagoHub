@@ -252,6 +252,28 @@ test("교통안전공단 노선(TSB)도 TAGO 도시 코드가 있으면 버스 �
   assert.equal((await positions({ id: "TSB312000001", city: "TS312" })).state, "unsupported");
 });
 
+test("광주 BIS 를 못 받고(하루 한도) TAGO 도 비면 '버스 없음'이 아니라 받지 못함 (화순218, 2026-12-08)", async () => {
+  const { positions } = await import("../site/js/busdata.js");
+  const realFetch = globalThis.fetch;
+  const empty = `<response><header><resultCode>00</resultCode></header><body><items/></body></response>`;
+  const quota = `<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</errMsg><returnReasonCode>22</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>`;
+  const answer = (gj) => async (url) => {
+    const u = String(url);
+    if (u.includes("gj_bis")) return { ok: gj.ok, status: gj.ok ? 200 : 429, headers: { get: () => null }, text: async () => gj.body };
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => empty };
+  };
+  let p;
+  try {
+    globalThis.fetch = answer({ ok: false, body: quota });
+    p = await positions({ id: "KJB924", city: "24", stops: [] });
+    assert.equal(p.state, "failed");
+    // 광주 BIS 가 정상으로 "지금 버스 없음"이라 답하면 그대로 없음
+    globalThis.fetch = answer({ ok: true, body: JSON.stringify({ RESPONSE: { RESULT: { RESULT_CODE: "SUCCESS" }, BUSLOCATION_LIST: { ITEM: [] } } }) });
+    p = await positions({ id: "KJB925", city: "24", stops: [] });
+    assert.deepEqual(p, { state: "ok", buses: [] });
+  } finally { globalThis.fetch = realFetch; }
+});
+
 test("종점 내리는 곳: 이 정류장 id 가 노선 맨 끝에만 있으면 기점 출발 대신 '종점 · 내리는 곳' (구례공영버스터미널 3310054, 2026-11-27)", async () => {
   const { alightOnlyAt } = await import("../site/js/busdata.js");
   const stops = [{ id: "TSB331000262", name: "구례공영버스터미널" }, { id: "TSB331000100", name: "하나로마트" }, { id: "TSB331000054", name: "구례공영버스터미널" }];

@@ -1550,9 +1550,11 @@ export async function positions(r, { background = false } = {}) {
       if (bs) return { state: "ok", buses: bs };
     }
     // 광주: 광주 BIS 먼저 (TAGO 보다 빠름), 못 받으면 아래 TAGO
+    let regionFailed = false;
     if (/^KJB\d{1,6}$/.test(r.id)) {
       const gj = await gwangjuPositions(r);
       if (gj) return { state: "ok", buses: gj };
+      regionFailed = true;
     }
     // 전주: 전주시 버스정보 먼저 (TAGO 보다 빠름), 못 받으면 아래 TAGO
     if (/^JUB\d{9}$/.test(r.id)) {
@@ -1566,6 +1568,9 @@ export async function positions(r, { background = false } = {}) {
     // 한도 오류(OpenAPI_ServiceResponse·errMsg)는 줄이 없어 예전엔 "다니는 버스 없음"처럼 보였음 → 받지 못함으로 (다음 갱신 때 다시 물음)
     if (/<errMsg>|<returnReasonCode>/.test(text.slice(0, 2000))) return { state: "failed", buses: [] };
     const rows = xmlRows(text);
+    // 지역 BIS 를 못 받았는데(광주 BIS 하루 한도 초과 등) TAGO 도 비었으면 "다니는 버스 없음"이 아니라 받지 못함:
+    // 화순218 처럼 TAGO 에는 위치가 아예 안 오는 노선은 도착정보에 버스가 있는데 "운행 중인 버스가 없어요"로 보였음 (2026-12-08)
+    if (!rows.length && regionFailed) return { state: "failed", buses: [] };
     return { state: "ok", buses: rows.map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) })) };
   } catch (e) {
     return { state: "failed", buses: [] };
