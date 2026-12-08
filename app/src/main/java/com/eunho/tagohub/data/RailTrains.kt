@@ -60,22 +60,32 @@ class RailTrains(
 
     private val hops = ConcurrentHashMap<String, List<Pair<Double, Double>>>()
 
-    /** 이웃한 두 역 사이 선로 모양 (없으면 null) */
-    private fun track(a: String, b: String): List<Pair<Double, Double>>? =
-        tracks["$a\t$b"] ?: tracks["$b\t$a"]?.asReversed()
+    /**
+     * 이웃한 두 역 사이 선로 모양 (없으면 null). [ktx] 면 "KTX:역" 모양(역을 고속선 본선에 붙인 길)이 있으면 그것:
+     * 같은 두 역 사이를 KTX 는 고속선으로, 무궁화는 일반선으로 다니는 곳이 있음 (오송, 2026-12-09, 웹 railtrains.js 와 같음)
+     */
+    private fun track(a: String, b: String, ktx: Boolean = false): List<Pair<Double, Double>>? {
+        if (ktx) (tracks["KTX:$a\tKTX:$b"] ?: tracks["KTX:$b\tKTX:$a"]?.asReversed())?.let { return it }
+        return tracks["$a\t$b"] ?: tracks["$b\t$a"]?.asReversed()
+    }
 
-    /** [a] → [b] 정차역 사이 길 (선로 모양, 없으면 거쳐 가는 역 좌표들) */
-    fun hopPath(a: String, b: String): List<Pair<Double, Double>> = hops.getOrPut("$a>$b") {
-        track(a, b)?.let { return@getOrPut it }
+    /** [a] → [b] 정차역 사이 길 (선로 모양, 없으면 거쳐 가는 역 좌표들). [kind]: 열차 종류 (KTX 는 고속선 모양을 먼저) */
+    fun hopPath(a: String, b: String, kind: String = ""): List<Pair<Double, Double>> {
+        val ktx = kind.startsWith("KTX")
+        return hops.getOrPut((if (ktx) "KTX" else "") + "$a>$b") { hopPathOf(a, b, ktx) }
+    }
+
+    private fun hopPathOf(a: String, b: String, ktx: Boolean): List<Pair<Double, Double>> {
+        track(a, b, ktx)?.let { return it }
         val straight = listOf(coords.getValue(a), coords.getValue(b))
-        val via = shortest(a, b) ?: return@getOrPut straight
+        val via = shortest(a, b) ?: return straight
         val len = via.zipWithNext().sumOf { (x, y) -> dist(x, y) }
-        if (via.size <= 2 || len > dist(a, b) * DETOUR_MAX) return@getOrPut straight
+        if (via.size <= 2 || len > dist(a, b) * DETOUR_MAX) return straight
         // 거쳐 가는 역 사이도 선로 모양이 있으면 그 길로
         // 첫 점도 선로 모양의 첫 점 (역 좌표는 역 건물이라 선로 밖, 2026-12-08)
-        val out = arrayListOf((track(via[0], via[1]) ?: listOf(coords.getValue(via.first())))[0])
-        for ((x, y) in via.zipWithNext()) out += (track(x, y) ?: listOf(coords.getValue(x), coords.getValue(y))).drop(1)
-        out
+        val out = arrayListOf((track(via[0], via[1], ktx) ?: listOf(coords.getValue(via.first())))[0])
+        for ((x, y) in via.zipWithNext()) out += (track(x, y, ktx) ?: listOf(coords.getValue(x), coords.getValue(y))).drop(1)
+        return out
     }
 
     /** 구간 길이 제곱의 합이 가장 작은 길 (짧은 구간 여럿 = 선로를 따라감) */
@@ -142,10 +152,10 @@ class RailTrains(
             // 다음 역 도착 시각까지 달리고, 도착~출발 사이는 그 역에 서 있음 (웹 railtrains.js 와 같음)
             val tb = r.arrivals.getOrNull(i + 1)?.toDouble()?.coerceAtMost(s[i + 1].second.toDouble()) ?: s[i + 1].second.toDouble()
             if (m >= ta && m < tb) {
-                return Planned(r.no, r.kind, r.destName, hopPath(a, b), (m - ta) / maxOf(0.01, tb - ta), ((tb - m) * 60).toInt())
+                return Planned(r.no, r.kind, r.destName, hopPath(a, b, r.kind), (m - ta) / maxOf(0.01, tb - ta), ((tb - m) * 60).toInt())
             }
             if (i + 1 < s.lastIndex && m >= tb && m < s[i + 1].second) {
-                return Planned(r.no, r.kind, r.destName, hopPath(b, s[i + 2].first), 0.0, 0)
+                return Planned(r.no, r.kind, r.destName, hopPath(b, s[i + 2].first, r.kind), 0.0, 0)
             }
         }
         return null

@@ -141,8 +141,9 @@ test("간선 열차: 앱 선로 모양 파일 — 양 끝이 역 근처 선로 �
   // 역 좌표(국토교통부)는 역 건물이라 선로 모양 끝은 역에 붙인 선로 점 (pipeline/build_rail_paths.mjs, 2026-12-08)
   const ends = new Map();
   for (const [k, pts] of net.tracks) {
-    const [a, b] = k.split("	");
+    const [a, b] = k.replace(/KTX:/g, "").split("\t");
     assert.ok(net.coords.has(a) && net.coords.has(b), k);
+    if (k.startsWith("KTX:")) continue;   // KTX 용 모양은 아래에서 따로
     assert.ok(meters(pts[0], net.coords.get(a)) <= 1500, k);
     assert.ok(meters(pts[pts.length - 1], net.coords.get(b)) <= 1500, k);
     for (const [s, p] of [[a, pts[0]], [b, pts[pts.length - 1]]]) { if (!ends.has(s)) ends.set(s, new Set()); ends.get(s).add(p.join()); }
@@ -156,6 +157,33 @@ test("간선 열차: 앱 선로 모양 파일 — 양 끝이 역 근처 선로 �
   const ps = railPositions(net, { iso: 1, sec: 12 * 3600 });
   const onTrack = ps.filter((p) => { const r = net.runs.find((x) => x.no === p.no); return r && r.stops.some(([s], i) => i + 1 < r.stops.length && (net.tracks.has(s + "\t" + r.stops[i + 1][0]) || net.tracks.has(r.stops[i + 1][0] + "\t" + s))); });
   assert.ok(onTrack.length / ps.length > 0.8, `${onTrack.length}/${ps.length}`);
+});
+
+test("간선 열차: KTX 는 \"KTX:역\" 선로 모양을 먼저, 다른 열차는 보통 모양", () => {
+  const paths = "가\t나\t36.0,127.0;35.95,127.055;36.0,127.111\nKTX:가\tKTX:나\t36.0,127.0;36.05,127.055;36.0,127.111";
+  const net = railNet(TIMETABLE + "\n900\t무궁화호\t실적평일\t가@600;나@620", STATIONS, paths);
+  assert.deepEqual(hopPath(net, "가", "나", "KTX-산천")[1], [36.05, 127.055]);
+  assert.deepEqual(hopPath(net, "나", "가", "KTX")[1], [36.05, 127.055]);
+  assert.deepEqual(hopPath(net, "가", "나", "무궁화호")[1], [35.95, 127.055]);
+  assert.deepEqual(hopPath(net, "가", "나")[1], [35.95, 127.055]);
+});
+
+test("간선 열차: 앱 선로 모양 파일 — 대전·동탄에서 오송으로 가는 KTX 는 고속선으로 와서 역을 지나쳤다 되돌아오지 않음", () => {
+  // 오송역에서 가장 가까운 선로는 충북선이라, 예전엔 고속선으로 역을 지나 북쪽 건넘선에서 되돌아와 섰음 (KTX-산천 391, 2026-12-09)
+  const net = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"), asset("rail_paths.tsv"));
+  const os = net.coords.get("오송");
+  for (const from of ["대전", "동탄"]) {
+    const p = hopPath(net, from, "오송", "KTX");
+    const end = p[p.length - 1];
+    assert.ok(meters(end, os) < 300, `${from} ${end}`);
+    // 끝 1.5km 안에서 끝 점보다 역을 지나친 쪽으로 200m 넘게 간 점이 없음
+    const last = p.filter((q) => meters(q, end) < 1500);
+    const beyond = from === "대전" ? Math.max(...last.map((q) => q[0])) - end[0] : end[0] - Math.min(...last.map((q) => q[0]));
+    assert.ok(beyond * 111000 < 200, `${from} ${beyond * 111000}m`);
+  }
+  // 이어 달리는 KTX 391 (동탄→오송→대전): 오송에서 들어온 길 끝 = 나가는 길 처음 근처
+  const a = hopPath(net, "동탄", "오송", "KTX"), b = hopPath(net, "오송", "대전", "KTX");
+  assert.ok(meters(a[a.length - 1], b[0]) < 60, `${meters(a[a.length - 1], b[0])}`);
 });
 
 test("간선 열차: 다섯째 칸 도착 시각 — 도착~출발 사이는 역에 서 있고, 다음 정차는 도착 시각", () => {

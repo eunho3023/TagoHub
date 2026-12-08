@@ -125,20 +125,22 @@ function shortest(net, a, b) {
   return path.reverse();
 }
 
-/** 이웃한 두 역 사이 선로 모양 (없으면 null) */
-function track(net, a, b) {
+/** 이웃한 두 역 사이 선로 모양 (없으면 null). KTX 는 "KTX:역" 모양(고속선에 붙인 길)이 있으면 그것 */
+function track(net, a, b, kind = "") {
+  if (kind.startsWith("KTX") && (net.tracks?.has("KTX:" + a + "\tKTX:" + b) || net.tracks?.has("KTX:" + b + "\tKTX:" + a))) return track(net, "KTX:" + a, "KTX:" + b);
   const t = net.tracks?.get(a + "\t" + b);
   if (t) return t;
   const r = net.tracks?.get(b + "\t" + a);
   return r ? [...r].reverse() : null;
 }
 
-/** [a] → [b] 정차역 사이 길 [[위도, 경도]…] */
-export function hopPath(net, a, b) {
-  const key = a + ">" + b;
+/** [a] → [b] 정차역 사이 길 [[위도, 경도]…] ([kind]: 열차 종류, KTX 는 고속선 모양을 먼저) */
+export function hopPath(net, a, b, kind = "") {
+  const k = kind.startsWith("KTX") ? "KTX" : "";
+  const key = k + a + ">" + b;
   if (net.hops.has(key)) return net.hops.get(key);
   const straight = [net.coords.get(a), net.coords.get(b)];
-  let out = track(net, a, b);
+  let out = track(net, a, b, k);
   if (!out) {
     out = straight;
     const via = shortest(net, a, b);
@@ -148,8 +150,8 @@ export function hopPath(net, a, b) {
       if (len <= meters(straight[0], straight[1]) * DETOUR_MAX) {
         // 거쳐 가는 역 사이도 선로 모양이 있으면 그 길로
         // 첫 점도 선로 모양의 첫 점 (역 좌표는 역 건물이라 선로 밖, 2026-12-08)
-        out = [(track(net, via[0], via[1]) || [net.coords.get(via[0])])[0]];
-        for (let i = 0; i + 1 < via.length; i++) out.push(...(track(net, via[i], via[i + 1]) || [null, net.coords.get(via[i + 1])]).slice(1));
+        out = [(track(net, via[0], via[1], k) || [net.coords.get(via[0])])[0]];
+        for (let i = 0; i + 1 < via.length; i++) out.push(...(track(net, via[i], via[i + 1], k) || [null, net.coords.get(via[i + 1])]).slice(1));
       }
     }
   }
@@ -165,12 +167,12 @@ function railAt(net, r, m) {
     const [a, ta] = s[i], [b, , tb] = s[i + 1];
     // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례), nextMin = 다음 역 도착
     if (m >= ta && m < tb) {
-      const { at, dir } = along(hopPath(net, a, b), (m - ta) / Math.max(0.01, tb - ta));
+      const { at, dir } = along(hopPath(net, a, b, r.kind), (m - ta) / Math.max(0.01, tb - ta));
       return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false, plan: r.plan || s, late: r.late || null };
     }
     // 다음 역에 서 있음 (도착 ~ 출발)
     if (i + 2 < s.length && m >= tb && m < s[i + 1][1]) {
-      const { at, dir } = along(hopPath(net, b, s[i + 2][0]), 0);
+      const { at, dir } = along(hopPath(net, b, s[i + 2][0], r.kind), 0);
       return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true, plan: r.plan || s, late: r.late || null };
     }
   }

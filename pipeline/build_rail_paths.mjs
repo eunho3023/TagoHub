@@ -19,6 +19,11 @@ const OSM = path.join(ROOT, "pipeline/cache/osm_rail.json");
 const SNAP_M = 600;
 /** 길 길이가 직선의 이만큼을 넘으면 버림 */
 const MAX_DETOUR = 2.0;
+/** KTX 를 고속선 본선에 붙이는 거리 (m): 고속선 정차역만 (오송 등) */
+const HS_SNAP_M = 300;
+/** 길 양 끝에서 되돌아오는 부분을 자르는 거리 (m): 상·하행 선로 사이보다 넓게 */
+const TRIM_M = 60;
+const TRIM_GAIN_M = 200;
 /** 단순화 허용 오차 (m) */
 const SIMPLIFY_M = 8;
 
@@ -35,6 +40,7 @@ if (!fs.existsSync(OSM)) {
 const osm = JSON.parse(fs.readFileSync(OSM, "utf8"));
 const coord = new Map();   // 노드 → [위도, 경도]
 const adj = new Map();     // 노드 → [[이웃, m]…]
+const hsNodes = new Set(); // 고속선 본선(highspeed=yes, 곁가지 아님) 위 점
 const link = (a, b, d) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push([b, d]); };
 let ways = 0;
 for (const w of osm.elements) {
@@ -45,6 +51,7 @@ for (const w of osm.elements) {
   ways++;
   for (let i = 0; i < w.nodes.length; i++) {
     coord.set(w.nodes[i], [w.geometry[i].lat, w.geometry[i].lon]);
+    if (t.highspeed === "yes" && !t.service) hsNodes.add(w.nodes[i]);
     if (i) {
       const d = meters(coord.get(w.nodes[i - 1]), coord.get(w.nodes[i])) * w8;
       link(w.nodes[i - 1], w.nodes[i], d); link(w.nodes[i], w.nodes[i - 1], d);
@@ -79,10 +86,16 @@ class Heap {
 }
 
 /** [a] → [b] 선로 위 가장 짧은 길 (A*). 역에서 선로 점까지는 떨어진 거리의 3배로 쳐서 가까운 점에 붙게 */
-function railPath(a, b, one = false) {
+function railPath(a, b, one = false, hs = false, trim = hs) {
   const straight = meters(a, b);
   // one: 역마다 가장 가까운 선로 점 하나에서만 (들어오는 길 끝 = 나가는 길 처음이라 역에 설 때 점이 튀지 않음)
-  const pick = (p) => { const l = near(p); return one && l.length ? [l.reduce((x, y) => (y[1] < x[1] ? y : x))] : l; };
+  // hs: 역 근처에 고속선 점이 있으면 그 점들 중에서만 (오송역은 가장 가까운 선로가 충북선이라
+  //     대전·동탄에서 오는 KTX 가 고속선으로 역을 지나쳤다가 충북선으로 되돌아와 섰음, 2026-12-09)
+  const pick = (p) => {
+    let l = near(p);
+    if (hs) { const h = l.filter(([n, d]) => d <= HS_SNAP_M && hsNodes.has(n)); if (h.length) l = h; }
+    return one && l.length ? [l.reduce((x, y) => (y[1] < x[1] ? y : x))] : l;
+  };
   const from = pick(a), to = new Map(pick(b).map(([n, d]) => [n, d]));
   if (!from.length) return { ok: false, why: "출발역 근처 선로 없음" };
   if (!to.size) return { ok: false, why: "도착역 근처 선로 없음" };
@@ -107,14 +120,46 @@ function railPath(a, b, one = false) {
   const nodes = [best];
   while (prev.has(nodes[nodes.length - 1])) nodes.push(prev.get(nodes[nodes.length - 1]));
   nodes.reverse();
+  let raw = nodes.map((n) => coord.get(n));
+  if (trim) raw = trimBack(raw);
   // 양 끝은 역 좌표가 아니라 역에 붙인 선로 점: 역 좌표(국토교통부)는 역 건물·광장이라 선로에서 100m 넘게 떨어진 곳이 많아
   // 서 있는 열차가 역 건물 위에 그려지고, 들고 날 때 선로를 벗어났음 (전주역 ITX-마음 1523, 2026-12-08)
-  const pts = simplify(nodes.map((n) => coord.get(n)), SIMPLIFY_M);
+  const pts = simplify(raw, SIMPLIFY_M);
   if (pts.length < 2) pts.push(pts[0]);
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += meters(pts[i - 1], pts[i]);
   const detour = len / Math.max(1, straight), max = straight < 15000 ? MAX_DETOUR * 1.25 : MAX_DETOUR;
-  return { ok: detour <= max, detour, pts, why: detour > max ? "너무 돎" : "" };
+  return { ok: detour <= max, detour, len, pts, why: detour > max ? "너무 돎" : "" };
+}
+
+/** [p] 에서 선분 [a]-[b] 위 가장 가까운 점 [점, m] */
+function onSeg(p, a, b) {
+  const kx = 111320 * Math.cos(p[0] * Math.PI / 180), ky = 110540;
+  const ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky, bx = (b[1] - p[1]) * kx, by = (b[0] - p[0]) * ky;
+  const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+  return [[a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], Math.hypot(ax + dx * t, ay + dy * t)];
+}
+
+/**
+ * 역을 붙인 점이 반대쪽 선로(상·하행이 따로 그려진 곳)면 길이 역을 지나쳤다가 건넘선에서 되돌아옴 (오송역 KTX, 2026-12-09).
+ * 처음 점 [TRIM_M] 안을 마지막으로 지나는 곳부터, 끝 점 [TRIM_M] 안에 처음 닿는 곳까지만 남김.
+ * 잘라 내는 길이 [TRIM_GAIN_M] 보다 짧으면 자르지 않음 (끝이 붙인 점에서 조금 비켜나 앞뒤 구간이 어긋나기만 함: 서원주·상봉)
+ */
+function trimBack(raw) {
+  if (raw.length < 3) return raw;
+  const s0 = raw[0], s1 = raw[raw.length - 1];
+  const span = (p) => { let l = 0; for (let i = 1; i < p.length; i++) l += meters(p[i - 1], p[i]); return l; };
+  let out = raw;
+  for (let k = out.length - 2; k >= 1; k--) {
+    const [q, d] = onSeg(s0, out[k], out[k + 1]);
+    if (d <= TRIM_M) { if (span([...out.slice(0, k + 1), q]) > TRIM_GAIN_M) out = [q, ...out.slice(k + 1)]; break; }
+  }
+  for (let k = 0; k + 2 < out.length; k++) {
+    const [q, d] = onSeg(s1, out[k], out[k + 1]);
+    if (d <= TRIM_M) { if (span([q, ...out.slice(k + 1)]) > TRIM_GAIN_M) out = [...out.slice(0, k + 1), q]; break; }
+  }
+  return out;
 }
 
 /** 더글러스-포이커 단순화 ([tol] m) */
@@ -135,9 +180,17 @@ function simplify(p, tol) {
 }
 
 const net = railNet(fs.readFileSync(path.join(A, "train_timetable.tsv"), "utf8"), fs.readFileSync(path.join(A, "train_stations.tsv"), "utf8"));
+// KTX 가 다니는 구간
+const ktx = new Set();
+for (const r of net.runs) if (r.kind.startsWith("KTX")) for (let i = 0; i + 1 < r.stops.length; i++) ktx.add(r.stops[i][0] + "\t" + r.stops[i + 1][0]).add(r.stops[i + 1][0] + "\t" + r.stops[i][0]);
+/** 고속선 본선 점이 가까이 있는 역 */
+const nearHs = (p) => near(p).some(([n, d]) => d <= HS_SNAP_M && hsNodes.has(n));
+/** [a]~[b] 선로 모양 */
+const bestPath = (a, b, one, hs = false) => railPath(net.coords.get(a), net.coords.get(b), one, hs);
+const line = (p) => p.map(([la, ln]) => la.toFixed(5) + "," + ln.toFixed(5)).join(";");
 if (process.env.RAIL_DEBUG) {
   const [a, b] = process.env.RAIL_DEBUG.split(",");
-  const r = railPath(net.coords.get(a), net.coords.get(b));
+  const r = bestPath(a, b, true);
   console.log(JSON.stringify({ ok: r.ok, detour: r.detour, why: r.why, pts: r.pts?.map((p) => p.map((v) => +v.toFixed(5))) }));
   process.exit(0);
 }
@@ -149,10 +202,19 @@ for (const [a, m] of net.graph) for (const b of m.keys()) {
 console.log(`역 사이 ${pairs.length}곳`);
 const out = [], bad = [];
 for (const [a, b] of pairs) {
-  let r = railPath(net.coords.get(a), net.coords.get(b), true);
-  if (!r.ok) r = railPath(net.coords.get(a), net.coords.get(b));
-  if (r.ok) out.push([a, b, r.pts.map(([la, ln]) => la.toFixed(5) + "," + ln.toFixed(5)).join(";")].join("\t"));
-  else bad.push(`${a}–${b} ${(meters(net.coords.get(a), net.coords.get(b)) / 1000).toFixed(0)}km ${r.why} ${r.detour ? "돌기 " + r.detour.toFixed(2) : ""}`);
+  let r = bestPath(a, b, true);
+  if (!r.ok) r = bestPath(a, b, false);
+  if (r.ok) out.push([a, b, line(r.pts)].join("\t"));
+  // KTX 용 모양 ("KTX:역A \t KTX:역B"): 역을 고속선 본선에 붙인 길. 같은 두 역 사이를 KTX 는 고속선으로, 무궁화는 일반선으로
+  // 다니는 곳이 있음 (오송역은 가장 가까운 선로가 충북선이라 대전·동탄에서 오는 KTX 가 고속선으로 역을 지나쳤다가
+  // 충북선으로 되돌아와 섰음, 2026-12-09). 한 KTX 의 앞뒤 구간이 같은 점에 붙도록 KTX 가 다니는 구간은 모두 이 방식으로 만듦.
+  // 일반 모양보다 눈에 띄게 길면 (다른 선로로 돌아감) 쓰지 않음
+  if (ktx.has(a + "\t" + b) && (nearHs(net.coords.get(a)) || nearHs(net.coords.get(b)))) {
+    let h = bestPath(a, b, true, true);
+    if (!h.ok) h = bestPath(a, b, false, true);
+    if (h.ok && (!r.ok || h.len <= r.len * 1.02 + 200) && line(h.pts) !== (r.ok ? line(r.pts) : "")) out.push(["KTX:" + a, "KTX:" + b, line(h.pts)].join("\t"));
+  }
+  if (!r.ok) bad.push(`${a}–${b} ${(meters(net.coords.get(a), net.coords.get(b)) / 1000).toFixed(0)}km ${r.why} ${r.detour ? "돌기 " + r.detour.toFixed(2) : ""}`);
 }
 out.sort();
 fs.writeFileSync(path.join(A, "rail_paths.tsv"), out.join("\n") + "\n");
