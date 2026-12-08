@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -67,7 +67,7 @@ test("요청 검사: 이상한 값은 null, 주유소는 500m 칸·반경으로 
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.5&lng=127&r=9000"), null);
   assert.equal(pubRequest("/w/pub/nope", ""), null);
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.50312&lng=127.01088&r=2400").cacheKey, "gas?lat=37.505&lng=127.010&r=2500");
-  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where?lat=37.5031&lng=127.0109");
+  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where2?lat=37.5031&lng=127.0109");
 });
 
 function fakeFetch(routes) {
@@ -207,4 +207,68 @@ test("주소: 브이월드가 오류면 빈 결과가 아니라 502, 찾았는�
   const none = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/address?q=없는주소 1"), { VWORLD_KEY: "vk" }, ctx, { fetcher: fakeFetch([["api.vworld.kr", vw([])]]) });
   assert.deepEqual((await none.json()).places, []);
   assert.equal(none.headers.get("Cache-Control"), "public, max-age=300");
+});
+
+// ── 지도에서 누른 곳이 학교·마트면 그 이름 (2026-12-08, 브이월드 장소 검색 결과 모양) ──
+const poi = (title, category, y, x, parcel = "") => ({ title, category, point: { x: String(x), y: String(y) }, address: { road: "", parcel } });
+const SCHOOL = poi("전주중앙초등학교", "중앙행정기관 > 교육부 > 초등학교", 35.81491, 127.15137, "전북특별자치도 전주시 완산구 풍남동3가 67-3");
+
+test("누른 곳 이름: 학교는 같은 땅이거나, 건물 없는 땅에서 가까울 때만", () => {
+  // 학교 땅 (건물 이름 없음)
+  assert.equal(whereLandmark([SCHOOL], 35.8150, 127.1515, { parcel: "전북특별자치도 전주시 완산구 풍남동3가 67-3", road: "경기전길 99" }), "전주중앙초등학교");
+  // 옆집 (다른 땅, 건물 있음): 54m 떨어졌어도 학교라 하지 않음
+  assert.equal(whereLandmark([SCHOOL], 35.81491, 127.15197, { parcel: "전북특별자치도 전주시 완산구 풍남동3가 67-33", road: "태조로 26" }), null);
+  // 운동장 (건물 없는 땅): SCHOOL_M 안이면 학교
+  assert.equal(whereLandmark([SCHOOL], 35.8155, 127.1514, { parcel: "풍남동3가 67-90" }), "전주중앙초등학교");
+  assert.equal(whereLandmark([SCHOOL], 35.8170, 127.1514, { parcel: "풍남동3가 67-90" }), null);
+  // 학교 도서관·정류장은 이름으로 안 씀, 제대로 된 건물 이름이 있으면 학교를 찾지 않음
+  assert.equal(whereLandmark([poi("전주중앙초등학교", "학교도서관", 35.81491, 127.15137)], 35.81491, 127.15137, {}), null);
+  assert.equal(whereLandmark([SCHOOL], 35.81491, 127.15137, { building: "한옥마을 공영주차장" }), null);
+  assert.equal(whereLandmark([SCHOOL], 35.81491, 127.15137, { building: "본관" }), "전주중앙초등학교");
+});
+
+test("누른 곳 이름: 마트는 업종이 마트인 것 먼저, 마트 안 가게는 빼고, 상표 뒤를 띄움", () => {
+  const at = { parcel: "전북특별자치도 전주시 완산구 서신동 767", road: "당산로 111", building: "E마트" };
+  const items = [
+    poi("스타벅스 전주이마트점", "카페 > 프랜차이즈 > 스타벅스", 35.83259, 127.12045, "서신동 767"),
+    poi("이마트전주송희", "의약품,의료용기구,화장품및방향제소매업 > 화장품소매업", 35.83259, 127.12045, "서신동 767"),
+    poi("이마트", "도로시설 > 버스터미널/정류장", 35.83259, 127.12045),
+    poi("이마트전주점", "음ㆍ식료품위주종합소매업 > 슈퍼마켓 > 슈퍼마켓", 35.83272, 127.12045, "서신동 767"),
+  ];
+  assert.equal(whereLandmark(items, 35.83259, 127.12045, at), "이마트 전주점");
+  // 업종이 사업장으로만 있는 홈플러스
+  assert.equal(whereLandmark([poi("홈플러스(주)효자점", "기타식품제조업", 35.80660, 127.11425, "효자동1가 431-5")], 35.80660, 127.11425,
+    { parcel: "전북특별자치도 전주시 완산구 효자동1가 431-5", road: "용머리로 31" }), "홈플러스 효자점");
+  // 다른 땅의 건물을 눌렀으면 NEAR_M 넘는 마트는 아님
+  assert.equal(whereLandmark(items.slice(3), 35.83310, 127.12045, { parcel: "서신동 800", road: "당산로 99" }), null);
+});
+
+test("누른 곳 이름: 물어볼 말·지번·이름 다듬기", () => {
+  assert.deepEqual(landmarkQueries("전주시청"), []);
+  assert.deepEqual(landmarkQueries("E마트").map((q) => q[0]), ["마트", "홈플러스", "백화점"]);
+  assert.deepEqual(landmarkQueries("").map((q) => q[0]), ["학교", "마트", "홈플러스", "백화점"]);
+  assert.deepEqual(landmarkQueries("101동").map((q) => q[0])[0], "학교");
+  assert.equal(parcelKey("전북특별자치도 전주시 완산구 효자동1가 431-5 대"), "효자동1가 431-5");
+  assert.equal(parcelKey("경기도 화성시 서신면 상안리 산 872"), "상안리 산872");
+  assert.equal(parcelKey(""), null);
+  assert.equal(tidyName("롯데마트(송천점)"), "롯데마트 송천점");
+  assert.equal(tidyName("홈플러스(주)전주효자점"), "홈플러스 전주효자점");
+  assert.equal(tidyName("고산농협하나로마트"), "고산농협하나로마트");
+  assert.equal(vworldBuilding({ response: { status: "OK", result: [{ type: "road", structure: { detail: "E마트" } }] } }), "E마트");
+  assert.equal(vworldBuilding({ response: { status: "NOT_FOUND" } }), "");
+});
+
+test("/w/pub/where: 건물 이름 없는 학교 땅이면 장소 검색으로 학교 이름, 건물 이름이 있으면 검색 안 함", async () => {
+  const addr = (detail) => ({ response: { status: "OK", result: [
+    { type: "parcel", text: "전북특별자치도 전주시 완산구 풍남동3가 67-3", structure: { level1: "전북특별자치도", level2: "전주시 완산구", level4L: "풍남동3가", level4LC: "4511111000" } },
+    { type: "road", text: "전북특별자치도 전주시 완산구 경기전길 99", structure: { detail } }] } });
+  const run = async (detail) => {
+    const asked = [];
+    const get = async (u) => { asked.push(u); return u.includes("/address?") ? addr(detail) : vw(u.includes("query=%ED%95%99%EA%B5%90") ? [SCHOOL] : []); };
+    const w = await pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137").run({ VWORLD_KEY: "k" }, get);
+    return { name: w.name, asked: asked.length };
+  };
+  assert.deepEqual(await run(""), { name: "전주중앙초등학교", asked: 5 });
+  assert.deepEqual(await run("전주중앙초등학교"), { name: "전주중앙초등학교", asked: 1 });
+  assert.deepEqual(await run("2동"), { name: "전주중앙초등학교", asked: 5 });
 });
