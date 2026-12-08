@@ -14,6 +14,7 @@
 결과: TSV (줄 모양은 인천 파일과 같음, 첫 칸이 앱 노선 id). 서버·웹은 자료 조각 shapes/ 로 씀
 """
 import argparse
+import gzip
 import math
 import pathlib
 import sqlite3
@@ -322,6 +323,28 @@ def accept(line, share, gap, stops):
     return share >= MATCHED_SHARE and gap <= ic.MAX_GAP_M and ic.fits(line, stops, 40, 0.95)
 
 
+def read_shapes(path):
+    """노선 길 TSV(.gz 도 됨, ic.tsv_line 모양) → {노선 id: TSV 한 줄}. 파일이 없으면 {}"""
+    path = pathlib.Path(path)
+    if not path.exists():
+        return {}
+    op = gzip.open if path.suffix == ".gz" else open
+    with op(path, "rt", encoding="utf-8") as f:
+        return {ln.split("\t", 1)[0]: ln.rstrip("\n") for ln in f if ln.count("\t") == 2}
+
+
+def line_points(tsv):
+    """TSV 한 줄 → [(위도, 경도)...] (ic.tsv_line 거꾸로)"""
+    _, start, deltas = tsv.split("\t")
+    la, ln = (round(float(v) * 1e5) for v in start.split(","))
+    pts = [(la / 1e5, ln / 1e5)]
+    d = [int(v) for v in deltas.split(",") if v]
+    for dy, dx in zip(d[0::2], d[1::2]):
+        la, ln = la + dy, ln + dx
+        pts.append((la / 1e5, ln / 1e5))
+    return pts
+
+
 def route_groups(db_path, only=None):
     """{지역: {노선 id: [(위도, 경도)...]}} (SKIP 지역 빼고)"""
     db = sqlite3.connect(db_path)
@@ -345,6 +368,8 @@ def main(argv=None):
     ap.add_argument("--db", default=str(ROOT / "app/src/main/assets/bus_stops.db"))
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", help="이 지역만 (쉼표로, routes.region 이름)")
+    ap.add_argument("--keep", help="지난 노선 길 TSV(.gz 도 됨). 이번에 못 그린 노선은 지난 길이 지금 정류장에 맞으면 그대로 둠 "
+                                   "(도로중심선 없이 돌 때 도로중심선으로 그린 길을 잃지 않게)")
     ap.add_argument("--centerlines", help="연속수치지형도 도로중심선(N3L_A0020000 .zip) 시도 파일들이 든 폴더 (없으면 표준노드링크만)")
     a = ap.parse_args(argv)
     groups = route_groups(a.db, set(a.only.split(",")) if a.only else None)
@@ -354,7 +379,10 @@ def main(argv=None):
     centers = Centerlines(a.centerlines, log=lambda m: print(m, flush=True)) if a.centerlines else None
     if centers:
         print(f"도로중심선: 시도 파일 {len(centers.meta)}개", flush=True)
-    ok, tried = 0, 0
+    prev = read_shapes(a.keep) if a.keep else {}
+    if a.keep:
+        print(f"지난 노선 길: {len(prev)}개 ({a.keep})", flush=True)
+    ok, tried, kept = 0, 0, 0
     with open(a.out, "w", encoding="utf-8", newline="\n") as out:
         for reg, routes in sorted(groups.items(), key=lambda t: -len(t[1])):
             t1 = time.time()
@@ -370,10 +398,14 @@ def main(argv=None):
                 if accept(line, share, gap, stops):
                     out.write(ic.tsv_line(rid, simplify(line)) + "\n")
                     got += 1
+                elif rid in prev and ic.fits(line_points(prev[rid]), stops, 40, 0.95):
+                    out.write(prev[rid] + "\n")
+                    got += 1
+                    kept += 1
             ok += got
             out.flush()
             print(f"{reg}: 노선 {len(routes)}개 중 {got}개 (도로 {len(roads.links)}개, 중심선 {len(extra.links) // 2 if extra else 0}개, {time.time() - t1:.0f}초)", flush=True)
-    print(f"전국 노선 길: {tried}개 중 저장 {ok}개 → {a.out}", flush=True)
+    print(f"전국 노선 길: {tried}개 중 저장 {ok}개 (그중 지난 길 그대로 {kept}개) → {a.out}", flush=True)
     return 0
 
 
