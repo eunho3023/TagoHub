@@ -306,12 +306,33 @@ object ExMapLayers {
      * 고속도로 소통 전체: 구간(콘존·방향)마다 가장 느린 검지기 하나의 속도와 소통등급(1 원활·2 서행·3 정체)을 점으로.
      * 지도에서는 등급 색으로 칠한다. id 는 "ex_flow:{등급}:{구간}:{방향}". 위치를 모르는 검지기는 건너뜀.
      */
+    /** 속도(km/h)로 매기는 등급: 이 이상 원활, 이 이상 서행, 그 밑 정체 (웹 서버 proxy.js EX_FREE_KMH 와 같음) */
+    const val FREE_KMH = 70
+    const val SLOW_KMH = 40
+    /** 5분 동안 지나간 차가 이보다 적고 점유율(%)도 이보다 낮으면 정체로 보지 않음 (한두 대가 느린 것) */
+    const val FEW_CARS = 5
+    const val FEW_SHARE = 5
+
+    /**
+     * 검지기 한 줄의 소통 등급 (0 자료 없음, 웹 서버 proxy.js exFlowGrade 와 같음). 도로공사 grade 를 그대로 쓰면 밤에 차가 몇 대 없을 때 엉뚱했음
+     * (사용자 보고 2026-12-08: 호남선 서전주IC→전주IC 가 안 밀리는데 빨강 — 5분에 3대. 시속 77~95km 인데 '서행'인 줄도 전국 수백 개) →
+     * 속도로 매기고, 차가 너무 적으면 원활. 속도가 없으면 도로공사 등급
+     */
+    fun flowGrade(r: Map<String, String>): Int {
+        val g = r["grade"]?.trim()?.toIntOrNull()?.takeIf { it in 1..3 } ?: return 0
+        val sp = r["speed"]?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: return g
+        val mine = if (sp >= FREE_KMH) 1 else if (sp >= SLOW_KMH) 2 else 3
+        val cars = r["trafficAmout"]?.trim()?.toIntOrNull()
+        val share = r["shareRatio"]?.trim()?.toIntOrNull()
+        return if (mine > 1 && cars != null && cars < FEW_CARS && (share == null || share < FEW_SHARE)) 1 else mine
+    }
+
     fun flow(rows: List<Map<String, String>>, coords: Map<String, Pair<Double, Double>>): List<ItsRoadFeature> =
-        rows.filter { it["grade"] in setOf("1", "2", "3") }
+        rows.filter { flowGrade(it) > 0 }
             .groupBy { (it["conzoneId"] ?: it["vdsId"]) + ":" + (it["updownTypeCode"] ?: "") }.values.mapNotNull { group ->
                 val r = group.minByOrNull { it["speed"]?.toDoubleOrNull() ?: Double.MAX_VALUE } ?: return@mapNotNull null
                 val pos = coords[r["vdsId"]] ?: group.firstNotNullOfOrNull { coords[it["vdsId"]] } ?: return@mapNotNull null
-                val grade = r["grade"] ?: return@mapNotNull null
+                val grade = flowGrade(r).toString()
                 ItsRoadFeature(
                     id = "$FLOW:$grade:${r["conzoneId"] ?: r["vdsId"]}:${r["updownTypeCode"].orEmpty()}",
                     layer = FLOW,
@@ -366,9 +387,9 @@ object ExMapLayers {
      */
     fun flowLines(rows: List<Map<String, String>>, coords: Map<String, Pair<Double, Double>>, route: ((LatLng, LatLng) -> List<LatLng>?)? = null): Pair<List<ItsRoadFeature>, Set<String>> {
         // 검지기마다 가장 나쁜 등급(같으면 가장 느린 것) 한 줄
-        val byVds = rows.filter { it["grade"] in setOf("1", "2", "3") && (it["vdsId"]?.length ?: 0) > 5 && it["vdsId"] in coords }
+        val byVds = rows.filter { flowGrade(it) > 0 && (it["vdsId"]?.length ?: 0) > 5 && it["vdsId"] in coords }
             .groupBy { it["vdsId"]!! }
-            .mapValues { (_, g) -> g.maxByOrNull { (it["grade"]?.toIntOrNull() ?: 0) * 1000 - (it["speed"]?.toIntOrNull() ?: 0) }!! }
+            .mapValues { (_, g) -> g.maxByOrNull { flowGrade(it) * 1000 - (it["speed"]?.toIntOrNull() ?: 0) }!! }
         val out = ArrayList<ItsRoadFeature>()
         val used = HashSet<String>()
 
@@ -422,8 +443,8 @@ object ExMapLayers {
                 val (h1, h2) = splitHalf(line)
                 val ra = byVds[a]!!
                 val rb = byVds[b]!!
-                add(ra["grade"]!!.toInt(), ra, h1)
-                add(rb["grade"]!!.toInt(), rb, h2)
+                add(flowGrade(ra), ra, h1)
+                add(flowGrade(rb), rb, h2)
                 used += a
                 used += b
             }
