@@ -66,12 +66,14 @@ export function same(a, b) {
  * 목록의 영상 주소를 썼는데, 주소에 든 시각이 지나면 열리지 않음(2026-12-07 이틀 지난 목록이라 모두 401). 재생 직전에 여기서 새로 받음
  */
 export const ITS_CCTV = { host: "openapi.its.go.kr", port: "9443", path: "/cctvInfo" };
+/** 국가교통정보센터에서 물어도 되는 길: CCTV 목록 + 돌발상황(공사·사고·통제, 2026-12-09 웹 지도 공사·통제 표시) */
+export const ITS_PATHS = new Set([ITS_CCTV.path, "/eventInfo"]);
 
-/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 (국가교통정보센터 CCTV 목록만 9443) */
+/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 (국가교통정보센터 CCTV 목록·돌발상황만 9443) */
 export function allowedTarget(u) {
   try {
     const t = new URL(u);
-    if (t.protocol === "https:" && t.hostname === ITS_CCTV.host) return t.port === ITS_CCTV.port && t.pathname === ITS_CCTV.path;
+    if (t.protocol === "https:" && t.hostname === ITS_CCTV.host) return t.port === ITS_CCTV.port && ITS_PATHS.has(t.pathname);
     return t.protocol === "https:" && ALLOWED.has(t.hostname) && (t.port === "" || t.port === "443");
   } catch {
     return false;

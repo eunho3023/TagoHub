@@ -1,0 +1,35 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { itsEventRequest, itsEvents } from "../src/proxy.js";
+
+test("국가교통정보센터 돌발상황: 전국 한 번에, 9443 포트, 키가 없으면 묻지 않음", () => {
+  assert.equal(itsEventRequest(""), null);
+  assert.equal(itsEventRequest(undefined), null);
+  const r = itsEventRequest(" K ");
+  assert.match(r.url, /^https:\/\/openapi\.its\.go\.kr:9443\/eventInfo\?apiKey=K&type=all&eventType=all&minX=124&maxX=132&minY=33&maxY=39&getType=json$/);
+  assert.equal(r.ttl, 300);
+});
+
+test("돌발상황 줄이기: 공사·사고·재난만, 빗길 주의·행사는 뺌, 같은 곳 같은 글은 하나", () => {
+  const item = (o) => ({ type: "고속도로", eventType: "공사", eventDetailType: "작업", startDate: "20261209181437", coordX: "127.116009", coordY: "35.756814",
+    roadName: "중부선", roadNo: "35", lanesBlockType: "", lanesBlocked: "", message: "(차로교대) 예비살포 작업중", endDate: "", ...o });
+  const text = JSON.stringify({ header: { resultCode: 0 }, body: { totalCount: 6, items: [
+    item({}),
+    item({}),                                                                  // 같은 것 두 번
+    item({ eventType: "기상", eventDetailType: "강우", message: "\"빗길\"주의" }),   // 뺌
+    item({ eventType: "기타", eventDetailType: "이벤트/홍보" }),                  // 뺌
+    item({ type: "시군도", eventType: "재난", eventDetailType: "땅꺼짐", roadName: "", message: "", lanesBlocked: "1차로", endDate: "20261210060000", coordX: "126.98", coordY: "37.56" }),
+    item({ coordX: "0", coordY: "0" }),                                        // 좌표 없음
+  ] } });
+  const out = itsEvents(text);
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0], { road: "고속도로 중부선", kind: "공사", detail: "작업", lat: 35.756814, lng: 127.116009, msg: "(차로교대) 예비살포 작업중",
+    from: "2026-12-09 18:14", to: null, lanes: null });
+  assert.equal(out[1].road, "시군도");
+  assert.equal(out[1].kind, "재난");
+  assert.equal(out[1].msg, null);
+  assert.equal(out[1].to, "2026-12-10 06:00");
+  assert.equal(out[1].lanes, "1차로");
+  assert.equal(itsEvents("not json"), null);
+  assert.equal(itsEvents(JSON.stringify({ header: { resultCode: 1 } })), null);
+});
