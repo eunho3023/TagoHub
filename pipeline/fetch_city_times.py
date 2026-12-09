@@ -13,9 +13,13 @@ import argparse
 import json
 import pathlib
 import re
+import os
 import shutil
+import ssl
+import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -26,11 +30,40 @@ JECHEON = "https://its.jecheon.go.kr/bis/"
 MIRYANG = "https://bis.miryang.go.kr/"
 
 
-def _req(url, data=None, timeout=20):
+def _curl():
+    """윈도우에 들어 있는 curl (윈도우 인증서 저장소를 쓰고, 빠진 중간 인증서도 스스로 받아 옴)"""
+    win = pathlib.Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "curl.exe"
+    return str(win) if win.exists() else shutil.which("curl")
+
+
+def _cert_failed(e):
+    return isinstance(e, ssl.SSLCertVerificationError) or isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError)
+
+
+def _get(url, data=None, timeout=20):
+    """[url] 본문 (data 가 있으면 양식 POST, 빈 dict 도 POST).
+    인증서 확인에 실패하면 curl 로 다시 (확인은 그대로 함). 파이썬은 사이트가 빠뜨린 중간 인증서를 받아 오지 못하고
+    새 루트 인증서도 모름: 구미는 중간 인증서를 보내지 않고, 천안은 2026-12 GlobalSign R46 으로 바뀌어 받기 실패했음"""
     body = urllib.parse.urlencode(data).encode() if data is not None else None
     req = urllib.request.Request(url, data=body, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read()
+    except Exception as e:
+        curl = _curl() if _cert_failed(e) else None
+        if not curl:
+            raise
+    cmd = [curl, "-sS", "--fail", "--compressed", "--max-time", str(timeout), "-A", UA["User-Agent"], "-H", "Accept-Language: " + UA["Accept-Language"]]
+    if body is not None:
+        cmd += ["-H", "Content-Type: application/x-www-form-urlencoded", "--data-binary", "@-"]
+    p = subprocess.run(cmd + [url], input=body or b"", capture_output=True, timeout=timeout + 10)
+    if p.returncode:
+        raise OSError(f"curl {p.returncode}: {p.stderr.decode('utf-8', 'replace').strip()[:200]}")
+    return p.stdout
+
+
+def _req(url, data=None, timeout=20):
+    return _get(url, data, timeout).decode("utf-8", "replace")
 
 
 def clock_list(items):
@@ -186,10 +219,7 @@ def jecheon_all():
 
 def _req_kr(url, data=None, timeout=20):
     """EUC-KR(CP949) 페이지 (밀양 버스정보시스템). POST 는 빈 본문이라도 길이를 보내야 받음 (안 보내면 411)"""
-    body = urllib.parse.urlencode(data).encode() if data is not None else None
-    req = urllib.request.Request(url, data=body, headers=UA)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("cp949", "replace")
+    return _get(url, data, timeout).decode("cp949", "replace")
 
 
 def miryang_lines(html):
