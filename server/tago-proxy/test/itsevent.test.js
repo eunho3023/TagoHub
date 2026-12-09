@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itsEventRequest, itsEvents, damRequests, dms, damMerge } from "../src/proxy.js";
+import { itsEventRequest, itsEvents, damRequests, dms, damMerge, hrfcoRequests, riverStage, riverMerge } from "../src/proxy.js";
 
 test("국가교통정보센터 돌발상황: 전국 한 번에, 9443 포트, 키가 없으면 묻지 않음", () => {
   assert.equal(itsEventRequest(""), null);
@@ -59,4 +59,24 @@ test("댐 방류: 키는 주소 안, 도-분-초 위치, 정보와 10분 자료 
   assert.equal(damMerge("x", list), null);
   // 빈 항목이 섞여 와도 나머지는 그대로
   assert.equal(damMerge(JSON.stringify({ content: [null, ...JSON.parse(info).content] }), JSON.stringify({ content: [null, ...JSON.parse(list).content] })).length, 2);
+});
+test("하천 수위: 관심·주의·경보·심각 단계, 정보와 10분 자료 합치기", () => {
+  assert.equal(hrfcoRequests("K", "waterlevel").list, "https://api.hrfco.go.kr/K/waterlevel/list/10M.json");
+  assert.equal(hrfcoRequests("K", "rain"), null);
+  assert.equal(riverStage(1.0, 3.1, 4.1, 5, 6), 0);
+  assert.equal(riverStage(3.1, 3.1, 4.1, 5, 6), 1);
+  assert.equal(riverStage(5.2, 3.1, 4.1, 5, 6), 3);
+  assert.equal(riverStage(7, 3.1, 4.1, 5, 6), 4);
+  assert.equal(riverStage(4.5, null, 4.1, null, null), 2);
+  assert.equal(riverStage(1, 0, 0, 0, 0), 0);   // 기준 0 은 모름
+  assert.equal(riverStage(null, 1, 2, 3, 4), null);
+  const info = JSON.stringify({ content: [
+    { wlobscd: "1001602", obsnm: "평창군(송정교)", lon: "128-33-04", lat: "37-37-27 ", attwl: "3.1", wrnwl: "4.1", almwl: "5", srswl: "6" },
+    { wlobscd: "2", obsnm: "자료 없음", lon: "128-33-04", lat: "37-37-27", attwl: " ", wrnwl: "", almwl: "", srswl: "" },
+    { wlobscd: "3", obsnm: "수위 빈 값", lon: "128-33-04", lat: "37-37-27", attwl: "", wrnwl: "", almwl: "", srswl: "" },
+  ] });
+  const list = JSON.stringify({ content: [{ wlobscd: "1001602", ymdhm: "202612092140", wl: "4.30", fw: "-" }, { wlobscd: "3", ymdhm: "202612092140", wl: "-" }] });
+  const out = riverMerge(info, list);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0], { id: "1001602", name: "평창군(송정교)", lat: 37.62417, lng: 128.55111, at: "21:40", wl: 4.3, stage: 2, att: 3.1, wrn: 4.1, alm: 5, srs: 6 });
 });
