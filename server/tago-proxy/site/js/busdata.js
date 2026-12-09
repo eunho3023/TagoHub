@@ -338,6 +338,20 @@ export function inService(first, last, nowMin) {
   const n = nowMin < 180 ? nowMin + 1440 : nowMin;
   return f <= n && n <= l;
 }
+/**
+ * 노선 버스가 지금 길 위에 있을 수 있는지: 첫차 20분 전 ~ 막차 + 한 바퀴(정류장 수 × 3분, 적어도 1시간).
+ * 전주시 버스 위치 자료는 같은 정류장을 지나는 갈래 노선마다 같은 버스를 붙여 줌: 하루 1번(06:07) 다니는 3-2 동부시장→전주대
+ * 노선에 밤에 다니는 3-2 버스 3대가 보였음 (사용자 보고 2026-12-09, 앱 TagoTime.mayRun 과 같음). 첫차·막차를 모르면 true
+ */
+export function mayRun(first, last, stopCount, nowMin) {
+  // serviceMin 은 빈 값을 00:00 으로 읽으므로 먼저 거름
+  if (!/\d/.test(first || "") || !/\d/.test(last || "") || nowMin == null) return true;
+  const f = serviceMin(first), l = serviceMin(last);
+  if (f == null || l == null) return true;
+  const trip = Math.max(60, (stopCount || 0) * 3);
+  const n = nowMin < 180 ? nowMin + 1440 : nowMin;
+  return f - 20 <= n && n <= l + trip;
+}
 /** 지금 한국 시각 (자정 기준 분) */
 export const kstMinute = (ms = Date.now()) => { const d = new Date(ms + 9 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
 export function intervalOn(s, day) { return day === 6 ? s.intervalSat ?? s.interval : day === 7 ? s.intervalSun ?? s.intervalSat ?? s.interval : s.interval; }
@@ -1558,6 +1572,9 @@ export async function positions(r, { background = false } = {}) {
     }
     // 전주: 전주시 버스정보 먼저 (TAGO 보다 빠름), 못 받으면 아래 TAGO
     if (/^JUB\d{9}$/.test(r.id)) {
+      // 운행 시간 밖의 갈래 노선에는 다른 갈래 버스가 붙어 옴 (mayRun): 다니는 버스 없음으로
+      const raw = r.sum && r.stops ? r : await routeRaw(r.id, r.city).catch(() => null);
+      if (raw && raw.sum && !mayRun(raw.sum.first, raw.sum.last, (raw.stops || []).length, kstMinute())) return { state: "ok", buses: [] };
       const jj = await jeonjuPositions(r);
       if (jj) return { state: "ok", buses: jj };
     }

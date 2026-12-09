@@ -9,7 +9,7 @@ globalThis.window = noop;
 // edits.js 가 불러올 때 거는 주기 확인(setInterval)이 테스트를 끝나지 못하게 붙잡지 않게
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { crowdSeoul, crowdGyeonggi, arrivalParts, atOrigin, markWaiting, passed, jeonjuType, jeonjuNo, inService, kstMinute, markDeparting, nextDeparture, departText, carryArrivals } = await import("../site/js/busdata.js");
+const { crowdSeoul, crowdGyeonggi, arrivalParts, atOrigin, markWaiting, passed, jeonjuType, jeonjuNo, inService, mayRun, kstMinute, markDeparting, nextDeparture, departText, carryArrivals } = await import("../site/js/busdata.js");
 
 test("혼잡·빈자리: 서울 congestion·isFullFlag, 경기 crowded·remainSeatCnt (앱 Crowd 와 같게)", () => {
   assert.equal(crowdSeoul(3, 0), "여유");
@@ -430,4 +430,16 @@ test("교통안전공단 버스정보시스템(tsbis): 최근 위치만, 지금 
   assert.deepEqual([b[0].nodeId, b[0].ord, b[0].vehicleNo, b[0].kind], ["TSB371000100", 3, "경북70자9508", "일반"]);
   assert.deepEqual([b[1].nodeId, b[1].ord, b[1].kind], ["TSB371000777", 7, "저상"]);
   assert.equal(tsbisBuses({ success: false, data: null }, stops, now), null);
+});
+
+test("갈래 노선 버스가 지금 길 위에 있을 수 있는지 (전주 3-2 하루 1번 06:07 갈래에 밤 버스가 붙어 왔음, 앱 TagoTime.mayRun 과 같음)", () => {
+  assert.equal(mayRun("06:07", "06:07", 36, 21 * 60 + 17), false);  // 밤 9시: 다른 갈래 버스
+  assert.equal(mayRun("06:07", "06:07", 36, 6 * 60 + 50), true);    // 출발 43분 뒤: 아직 도는 중 (36정류장 × 3분)
+  assert.equal(mayRun("06:07", "06:07", 36, 5 * 60 + 50), true);    // 첫차 20분 전부터
+  assert.equal(mayRun("06:07", "06:07", 36, 5 * 60 + 40), false);
+  assert.equal(mayRun("06:07", "06:07", 10, 7 * 60 + 7), true);     // 정류장이 적어도 1시간은 봄
+  assert.equal(mayRun("06:07", "06:07", 10, 7 * 60 + 8), false);
+  assert.equal(mayRun("05:30", "23:30", 40, 60), true);             // 막차가 자정 넘어 도는 중 (23:30 + 120분)
+  assert.equal(mayRun("05:30", "23:30", 40, 2 * 60), false);
+  assert.equal(mayRun(null, "06:07", 36, 21 * 60), true);           // 모르면 거르지 않음
 });
