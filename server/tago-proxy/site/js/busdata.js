@@ -1974,7 +1974,7 @@ export async function klidMemoPositions(r) {
 }
 async function klidRoutePositions(r) {
   for (const reg of klidRegionsFor(r)) {
-    const buses = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops);
+    const buses = dropDepot(klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops));
     if (buses.length) return buses;
   }
   return [];
