@@ -23,7 +23,7 @@ const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, pa
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
   ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) · 주황 공사 · 빨강 사고·통제·재난"],
   ["dam", "댐 방류", "전국 댐 (한강홍수통제소, 10분마다) · 진한 파랑 많이 · 파랑 방류 중 · 회색 멈춤"],
-  ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제 있음 · 초록 정상"],
+  ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
   ["river", "하천 수위", "홍수 기준 수위 대비 (한강홍수통제소, 10분마다) · 노랑 관심 · 주황 주의 · 빨강 경보 · 보라 심각"],
   ["exflow", "고속도로 소통", "구간 속도 (한국도로공사) · 초록 원활 · 주황 서행 · 빨강 정체 · 회색 정보 없음"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
@@ -66,7 +66,8 @@ export function damLines(x) {
 export const FERRY_ZOOM = 7;
 /** 여객선 항구 카드 줄: [제목, 줄…] (ferry.js ferryPorts 한 곳). 통제 편은 5편까지 */
 export function ferryLines(x) {
-  const head = x.stopped ? `오늘 ${x.total}편 중 ${x.stopped}편 통제·운항 안 함` : `오늘 ${x.total}편 모두 정상 운항`;
+  const parts = [x.ctrl && `통제 ${x.ctrl}편`, x.stopped - x.ctrl && `운항 안 함 ${x.stopped - x.ctrl}편`].filter(Boolean).join(" · ");
+  const head = x.stopped ? `오늘 ${x.total}편 중 ${parts}` : `오늘 ${x.total}편 모두 정상 운항`;
   const rows = x.rows.slice(0, 5).map((r) => `${r.time} → ${r.to}${r.why ? " · " + r.why : ""}`);
   if (x.rows.length > 5) rows.push(`외 ${x.rows.length - 5}편 (여객선 화면에서 보기)`);
   return [/항$/.test(x.name) ? x.name : x.name + "항", head, ...rows];
@@ -496,7 +497,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "dam:" + x.id, lat: x.lat, lng: x.lng, color: damColor(x.outflow), ring: "#fff", r: 8 });
       }
       if (L("ferry") && MapView.zoom() >= FERRY_ZOOM) for (const x of ferries) {
-        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "fy:" + x.code, lat: x.lat, lng: x.lng, color: x.stopped ? RED : GREEN, ring: "#fff", r: x.stopped ? 8 : 6 });
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "fy:" + x.code, lat: x.lat, lng: x.lng, color: x.ctrl ? RED : x.stopped ? AMBER : GREEN, ring: "#fff", r: x.ctrl ? 9 : x.stopped ? 7 : 6 });
       }
       if (L("river") && MapView.zoom() >= RIVER_ZOOM) {
         const all = MapView.zoom() >= RIVER_ALL_ZOOM;

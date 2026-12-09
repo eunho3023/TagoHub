@@ -62,7 +62,7 @@ function stopsOf(s, line) {
 }
 /**
  * 지도 "여객선 통제" 레이어 (topis.js): 오늘 출항편이 있는 항구마다 [{code, name, lat, lng, total, stopped, rows}].
- * stopped: 통제·운항 안 함 편 수, rows: 그 편들 [{time, to, route, why}] (출항 시각 순)
+ * stopped: 통제·운항 안 함 편 수, ctrl: 그중 통제(기상악화·풍랑주의보 등) 편 수, rows: 그 편들 [{time, to, route, why, ctrl}] (통제 먼저, 출항 시각 순)
  */
 export async function ferryPorts() {
   const [data, list] = await Promise.all([ferryData(), sailings(ymd())]);
@@ -70,15 +70,16 @@ export async function ferryPorts() {
   for (const s of list) {
     const p = data.ports.get(s.from);
     if (!p || !(p.lat > 32 && p.lng > 124)) continue;
-    if (!by.has(s.from)) by.set(s.from, { code: p.code, name: p.name, lat: p.lat, lng: p.lng, total: 0, stopped: 0, rows: [] });
+    if (!by.has(s.from)) by.set(s.from, { code: p.code, name: p.name, lat: p.lat, lng: p.lng, total: 0, stopped: 0, ctrl: 0, rows: [] });
     const x = by.get(s.from);
     x.total++;
     if (s.kind === "통제" || s.kind === "비운") {
       x.stopped++;
-      x.rows.push({ time: `${s.time.slice(0, 2)}:${s.time.slice(2)}`, to: s.toName, route: s.route, why: status(s) });
+      if (s.kind === "통제") x.ctrl++;
+      x.rows.push({ time: `${s.time.slice(0, 2)}:${s.time.slice(2)}`, to: s.toName, route: s.route, why: status(s), ctrl: s.kind === "통제" });
     }
   }
-  for (const x of by.values()) x.rows.sort((a, b) => (a.time < b.time ? -1 : 1));
+  for (const x of by.values()) x.rows.sort((a, b) => (a.ctrl !== b.ctrl ? (a.ctrl ? -1 : 1) : a.time < b.time ? -1 : 1));
   return [...by.values()];
 }
 /** "통제(풍랑주의보)" / "운항 안 함" / "운항 완료" / null (앱 Ferry.status) */
