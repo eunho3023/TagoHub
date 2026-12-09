@@ -584,9 +584,10 @@ export function damMerge(infoText, listText) {
   try { info = JSON.parse(infoText).content; list = JSON.parse(listText).content; } catch { return null; }
   if (!Array.isArray(info) || !Array.isArray(list)) return null;
   const num = (v) => { const t = String(v == null ? "" : v).trim(); if (!t || t === "-") return null; const n = Number(t); return Number.isFinite(n) ? n : null; };
-  const now = new Map(list.map((x) => [String(x.dmobscd), x]));
+  const now = new Map(list.filter((x) => x && typeof x === "object").map((x) => [String(x.dmobscd), x]));
   const out = [];
   for (const d of info) {
+    if (!d || typeof d !== "object") continue;   // 빈 항목이 섞여 올 때가 있음 (2026-12-09 Cloudflare 에서)
     const lat = dms(d.lat), lng = dms(d.lon);
     if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
     const v = now.get(String(d.dmobscd)) || {};
