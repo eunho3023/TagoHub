@@ -14,6 +14,7 @@ import { handleJeonjuTime, handleBusTime } from "./timetable.js";
 import { handleReport } from "./report.js";
 import { handleEdits } from "./edits.js";
 import { handleNotices } from "./notices.js";
+import { handleCandidates } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
@@ -120,6 +121,8 @@ async function web(request, url, env, ctx) {
     }
     return handleEdits(request, env, ctx, url.pathname);
   }
+  // 공지 후보 (src/newsalert.js): 관리자만, 뉴스에서 찾은 교통 파업·운행 중단
+  if (url.pathname === "/w/notices/candidates") return handleCandidates(request, env, ctx);
   // 공지사항 (src/notices.js): 관리자가 웹에서 쓰고 고침. 쓰기(POST)는 주소마다 분당 제한
   if (url.pathname === "/w/notices") {
     if (request.method === "POST" && env.WEB_LIMIT) {
