@@ -57,7 +57,7 @@ android {
         applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
+        versionCode = 10
         versionName = "1.0"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
