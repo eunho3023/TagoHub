@@ -30,7 +30,14 @@ import kotlinx.coroutines.withContext
 data class PlanPoint(val name: String, val sub: String?, val lat: Double, val lng: Double, val stopId: String? = null)
 
 enum class PlanField { Origin, Dest, Via }
-enum class PlanMode(val label: String) { Transit("대중교통"), Car("자동차"), Walk("도보"), Bicycle("자전거") }
+enum class PlanMode(val label: String) {
+    Transit("대중교통"), Car("자동차"), Walk("도보"), Bicycle("자전거");
+
+    companion object {
+        /** 앱에서 고를 수 있는 방법: 자동차는 AdTerms.CAR_ROUTE 일 때만 */
+        val shown: List<PlanMode> get() = entries.filter { it != Car || com.eunho.tagohub.data.AdTerms.CAR_ROUTE }
+    }
+}
 
 /** 고른 경로의 실시간 정보 */
 data class TripLive(val first: List<BusArrival>, val transfer: List<BusArrival>)
@@ -214,7 +221,7 @@ class TripController(
         val dl = LatLng(d.lat, d.lng)
         timesJob?.cancel()
         timesJob = scope.launch {
-            listOf(PlanMode.Car, PlanMode.Walk, PlanMode.Bicycle).filter { it !in modeMinutes.value }.forEach { m ->
+            listOf(PlanMode.Car, PlanMode.Walk, PlanMode.Bicycle).filter { it in PlanMode.shown && it !in modeMinutes.value }.forEach { m ->
                 launch {
                     val min = when (m) {
                         PlanMode.Car -> {
@@ -302,6 +309,7 @@ class TripController(
     }
 
     fun selectMode(value: PlanMode) {
+        if (value !in PlanMode.shown) return
         mode.value = value
         when (value) {
             PlanMode.Transit -> plan()
