@@ -845,9 +845,9 @@ export function routeScreen(root, p, ctx) {
       learn(); drawList(); drawMap();
       return got.state !== "failed";
     }
-    // 지도에서 방금 받은 이 노선 버스 위치가 있으면 먼저 보여 줌 (받는 동안 빈 화면 대신)
-    const seen = !pos && B.recentPositions(r.id);
-    if (seen) { pos = { ...seen.got, at: seen.at }; learn(); drawList(); drawMap(); }
+    // 지도가 받아 둔 지역 전체 위치(초정밀 버스, 목포·춘천 등)에 이 노선 버스가 있으면 TAGO 답을 기다리지 않고 먼저 그림
+    if (!pos) { const k = await B.klidMemoPositions(r).catch(() => null); if (k && alive && !pos) pos = { ...k, at: Date.now() }; }
+    if (pos) { learn(); drawList(); drawMap(); }
     const poll = livePoll(tick, BUS_POS_MS);
     tickNow = () => poll.now();
     timers.push(() => poll.stop());
