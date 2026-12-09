@@ -134,7 +134,7 @@ object KakaoExtra {
      */
     suspend fun category(code: String, lat: Double, lng: Double): List<Place2> {
         when (code) {
-            "OL7" -> return (if (PublicGeo.on()) PublicGeo.gas(lat, lng) else null).orEmpty()
+            "OL7" -> return (if (AdTerms.GAS_STATIONS && PublicGeo.on()) PublicGeo.gas(lat, lng) else null).orEmpty()
             "PK6" -> return if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
             in PublicGeo.STORE_CODES -> return (if (PublicGeo.on()) PublicGeo.stores(code, lat, lng) else null).orEmpty()
         }
@@ -166,6 +166,8 @@ object KakaoExtra {
         /** 달리는 중이면 가고 있는 방향(도, 북 0). 주면 그 방향으로 출발하는 경로를 줘서 반대 방향·유턴 안내를 막음 */
         bearing: Double? = null,
     ): Pair<String, KakaoDriveRoute?> = withContext(Dispatchers.IO) {
+        // 광고 앱에서는 카카오모빌리티 길찾기를 쓰지 않음 (AdTerms)
+        if (!AdTerms.CAR_ROUTE) return@withContext "OFF" to null
         val key = key()
         if (key.isEmpty()) return@withContext "NO_KEY" to null
         runCatching {

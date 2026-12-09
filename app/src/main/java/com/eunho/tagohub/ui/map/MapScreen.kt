@@ -1064,7 +1064,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
             // 주변 찾기: 카카오 카테고리 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)
             var busOpen by remember(p) { mutableStateOf(false) }
             val chips = remember {
-                com.eunho.tagohub.data.KakaoLocal.CATEGORIES.flatMap { c -> if (c.first == "SW8") listOf(c, BUS_CHIP to "버스정류장") else listOf(c) }
+                com.eunho.tagohub.data.KakaoLocal.CATEGORIES.filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.first) }.flatMap { c -> if (c.first == "SW8") listOf(c, BUS_CHIP to "버스정류장") else listOf(c) }
             }
             androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(chips) { (code, label) ->
@@ -2732,7 +2732,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(PlanMode.entries) { option ->
+                items(PlanMode.shown) { option ->
                     val icon = when (option) {
                         PlanMode.Transit -> Icons.Filled.DirectionsBus
                         PlanMode.Car -> Icons.Filled.DirectionsCar
