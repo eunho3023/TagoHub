@@ -14,7 +14,7 @@ import { handleJeonjuTime, handleBusTime } from "./timetable.js";
 import { handleReport } from "./report.js";
 import { handleEdits } from "./edits.js";
 import { handleNotices } from "./notices.js";
-import { handleCandidates } from "./newsalert.js";
+import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
@@ -37,6 +37,8 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   // upstreamFetch 는 apis.data.go.kr 만 중계로 보내고 나머지는 바로 물음
   const viaRelay = fetcher === fetch ? (u, i) => upstreamFetch(u, i || {}, env) : fetcher;
   if (await healthDue(env, now).catch(() => false)) return { health: await healthCron(env, viaRelay).catch(() => null) != null };
+  // 뉴스 공지 후보 → 관리자 텔레그램 알림 (src/newsalert.js, 30분에 한 번, 그 번엔 이것만: 바깥 요청 15번 남짓)
+  if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: String(e && e.message || e).slice(0, 80) })) };
   // 버스 위치 모으기·노선 모양 만들기도 중계를 거침: 바로 물어서 실패가 성공보다 많았음 (2026-11-23 bad 250, hits 240)
   await pollCron(env, viaRelay).catch(() => null);
   await shapeCron(env, viaRelay).catch(() => null);

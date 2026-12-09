@@ -136,7 +136,7 @@ export function noticesScreen(root) {
   // 관리자 쓰기: form = {id?, key?, date, title, body} (null 이면 목록만)
   let form = null, saving = false, err = null;
   // 공지 후보 (서버 src/newsalert.js, 관리자만): null 받는 중, [] 없음, false 못 받음
-  let cands = null, candsAsked = false;
+  let cands = null, candsAsked = false, alerts = null;
   const admin = () => Edits.isAdmin();
   const loadCands = async () => {
     if (candsAsked || !admin()) return;
@@ -144,7 +144,8 @@ export function noticesScreen(root) {
     try {
       const r = await fetch(BASE + "w/notices/candidates", { headers: await Edits.authHeaders() });
       if (!r.ok) throw new Error(String(r.status));
-      cands = (await r.json()).groups || [];
+      const j = await r.json();
+      cands = j.groups || []; alerts = j.alerts || null;
     } catch (e) { cands = false; }
     draw();
   };
@@ -153,15 +154,18 @@ export function noticesScreen(root) {
     const parts = g.key.split("|"), since = new Date(Date.now() - DISMISS_MS + 9 * 3600000).toISOString().slice(0, 10);
     return (notices || []).some((n) => (n.date || "") >= since && parts.every((p) => (n.title || "").replace(/\s/g, "").includes(p.replace(/\s/g, ""))));
   };
+  /** 새 후보 텔레그램 알림 상태 (서버 비밀 값 TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID) */
+  const alertLine = () => !alerts ? "" : `<small>${alerts.telegram ? "새 후보는 텔레그램으로 알려 드려요" : "텔레그램 알림 꺼짐 (서버 설정 필요)"}${alerts.last ? " · 마지막 확인 " + ago(alerts.last) : ""}</small>`;
   const candsHtml = () => {
     if (!admin() || form) return "";
     if (cands === false) return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>뉴스를 받지 못했어요. 잠시 뒤 다시 열어 주세요</small></div></div>`;
     if (cands == null) return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>최근 뉴스를 찾는 중...</small></div></div>`;
     const off = dismissed(), list = cands.filter((g) => !(Date.now() - (off[g.key] || 0) < DISMISS_MS));
-    return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>최근 3일 교통 파업·결항·운행 중단 기사 · 관리자만 보여요 · 확인하고 공지로 써 주세요</small></div>` +
+    return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>파업·결항·운행 중단(3일), 요금·노선·개통·막차·우회(7일) 기사 · 관리자만 보여요 · 확인하고 공지로 써 주세요</small>${alertLine()}</div>` +
       (!list.length ? `<div class="row col"><small>지금은 후보가 없어요</small></div>` : list.map((g) => {
         const i = cands.indexOf(g);
-        return `<div class="row col"><b>${esc(g.title)}</b>
+        const tagHtml = g.kind ? `<span class="${g.urgent ? "red" : "blue"}">[${g.urgent ? "긴급" : "안내"} · ${esc(g.kind)}]</span> ` : "";
+        return `<div class="row col"><b>${tagHtml}${esc(g.title)}</b>
           <small>${esc(g.sources.join(", "))} 등 ${g.count}건${g.latest ? " · " + ago(g.latest) : ""}${posted(g) ? " · <span class=\"blue\">최근 공지 있음</span>" : ""}</small>
           ${g.items.map((x) => x.link ? `<small><a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}${x.source ? " (" + esc(x.source) + ")" : ""}</a></small>` : "").join("")}
           <div class="flexrow"><button class="mini" ${act(() => dismiss(i))}>무시</button><span class="grow"></span><button class="mini" ${act(() => writeFrom(i))}>공지로 쓰기</button></div></div>`;
