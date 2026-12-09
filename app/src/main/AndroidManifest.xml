@@ -18,10 +18,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- 광고를 하지 않으므로 Analytics 라이브러리가 넣는 광고 ID·광고 측정(Privacy Sandbox) 권한을 뺌 -->
-    <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
+    <!-- 광고(AdMob)가 쓰는 광고 ID·광고 측정 권한은 광고 라이브러리가 넣음 (2026-12-09 부터 광고를 함). 사용 통계는 여전히 광고 ID 를 모으지 않음 -->
 
     <!-- 안드로이드 11 이상에서 기기의 음성 합성(TTS) 엔진(삼성·구글 등)을 찾으려면 필요 -->
     <queries>
@@ -39,6 +36,10 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/Theme.TagoHub">
         <!-- 오류 자동 보고: 빌드 종류마다 켬/끔 (app/build.gradle.kts 의 crashlyticsEnabled) -->
+        <!-- AdMob 앱 ID (app/build.gradle.kts admobAppId) -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
         <meta-data
             android:name="firebase_crashlytics_collection_enabled"
             android:value="${crashlyticsEnabled}" />
