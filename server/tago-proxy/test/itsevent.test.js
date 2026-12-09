@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itsEventRequest, itsEvents } from "../src/proxy.js";
+import { itsEventRequest, itsEvents, damRequests, dms, damMerge } from "../src/proxy.js";
 
 test("국가교통정보센터 돌발상황: 전국 한 번에, 9443 포트, 키가 없으면 묻지 않음", () => {
   assert.equal(itsEventRequest(""), null);
@@ -34,4 +34,27 @@ test("돌발상황 줄이기: 공사·사고·재난만, 빗길 주의·행사�
   assert.equal(city[0].msg, "한밭대로 · 중리어린이집 · 중리네거리 · 도로공사");
   assert.equal(itsEvents("not json"), null);
   assert.equal(itsEvents(JSON.stringify({ header: { resultCode: 1 } })), null);
+});
+
+test("댐 방류: 키는 주소 안, 도-분-초 위치, 정보와 10분 자료 합치기", () => {
+  assert.equal(damRequests(""), null);
+  const r = damRequests(" A/B ");
+  assert.equal(r.info, "https://api.hrfco.go.kr/A%2FB/dam/info.json");
+  assert.equal(r.list, "https://api.hrfco.go.kr/A%2FB/dam/list/10M.json");
+  assert.equal(dms("128-56-48"), 128.94667);
+  assert.equal(dms("37-20-40 "), 37.34444);
+  assert.equal(dms(""), null);
+  const info = JSON.stringify({ content: [
+    { dmobscd: "1003110", obsnm: "충주댐", agcnm: "한국수자원공사", lon: "127-59-44", lat: "37-00-13 " },
+    { dmobscd: "9", obsnm: "무주양수발전소(상부댐)", agcnm: " ", lon: "", lat: "" },          // 위치 없음 → 뺌
+    { dmobscd: "2", obsnm: "덕동댐", agcnm: "", lon: "129-18-37", lat: "35-49-57" },          // 10분 자료 없음
+  ] });
+  const list = JSON.stringify({ content: [{ dmobscd: "1003110", ymdhm: "202612092130", swl: "129.140", inf: "331.152", tototf: "0.430" }] });
+  const out = damMerge(info, list);
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0], { id: "1003110", name: "충주댐", agency: "한국수자원공사", lat: 37.00361, lng: 127.99556, at: "2026-12-09 21:30", level: 129.14, inflow: 331.152, outflow: 0.43 });
+  assert.equal(out[1].agency, null);
+  assert.equal(out[1].outflow, null);
+  assert.equal(out[1].at, null);
+  assert.equal(damMerge("x", list), null);
 });
