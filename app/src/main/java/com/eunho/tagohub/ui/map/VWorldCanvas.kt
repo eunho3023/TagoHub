@@ -176,6 +176,8 @@ class VWorldCanvas(
         }))
         listOf(itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
             markLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
+        // 지도 출처 (브이월드 이용약관: 오픈플랫폼으로 만든 것임을 표기, 키가 없을 때 OpenStreetMap 도 출처 표시 필요). 지도 그림 출처를 오른쪽 아래에
+        mapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
         mapView.addMapListener(object : MapListener {
             override fun onScroll(event: ScrollEvent?): Boolean { scheduleReport(); return false }
             override fun onZoom(event: ZoomEvent?): Boolean { scheduleReport(); return false }
@@ -201,7 +203,7 @@ class VWorldCanvas(
     // ───────────────────────── 지도 그림 ─────────────────────────
 
 
-    private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/")) {
+    private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/"), "© 브이월드(국토교통부)") {
         override fun getTileURLString(index: Long): String =
             "${baseUrl}$vworldKey/$layer/${MapTileIndex.getZoom(index)}/${MapTileIndex.getY(index)}/${MapTileIndex.getX(index)}.$ext"
     }
