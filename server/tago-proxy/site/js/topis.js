@@ -14,6 +14,7 @@ import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
+import { parseWarn, warnColor, warnLines } from "./warn.js";
 import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
 
 const SEOUL = { s: 37.41, n: 37.72, w: 126.76, e: 127.19 };
@@ -23,6 +24,7 @@ const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, pa
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
   ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) · 주황 공사 · 빨강 사고·통제·재난"],
   ["dam", "댐 방류", "전국 댐 (한강홍수통제소, 10분마다) · 진한 파랑 많이 · 파랑 방류 중 · 회색 멈춤"],
+  ["warn", "기상특보", "시·도·바다 구역마다 (기상청, 5분마다) · 빨강 경보 · 주황 주의보 · 회색 예비특보"],
   ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
   ["river", "하천 수위", "홍수 기준 수위 대비 (한강홍수통제소, 10분마다) · 노랑 관심 · 주황 주의 · 빨강 경보 · 보라 심각"],
   ["exflow", "고속도로 소통", "구간 속도 (한국도로공사) · 초록 원활 · 주황 서행 · 빨강 정체 · 회색 정보 없음"],
@@ -173,7 +175,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const L = (k) => !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
@@ -269,6 +271,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       damAt = now;
       getJson("w/dam").then((v) => { dams = Array.isArray(v && v.items) ? v.items : []; if (!dams.length) damAt = now - 540000; if (alive) onChange(); })
         .catch(() => { damAt = now - 540000; });
+    }
+    // 기상특보(기상청, 서버 5분 저장): 전국 글 하나를 받아 구역마다 나눔. 못 받으면 1분 뒤 다시
+    if (L("warn") && now - warnAt > 300000) {
+      warnAt = now;
+      getText("w/dg/1360000/WthrWrnInfoService/getPwnStatus").then((t) => { const w = parseWarn(t); if (!w) throw new Error("bad"); warns = w; if (alive) onChange(); })
+        .catch(() => { warnAt = now - 240000; });
     }
     // 여객선 통제(그날 운항 스케줄, 서버 1분 저장): 켰을 때만 ferry.js 를 불러 5분마다. 못 받으면 1분 뒤 다시
     if (L("ferry") && MapView.zoom() >= FERRY_ZOOM && now - ferryAt > 300000) {
@@ -496,6 +504,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (L("dam") && MapView.zoom() >= DAM_ZOOM) for (const x of dams) {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "dam:" + x.id, lat: x.lat, lng: x.lng, color: damColor(x.outflow), ring: "#fff", r: 8 });
       }
+      if (L("warn") && warns) for (const z of warns.zones) {
+        if (z.lat >= b.s && z.lat <= b.n && z.lng >= b.w && z.lng <= b.e) out.push({ id: "wr:" + z.key, lat: z.lat, lng: z.lng, color: warnColor(z.level), ring: "#fff", r: 11 });
+      }
       if (L("ferry") && MapView.zoom() >= FERRY_ZOOM) for (const x of ferries) {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "fy:" + x.code, lat: x.lat, lng: x.lng, color: x.ctrl ? RED : x.stopped ? AMBER : GREEN, ring: "#fff", r: x.ctrl ? 9 : x.stopped ? 7 : 6 });
       }
@@ -536,6 +547,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         const kind = [a.type, a.sub].filter(Boolean).join(" · ");
         const when = [a.from && a.from + "부터", a.to && a.to + "까지"].filter(Boolean).join(" ");
         return `<div><b>${esc(kind || "돌발")}</b><small>${esc(a.info.replace(/\n+/g, " "))}</small>${when ? `<small>${esc(when)}</small>` : ""}</div>`;
+      }
+      if (id.startsWith("wr:")) {
+        const z = warns && warns.zones.find((v) => "wr:" + v.key === id);
+        if (!z) return null;
+        const [title, ...rest] = warnLines(z, warns.at);
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
       }
       if (id.startsWith("fy:")) {
         const x = ferries.find((v) => "fy:" + v.code === id);
