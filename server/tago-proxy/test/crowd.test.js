@@ -450,3 +450,14 @@ test("차고지에 몰린 초정밀 버스 빼기 (같은 정류장 3대 넘으�
   const out = dropDepot([g("a", "S6"), g("b", "S6"), g("c", "S6"), g("d", "S41"), g("e", "S6"), g("f", null), g("h", "S1"), g("i", "S1")]);
   assert.deepEqual(out.map((x) => x.vehicleNo), ["d", "f", "h", "i"]);
 });
+
+test("TAGO 버스에 초정밀 버스 좌표·속도를 번호판 끝 4자리로 붙임", async () => {
+  const { klidMatch } = await import("../site/js/busdata.js");
+  const tago = [{ vehicleNo: "전남70아1265", nodeId: "N1", ord: 3, lat: 1, lng: 1 }, { vehicleNo: "전남70아1999", ord: 5, lat: 2, lng: 2 }, { vehicleNo: "전남70아1300", ord: 7, lat: 3, lng: 3 }];
+  const kb = [{ vehicleNo: "324031265", lat: 34.8, lng: 126.4, dataAt: 100, spd: 30, dir: 90 },
+    { vehicleNo: "324031300", lat: 9, lng: 9, dataAt: 100 }, { vehicleNo: "324051300", lat: 8, lng: 8, dataAt: 100 }];   // 1300 은 둘이라 안 붙임
+  const out = klidMatch(tago, kb);
+  assert.deepEqual(out[0], { vehicleNo: "전남70아1265", nodeId: "N1", ord: 3, lat: 34.8, lng: 126.4, dataAt: 100, spd: 30, dir: 90 });
+  assert.equal(out[1].lat, 2);
+  assert.equal(out[2].lat, 3);
+});
