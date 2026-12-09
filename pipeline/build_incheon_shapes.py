@@ -180,8 +180,12 @@ class Roads:
         cy, cx = self.CELL
         gy, gx = int(q[0] / cy), int(q[1] / cx)
         best = {}
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
+        # SNAP_M 이 칸(약 220m)보다 넓으면 그만큼 더 둘러봄: 예전엔 늘 이웃 칸까지만 봐서
+        # 넓게 붙일 때(build_national_shapes.FAR_SNAP_M) 220m 밖 도로를 놓쳤음 (제주국제공항 승강장 270m, 2026-12-09)
+        ry = int(self.SNAP_M / (cy * 111000)) + 1
+        rx = int(self.SNAP_M / (cx * 88000)) + 1
+        for dy in range(-ry, ry + 1):
+            for dx in range(-rx, rx + 1):
                 for li, si in self.grid.get((gy + dy, gx + dx), ()):
                     geom = self.links[li][3]
                     d, tt, pt = _proj(q, geom[si], geom[si + 1])
