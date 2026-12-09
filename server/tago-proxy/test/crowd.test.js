@@ -443,3 +443,10 @@ test("갈래 노선 버스가 지금 길 위에 있을 수 있는지 (전주 3-2
   assert.equal(mayRun("05:30", "23:30", 40, 2 * 60), false);
   assert.equal(mayRun(null, "06:07", 36, 21 * 60), true);           // 모르면 거르지 않음
 });
+
+test("차고지에 몰린 초정밀 버스 빼기 (같은 정류장 3대 넘으면 운행 중 아님)", async () => {
+  const { dropDepot } = await import("../site/js/busdata.js");
+  const g = (v, nodeId) => ({ vehicleNo: v, nodeId });
+  const out = dropDepot([g("a", "S6"), g("b", "S6"), g("c", "S6"), g("d", "S41"), g("e", "S6"), g("f", null), g("h", "S1"), g("i", "S1")]);
+  assert.deepEqual(out.map((x) => x.vehicleNo), ["d", "f", "h", "i"]);
+});

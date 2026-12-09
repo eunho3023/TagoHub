@@ -1950,6 +1950,15 @@ async function tsbisPositions(r) {
   return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops) || [];
 }
 /**
+ * 차고지에 서 있는 차 빼기: 같은 정류장 자리에 3대 넘게 몰린 차는 운행 중이 아님.
+ * 초정밀 버스는 차고지에 세운 차도 위치를 보냄 (목포 66-1: 12대 중 8대가 석현동차고지 옆 같은 정류장, TAGO 는 운행 중 5대, 2026-12-09)
+ */
+export function dropDepot(buses) {
+  const n = new Map();
+  for (const b of buses) if (b.nodeId) n.set(b.nodeId, (n.get(b.nodeId) || 0) + 1);
+  return buses.filter((b) => !b.nodeId || n.get(b.nodeId) < 3);
+}
+/**
  * 지도가 이미 받아 둔 초정밀 버스 지역 자료(1분 안)에서 이 노선 버스 — 새로 묻지 않음. 없으면 null.
  * 지도에 버스가 떠 있는 노선을 누르면 노선 화면이 TAGO 답(1초 남짓)을 기다리지 않고 먼저 그림 (사용자 보고 2026-12-09 목포 66-1:
  * 지도는 목포 전체 위치(/w/klid/pos)로 그리고 노선 화면은 TAGO 에 따로 물어 "버스 위치를 받는 중..."이 다시 보였음)
@@ -1958,7 +1967,7 @@ export async function klidMemoPositions(r) {
   for (const reg of klidRegionsFor(r)) {
     const m = klidRowsMemo.get(reg.code);
     if (!m || Date.now() - m.at > 60000) continue;
-    const buses = klidRouteBuses(await m.p.catch(() => []), r.id.slice(reg.prefix.length), r.stops);
+    const buses = dropDepot(klidRouteBuses(await m.p.catch(() => []), r.id.slice(reg.prefix.length), r.stops));
     if (buses.length) return { state: "ok", buses };
   }
   return null;
