@@ -108,7 +108,7 @@ async function signalNow(spot) {
 const road = { tab: 0, picked: null, q: "", incidents: null, jams: null, gas: null, failed: new Set(), sig: null, fitted: false };
 // 도로 화면 지도 레이어: 지도 탭과 따로 저장하고, 고른 적이 없으면 교통·CCTV·휴게소를 켬 (사용자 요청 2026-12-07: 도로에서 레이어가 안 나옴)
 const ROAD_LAYERS = { store: "tagohub.layers.road", defaults: ["traffic", "cctv", "rest"] };
-const LAYER_ID = /^(acc|ev|dam|rv|fy|bike|park|pl|cctv|rest|gas|st|tr):/;
+const LAYER_ID = /^(acc|ev|dam|rv|fy|wr|bike|park|pl|cctv|rest|gas|st|tr):/;
 export function roadScreen(root, chipsHtml, ctx) {
   let alive = true, offIdle = null, sigTimer = null, tickTimer = null;
   // 레이어 점(CCTV·휴게소·돌발 등)은 지도 아래 카드로 (bus.js 노선 화면과 같음). 레이어가 바뀌면 지금 탭의 지도만 다시

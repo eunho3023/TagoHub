@@ -39,6 +39,7 @@ export function ttlFor(path) {
   // 서울 버스(ws.bus.go.kr): buspos = 버스 위치, getStationByUid = 정류장 도착
   // 부산 stopArrByBstopid·광주 arriveInfo·여수 getArrInfoByStopID 는 이름에 arrival 이 없어 60초 저장되고 있었음 (도착이 최대 1분 늦게 보임)
   if (/arvl|buslc|location|arrival|arrive|arrinfo|arrby|realtime|position|buspos|stationbyuid|businfobyrouteid/.test(p)) return 5;
+  if (/wthrwrn/.test(p)) return 300;           // 기상특보
   if (/prxmt|crdnt/.test(p)) return 3600;
   if (/schdul|kwrdfnd/.test(p)) return 86400;   // 지하철 역 시간표·역 찾기
   if (/strtpnt/.test(p)) return 1800;           // 기차 출발→도착 열차 (종류·요금)
@@ -160,6 +161,8 @@ export const WEB_OPS = {
   "1613000/SuburbsBusInfo/GetSuberbsBusTrminlList": ["terminalNm"],
   // 연안여객선 그날 운항 스케줄 (한국해양교통안전공단, 하루 700편 남짓을 한 번에, 1분 저장). 앱 data/Ferry.kt 와 같은 자료
   "B554035/oprt-schd-info-v2/get-oprt-schd-info-v2": ["rlvtYmd"],
+  // 기상특보 지금 발효·예비특보 (기상청, 글로 옴: 웹 warn.js 가 구역별로 나눔). 질의 없음, 5분 저장
+  "1360000/WthrWrnInfoService/getPwnStatus": [],
 };
 const WEB_VALUE = {
   bstopid: /^\d{9,10}$/, BUSSTOP_ID: /^\d{1,6}$/, busStopID: /^\d{9}$/,
@@ -193,7 +196,7 @@ export function webRequest(pathname, search) {
   out.set("pageNo", "1");
   out.set("numOfRows", WEB_ROWS[path] || "100");
   // 여객선 스케줄은 _type 을 모르는 이름이라며 거절함(NOT_MANAGE_PARAM) → dataType=JSON
-  if (path.startsWith("B554035/")) out.set("dataType", "JSON");
+  if (path.startsWith("B554035/") || path.startsWith("1360000/")) out.set("dataType", "JSON");
   else out.set("_type", "xml");
   return { path, search: "?" + out.toString() };
 }
