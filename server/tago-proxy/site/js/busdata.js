@@ -1618,7 +1618,8 @@ async function positionsRaw(r, { background = false } = {}) {
     // 지역 BIS 를 못 받았는데(광주 BIS 하루 한도 초과 등) TAGO 도 비었으면 "다니는 버스 없음"이 아니라 받지 못함:
     // 화순218 처럼 TAGO 에는 위치가 아예 안 오는 노선은 도착정보에 버스가 있는데 "운행 중인 버스가 없어요"로 보였음 (2026-12-08)
     if (!rows.length && regionFailed) return { state: "failed", buses: [] };
-    return { state: "ok", buses: rows.map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) })) };
+    const buses = rows.map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) }));
+    return { state: "ok", buses: klidRegionsFor(r).length ? await klidEnrich(r, buses).catch(() => buses) : buses };
   } catch (e) {
     return { state: "failed", buses: [] };
   }
@@ -1972,6 +1973,30 @@ export async function klidMemoPositions(r) {
     if (buses.length) return { state: "ok", buses };
   }
   return null;
+}
+/** 번호판 끝 4자리 ("전남70아1265" · 초정밀 버스 "324031265" → "1265") */
+const plate4 = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : null; };
+/**
+ * TAGO 버스 목록(정류장 순번은 맞지만 좌표가 늦고 속도가 없음)에 초정밀 버스 좌표·속도·방향을 번호판 끝 4자리로 붙임.
+ * 지도 탭이 같은 자료로 버스를 매초 움직여 그리는데 노선 화면은 TAGO 좌표에 세워 둬서 멈춰 보였음 (사용자 보고 2026-12-09 목포).
+ * 같은 끝 4자리가 둘이면 붙이지 않음. 초정밀 자료가 더 옛것이면 그대로
+ */
+export function klidMatch(buses, kb) {
+  const by = new Map(), dup = new Set();
+  for (const k of kb) { const p = plate4(k.vehicleNo); if (!p) continue; if (by.has(p)) dup.add(p); else by.set(p, k); }
+  return buses.map((b) => {
+    const p = plate4(b.vehicleNo), k = p && !dup.has(p) ? by.get(p) : null;
+    if (!k || (b.dataAt && k.dataAt && k.dataAt < b.dataAt)) return b;
+    return { ...b, lat: k.lat, lng: k.lng, dataAt: k.dataAt, spd: k.spd, dir: k.dir };
+  });
+}
+async function klidEnrich(r, buses) {
+  if (!buses.length) return buses;
+  for (const reg of klidRegionsFor(r)) {
+    const kb = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops);
+    if (kb.length) return klidMatch(buses, kb);
+  }
+  return buses;
 }
 async function klidRoutePositions(r) {
   for (const reg of klidRegionsFor(r)) {
