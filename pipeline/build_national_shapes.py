@@ -14,6 +14,7 @@
 결과: TSV (줄 모양은 인천 파일과 같음, 첫 칸이 앱 노선 id). 서버·웹은 자료 조각 shapes/ 로 씀
 """
 import argparse
+import gc
 import gzip
 import math
 import os
@@ -560,6 +561,30 @@ def route_groups(db_path, only=None):
     return per
 
 
+JEONJU_DONE = "#전주 공식 그림"
+
+
+def resume_state(out_path, done_path, groups):
+    """지난번 결과에서 이어 하기: (끝낸 지역, 그 지역 노선 줄들). 끝낸 지역이 아닌 줄(멈출 때 쓰다 만 지역)은 버림"""
+    out_path, done_path = pathlib.Path(out_path), pathlib.Path(done_path)
+    if not out_path.exists() or not done_path.exists():
+        return set(), []
+    done = {ln.strip() for ln in done_path.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    rid_reg = {rid: reg for reg, routes in groups.items() for rid in routes}
+    jeonju = JEONJU_DONE in done
+    lines = []
+    with open(out_path, encoding="utf-8") as f:
+        for ln in f:
+            if not ln.endswith("\n") or ln.count("\t") != 2:
+                continue  # 멈출 때 쓰다 만 줄
+            ln = ln.rstrip("\n")
+            rid = ln.split("\t", 1)[0]
+            reg = rid_reg.get(rid)
+            if (reg is not None and reg in done) or (reg is None and jeonju and rid.startswith("JUB")):
+                lines.append(ln)
+    return done, lines
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodelink", required=True, help="국가교통정보센터 전국 표준노드링크 NODELINKDATA.zip")
@@ -571,6 +596,8 @@ def main(argv=None):
     ap.add_argument("--centerlines", help="연속수치지형도 도로중심선(N3L_A0020000 .zip) 시도 파일들이 든 폴더 (없으면 표준노드링크만)")
     ap.add_argument("--jeonju-key", default=os.environ.get("TAGO_SERVICE_KEY", ""),
                     help="공공데이터포털 인증키 (전주 공식 노선 그림, 기본: 환경변수 TAGO_SERVICE_KEY)")
+    ap.add_argument("--resume", action="store_true",
+                    help="지난번에 중간에 멈췄으면 끝낸 지역은 건너뛰고 이어서 (끝낸 지역은 <out>.done 에 적힘)")
     a = ap.parse_args(argv)
     groups = route_groups(a.db, set(a.only.split(",")) if a.only else None)
     t0 = time.time()
@@ -583,8 +610,23 @@ def main(argv=None):
     if a.keep:
         print(f"지난 노선 길: {len(prev)}개 ({a.keep})", flush=True)
     ok, tried, kept = 0, 0, 0
-    with open(a.out, "w", encoding="utf-8", newline="\n") as out:
+    # 이어 하기: 전국을 한 번에 돌리면 몇 시간 걸리고 중간에 멈출 수 있음 (2026-12-09 이 PC 에서 46/107 지역에서 멈춤).
+    # 지역을 끝낼 때마다 <out>.done 에 적고, --resume 이면 끝낸 지역의 줄만 남기고 나머지 지역부터 다시
+    done_path = pathlib.Path(str(a.out) + ".done")
+    done, carried = resume_state(a.out, done_path, groups) if a.resume else (set(), [])
+    if done:
+        print(f"이어 하기: 끝낸 지역 {len(done)}개, 노선 길 {len(carried)}개 그대로", flush=True)
+    with open(a.out, "w", encoding="utf-8", newline="\n") as out, open(done_path, "w", encoding="utf-8", newline="\n") as mark:
+        for ln in carried:
+            out.write(ln + "\n")
+        for reg in sorted(done):
+            mark.write(reg + "\n")
+        out.flush()
+        mark.flush()
+        ok += len(carried)
         for reg, routes in sorted(groups.items(), key=lambda t: -len(t[1])):
+            if reg in done:
+                continue
             t1 = time.time()
             pts = [p for st in routes.values() for p in st]
             roads = net.roads(tm_box(pts))
@@ -604,12 +646,20 @@ def main(argv=None):
                     kept += 1
             ok += got
             out.flush()
-            print(f"{reg}: 노선 {len(routes)}개 중 {got}개 (도로 {len(roads.links)}개, 중심선 {len(extra.links) // 2 if extra else 0}개, {time.time() - t1:.0f}초)", flush=True)
-        if not a.only or "전주" in a.only.split(","):
+            mark.write(reg + "\n")
+            mark.flush()
+            n_roads, n_extra = len(roads.links), len(extra.links) // 2 if extra else 0
+            del roads, extra
+            gc.collect()
+            print(f"{reg}: 노선 {len(routes)}개 중 {got}개 (도로 {n_roads}개, 중심선 {n_extra}개, {time.time() - t1:.0f}초)", flush=True)
+        if (not a.only or "전주" in a.only.split(",")) and JEONJU_DONE not in done:
             jj = jeonju_lines(net, centers, a.db, a.jeonju_key, prev, log=lambda m: print(m, flush=True))
             for ln in jj.values():
                 out.write(ln + "\n")
             ok += len(jj)
+            out.flush()
+            mark.write(JEONJU_DONE + "\n")
+            mark.flush()
     print(f"전국 노선 길: {tried}개 중 저장 {ok}개 (그중 지난 길 그대로 {kept}개) → {a.out}", flush=True)
     return 0
 

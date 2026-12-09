@@ -237,6 +237,24 @@ def test_jeonju_lines_keeps_previous_without_centerlines():
         assert got == {"JUB305001814": prev["JUB305001814"]}
 
 
+def test_resume_keeps_only_finished_regions():
+    """중간에 멈춘 뒤 --resume: 끝낸 지역의 줄만 남기고, 쓰다 만 지역·쓰다 만 줄은 버림"""
+    import tempfile
+    groups = {"남원": {"NWB1": [(35.4, 127.4)], "NWB2": [(35.4, 127.4)]}, "제주": {"JEB1": [(33.5, 126.5)]}}
+    with tempfile.TemporaryDirectory() as d:
+        out, done = pathlib.Path(d) / "o.tsv", pathlib.Path(d) / "o.tsv.done"
+        assert n.resume_state(out, done, groups) == (set(), [])          # 처음이면 아무것도 없음
+        out.write_text("NWB1\t35.4,127.4\t1,1\nNWB2\t35.4,127.4\t2,2\nJEB1\t33.5,126.5\t3,3\nJEB2\t33.5,126", encoding="utf-8")
+        done.write_text("남원\n", encoding="utf-8")
+        regs, lines = n.resume_state(out, done, groups)
+        assert regs == {"남원"}
+        assert [ln.split("\t")[0] for ln in lines] == ["NWB1", "NWB2"]
+        # 전주 공식 그림을 끝냈으면 전주(JUB) 줄도 남김
+        out.write_text("JUB9\t35.8,127.1\t1,1\nNWB1\t35.4,127.4\t1,1\n", encoding="utf-8")
+        done.write_text("남원\n" + n.JEONJU_DONE + "\n", encoding="utf-8")
+        assert [ln.split("\t")[0] for ln in n.resume_state(out, done, groups)[1]] == ["JUB9", "NWB1"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

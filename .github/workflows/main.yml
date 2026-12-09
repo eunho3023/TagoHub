@@ -83,8 +83,14 @@ jobs:
           rm -f pipeline/out/prev_shapes_kr.tsv.gz
           if gh release download data-latest -p bus_route_shapes_kr.tsv.gz -O pipeline/out/prev_shapes_kr.tsv.gz; then extra="$extra --keep pipeline/out/prev_shapes_kr.tsv.gz"; fi
           if [ -f "$zip" ]; then
-            python pipeline/build_national_shapes.py --nodelink "$zip" --db pipeline/out/bus_stops.db --out pipeline/out/bus_route_shapes_kr.tsv $extra
-            gzip -kf pipeline/out/bus_route_shapes_kr.tsv
+            # 메모리가 모자라 중간에 멈추면 끝낸 지역은 두고 이어서 (최대 3번, --resume: <out>.done 에 끝낸 지역)
+            rm -f pipeline/out/bus_route_shapes_kr.tsv pipeline/out/bus_route_shapes_kr.tsv.done
+            built=""
+            for try in 1 2 3; do
+              if python pipeline/build_national_shapes.py --nodelink "$zip" --db pipeline/out/bus_stops.db --out pipeline/out/bus_route_shapes_kr.tsv $extra --resume; then built=1; break; fi
+              echo "national route shapes stopped (try $try) - resuming"
+            done
+            if [ -n "$built" ]; then gzip -kf pipeline/out/bus_route_shapes_kr.tsv; else rm -f pipeline/out/bus_route_shapes_kr.tsv.gz; echo "national route shapes failed 3 times - left as before"; fi
           else
             echo "No NODELINKDATA.zip at $zip - national route shapes left as before"
           fi
