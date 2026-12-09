@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseRss, relevant, eventKey, groupNews, handleCandidates, NEWS_URLS } from "../src/newsalert.js";
+import { parseRss, relevant, eventKey, groupNews, handleCandidates, NEWS_URLS, BING_URLS } from "../src/newsalert.js";
 
 const rss = (items) => `<?xml version="1.0"?><rss><channel>${items.map(([t, s, d, l]) =>
   `<item><title>${t} - ${s}</title><link>${l || "https://n/" + encodeURIComponent(t)}</link><pubDate>${d}</pubDate><source url="https://s">${s}</source></item>`).join("")}</channel></rss>`;
@@ -10,6 +10,11 @@ test("뉴스 RSS 읽기: 제목 끝 언론사는 떼고, 글자 바꿈 풀기", 
   assert.deepEqual(out, [{ title: "철도노조 10일 파업 & 비상수송", source: "연합뉴스", link: "https://n/" + encodeURIComponent("철도노조 10일 파업 &amp; 비상수송"), at: Date.parse("2026-12-09T07:58:00Z") }]);
   assert.equal(NEWS_URLS.length, 2);
   assert.ok(NEWS_URLS.every((u) => u.startsWith("https://news.google.com/rss/search?q=") && u.includes("when:3d")));
+  // 빙: 언론사는 News:Source, 가운뎃점은 "&amp;#183;" 로 두 번 감싸 옴
+  const bing = parseRss('<rss><channel><item><title>KTX&amp;#183;전철 감축 운행</title><link>https://b/1</link><pubDate>Wed, 09 Dec 2026 00:29:12 GMT</pubDate><News:Source>연합뉴스</News:Source></item></channel></rss>');
+  assert.equal(bing[0].title, "KTX·전철 감축 운행");
+  assert.equal(bing[0].source, "연합뉴스");
+  assert.ok(BING_URLS.every((u) => u.startsWith("https://www.bing.com/news/search?q=") && u.includes("format=rss")));
 });
 
 test("공지 후보 거르기와 같은 일 열쇠", () => {
@@ -24,6 +29,8 @@ test("공지 후보 거르기와 같은 일 열쇠", () => {
   assert.equal(eventKey("풍랑에 여객선 결항"), "여객선|결항");
   assert.equal(eventKey("지하철 2호선 운행 중단"), "지하철|운행 중단");
   assert.equal(eventKey("버스 요금 인상"), null);
+  assert.equal(eventKey("화성시 전철 1호선 수송 차질 대비 철도 파업 기간 버스 운행 늘린다"), "철도|파업");
+  assert.equal(eventKey("부산 도시철도 파업"), "지하철|파업|부산");
 });
 
 test("같은 일끼리 묶고 기사 많은 순, 사흘 지난 기사는 뺌", () => {
@@ -48,9 +55,13 @@ test("공지 후보 길: 관리자만, 두 검색을 합치고 같은 기사는 
   const fetcher = async () => { calls++; return new Response(body); };
   const res = await handleCandidates(new Request("https://x/w/notices/candidates"), {}, null, { devCheck: async () => true, cache: null, fetcher });
   const j = await res.json();
-  assert.equal(calls, 2);
+  assert.equal(calls, NEWS_URLS.length + BING_URLS.length);
   assert.equal(j.groups.length, 1);
   assert.equal(j.groups[0].count, 1);
+  // 구글이 막혀도(429) 빙이 되면 씀
+  const half = await handleCandidates(new Request("https://x/w/notices/candidates"), {}, null, { devCheck: async () => true, cache: null, fetcher: async (u) => (u.includes("google") ? new Response("", { status: 429 }) : new Response(body)) });
+  assert.equal(half.status, 200);
+  assert.equal((await half.json()).groups.length, 1);
   const bad = await handleCandidates(new Request("https://x/w/notices/candidates"), {}, null, { devCheck: async () => true, cache: null, fetcher: async () => new Response("", { status: 503 }) });
   assert.equal(bad.status, 502);
 });
