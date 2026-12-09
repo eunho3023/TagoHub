@@ -173,10 +173,13 @@ async function kakaoImpl() {
 const LEAFLET = "vendor/leaflet-1.9.4/";
 const dark = () => document.documentElement.dataset.theme === "dark";
 
-/** OpenStreetMap 그림 (브이월드 키가 없거나 브이월드가 안 될 때). 위성은 Esri */
+/**
+ * OpenStreetMap 그림 (브이월드 키가 없거나 브이월드가 안 될 때). 위성 그림은 없음: 키 없이 쓰던 Esri 위성은
+ * 광고 수익이 있는 서비스에서 쓸 수 있는지 불분명해 뺌 (2026-12-09). 위성은 브이월드로만
+ */
 function osmSet(L) {
-  const day = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" });
-  return { vworld: false, day, night: day, sky: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Imagery © Esri" }) };
+  const day = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" });
+  return { vworld: false, day, night: day, sky: day };
 }
 
 /**

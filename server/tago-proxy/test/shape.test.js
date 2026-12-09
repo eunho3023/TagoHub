@@ -550,3 +550,14 @@ test("카카오로 만들어 저장한 모양(sig 끝 :k)은 주지 않고 지�
   assert.ok(!asked.some((u) => u.includes("dapi.kakao.com")));
   assert.ok(!store.get("R1").sig.endsWith(":k"));
 });
+
+test("OSRM_OFF=1 이면 OSRM 공개 서버에 묻지 않음 (다른 주소는 그대로)", async () => {
+  const { noOsrm, OSRM } = await import("../src/shape.js");
+  const seen = [];
+  const f = async (u) => { seen.push(u); return { ok: true }; };
+  const off = noOsrm({ OSRM_OFF: "1" }, f);
+  assert.equal((await off(OSRM + "1,2;3,4")).ok, false);
+  assert.equal((await off("https://example.test/x")).ok, true);
+  assert.deepEqual(seen, ["https://example.test/x"]);
+  assert.equal(noOsrm({}, f), f);
+});

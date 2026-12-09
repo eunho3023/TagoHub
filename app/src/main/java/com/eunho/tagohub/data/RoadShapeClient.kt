@@ -20,6 +20,12 @@ object RoadShapeClient {
      * 없으면 지역 공식 모양 → OSRM
      */
     const val KAKAO_SHAPES = false
+
+    /**
+     * OSRM 공개 시험 서버(router.project-osrm.org)로 노선 모양 만들기: 끔 (2026-12-09). 이용 정책상 서비스(광고 앱)용이 아니고 언제든 끊길 수 있음.
+     * 노선 모양은 서버 자료 조각의 공공 자료 길·지역 공식 모양을 쓰고, 둘 다 없는 구간은 정류장 직선 (웹 서버 shape.js noOsrm 과 같음)
+     */
+    const val OSRM_SHAPES = false
     private val useKakao: Boolean get() = KAKAO_SHAPES && KakaoExtra.available
 
     private val client = Http.builder()
@@ -67,7 +73,7 @@ object RoadShapeClient {
         val kakao = routeNo != null && kakaoAvailable
         val chunks = if (kakao) Osrm.chunks(stops, KAKAO_CHUNK) else Osrm.chunks(stops)
         for ((i, part) in chunks.withIndex()) {
-            if (i > 0) delay(if (kakao) 120 else 250) // 서버 예의상 간격
+            if (i > 0 && (kakao || OSRM_SHAPES)) delay(if (kakao) 120 else 250) // 서버 예의상 간격
             var piece: List<LatLng>? = null
             if (kakao) {
                 val r = KakaoExtra.transit(part.first(), part.last())
@@ -93,7 +99,7 @@ object RoadShapeClient {
                 // OSRM 이 블록을 한 바퀴 도는 구간도 실제 도로일 수 있어 직선으로 바꾸지 않는다
                 // 정류장에서 직진만 허락하면 항구·종점에서 되돌아 나오는 노선이 수십 km 를 돌아감 → U턴을 허락해 한 번 더 (여수 365-5 초도 대동항)
                 val ok = { p: List<LatLng>? -> p?.takeIf { Shapes.length(it) <= Shapes.length(part) * 3 + 300 } }
-                piece = ok(fetch(part)) ?: ok(fetch(part, straight = false))
+                if (OSRM_SHAPES) piece = ok(fetch(part)) ?: ok(fetch(part, straight = false))
             }
             if (piece != null) anyRoad = true
             val seg = piece ?: part
