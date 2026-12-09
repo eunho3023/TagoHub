@@ -8,3 +8,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# WorkManager 의 Room 데이터베이스: 광고 라이브러리가 WorkManager 를 끌고 오는데, 코드 줄이기가 생성자를 지워 시작할 때 앱이 꺼졌음 (2026-12-09)
+-keep class * extends androidx.room.RoomDatabase { <init>(); }
+-keep class androidx.work.impl.WorkDatabase_Impl { <init>(); }
