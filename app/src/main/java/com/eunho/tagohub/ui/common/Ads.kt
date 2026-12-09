@@ -41,8 +41,11 @@ object Ads {
     /** 광고를 받아 보여 줄 수 있음 (높이 dp, 0 이면 접음) */
     val height = MutableStateFlow(0)
 
+    /** 광고를 함 (local.properties 에 실제 AdMob ID 가 있을 때만, app/build.gradle.kts adsOn) */
+    val enabled: Boolean get() = BuildConfig.ADS_ON
+
     fun init(activity: Activity) {
-        if (started) return
+        if (!enabled || started) return
         started = true
         // 광고 준비는 시간이 걸려 화면 그리기를 막지 않게 뒤에서
         CoroutineScope(Dispatchers.IO).launch { MobileAds.initialize(activity.applicationContext) {} }
@@ -83,6 +86,7 @@ object Ads {
 /** 아래 메뉴 위 광고 한 칸. 광고와 메뉴 사이를 선으로 나눠 메뉴를 누르다 광고가 눌리지 않게 */
 @Composable
 fun AdBanner(maxHeightDp: Int, modifier: Modifier = Modifier) {
+    if (!Ads.enabled) return
     val activity = LocalContext.current as? Activity ?: return
     val h by Ads.height.collectAsState()
     BoxWithConstraints(modifier.fillMaxWidth()) {

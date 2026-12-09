@@ -18,7 +18,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- 광고(AdMob)가 쓰는 광고 ID·광고 측정 권한은 광고 라이브러리가 넣음 (2026-12-09 부터 광고를 함). 사용 통계는 여전히 광고 ID 를 모으지 않음 -->
+    <!-- 광고 ID·광고 측정 권한: 광고가 켜진 빌드만 (광고 라이브러리가 넣음). 광고가 꺼진 빌드는 src/noads/AndroidManifest.xml 이 뺌. 사용 통계는 광고 ID 를 모으지 않음 -->
 
     <!-- 안드로이드 11 이상에서 기기의 음성 합성(TTS) 엔진(삼성·구글 등)을 찾으려면 필요 -->
     <queries>
