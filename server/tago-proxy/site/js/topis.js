@@ -22,6 +22,7 @@ const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, pa
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
   ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) · 주황 공사 · 빨강 사고·통제·재난"],
+  ["dam", "댐 방류", "전국 댐 (한강홍수통제소, 10분마다) · 진한 파랑 많이 · 파랑 방류 중 · 회색 멈춤"],
   ["exflow", "고속도로 소통", "구간 속도 (한국도로공사) · 초록 원활 · 주황 서행 · 빨강 정체 · 회색 정보 없음"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
@@ -48,6 +49,17 @@ const GREEN = "#16a34a", AMBER = "#f59e0b", RED = "#dc2626";
 export const EVENT_ZOOM = 9;
 /** 공사·사고·통제 점 색: 공사는 주황, 나머지(사고·통제·재난·고장)는 빨강 */
 export const eventColor = (kind) => (kind === "공사" ? AMBER : RED);
+/** 댐 점은 이 확대부터 (전국 68곳) */
+export const DAM_ZOOM = 7;
+/** 댐 점 색: 총방류량(m³/s) 100 이상 진한 파랑, 1 이상 파랑, 그 밖(멈춤·모름) 회색 */
+export const damColor = (q) => (q >= 100 ? "#1d4ed8" : q >= 1 ? "#3b82f6" : "#94a3b8");
+const m3 = (v) => (v >= 100 ? Math.round(v).toLocaleString("ko-KR") : String(+v.toFixed(1)));
+/** 댐 카드 줄: [제목, 줄…] (서버 /w/dam 한 곳) */
+export function damLines(x) {
+  const now = x.outflow == null ? "방류량 모름" : x.outflow >= 1 ? `방류 중 · 초당 ${m3(x.outflow)}㎥` : "방류 안 함";
+  return [x.name, [now, x.inflow != null && `유입 초당 ${m3(x.inflow)}㎥`].filter(Boolean).join(" · "),
+    x.level != null ? `저수위 ${x.level.toFixed(2)}m` : null, [x.at && x.at.slice(11) + " 기준", x.agency].filter(Boolean).join(" · ")].filter(Boolean);
+}
 /** 공사·사고·통제 카드 줄: [제목, 줄…] (서버 /w/its/event 한 건) */
 export function eventLines(x) {
   const title = [x.kind === "교통사고" ? "사고" : x.kind, x.detail].filter(Boolean).join(" · ");
@@ -139,7 +151,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const L = (k) => !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, dams = [], damAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
@@ -229,6 +241,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       eventAt = now;
       getJson("w/its/event").then((v) => { events = Array.isArray(v && v.items) ? v.items : []; if (!events.length) eventAt = now - 240000; if (alive) onChange(); })
         .catch(() => { eventAt = now - 240000; });
+    }
+    // 댐 방류(한강홍수통제소, 서버 10분 저장): 전국을 한 번에. 못 받으면 1분 뒤 다시
+    if (L("dam") && MapView.zoom() >= DAM_ZOOM && now - damAt > 600000) {
+      damAt = now;
+      getJson("w/dam").then((v) => { dams = Array.isArray(v && v.items) ? v.items : []; if (!dams.length) damAt = now - 540000; if (alive) onChange(); })
+        .catch(() => { damAt = now - 540000; });
     }
     // 고속도로 소통: 2분마다 등급, 선 모양은 한 번
     if (L("exflow") && MapView.zoom() >= EXFLOW_ZOOM && now - exAt > 120000) {
@@ -442,6 +460,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (L("gas") && MapView.zoom() >= GAS_ZOOM) out.push(...gasDots(gases, b));
       if (L("rest") && MapView.zoom() >= REST_ZOOM) out.push(...restDots(rests, b));
       if (L("cctv") && MapView.zoom() >= CCTV_ZOOM) out.push(...cctvDots(cctvs, b));
+      if (L("dam") && MapView.zoom() >= DAM_ZOOM) for (const x of dams) {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "dam:" + x.id, lat: x.lat, lng: x.lng, color: damColor(x.outflow), ring: "#fff", r: 8 });
+      }
       if (L("event") && MapView.zoom() >= EVENT_ZOOM) events.forEach((x, i) => {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "ev:" + i, lat: x.lat, lng: x.lng, color: eventColor(x.kind), ring: "#fff", r: 7 });
       });
@@ -472,6 +493,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         const kind = [a.type, a.sub].filter(Boolean).join(" · ");
         const when = [a.from && a.from + "부터", a.to && a.to + "까지"].filter(Boolean).join(" ");
         return `<div><b>${esc(kind || "돌발")}</b><small>${esc(a.info.replace(/\n+/g, " "))}</small>${when ? `<small>${esc(when)}</small>` : ""}</div>`;
+      }
+      if (id.startsWith("dam:")) {
+        const x = dams.find((v) => "dam:" + v.id === id);
+        if (!x) return null;
+        const [title, ...rest] = damLines(x);
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
       }
       if (id.startsWith("ev:")) {
         const x = events[+id.slice(3)];

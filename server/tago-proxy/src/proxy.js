@@ -561,6 +561,41 @@ export function itsEvents(text) {
   }
   return out;
 }
+/**
+ * 웹 지도 댐 방류 (/w/dam): 한강홍수통제소 오픈API. 키가 주소 안에 들어감 (api.hrfco.go.kr/<키>/dam/…).
+ * info: 댐 이름·관리 기관·위치 (68곳, 하루 저장), list: 10분 자료 (56곳, 저수위·유입량·총방류량). 키는 서버 비밀 값 HRFCO_API_KEY
+ */
+export function damRequests(key) {
+  if (!key || !key.trim()) return null;
+  const base = "https://api.hrfco.go.kr/" + encodeURIComponent(key.trim()) + "/dam/";
+  return { info: base + "info.json", list: base + "list/10M.json", infoTtl: 86400, ttl: 600 };
+}
+/** "128-56-48" (도-분-초) → 128.9467. 못 읽으면 null */
+export function dms(s) {
+  const m = /^\s*(\d{2,3})-(\d{1,2})-(\d{1,2}(?:\.\d+)?)\s*$/.exec(String(s || ""));
+  return m ? +(+m[1] + m[2] / 60 + m[3] / 3600).toFixed(5) : null;
+}
+/**
+ * 댐 정보 + 10분 자료 → [{id, name, agency, lat, lng, at, level, inflow, outflow}] (위치가 없는 댐은 뺌, 값을 모르면 null).
+ * at: "2026-12-09 21:30", level: 저수위(m), inflow·outflow: 유입량·총방류량(m³/s). 못 읽으면 null
+ */
+export function damMerge(infoText, listText) {
+  let info, list;
+  try { info = JSON.parse(infoText).content; list = JSON.parse(listText).content; } catch { return null; }
+  if (!Array.isArray(info) || !Array.isArray(list)) return null;
+  const num = (v) => { const t = String(v == null ? "" : v).trim(); if (!t || t === "-") return null; const n = Number(t); return Number.isFinite(n) ? n : null; };
+  const now = new Map(list.map((x) => [String(x.dmobscd), x]));
+  const out = [];
+  for (const d of info) {
+    const lat = dms(d.lat), lng = dms(d.lon);
+    if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
+    const v = now.get(String(d.dmobscd)) || {};
+    const t = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(String(v.ymdhm || "").trim());
+    out.push({ id: String(d.dmobscd), name: String(d.obsnm || "").trim(), agency: String(d.agcnm || "").trim() || null, lat, lng,
+      at: t ? `${t[1]}-${t[2]}-${t[3]} ${t[4]}:${t[5]}` : null, level: num(v.swl), inflow: num(v.inf), outflow: num(v.tototf) });
+  }
+  return out;
+}
 /** 새로 받은 목록에서 같은 이름, 없으면 가장 가까운 CCTV 의 영상 주소 (https 로). 없으면 null */
 export function pickCctvUrl(xml, name, lat, lng) {
   const rows = cctvRows(xml);
