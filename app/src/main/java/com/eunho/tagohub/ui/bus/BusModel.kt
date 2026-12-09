@@ -782,7 +782,11 @@ private suspend fun fetchBusData(repo: TagoRepository, d: BusDest.Route) {
             ja.await() to ta.await()
         }
         val jb = (j as? TagoResult.Success)?.data?.let { JeonjuMappers.buses(it) { null } }
-        val buses = jeonjuWithGps((t as? TagoResult.Success)?.data, jb) ?: return
+        var buses = jeonjuWithGps((t as? TagoResult.Success)?.data, jb) ?: return
+        // 운행 시간 밖의 갈래 노선(하루 1번 06:07 다니는 3-2 동부시장→전주대 등)에는 다른 갈래 버스가 붙어 옴 → 다니는 버스 없음 (TagoTime.mayRun)
+        val info = d.info.value.valueOrNull()
+        val now = LocalTime.now().let { it.hour * 60 + it.minute }
+        if (info != null && !com.eunho.tagohub.core.TagoTime.mayRun(info.firstTime, info.lastTime, d.stops.value.valueOrNull()?.size ?: 0, now)) buses = emptyList()
         d.buses.value = mergeWithGrace(d, guard(d, buses))
         updateGps(d)
         d.updated.value = LocalTime.now()
