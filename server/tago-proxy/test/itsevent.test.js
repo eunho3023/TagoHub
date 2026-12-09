@@ -57,4 +57,6 @@ test("댐 방류: 키는 주소 안, 도-분-초 위치, 정보와 10분 자료 
   assert.equal(out[1].outflow, null);
   assert.equal(out[1].at, null);
   assert.equal(damMerge("x", list), null);
+  // 빈 항목이 섞여 와도 나머지는 그대로
+  assert.equal(damMerge(JSON.stringify({ content: [null, ...JSON.parse(info).content] }), JSON.stringify({ content: [null, ...JSON.parse(list).content] })).length, 2);
 });
