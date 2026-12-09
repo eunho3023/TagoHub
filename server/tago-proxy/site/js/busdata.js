@@ -1540,7 +1540,24 @@ async function jeonjuPositions(r) {
  * kind: 차 종류("저상"·"일반"·"굴절"·"2층"…), 위치 자료가 알려 주는 서울·경기·전주·부산·광주만 (대전 BIS·TAGO 위치 자료에는 없어 null)
  * background: 지도 화면 노선들처럼 급하지 않은 것 (TAGO 요청 줄에서 노선 화면·고른 정류장 뒤로)
  */
-export async function positions(r, { background = false } = {}) {
+export async function positions(r, opts = {}) {
+  const got = await positionsRaw(r, opts);
+  if (got && got.state === "ok" && r && r.id) {
+    lastPos.set(r.id, { at: Date.now(), got });
+    if (lastPos.size > 400) for (const [k, v] of lastPos) if (Date.now() - v.at > LAST_POS_MS) lastPos.delete(k);
+  }
+  return got;
+}
+/**
+ * 마지막으로 받은 노선 버스 위치 ({at, got}, LAST_POS_MS 안의 것만): 지도에 이미 띄운 노선을 누르면 노선 화면이 "버스 위치를 받는 중..."
+ * 없이 바로 그 위치를 보여 주고 뒤에서 새로 받음 (사용자 보고 2026-12-09 목포 66-1)
+ */
+const lastPos = new Map(), LAST_POS_MS = 30000;
+export function recentPositions(id) {
+  const m = lastPos.get(id);
+  return m && Date.now() - m.at < LAST_POS_MS ? m : null;
+}
+async function positionsRaw(r, { background = false } = {}) {
   try {
     const sid = seoulId(r.id), gid = ggId(r.id);
     if (sid) {
