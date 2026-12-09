@@ -26,6 +26,8 @@ const TRIM_M = 60;
 const TRIM_GAIN_M = 200;
 /** 단순화 허용 오차 (m) */
 const SIMPLIFY_M = 8;
+/** 역마다 한 점으로 다시 이을 때 구간이 이보다 더 길어지면 그 구간은 예전 길 그대로 (m) */
+const ANCHOR_SLACK_M = 300;
 
 if (!fs.existsSync(OSM)) {
   console.log("OpenStreetMap 철도 선 받는 중 (30MB 남짓)...");
@@ -86,17 +88,19 @@ class Heap {
 }
 
 /** [a] → [b] 선로 위 가장 짧은 길 (A*). 역에서 선로 점까지는 떨어진 거리의 3배로 쳐서 가까운 점에 붙게 */
-function railPath(a, b, one = false, hs = false, trim = hs) {
+function railPath(a, b, one = false, hs = false, trim = hs, fixA = null, fixB = null) {
   const straight = meters(a, b);
   // one: 역마다 가장 가까운 선로 점 하나에서만 (들어오는 길 끝 = 나가는 길 처음이라 역에 설 때 점이 튀지 않음)
   // hs: 역 근처에 고속선 점이 있으면 그 점들 중에서만 (오송역은 가장 가까운 선로가 충북선이라
   //     대전·동탄에서 오는 KTX 가 고속선으로 역을 지나쳤다가 충북선으로 되돌아와 섰음, 2026-12-09)
-  const pick = (p) => {
+  // fixA·fixB: 역을 이 선로 점에 붙임 (역마다 고른 점, 아래 anchor)
+  const pick = (p, fix) => {
+    if (fix != null) return [[fix, meters(p, coord.get(fix))]];
     let l = near(p);
     if (hs) { const h = l.filter(([n, d]) => d <= HS_SNAP_M && hsNodes.has(n)); if (h.length) l = h; }
     return one && l.length ? [l.reduce((x, y) => (y[1] < x[1] ? y : x))] : l;
   };
-  const from = pick(a), to = new Map(pick(b).map(([n, d]) => [n, d]));
+  const from = pick(a, fixA), to = new Map(pick(b, fixB).map(([n, d]) => [n, d]));
   if (!from.length) return { ok: false, why: "출발역 근처 선로 없음" };
   if (!to.size) return { ok: false, why: "도착역 근처 선로 없음" };
   const g = new Map(), prev = new Map(), done = new Set(), heap = new Heap();
@@ -129,7 +133,7 @@ function railPath(a, b, one = false, hs = false, trim = hs) {
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += meters(pts[i - 1], pts[i]);
   const detour = len / Math.max(1, straight), max = straight < 15000 ? MAX_DETOUR * 1.25 : MAX_DETOUR;
-  return { ok: detour <= max, detour, len, pts, why: detour > max ? "너무 돎" : "" };
+  return { ok: detour <= max, detour, len, pts, ends: [nodes[0], nodes[nodes.length - 1]], why: detour > max ? "너무 돎" : "" };
 }
 
 /** [p] 에서 선분 [a]-[b] 위 가장 가까운 점 [점, m] */
@@ -201,16 +205,52 @@ for (const [a, m] of net.graph) for (const b of m.keys()) {
 }
 console.log(`역 사이 ${pairs.length}곳`);
 const out = [], bad = [];
+// 1) 역마다 가장 가까운 선로 점 하나에 붙여 잇고, 못 이으면 근처 아무 점에나
+const res = new Map(), anchor = new Map();   // anchor: 역 → 다시 고른 선로 점
 for (const [a, b] of pairs) {
   let r = bestPath(a, b, true);
   if (!r.ok) r = bestPath(a, b, false);
+  res.set(a + "\t" + b, r);
+}
+// 2) 한 역에 붙은 점이 구간마다 다르면 (가장 가까운 점이 끊긴 짧은 선로 위라 어떤 구간은 다른 점으로 이었음)
+//    열차가 그 역에 설 때 수백 m 튐 (남원 347m·곡성 308m·나주 223m·천안 206m, 2026-12-09).
+//    그 역은 구간들이 쓴 점 중 가장 많은 구간을 이을 수 있는 점 하나로 다시 이음 (못 잇거나 ANCHOR_SLACK_M 넘게 길어지는 구간은 예전 길 그대로)
+const endAt = (k, r, s) => (k.split("\t")[0] === s ? r.ends[0] : r.ends[1]);
+for (const s of net.coords.keys()) {
+  const mine = [...res].filter(([k, r]) => r.ok && k.split("\t").includes(s));
+  const used = new Map();
+  for (const [k, r] of mine) { const n = endAt(k, r, s); used.set(n, (used.get(n) || 0) + 1); }
+  if (used.size < 2) continue;
+  let best = null;
+  for (const [n, cnt] of used) {
+    const redo = new Map();
+    for (const [k, r] of mine) {
+      const [a, b] = k.split("\t");
+      const fa = a === s ? n : r.ends[0], fb = b === s ? n : r.ends[1];
+      const t = endAt(k, r, s) === n ? r : railPath(net.coords.get(a), net.coords.get(b), true, false, false, fa, fb);
+      if (t.ok && t.len <= r.len + ANCHOR_SLACK_M) redo.set(k, t);   // 눈에 띄게 길어지면 (역을 지나쳤다 돌아옴) 예전 길 그대로
+    }
+    let total = 0;
+    for (const [k, r] of mine) total += (redo.get(k) || r).len;
+    const score = [redo.size, -Math.round(total / 50), cnt, -meters(net.coords.get(s), coord.get(n))];
+    // 이을 수 있는 구간 수 → 구간 길이 합이 짧은 (반대 방향 선로라 역을 지나쳤다 돌아오는 점은 길어짐) → 원래 그 점을 쓴 구간 수 → 역에서 가까운 차례
+    const better = (x, y) => { for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
+    if (!best || better(score, best.score)) best = { n, score, redo };
+  }
+  for (const [k, t] of best.redo) res.set(k, t);
+  anchor.set(s, best.n);
+}
+for (const [a, b] of pairs) {
+  const r = res.get(a + "\t" + b);
   if (r.ok) out.push([a, b, line(r.pts)].join("\t"));
   // KTX 용 모양 ("KTX:역A \t KTX:역B"): 역을 고속선 본선에 붙인 길. 같은 두 역 사이를 KTX 는 고속선으로, 무궁화는 일반선으로
   // 다니는 곳이 있음 (오송역은 가장 가까운 선로가 충북선이라 대전·동탄에서 오는 KTX 가 고속선으로 역을 지나쳤다가
   // 충북선으로 되돌아와 섰음, 2026-12-09). 한 KTX 의 앞뒤 구간이 같은 점에 붙도록 KTX 가 다니는 구간은 모두 이 방식으로 만듦.
   // 일반 모양보다 눈에 띄게 길면 (다른 선로로 돌아감) 쓰지 않음
   if (ktx.has(a + "\t" + b) && (nearHs(net.coords.get(a)) || nearHs(net.coords.get(b)))) {
-    let h = bestPath(a, b, true, true);
+    // 고속선이 없는 쪽 역은 보통 모양과 같은 점에 (다시 고른 점이 있으면 그 점): KTX 의 앞뒤 구간이 같은 점에 서도록
+    const fa = nearHs(net.coords.get(a)) ? null : anchor.get(a) ?? null, fb = nearHs(net.coords.get(b)) ? null : anchor.get(b) ?? null;
+    let h = railPath(net.coords.get(a), net.coords.get(b), true, true, true, fa, fb);
     if (!h.ok) h = bestPath(a, b, false, true);
     if (h.ok && (!r.ok || h.len <= r.len * 1.02 + 200) && line(h.pts) !== (r.ok ? line(r.pts) : "")) out.push(["KTX:" + a, "KTX:" + b, line(h.pts)].join("\t"));
   }

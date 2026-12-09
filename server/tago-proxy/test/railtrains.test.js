@@ -186,6 +186,22 @@ test("간선 열차: 앱 선로 모양 파일 — 대전·동탄에서 오송으
   assert.ok(meters(a[a.length - 1], b[0]) < 60, `${meters(a[a.length - 1], b[0])}`);
 });
 
+test("간선 열차: 앱 선로 모양 파일 — 역에 설 때 들어온 길 끝과 나가는 길 처음이 거의 같음 (천안·나주·서대전에서 튀지 않음)", () => {
+  // 가장 가까운 선로 점이 끊긴 짧은 선로라 구간마다 다른 점에 붙어 역에서 200~300m 튀었음 (2026-12-09)
+  const net = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"), asset("rail_paths.tsv"));
+  const jumps = new Map();
+  for (const r of net.runs) {
+    const s = r.stops;
+    for (let i = 1; i + 1 < s.length; i++) {
+      const a = hopPath(net, s[i - 1][0], s[i][0], r.kind), b = hopPath(net, s[i][0], s[i + 1][0], r.kind);
+      if (meters(a[a.length - 1], b[0]) > 150) jumps.set(s[i][0], (jumps.get(s[i][0]) || 0) + 1);
+    }
+  }
+  for (const st of ["천안", "나주", "서대전", "평택", "조치원", "공주"]) assert.ok(!jumps.has(st), `${st} ${jumps.get(st)}`);
+  const total = [...jumps.values()].reduce((x, y) => x + y, 0);
+  assert.ok(total <= 200, `${total} ${JSON.stringify([...jumps])}`);
+});
+
 test("간선 열차: 다섯째 칸 도착 시각 — 도착~출발 사이는 역에 서 있고, 다음 정차는 도착 시각", () => {
   const net = railNet("1527\tITX-마음\t실적평일\t가@600;나@612;다@624\t600;610;624", STATIONS);
   const at = (m) => railPositions(net, { iso: 1, sec: m * 60 })[0];
