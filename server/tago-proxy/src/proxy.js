@@ -521,6 +521,45 @@ export function cctvFreshRequest(search, key) {
   const p = new URLSearchParams({ apiKey: key.trim(), type, cctvType: "1", minX: f(lng - d), maxX: f(lng + d), minY: f(lat - d), maxY: f(lat + d), getType: "xml" });
   return { url: "https://openapi.its.go.kr:9443/cctvInfo?" + p, name: q.get("name") || "", lat, lng, cacheKey: `cctvfresh/${type}/${f(lat)},${f(lng)}`, ttl: 300 };
 }
+/**
+ * 웹 지도 공사·사고·통제 (/w/its/event): 국가교통정보센터 돌발상황(eventInfo)을 전국 한 번에 (2026-12-09 잰 것 325건,
+ * 그중 절반은 고속도로 "빗길 주의"). 9443 포트라 국내 중계로만. 키는 [key] (서버 비밀 값 ITS_API_KEY). 5분 저장
+ */
+export function itsEventRequest(key) {
+  if (!key || !key.trim()) return null;
+  const p = new URLSearchParams({ apiKey: key.trim(), type: "all", eventType: "all", minX: "124", maxX: "132", minY: "33", maxY: "39", getType: "json" });
+  return { url: "https://openapi.its.go.kr:9443/eventInfo?" + p, cacheKey: "its/event/all", ttl: 300 };
+}
+/** 지도에 보일 돌발 종류: 공사·사고·통제·재난(땅꺼짐·적설 등)·고장 차량. 기상(빗길 주의)·행사 홍보는 뺌 */
+const ITS_EVENT_KINDS = new Set(["공사", "교통사고", "통제", "재난", "기타돌발"]);
+/** "20261209181437" → "2026-12-09 18:14" (못 읽으면 null) */
+const itsTime = (s) => { const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(String(s || "").trim()); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : null; };
+/**
+ * 국가교통정보센터 돌발상황 응답 → [{road, kind, detail, lat, lng, msg, from, to, lanes}] (같은 곳·같은 글은 하나만).
+ * road: "고속도로 중부선"처럼 도로 종류 + 이름, lanes: 차로 막힘 ("1차로", 모르면 null). 못 읽으면 null
+ */
+export function itsEvents(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  const items = j?.body?.items;
+  if (!Array.isArray(items)) return null;
+  const s = (v) => (v == null ? "" : String(v).replace(/\s+/g, " ").trim());
+  const out = [], seen = new Set();
+  for (const x of items) {
+    const kind = s(x.eventType);
+    if (!ITS_EVENT_KINDS.has(kind)) continue;
+    const lat = parseFloat(x.coordY), lng = parseFloat(x.coordX);
+    if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
+    const msg = s(x.message).replace(/^"|"$/g, "");
+    const road = [s(x.type) === "기타" ? "" : s(x.type), s(x.roadName)].filter(Boolean).join(" ");
+    const k = `${lat.toFixed(4)},${lng.toFixed(4)}|${road}|${msg}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push({ road, kind, detail: s(x.eventDetailType) || null, lat: +lat.toFixed(6), lng: +lng.toFixed(6), msg: msg || null,
+      from: itsTime(x.startDate), to: itsTime(x.endDate), lanes: s(x.lanesBlocked) || null });
+  }
+  return out;
+}
 /** 새로 받은 목록에서 같은 이름, 없으면 가장 가까운 CCTV 의 영상 주소 (https 로). 없으면 null */
 export function pickCctvUrl(xml, name, lat, lng) {
   const rows = cctvRows(xml);

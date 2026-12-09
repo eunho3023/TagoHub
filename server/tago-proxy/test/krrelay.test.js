@@ -230,9 +230,10 @@ test("D1 이 막혀도 중계 알림은 받고(200), 상태는 오류 없이 답
   assert.equal(st.status, 200);
 });
 
-test("중계: 국가교통정보센터는 CCTV 목록(9443 /cctvInfo)만", () => {
+test("중계: 국가교통정보센터는 CCTV 목록·돌발상황(9443 /cctvInfo·/eventInfo)만", () => {
   assert.equal(allowedTarget("https://openapi.its.go.kr:9443/cctvInfo?apiKey=x"), true);
-  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/eventInfo?apiKey=x"), false);
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/eventInfo?apiKey=x"), true);
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/trafficInfo?apiKey=x"), false);
   assert.equal(allowedTarget("https://openapi.its.go.kr/cctvInfo"), false);
   assert.equal(allowedTarget("http://openapi.its.go.kr:9443/cctvInfo"), false);
   assert.equal(allowedTarget("https://apis.data.go.kr:9443/1613000/x"), false);

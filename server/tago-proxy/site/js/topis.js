@@ -21,6 +21,7 @@ const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 (
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
+  ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) · 주황 공사 · 빨강 사고·통제·재난"],
   ["exflow", "고속도로 소통", "구간 속도 (한국도로공사) · 초록 원활 · 주황 서행 · 빨강 정체 · 회색 정보 없음"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
@@ -43,6 +44,16 @@ export function loadLayers(store = LAYERS, defaults = null) {
   return Object.fromEntries(LAYER_LIST.map(([k]) => [k, all]));
 }
 const GREEN = "#16a34a", AMBER = "#f59e0b", RED = "#dc2626";
+/** 공사·사고·통제 점은 이 확대부터 (전국 300건 남짓이라 시·도를 볼 때부터) */
+export const EVENT_ZOOM = 9;
+/** 공사·사고·통제 점 색: 공사는 주황, 나머지(사고·통제·재난·고장)는 빨강 */
+export const eventColor = (kind) => (kind === "공사" ? AMBER : RED);
+/** 공사·사고·통제 카드 줄: [제목, 줄…] (서버 /w/its/event 한 건) */
+export function eventLines(x) {
+  const title = [x.kind === "교통사고" ? "사고" : x.kind, x.detail].filter(Boolean).join(" · ");
+  const when = [x.from && x.from.slice(5) + "부터", x.to && x.to.slice(5) + "까지"].filter(Boolean).join(" ");
+  return [title, [x.road, x.lanes && x.lanes + " 막힘"].filter(Boolean).join(" · "), x.msg, when].filter(Boolean);
+}
 /** 열차 자리를 다시 계산하는 간격 (ms, 서버 요청 없음) */
 const TRAIN_TICK_MS = 2000;
 /** 수도권 지하철 실시간 위치를 다시 받는 간격 (ms): 앱 지도와 같이 30초 (하루 호출 한도 보호). 사이엔 선로를 따라 앞으로 그리고, 새로고침은 노선·역 화면에 */
@@ -128,7 +139,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const L = (k) => !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
@@ -212,6 +223,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (!L("pl:" + kind) || !b || MapView.zoom() < k.zoom) continue;
       const seq = placeSeq[kind] = (placeSeq[kind] || 0) + 1;
       placesIn(kind, b).then((v) => { if (seq !== placeSeq[kind]) return; places[kind] = v; if (alive) onChange(); }).catch(() => {});
+    }
+    // 공사·사고·통제(국가교통정보센터, 서버 5분 저장): 전국을 한 번에 받아 화면 안만 그림. 못 받으면 1분 뒤 다시
+    if (L("event") && MapView.zoom() >= EVENT_ZOOM && now - eventAt > 300000) {
+      eventAt = now;
+      getJson("w/its/event").then((v) => { events = Array.isArray(v && v.items) ? v.items : []; if (!events.length) eventAt = now - 240000; if (alive) onChange(); })
+        .catch(() => { eventAt = now - 240000; });
     }
     // 고속도로 소통: 2분마다 등급, 선 모양은 한 번
     if (L("exflow") && MapView.zoom() >= EXFLOW_ZOOM && now - exAt > 120000) {
@@ -425,6 +442,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (L("gas") && MapView.zoom() >= GAS_ZOOM) out.push(...gasDots(gases, b));
       if (L("rest") && MapView.zoom() >= REST_ZOOM) out.push(...restDots(rests, b));
       if (L("cctv") && MapView.zoom() >= CCTV_ZOOM) out.push(...cctvDots(cctvs, b));
+      if (L("event") && MapView.zoom() >= EVENT_ZOOM) events.forEach((x, i) => {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "ev:" + i, lat: x.lat, lng: x.lng, color: eventColor(x.kind), ring: "#fff", r: 7 });
+      });
       if (L("bike") && MapView.zoom() >= BIKE_ZOOM) out.push(...bikeDots(bikes, b));
       if (L("train")) out.push(...trainDots(b));
       // 관리자가 지도 고치기로 옮긴 점은 고친 자리에 (app.js 지도 고치기)
@@ -452,6 +472,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         const kind = [a.type, a.sub].filter(Boolean).join(" · ");
         const when = [a.from && a.from + "부터", a.to && a.to + "까지"].filter(Boolean).join(" ");
         return `<div><b>${esc(kind || "돌발")}</b><small>${esc(a.info.replace(/\n+/g, " "))}</small>${when ? `<small>${esc(when)}</small>` : ""}</div>`;
+      }
+      if (id.startsWith("ev:")) {
+        const x = events[+id.slice(3)];
+        if (!x) return null;
+        const [title, ...rest] = eventLines(x);
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
       }
       if (id.startsWith("park:")) {
         const x = parks.find((v) => "park:" + v.id === id);

@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -162,6 +162,7 @@ async function web(request, url, env, ctx) {
     return handlePub(request, url, env, ctx, { fetcher: (u, i) => upstreamFetch(u, i || {}, env), limit: env.WEB_LIMIT ? async () => (await env.WEB_LIMIT.limit({ key: "pub:" + ip })).success : null });
   }
   if (url.pathname === "/w/ov/cctv/fresh") return cctvFresh(request, url, env, ctx);
+  if (url.pathname === "/w/its/event") return itsEventWeb(request, env, ctx);
   if (url.pathname.startsWith("/w/ov/")) return ovWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/kac/")) return kacWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/signal/")) return signalWeb(request, url, env, ctx);
@@ -431,6 +432,29 @@ async function cctvFresh(request, url, env, ctx) {
     return out;
   } catch (e) {
     return new Response(JSON.stringify({ url: null, message: String(e.message || e).slice(0, 80) }), { status: 502, headers });
+  }
+}
+
+/**
+ * 웹 지도 공사·사고·통제 (proxy.js itsEventRequest·itsEvents): 국내 중계로 국가교통정보센터 돌발상황을 전국 한 번에 받아
+ * {at, items:[…]} 로 5분 저장. 지도 범위는 화면이 거름 (전국 300건 남짓이라 나눠 묻는 것보다 한 번이 싸다)
+ */
+async function itsEventWeb(request, env, ctx) {
+  const r = itsEventRequest(env.ITS_API_KEY);
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!r) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/" + r.cacheKey);
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  try {
+    const res = await upstreamFetch(r.url, {}, env);
+    const items = res.ok ? itsEvents(await res.text()) : null;
+    if (!items) throw new Error("HTTP " + res.status);
+    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).slice(0, 80) }), { status: 502, headers });
   }
 }
 
