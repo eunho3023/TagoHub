@@ -528,7 +528,7 @@ export function cctvFreshRequest(search, key) {
 export function itsEventRequest(key) {
   if (!key || !key.trim()) return null;
   const p = new URLSearchParams({ apiKey: key.trim(), type: "all", eventType: "all", minX: "124", maxX: "132", minY: "33", maxY: "39", getType: "json" });
-  return { url: "https://openapi.its.go.kr:9443/eventInfo?" + p, cacheKey: "its/event/all", ttl: 300 };
+  return { url: "https://openapi.its.go.kr:9443/eventInfo?" + p, cacheKey: "its/event/all2", ttl: 300 };
 }
 /** 지도에 보일 돌발 종류: 공사·사고·통제·재난(땅꺼짐·적설 등)·고장 차량. 기상(빗길 주의)·행사 홍보는 뺌 */
 const ITS_EVENT_KINDS = new Set(["공사", "교통사고", "통제", "재난", "기타돌발"]);
@@ -550,7 +550,8 @@ export function itsEvents(text) {
     if (!ITS_EVENT_KINDS.has(kind)) continue;
     const lat = parseFloat(x.coordY), lng = parseFloat(x.coordX);
     if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
-    const msg = s(x.message).replace(/^"|"$/g, "");
+    // 시군도 글은 "<공사>::한밭대로::중리어린이집::…" 처럼 와서 머리표를 떼고 " · " 로 이음
+    const msg = s(x.message).replace(/^"|"$/g, "").replace(/^<[^>]{1,10}>\s*/, "").replace(/^:+|:+$/g, "").replace(/\s*::\s*/g, " · ").trim();
     const road = [s(x.type) === "기타" ? "" : s(x.type), s(x.roadName)].filter(Boolean).join(" ");
     const k = `${lat.toFixed(4)},${lng.toFixed(4)}|${road}|${msg}`;
     if (seen.has(k)) continue;

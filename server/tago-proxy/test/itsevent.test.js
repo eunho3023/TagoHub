@@ -30,6 +30,8 @@ test("돌발상황 줄이기: 공사·사고·재난만, 빗길 주의·행사�
   assert.equal(out[1].msg, null);
   assert.equal(out[1].to, "2026-12-10 06:00");
   assert.equal(out[1].lanes, "1차로");
+  const city = itsEvents(JSON.stringify({ body: { items: [item({ type: "시군도", roadName: "한밭대로", message: "<공사>::한밭대로::중리어린이집::중리네거리::도로공사" })] } }));
+  assert.equal(city[0].msg, "한밭대로 · 중리어린이집 · 중리네거리 · 도로공사");
   assert.equal(itsEvents("not json"), null);
   assert.equal(itsEvents(JSON.stringify({ header: { resultCode: 1 } })), null);
 });
