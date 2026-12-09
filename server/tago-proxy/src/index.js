@@ -468,7 +468,7 @@ async function hrfcoWeb(env, ctx, kind, merge) {
   const r = hrfcoRequests(env.HRFCO_API_KEY, kind);
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   if (!r) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request(`https://cache.tagohub/${kind}/now`), infoKey = new Request(`https://cache.tagohub/${kind}/info`);
+  const cache = caches.default, key = new Request(`https://cache.tagohub/${kind}/now2`), infoKey = new Request(`https://cache.tagohub/${kind}/info`);
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
   try {
@@ -478,7 +478,12 @@ async function hrfcoWeb(env, ctx, kind, merge) {
     const items = merge(info, list);
     if (!items || !items.length) throw new Error("bad data");
     if (!infoHit) ctx.waitUntil(cache.put(infoKey, new Response(info, { headers: { "Cache-Control": "public, max-age=" + r.infoTtl } })));
-    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    // 받은 개수 [정보, 정보 중 빈 항목, 10분 자료, 그중 빈 항목]: Cloudflare 에서 받으면 절반이 빠지는 까닭을 보려고 (2026-12-09)
+    const cnt = (t) => { try { const c = JSON.parse(t).content || []; return [c.length, c.filter((x) => !x || typeof x !== "object").length]; } catch { return [-1, -1]; } };
+    const got = [...cnt(info), ...cnt(list)];
+    // 10분 자료가 바뀐 직후엔 관측소 절반만 채워져 있음 (2026-12-09 21:54 에 받은 21:50 자료 503곳/1000곳) → 그땐 2분만 저장
+    const ttl = items.length < (got[0] - got[1]) * 0.7 ? 120 : r.ttl;
+    const out = new Response(JSON.stringify({ at: Date.now(), got, items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + ttl } });
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
