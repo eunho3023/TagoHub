@@ -40,6 +40,14 @@ val slim = project.hasProperty("slim")
  */
 val store = project.hasProperty("store")
 
+/**
+ * 광고(AdMob): local.properties 에 ADMOB_APP_ID·ADMOB_BANNER_ID 가 둘 다 있을 때만 켬. 없으면 광고 없는 앱
+ * (배너·광고 준비를 하지 않고, 광고 ID 권한도 뺌: src/noads/AndroidManifest.xml). 2026-12-09 광고 없이 출시
+ */
+val admobAppId = localProps.getProperty("ADMOB_APP_ID", "").trim()
+val admobBannerId = localProps.getProperty("ADMOB_BANNER_ID", "").trim()
+val adsOn = admobAppId.isNotEmpty() && admobBannerId.isNotEmpty()
+
 android {
     namespace = "com.eunho.tagohub"
     compileSdk = 37
@@ -54,9 +62,11 @@ android {
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
         manifestPlaceholders["analyticsEnabled"] = "false"
-        // 광고(AdMob): 개발 중에는 항상 Google 시험 광고 ID (실제 광고를 누르면 무효 트래픽). release 는 local.properties 의 ADMOB_APP_ID·ADMOB_BANNER_ID
+        // 광고(AdMob, adsOn 일 때만): 개발 중에는 Google 시험 광고 ID (실제 광고를 누르면 무효 트래픽), release 는 실제 ID.
+        // 광고 라이브러리는 앱 ID 가 없으면 시작할 때 멈추므로 광고가 꺼져 있어도 시험 앱 ID 를 넣어 둠 (광고는 요청하지 않음)
         manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
         buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/9214589741\"")
+        buildConfigField("boolean", "ADS_ON", adsOn.toString())
         buildConfigField("String", "TAGO_SERVICE_KEY", "\"${apiKey("TAGO_SERVICE_KEY")}\"")
         buildConfigField("String", "KLID_BUS_KEY", "\"${apiKey("KLID_BUS_KEY", "TAGO_SERVICE_KEY")}\"")
         // 한국공항공사 항공 스케줄 API (공공데이터포털 flight-schedule). 비우면 TAGO_SERVICE_KEY 를 대신 씀
@@ -113,9 +123,10 @@ android {
             isShrinkResources = true
             manifestPlaceholders["crashlyticsEnabled"] = "true"
             manifestPlaceholders["analyticsEnabled"] = "true"
-            // 실제 광고 ID 가 없으면 시험 광고 그대로 (스토어에 올리기 전에 local.properties 에 넣기)
-            localProps.getProperty("ADMOB_APP_ID", "").trim().takeIf { it.isNotEmpty() }?.let { manifestPlaceholders["admobAppId"] = it }
-            localProps.getProperty("ADMOB_BANNER_ID", "").trim().takeIf { it.isNotEmpty() }?.let { buildConfigField("String", "ADMOB_BANNER_ID", "\"$it\"") }
+            if (adsOn) {
+                manifestPlaceholders["admobAppId"] = admobAppId
+                buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+            }
             buildConfigField("boolean", "NAVI", "false")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
@@ -133,6 +144,9 @@ android {
             ndk { abiFilters += "arm64-v8a" }
         }
     }
+
+    // 광고가 꺼져 있으면 광고 ID·광고 측정 권한을 뺌 (Analytics·광고 라이브러리가 넣는 것). 빌드 종류마다 덧씌우는 매니페스트
+    if (!adsOn) listOf("debug", "release", "fast").forEach { sourceSets.getByName(it).manifest.srcFile("src/noads/AndroidManifest.xml") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
