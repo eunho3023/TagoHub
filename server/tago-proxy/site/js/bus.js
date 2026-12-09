@@ -843,6 +843,9 @@ export function routeScreen(root, p, ctx) {
       learn(); drawList(); drawMap();
       return got.state !== "failed";
     }
+    // 지도에서 방금 받은 이 노선 버스 위치가 있으면 먼저 보여 줌 (받는 동안 빈 화면 대신)
+    const seen = !pos && B.recentPositions(r.id);
+    if (seen) { pos = { ...seen.got, at: seen.at }; learn(); drawList(); drawMap(); }
     const poll = livePoll(tick, BUS_POS_MS);
     tickNow = () => poll.now();
     timers.push(() => poll.stop());
