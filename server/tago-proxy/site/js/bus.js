@@ -12,6 +12,7 @@ import { tidyRoad } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
+import { liveTracker, lineOf } from "./klidlive.js";
 export { offsetRight };
 
 // 버스 위치는 15초마다 (사용자 요청 2026-11-25: 5초일 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 그 사이는 늦은 만큼 앞으로 움직여 그리고, 새로고침 단추로 바로
@@ -606,9 +607,24 @@ export function routeScreen(root, p, ctx) {
       track.set(b.vehicleNo, { a, from: null, at: now, idx: moved ? idx : prev.idx, back: 0 });
     }
     for (const k of [...track.keys()]) if (!seen.has(k)) track.delete(k);
+    // 받아들인 좌표를 지도 탭과 같은 움직임 계산(klidlive.js)에 넘김: 자료가 오는 사이에도 노선 선을 따라 매초 앞으로
+    for (const b of pos.buses || []) {
+      const t = track.get(b.vehicleNo);
+      if (t) live.update(b.vehicleNo, { lat: t.a.raw[0], lng: t.a.raw[1], at: b.dataAt || t.at, spd: b.spd, dir: b.dir });
+    }
+    live.keep(new Set(track.keys()));
   };
-  /** 지금 보일 자리: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)를 그린 노선 선 위로 */
-  const busXY = (b) => { const t = track.get(b.vehicleNo); return onLine(t ? t.a.raw : [b.lat, b.lng]); };
+  // 지도 탭은 버스를 노선 선 따라 매초 앞으로 그리는데 노선 화면은 받은 자리에 세워 둬서, 지도에서 움직이던 버스를 누르면 노선 화면에선 멈춰 보였음 (사용자 보고 2026-12-09)
+  const live = liveTracker();
+  let liveLine = null, liveLineOf = null;
+  /** 지금 보일 자리: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)에서 노선 선(도로 모양)을 따라 앞으로 간 곳을 그린 노선 선 위로 */
+  const busXY = (b) => {
+    const t = track.get(b.vehicleNo);
+    if (!t) return onLine([b.lat, b.lng]);
+    if (road && liveLineOf !== road) { liveLineOf = road; liveLine = lineOf(road); }
+    const q = live.pos(b.vehicleNo, road ? liveLine : null);
+    return onLine(q ? [q.lat, q.lng] : t.a.raw);
+  };
   const ON_LINE_M = 100;
   /** 점을 그린 노선 선(drawn) 위 가장 가까운 곳으로. 선이 없거나 [ON_LINE_M] 넘게 멀면 그대로 */
   const onLine = (p) => {
@@ -849,6 +865,9 @@ export function routeScreen(root, p, ctx) {
     if (!pos) { const k = await B.klidMemoPositions(r).catch(() => null); if (k && alive && !pos) pos = { ...k, at: Date.now() }; }
     if (pos) { learn(); drawList(); drawMap(); }
     const poll = livePoll(tick, BUS_POS_MS);
+    // 버스를 매초 다시 그림 (좌표가 있는 버스가 있고 화면이 보일 때만)
+    const moveTimer = setInterval(() => { if (alive && road && !document.hidden && (pos?.buses || []).some((b) => b.lat != null)) drawMap(); }, 1000);
+    timers.push(() => clearInterval(moveTimer));
     tickNow = () => poll.now();
     timers.push(() => poll.stop());
   };
