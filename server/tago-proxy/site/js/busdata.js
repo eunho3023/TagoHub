@@ -1949,6 +1949,20 @@ export function tsbisBuses(j, stops = [], now = Date.now()) {
 async function tsbisPositions(r) {
   return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops) || [];
 }
+/**
+ * 지도가 이미 받아 둔 초정밀 버스 지역 자료(1분 안)에서 이 노선 버스 — 새로 묻지 않음. 없으면 null.
+ * 지도에 버스가 떠 있는 노선을 누르면 노선 화면이 TAGO 답(1초 남짓)을 기다리지 않고 먼저 그림 (사용자 보고 2026-12-09 목포 66-1:
+ * 지도는 목포 전체 위치(/w/klid/pos)로 그리고 노선 화면은 TAGO 에 따로 물어 "버스 위치를 받는 중..."이 다시 보였음)
+ */
+export async function klidMemoPositions(r) {
+  for (const reg of klidRegionsFor(r)) {
+    const m = klidRowsMemo.get(reg.code);
+    if (!m || Date.now() - m.at > 60000) continue;
+    const buses = klidRouteBuses(await m.p.catch(() => []), r.id.slice(reg.prefix.length), r.stops);
+    if (buses.length) return { state: "ok", buses };
+  }
+  return null;
+}
 async function klidRoutePositions(r) {
   for (const reg of klidRegionsFor(r)) {
     const buses = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops);
