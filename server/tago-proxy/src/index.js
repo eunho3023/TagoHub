@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, damRequests, damMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -163,7 +163,8 @@ async function web(request, url, env, ctx) {
   }
   if (url.pathname === "/w/ov/cctv/fresh") return cctvFresh(request, url, env, ctx);
   if (url.pathname === "/w/its/event") return itsEventWeb(request, env, ctx);
-  if (url.pathname === "/w/dam") return damWeb(request, env, ctx);
+  if (url.pathname === "/w/dam") return hrfcoWeb(env, ctx, "dam", damMerge);
+  if (url.pathname === "/w/river") return hrfcoWeb(env, ctx, "waterlevel", riverMerge);
   if (url.pathname.startsWith("/w/ov/")) return ovWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/kac/")) return kacWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/signal/")) return signalWeb(request, url, env, ctx);
@@ -460,21 +461,21 @@ async function itsEventWeb(request, env, ctx) {
 }
 
 /**
- * 웹 지도 댐 방류 (proxy.js damRequests·damMerge): 한강홍수통제소 댐 정보(하루 저장)와 10분 자료를 합쳐 {at, items:[…]} 로 10분 저장.
- * 키가 주소 안에 있어 오류 글에도 주소는 쓰지 않음
+ * 웹 지도 댐 방류(/w/dam)·하천 수위(/w/river) (proxy.js hrfcoRequests·damMerge·riverMerge): 한강홍수통제소 [kind] 정보(하루 저장)와
+ * 10분 자료를 [merge] 로 합쳐 {at, items:[…]} 로 10분 저장. 키가 주소 안에 있어 오류 글에도 주소는 쓰지 않음
  */
-async function damWeb(request, env, ctx) {
-  const r = damRequests(env.HRFCO_API_KEY);
+async function hrfcoWeb(env, ctx, kind, merge) {
+  const r = hrfcoRequests(env.HRFCO_API_KEY, kind);
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   if (!r) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/dam/now"), infoKey = new Request("https://cache.tagohub/dam/info");
+  const cache = caches.default, key = new Request(`https://cache.tagohub/${kind}/now`), infoKey = new Request(`https://cache.tagohub/${kind}/info`);
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
   try {
     const get = async (u) => { const res = await upstreamFetch(u, {}, env); if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); };
     const infoHit = await cache.match(infoKey);
     const [info, list] = await Promise.all([infoHit ? infoHit.text() : get(r.info), get(r.list)]);
-    const items = damMerge(info, list);
+    const items = merge(info, list);
     if (!items || !items.length) throw new Error("bad data");
     if (!infoHit) ctx.waitUntil(cache.put(infoKey, new Response(info, { headers: { "Cache-Control": "public, max-age=" + r.infoTtl } })));
     const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });

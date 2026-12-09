@@ -565,10 +565,42 @@ export function itsEvents(text) {
  * 웹 지도 댐 방류 (/w/dam): 한강홍수통제소 오픈API. 키가 주소 안에 들어감 (api.hrfco.go.kr/<키>/dam/…).
  * info: 댐 이름·관리 기관·위치 (68곳, 하루 저장), list: 10분 자료 (56곳, 저수위·유입량·총방류량). 키는 서버 비밀 값 HRFCO_API_KEY
  */
-export function damRequests(key) {
-  if (!key || !key.trim()) return null;
-  const base = "https://api.hrfco.go.kr/" + encodeURIComponent(key.trim()) + "/dam/";
+export function hrfcoRequests(key, kind = "dam") {
+  if (!key || !key.trim() || !/^(dam|waterlevel)$/.test(kind)) return null;
+  const base = "https://api.hrfco.go.kr/" + encodeURIComponent(key.trim()) + "/" + kind + "/";
   return { info: base + "info.json", list: base + "list/10M.json", infoTtl: 86400, ttl: 600 };
+}
+export const damRequests = (key) => hrfcoRequests(key, "dam");
+/** 수위 단계: 0 보통, 1 관심, 2 주의, 3 경보, 4 심각 (기준 수위를 모르면 그 단계는 건너뜀) */
+export function riverStage(wl, att, wrn, alm, srs) {
+  if (wl == null) return null;
+  let s = 0;
+  [att, wrn, alm, srs].forEach((v, i) => { if (v != null && v > 0 && wl >= v) s = i + 1; });
+  return s;
+}
+/**
+ * 하천 수위 관측소 정보 + 10분 자료 → [{id, name, lat, lng, at, wl, stage, att, wrn, alm, srs}] (위치가 없거나 10분 자료가 없는 곳은 뺌).
+ * wl: 수위(m), att·wrn·alm·srs: 관심·주의·경보·심각 기준 수위(m, 모르면 null), stage: riverStage. 못 읽으면 null
+ */
+export function riverMerge(infoText, listText) {
+  let info, list;
+  try { info = JSON.parse(infoText).content; list = JSON.parse(listText).content; } catch { return null; }
+  if (!Array.isArray(info) || !Array.isArray(list)) return null;
+  const num = (v) => { const t = String(v == null ? "" : v).trim(); if (!t || t === "-") return null; const n = Number(t); return Number.isFinite(n) ? n : null; };
+  const now = new Map(list.filter((x) => x && typeof x === "object").map((x) => [String(x.wlobscd), x]));
+  const out = [];
+  for (const d of info) {
+    if (!d || typeof d !== "object") continue;
+    const lat = dms(d.lat), lng = dms(d.lon), v = now.get(String(d.wlobscd));
+    if (!v || !(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
+    const wl = num(v.wl);
+    if (wl == null) continue;
+    const t = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(String(v.ymdhm || "").trim());
+    const [att, wrn, alm, srs] = [d.attwl, d.wrnwl, d.almwl, d.srswl].map(num);
+    out.push({ id: String(d.wlobscd), name: String(d.obsnm || "").trim(), lat, lng, at: t ? `${t[4]}:${t[5]}` : null, wl,
+      stage: riverStage(wl, att, wrn, alm, srs), att, wrn, alm, srs });
+  }
+  return out;
 }
 /** "128-56-48" (도-분-초) → 128.9467. 못 읽으면 null */
 export function dms(s) {
