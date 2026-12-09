@@ -57,7 +57,7 @@ android {
         applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
+        versionCode = 11
         versionName = "1.0"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
@@ -197,6 +197,8 @@ dependencies {
 
     // 광고: 아래 메뉴(내비게이션 바) 바로 위 배너 (2026-12-09)
     implementation("com.google.android.gms:play-services-ads:25.5.0")
+    // 광고 라이브러리가 끌고 오는 WorkManager 2.7.0(Room 2.2.5)은 코드 줄이기(R8) 뒤 시작할 때 WorkDatabase 를 못 만들어 앱이 바로 꺼졌음 (2026-12-09)
+    implementation("androidx.work:work-runtime:2.10.0")
 
     // Firebase: 익명 로그인 + Firestore 로 즐겨찾기·설정 동기화
     implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
