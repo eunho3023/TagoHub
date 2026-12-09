@@ -1915,7 +1915,8 @@ export function klidRouteBuses(rows, rteId, stops = [], now = Date.now()) {
       const d = meters(lat, lng, s.lat, s.lng);
       if (d < bd) { bd = d; best = s; }
     }
-    out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at });
+    // spd(km/h)·dir(도): 노선 화면이 지도 탭처럼 버스를 선 따라 앞으로 그릴 때 씀 (klidlive.js)
+    out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at, spd: num(x.oprSpd), dir: num(x.oprDrct) });
   }
   return out;
 }
