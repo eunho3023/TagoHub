@@ -102,11 +102,16 @@ enum class AppTab(val label: String, val icon: ImageVector) {
     Settings("설정", Icons.Outlined.Settings),
 }
 
+/** 아래 메뉴 높이 (광고 배너 최대 높이도 같음) */
+const val NAV_HEIGHT_DP = 70
+
 @Composable
 fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier) {
     Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
         Column {
-            Row(Modifier.fillMaxWidth().height(70.dp)) {
+            // 광고: 메뉴와 같은 너비, 높이는 메뉴 높이(70dp)까지. 메뉴를 가리지 않고 그 위 칸에 (메뉴는 그대로 눌림)
+            com.eunho.tagohub.ui.common.AdBanner(maxHeightDp = NAV_HEIGHT_DP)
+            Row(Modifier.fillMaxWidth().height(NAV_HEIGHT_DP.dp)) {
                 AppTab.entries.forEach { tab ->
                     val on = tab == active
                     val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant

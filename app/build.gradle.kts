@@ -54,6 +54,9 @@ android {
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
         manifestPlaceholders["analyticsEnabled"] = "false"
+        // 광고(AdMob): 개발 중에는 항상 Google 시험 광고 ID (실제 광고를 누르면 무효 트래픽). release 는 local.properties 의 ADMOB_APP_ID·ADMOB_BANNER_ID
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/9214589741\"")
         buildConfigField("String", "TAGO_SERVICE_KEY", "\"${apiKey("TAGO_SERVICE_KEY")}\"")
         buildConfigField("String", "KLID_BUS_KEY", "\"${apiKey("KLID_BUS_KEY", "TAGO_SERVICE_KEY")}\"")
         // 한국공항공사 항공 스케줄 API (공공데이터포털 flight-schedule). 비우면 TAGO_SERVICE_KEY 를 대신 씀
@@ -110,6 +113,9 @@ android {
             isShrinkResources = true
             manifestPlaceholders["crashlyticsEnabled"] = "true"
             manifestPlaceholders["analyticsEnabled"] = "true"
+            // 실제 광고 ID 가 없으면 시험 광고 그대로 (스토어에 올리기 전에 local.properties 에 넣기)
+            localProps.getProperty("ADMOB_APP_ID", "").trim().takeIf { it.isNotEmpty() }?.let { manifestPlaceholders["admobAppId"] = it }
+            localProps.getProperty("ADMOB_BANNER_ID", "").trim().takeIf { it.isNotEmpty() }?.let { buildConfigField("String", "ADMOB_BANNER_ID", "\"$it\"") }
             buildConfigField("boolean", "NAVI", "false")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
@@ -173,6 +179,9 @@ dependencies {
 
     // 브이월드 지도 그리기 (2026-11-30, 카카오맵 대신)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+
+    // 광고: 아래 메뉴(내비게이션 바) 바로 위 배너 (2026-12-09)
+    implementation("com.google.android.gms:play-services-ads:25.5.0")
 
     // Firebase: 익명 로그인 + Firestore 로 즐겨찾기·설정 동기화
     implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
