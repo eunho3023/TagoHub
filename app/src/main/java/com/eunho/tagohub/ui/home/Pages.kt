@@ -232,6 +232,13 @@ fun MorePage(
                     )
                 }
 
+                // 자료 출처: 이용 조건이 출처 표시를 요구하는 자료 (OpenStreetMap ODbL, 지형 높이 등, 2026-12-09)
+                Text(
+                    DATA_SOURCES,
+                    fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                )
+
                 // 버전을 7번 누르면 개발자 모드(키 설정 안내·모의주행 같은 개발자용 표시)가 켜지고 꺼짐
                 val devContext = LocalContext.current
                 var taps by remember { mutableStateOf(0) }
@@ -252,6 +259,12 @@ fun MorePage(
         AppBottomNav(AppTab.Settings, onTab)
     }
 }
+
+/** 설정 화면 아래 자료 출처 (출처 표시가 이용 조건인 자료) */
+internal const val DATA_SOURCES =
+    "자료 출처: 공공데이터포털·국토교통부(TAGO)·각 지자체 버스정보시스템 · 지도 브이월드(국토교통부) · " +
+        "철도 선로·지하철 선 © OpenStreetMap contributors (ODbL) · 노선 도로 모양 국가교통정보센터 표준노드링크·국토지리정보원 · " +
+        "지형 높이 Mapzen Terrain Tiles (SRTM, NASA) · 날씨 기상청 · 고속도로 한국도로공사"
 
 /** 자주 바꾸는 켜기/끄기: 안내 음성 · 단속 안내 · 보호구역 안내 */
 @Composable

@@ -9,6 +9,14 @@ import { appShape } from "./appshape.js";
 
 export const OSRM = "https://router.project-osrm.org/route/v1/driving/";
 export const CHUNK = 25;
+/**
+ * OSRM 공개 시험 서버는 이용 정책상 서비스(광고 앱 포함)용이 아님 → 배포에서는 OSRM_OFF = "1" (wrangler.deploy.toml) 로 요청을 보내지 않음.
+ * 그때 새로 만드는 모양은 공식 모양·자료 조각 길만 쓰고, 못 만들면 정류장 직선 (이미 저장된 모양은 그대로 씀). 2026-12-09
+ */
+export function noOsrm(env, fetcher) {
+  if (!env || env.OSRM_OFF !== "1") return fetcher;
+  return (u, o) => (String(u).startsWith(OSRM) ? Promise.resolve({ ok: false, status: 503, json: async () => ({}) }) : fetcher(u, o));
+}
 export const MAX_STOPS = 400;
 const BUCKETS = 1024;
 
@@ -726,6 +734,7 @@ export async function fileShape(env, id) {
 }
 
 export async function handleShape(request, url, env, ctx, fetcher = fetch) {
+  fetcher = noOsrm(env, fetcher);
   const id = decodeURIComponent(url.pathname.slice("/w/shape/".length));
   // 노선 id 에 "-" 가 든 지역도 있음 (구미 GMB101-110 등)
   if (!/^[A-Za-z0-9_-]{1,32}$/.test(id)) return new Response("not allowed", { status: 404, headers: HEAD });
@@ -880,6 +889,7 @@ export function turnStraight(stops, poly) {
   return false;
 }
 export async function shapeCron(env, fetcher = fetch, now = Date.now()) {
+  fetcher = noOsrm(env, fetcher);
   if (!env.DB) return null;
   await ensureTable(env.DB);
   await ensureQueue(env.DB);
