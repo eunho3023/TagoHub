@@ -92,6 +92,31 @@ async function route(request, env, ctx) {
   }
 }
 
+/** 묶어 묻기 (/w/batch): 한 번에 이만큼까지. 하나가 바깥에 2~4번(저장소 확인·중계·저장) 물어서 한 요청의 바깥 요청 한도(50) 안에 들게 */
+export const BATCH_MAX = 8;
+/** 묶어 물어도 되는 길: 버스 도착·위치(/w/bus/)와 공공데이터포털(/w/dg/) GET 만 */
+export const batchable = (p) => typeof p === "string" && /^\/w\/(bus|dg)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
+/**
+ * 웹 묶어 묻기 (/w/batch?p=/w/bus/…&p=/w/dg/…, 화면 core.js getText): 지도에 보이는 노선 40개 버스 위치를 15초마다 하나씩 물어
+ * 대전 지도를 가만히 둬도 20초에 52번 요청했음 (2026-12-10). 같은 서버 길을 안에서 차례로 불러 [{s: 상태, t: 글}] 로 돌려줌.
+ * 하나하나는 따로 물을 때와 똑같이 처리(주소마다 분당 한도·저장 포함). 안에서 예외가 나면 s: 0 (화면이 그것만 따로 다시 물음)
+ */
+async function webBatch(request, url, env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...WEB_HEADERS };
+  const ps = url.searchParams.getAll("p");
+  if (!ps.length || ps.length > BATCH_MAX || !ps.every(batchable)) return new Response(JSON.stringify({ message: "bad" }), { status: 400, headers });
+  const out = await Promise.all(ps.map(async (p) => {
+    try {
+      const sub = new Request(url.origin + p, { headers: request.headers });
+      const res = await web(sub, new URL(sub.url), env, ctx);
+      return { s: res.status, t: await res.text() };
+    } catch (e) {
+      return { s: 0, t: "" };
+    }
+  }));
+  return new Response(JSON.stringify(out), { headers });
+}
+
 const WEB_HEADERS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type, X-TagoHub-Admin, Authorization" };
 
 /** 웹 버전: 토큰 없이 실시간 버스 도착·위치만 (proxy.js webRequest), 주소(IP)마다 분당 요청 수 제한 */
@@ -134,6 +159,7 @@ async function web(request, url, env, ctx) {
     return handleNotices(request, env);
   }
   if (request.method !== "GET") return new Response("GET only", { status: 405, headers: WEB_HEADERS });
+  if (url.pathname === "/w/batch") return webBatch(request, url, env, ctx);
   // 자료 제공처 연결 상태 (src/health.js, 30분마다 확인한 기록)
   if (url.pathname === "/w/health") return handleHealth(env);
   if (env.WEB_LIMIT && (url.pathname.startsWith("/w/shape/") || url.pathname.startsWith("/w/log/") || url.pathname.startsWith("/w/poll/") || url.pathname.startsWith("/w/gps/") || url.pathname.startsWith("/w/topis/"))) {
