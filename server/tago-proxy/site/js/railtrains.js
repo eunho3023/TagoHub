@@ -213,6 +213,7 @@ export function withDelays(net, delays) {
     r.lateSrc = "avg";
     applyLate(r);
   }
+  syncCoupled(net);
   return net;
 }
 /**
@@ -236,6 +237,7 @@ export function setTrainLate(net, no, pts) {
     applyLate(r);
     n++;
   }
+  if (n) syncCoupled(net);
   return n;
 }
 
@@ -269,9 +271,39 @@ function coupleIndex(net) {
   }
   for (const list of seg.values()) {
     if (list.length < 2) continue;
-    for (const [r, i] of list) (r.mates || (r.mates = new Map())).set(i, list.filter(([q]) => q.no !== r.no).map(([q]) => q.no));
+    for (const [r, i] of list) {
+      (r.mates || (r.mates = new Map())).set(i, list.filter(([q]) => q.no !== r.no).map(([q]) => q.no));
+      for (const [q, j] of list) if (q.no !== r.no) (r.pairs || (r.pairs = [])).push([i, q, j]);
+    }
   }
   net.coupleDone = true;
+}
+
+/** r.late 의 [k] 번째를 v 로 (평균 지연 배열을 함께 쓰고 있으면 복사해서) */
+function setLateAt(r, k, v) {
+  r.plan = r.plan || r.stops;
+  if (!r.late || r.late === r.avgLate) r.late = r.late ? [...r.late] : r.plan.map(() => 0);
+  r.late[k] = v;
+  if (!r.lateSrc) r.lateSrc = "avg";
+}
+/**
+ * 붙어 가는 구간에서는 두 열차 지연을 하나로 (사용자 보고 2026-12-10 "중련인데 따로 간다": 438·530 평균 지연이 1분 달라
+ * 고속선에서 5km 벌어져 따로 그려졌음). 짝 구간 양 끝 역에서 직접 고친 쪽 값을, 둘 다 같은 종류면 큰 값을 씀
+ */
+function syncCoupled(net) {
+  coupleIndex(net);
+  const touched = new Set();
+  for (let pass = 0; pass < 2; pass++) for (const r of net.runs) {
+    if (!r.pairs) continue;
+    for (const [i, q, j] of r.pairs) for (const d of [0, 1]) {
+      const a = r.late ? r.late[i + d] : 0, b = q.late ? q.late[j + d] : 0;
+      const ur = r.lateSrc === "user", uq = q.lateSrc === "user";
+      const v = ur && !uq ? a : uq && !ur ? b : Math.max(a, b);
+      if (a !== v) { setLateAt(r, i + d, v); touched.add(r); }
+      if (b !== v) { setLateAt(q, j + d, v); touched.add(q); }
+    }
+  }
+  for (const r of touched) applyLate(r);
 }
 
 /**
