@@ -37,7 +37,7 @@ const slot = (plan, hh, cyc, a) => ({ INT_PLAN_NO: String(plan), OPER_PLAN_HH: S
   ...Object.fromEntries(a.map((v, i) => ["A_RING_" + (i + 1) + "_PHASE_VAL", String(v)])), ...Object.fromEntries(a.map((v, i) => ["B_RING_" + (i + 1) + "_PHASE_VAL", String(v)])) });
 
 test("신호 계획: 요일(1=일요일)·특수일로 오늘 계획, 지금 시간대와 다음", () => {
-  const slots = parseSlots([slot(1, 22, 120, [60, 60]), slot(1, 6, 160, [63, 45, 52, 0]), slot(2, 0, 100, [50, 50])]);
+  const slots = parseSlots([slot(1, 22, 120, [60, 60]), slot(1, 6, 160, [63, 45, 52, 0]), slot(2, 0, 100, [50, 50]), slot(1, 0, 0, [0, 0])]);
   assert.deepEqual(slots.map((s) => [s.planNo, s.startMin, s.ringA]), [[1, 360, [63, 45, 52]], [1, 1320, [60, 60]], [2, 0, [50, 50]]]);
   const wd = parseWeekdays([{ PLAN_DY: "1", INT_PLAN_NO: "2" }, { PLAN_DY: "4", INT_PLAN_NO: "1" }]);
   const hd = parseHolidays([{ HOLY_PLAN_MM: "12", HOLY_PLAN_DD: "25", INT_PLAN_NO: "2" }, { HOLY_PLAN_MM: "0", HOLY_PLAN_DD: "0", INT_PLAN_NO: "3" }]);

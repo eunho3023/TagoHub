@@ -28,11 +28,14 @@ export function intersections() {
 const int = (v) => { const n = parseFloat(String(v ?? "").trim()); return Number.isFinite(n) ? Math.trunc(n) : null; };
 const ring = (m, r) => { const a = []; for (let i = 1; i <= 8; i++) a.push(int(m[`${r}_RING_${i}_PHASE_VAL`]) || 0); while (a.length && a[a.length - 1] <= 0) a.pop(); return a; };
 
-/** 시간대별 계획 줄 → [{planNo, startMin, cycle, offset, ringA, ringB}] (계획 번호, 시작 시각 순) */
+/**
+ * 시간대별 계획 줄 → [{planNo, startMin, cycle, offset, ringA, ringB}] (계획 번호, 시작 시각 순).
+ * 주기 0 인 줄은 빈 칸이라 뺌 (실제 자료: 신광4거리 계획 1번에 00:00 주기 0 줄이 9개 붙어 옴, 2026-12-10)
+ */
 export function parseSlots(rows) {
   return (rows || []).map((m) => {
     const plan = int(m.INT_PLAN_NO), hh = int(m.OPER_PLAN_HH);
-    if (plan == null || hh == null) return null;
+    if (plan == null || hh == null || !(int(m.INT_OPER_CYCLE_VAL) > 0)) return null;
     return { planNo: plan, startMin: hh * 60 + (int(m.OPER_PLAN_MI) || 0), cycle: int(m.INT_OPER_CYCLE_VAL) || 0, offset: int(m.INT_OPER_OFFSET_VAL) || 0, ringA: ring(m, "A"), ringB: ring(m, "B") };
   }).filter(Boolean).sort((a, b) => a.planNo - b.planNo || a.startMin - b.startMin);
 }
