@@ -479,7 +479,7 @@ async function uticRiskWeb(env, ctx) {
   const u = uticRequest(env.UTIC_API_KEY, "risk");
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   if (!u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/utic/risk");
+  const cache = caches.default, key = new Request("https://cache.tagohub/utic/risk2");
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
   try {
