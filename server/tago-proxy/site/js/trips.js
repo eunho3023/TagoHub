@@ -428,15 +428,15 @@ async function coachAll(dep, arr, day) {
 const coach = blank();
 export function coachScreen(root, chipsHtml) {
   const MAX = 30;
-  let alive = true, trips = null, failed = false, list = [], extra = [], seq = 0, wk = null, showAll = false, reachMemo = null;
+  let alive = true, trips = null, failed = false, list = [], extra = [], seq = 0, wkDb = null, showAll = false, reachMemo = null;
   terminals().then((l) => { list = l; if (coach.editing) draw(); }).catch(() => {});
   // 이어지는 곳만 보이기에 쓰는 평일 기준표 (못 받으면 거르지 않음)
-  weekdayDb().then((d) => { wk = d; if (alive && coach.editing) draw(); }).catch(() => {});
+  weekdayDb().then((d) => { wkDb = d; if (alive && coach.editing) draw(); }).catch(() => {});
   /** 지금 고르는 쪽에 보일 터미널 코드들 (반대쪽을 골랐고 그 터미널이 표에 있을 때만, 아니면 null) */
   const reachSet = (other, forward) => {
-    if (!wk || !other || showAll) return null;
+    if (!wkDb || !other || showAll) return null;
     const ids = idsOf(other, list), k = (forward ? ">" : "<") + ids.join(",");
-    if (!reachMemo || reachMemo.k !== k) reachMemo = { k, v: reachable(wk, ids, forward) };
+    if (!reachMemo || reachMemo.k !== k) reachMemo = { k, v: reachable(wkDb, ids, forward) };
     return reachMemo.v && reachMemo.v.size ? reachMemo.v : null;
   };
   const search = () => { coach.searched = true; coach.editing = null; RecentRoutes.add("coach", coach.dep, coach.arr); load(); };
@@ -455,10 +455,10 @@ export function coachScreen(root, chipsHtml) {
       const reach = reachSet(other, forward);
       // 묶음의 코드가 하나라도 이미 나왔으면 뺌 (검색으로 더 받은 시외 터미널이 목록의 묶음과 겹칠 때)
       const shown = [...list, ...groupTerminals(extra)].filter((x) => { const ids = x.ids || [x.id]; if (ids.some((i) => seen.has(i))) return false; ids.forEach((i) => seen.add(i)); return true; })
-        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other))
+        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || (express(x) === express(other) && x.id !== other.id))
         .filter((x) => !reach || (x.ids || [x.id]).some((i) => reach.has(i)));
       // 이어지는 곳만 보이는 중이면 알리고 모두 보기 (평일 기준표가 오래돼 빠진 노선이 있을 수 있음)
-      const reachNote = other && wk && (reach || showAll) ? `<p class="note">${reach ? `${esc(other.name)}${forward ? "에서 갈 수 있는" : "(으)로 올 수 있는"} 곳만 보여요 (${WEEKDAY_SOURCE} 노선) · ` : "모든 터미널을 보여요 · "}<button class="link" ${act(() => { showAll = !showAll; draw(); })}>${reach ? "모두 보기" : "갈 수 있는 곳만"}</button></p>` : "";
+      const reachNote = other && wkDb && (reach || showAll) ? `<p class="note">${reach ? `${esc(other.name)}${forward ? "에서 갈 수 있는" : "(으)로 올 수 있는"} 곳만 보여요 (${WEEKDAY_SOURCE} 노선) · ` : "모든 터미널을 보여요 · "}<button class="link" ${act(() => { showAll = !showAll; draw(); })}>${reach ? "모두 보기" : "갈 수 있는 곳만"}</button></p>` : "";
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
       const inp = drawPicker(root, coach, h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw), `<input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름·초성" value="${esc(coach.q)}" autocomplete="off">`,
         `${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
