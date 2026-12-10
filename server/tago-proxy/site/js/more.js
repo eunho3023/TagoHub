@@ -6,6 +6,7 @@ import { Theme } from "./store.js";
 import { busSearch } from "./bus.js";
 import * as Edits from "./edits.js";
 import * as Account from "./account.js";
+import { trainsNow } from "./trips.js";
 import { directionsScreen } from "./places.js";
 
 // ── 대중교통 탭: 버스·지하철·기차·고속시외·항공·여객선·도로 ──
@@ -65,7 +66,8 @@ export function settings(root) {
     (Edits.editing()
       ? `<button class="link" ${act(() => go("map"))}>지도로 가기</button><button class="link" ${act(() => { Edits.setEditing(false); draw(); })}>끝내기</button>`
       : `<button class="btn" ${act(() => { Edits.setEditing(true); go("map"); })}>지도 고치기 시작</button>`) +
-    `${Edits.hasAdminKey() ? `<button class="link" ${act(async () => { await Edits.setAdminKey(""); adminMsg = "관리자 키를 지웠어요"; draw(); })}>키 지우기</button>` : ""}</div></div>` +
+    `${Edits.hasAdminKey() ? `<button class="link" ${act(async () => { await Edits.setAdminKey(""); adminMsg = "관리자 키를 지웠어요"; draw(); })}>키 지우기</button>` : ""}</div>` +
+    `<button class="row" ${act(() => go("timefixes"))}><span class="grow"><b>시간표 고치기 제안</b><small>사람들이 보낸 버스·기차 시간 고침을 확인하고 승인해요</small></span></button></div>` +
     (adminMsg ? note(adminMsg) : ""));
   const draw = () => {
     root.innerHTML = header("설정") + sectionHead("화면 모드") +
@@ -231,3 +233,37 @@ export function noticesScreen(root) {
   loadCands();
 }
 export { noticesScreen as notices };
+
+// ── 시간표 고치기 제안 확인 (관리자, 서버 /w/timefix): 승인하면 모두에게 반영 ──
+const mm = (m) => (m == null ? "-" : String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"));
+export function timefixScreen(root) {
+  let alive = true, items = null, err = "", cur = new Map();
+  const load = async () => {
+    try { items = await Edits.pendingTimes(); err = ""; } catch (e) { items = []; err = e.message; }
+    try { const all = await trainsNow(); cur = new Map(all.map((x) => [x.no, x])); } catch (e) { /* 지금 시간표 없이 */ }
+    draw();
+  };
+  const body = (it) => {
+    if (it.kind === "train") {
+      const now = cur.get(it.id), was = new Map((now ? now.stops : []).map(([n, d, a]) => [n, [a, d]]));
+      return `<small>${it.data.map(([n, a, d]) => { const w = was.get(n), ch = !w || w[0] !== (a ?? w[0]) || w[1] !== (d ?? w[1]); return `${ch ? "<b>" : ""}${esc(n)} ${a != null ? mm(a) : ""}${a != null && d != null ? "–" : ""}${d != null ? mm(d) : ""}${ch && w ? ` (지금 ${mm(w[0])}${w[1] !== w[0] ? "–" + mm(w[1]) : ""})` : ""}${ch ? "</b>" : ""}`; }).join(" · ")}</small>`;
+    }
+    const names = { weekday: "평일", sat: "토", holi: "일·공휴일" };
+    return Object.entries(names).filter(([k]) => it.data[k]).map(([k, l]) => `<small><b>${l} 기점 출발 ${it.data[k].length}회</b> ${it.data[k].map(mm).join(" ")}</small>`).join("");
+  };
+  const decide = async (it, ok) => { try { await Edits.reviewTime(it.seq, ok); items = items.filter((x) => x !== it); } catch (e) { err = e.message; } draw(); };
+  const draw = () => {
+    if (!alive) return;
+    let h = header("시간표 고치기 제안", "관리자", { back: true });
+    if (!items) { root.innerHTML = h + note("불러오는 중..."); return; }
+    if (err) h += note(err);
+    if (!items.length) { root.innerHTML = h + note("기다리는 제안이 없어요."); return; }
+    h += note("굵은 글씨가 지금 시간표와 다른 곳이에요. 승인하면 모두의 시간표·지도에 바로 반영되고, 고친 기록이 남아 되돌릴 수 있어요.");
+    h += `<div class="list">${items.map((it) => `<div class="row col"><b>${it.kind === "train" ? `기차 ${esc(it.id)}` : `버스 노선 ${esc(it.id)}`} · ${new Date(it.at * 1000).toLocaleString("ko-KR")}</b>` +
+      body(it) + (it.note ? `<small>까닭: ${esc(it.note)}</small>` : "") +
+      `<div class="flexrow"><button class="btn" ${act(() => decide(it, true))}>승인</button><button class="link" ${act(() => decide(it, false))}>거절</button>${it.kind === "train" ? `<button class="link" ${act(() => go("traintrip", it.id))}>지금 시간표</button>` : ""}</div></div>`).join("")}</div>`;
+    root.innerHTML = h;
+  };
+  draw(); load();
+  return () => { alive = false; };
+}

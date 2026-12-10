@@ -10,7 +10,48 @@ import { isDevRequest } from "./auth.js";
 
 // group: 같은 자리 정류장 손으로 묶기. id 정류장과 data 의 정류장들을 한 점으로. data 가 [] 이면 그 정류장은 자동으로 묶지 않음(따로 떼기)
 // place: 그 밖의 지도 점(공영자전거 대여소 bike:…, 주차장 park:…, 편의시설 pl:…) 위치
-export const KINDS = ["bus", "rail", "stop", "station", "group", "place"];
+// train: 기차 시간표 고침 (열차 번호 → [[역, 도착분, 출발분], …] 정차역 전체), bustime: 버스 기점 출발 시각 고침 (노선 id → {weekday, sat, holi: [분]})
+//   둘 다 아무나 제안(src/timefix.js) → 관리자가 승인하면 여기 저장 (사용자 결정 2026-12-10)
+export const KINDS = ["bus", "rail", "stop", "station", "group", "place", "train", "bustime"];
+const TIME_KINDS = new Set(["train", "bustime"]);
+const EMPTY_BUNDLE = () => ({ v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {} });
+const MAX_MIN = 2879;
+const okMin = (m) => m === null || (Number.isInteger(m) && m >= 0 && m <= MAX_MIN);
+const STATION_RE = /^[0-9A-Za-z가-힣().·\- ]{1,20}$/;
+const BUS_DAY_KEYS = ["weekday", "sat", "holi", "weekdayDown", "satDown", "holiDown"];
+/** 시간표 고침 검사 → 저장 글자 (틀리면 null) */
+export function cleanTime(kind, id, data) {
+  if (kind === "train") {
+    if (!/^\d{1,5}$/.test(id) || !Array.isArray(data) || data.length < 2 || data.length > 80) return null;
+    const out = [];
+    let prev = -1;
+    for (const s of data) {
+      if (!Array.isArray(s) || s.length !== 3 || typeof s[0] !== "string" || !STATION_RE.test(s[0].trim())) return null;
+      const a = s[1] == null ? null : +s[1], d = s[2] == null ? null : +s[2];
+      if (!okMin(a) || !okMin(d) || (a == null && d == null)) return null;
+      const lo = a ?? d, hi = d ?? a;
+      if (lo > hi || lo < prev) return null;
+      prev = hi;
+      out.push([s[0].trim(), a, d]);
+    }
+    return JSON.stringify(out);
+  }
+  if (kind === "bustime") {
+    if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+    const out = {};
+    let n = 0;
+    for (const k of BUS_DAY_KEYS) {
+      if (data[k] == null) continue;
+      if (!Array.isArray(data[k]) || data[k].length > 300 || !data[k].every((m) => Number.isInteger(m) && m >= 0 && m <= 1799)) return null;
+      out[k] = [...new Set(data[k])].sort((a, b) => a - b);
+      n += out[k].length;
+    }
+    if (!n && !data.exact) return null;
+    if (data.exact) out.exact = true;
+    return JSON.stringify(out);
+  }
+  return null;
+}
 const MAX_GROUP = 8;
 const ID_RE = /^[0-9A-Za-z가-힣_().,·:\- ]{1,40}$/;
 const LINE_KINDS = new Set(["bus", "rail"]);
@@ -29,7 +70,7 @@ export function isAdmin(request, env) {
 }
 
 let made = false;
-async function ensure(db) {
+export async function ensureEdits(db) {
   if (made) return;
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS edits (kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (kind, id)) WITHOUT ROWID"),
@@ -48,6 +89,7 @@ export function clean(kind, id, data) {
   if (!KINDS.includes(kind)) return null;
   if (typeof id !== "string" || !ID_RE.test(id)) return null;
   if (data === null) return "";
+  if (TIME_KINDS.has(kind)) return cleanTime(kind, id, data);
   if (kind === "group") {
     if (!Array.isArray(data) || data.length > MAX_GROUP || !data.every((x) => typeof x === "string" && ID_RE.test(x) && x !== id)) return null;
     return JSON.stringify([...new Set(data)]);
@@ -67,7 +109,7 @@ export function clean(kind, id, data) {
 
 /** 저장된 줄들 → 내보낼 모양 */
 export function bundle(rows) {
-  const out = { v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {} };
+  const out = EMPTY_BUNDLE();
   for (const r of rows) {
     if (!out[r.kind]) continue;
     out[r.kind][r.id] = LINE_KINDS.has(r.kind) ? r.data : JSON.parse(r.data);
@@ -83,8 +125,8 @@ async function hashIp(ip) {
 
 export async function handleEdits(request, env, ctx, path = "/w/edits") {
   if (path === "/w/edits/check") return new Response(JSON.stringify({ ok: isAdmin(request, env) }), { status: isAdmin(request, env) ? 200 : 403, headers: { ...HEAD, "Cache-Control": "no-store" } });
-  if (!env.DB) return new Response(JSON.stringify({ v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {} }), { headers: HEAD });
-  await ensure(env.DB);
+  if (!env.DB) return new Response(JSON.stringify(EMPTY_BUNDLE()), { headers: HEAD });
+  await ensureEdits(env.DB);
   if (request.method === "GET") {
     // 고치면 바로 모두에게 보이게 저장(캐시)하지 않음. 대신 판 번호(고친 기록 마지막 번호)가 같으면 목록 없이 204 로 짧게
     const v = (await env.DB.prepare("SELECT MAX(seq) AS v FROM edit_log").first())?.v || 0;
@@ -105,19 +147,28 @@ export async function handleEdits(request, env, ctx, path = "/w/edits") {
   } catch { return new Response("bad json", { status: 400, headers: HEAD }); }
   const data = clean(body?.kind, body?.id, body?.data ?? null);
   if (data == null) return new Response("bad edit", { status: 400, headers: HEAD });
-  const now = Math.floor(Date.now() / 1000);
-  const prev = await env.DB.prepare("SELECT data FROM edits WHERE kind = ? AND id = ?").bind(body.kind, body.id).first();
   const who = await hashIp(request.headers.get("CF-Connecting-IP") || "unknown");
-  const write = data === ""
-    ? env.DB.prepare("DELETE FROM edits WHERE kind = ? AND id = ?").bind(body.kind, body.id)
-    : env.DB.prepare("INSERT OR REPLACE INTO edits (kind, id, data, at) VALUES (?, ?, ?, ?)").bind(body.kind, body.id, data, now);
-  await env.DB.batch([
-    write,
-    env.DB.prepare("INSERT INTO edit_log (kind, id, data, prev, at, who) VALUES (?, ?, ?, ?, ?, ?)").bind(body.kind, body.id, data || null, prev?.data ?? null, now, who),
-  ]);
-  const v = (await env.DB.prepare("SELECT MAX(seq) AS v FROM edit_log").first())?.v || 0;
+  const { now, v } = await writeEdit(env.DB, body.kind, body.id, data, who);
   return new Response(JSON.stringify({ ok: true, at: now, v }), { headers: HEAD });
 }
+
+/** 검사한 고침(clean 결과, "" 면 지우기)을 저장하고 기록에 남김 → {now, v} (승인한 시간표 제안도 이것으로, src/timefix.js) */
+export async function writeEdit(db, kind, id, data, who) {
+  await ensureEdits(db);
+  const now = Math.floor(Date.now() / 1000);
+  const prev = await db.prepare("SELECT data FROM edits WHERE kind = ? AND id = ?").bind(kind, id).first();
+  const write = data === ""
+    ? db.prepare("DELETE FROM edits WHERE kind = ? AND id = ?").bind(kind, id)
+    : db.prepare("INSERT OR REPLACE INTO edits (kind, id, data, at) VALUES (?, ?, ?, ?)").bind(kind, id, data, now);
+  await db.batch([
+    write,
+    db.prepare("INSERT INTO edit_log (kind, id, data, prev, at, who) VALUES (?, ?, ?, ?, ?, ?)").bind(kind, id, data || null, prev?.data ?? null, now, who),
+  ]);
+  const v = (await db.prepare("SELECT MAX(seq) AS v FROM edit_log").first())?.v || 0;
+  return { now, v };
+}
+
+export { hashIp, HEAD as EDIT_HEAD };
 
 /** 테스트용: 폴리라인 글자 → 점 */
 export const points = (poly) => decode(poly, 5);

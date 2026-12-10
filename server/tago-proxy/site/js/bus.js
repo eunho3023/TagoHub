@@ -8,6 +8,7 @@ import * as B from "./busdata.js";
 import { Alight } from "./alight.js";
 import { Arrive } from "./arrive.js";
 import * as Edits from "./edits.js";
+import { parseTimes, dayKey, busFixPayload } from "./timecalc.js";
 import { tidyRoad } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
@@ -372,21 +373,62 @@ const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + Str
 /** 우리가 옮기지 못하는 시간표(완주 고산북부권 등)는 원본 사이트로 (busdata.js OUTSIDE_TIMES) */
 const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.city) : []).map((x) => `<a class="link pad" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)} ›</a>`).join("");
 
+const DAY_KEY_NAME = { weekday: "평일(월~금)", sat: "토요일", holi: "일요일·공휴일" };
+
 export function stopTable(root, p) {
   let alive = true, day = isoDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
   const plans = new Map();   // 노선 id → {sum, offset} (예상 시간표 재료)
+  // 시간표 고치기 (사용자 요청 2026-12-10): null | {rid: 노선 id 또는 null(고르는 중), text, noteText, msg, busy}
+  let fixing = null;
+  const fixHtml = (head, rows) => {
+    const fixable = sums.filter((s) => plans.get(s.id) && plans.get(s.id).baseOffset != null);
+    if (!fixing.rid) {
+      return head + note("고칠 노선을 골라 주세요. 이 정류장에서 시각을 고치면 다른 정류장 시각은 기점에서 걸리는 시간(거리)에 맞춰 함께 바뀌어요.") +
+        (fixable.length ? `<div class="list">${fixable.map((s) => `<button class="row" ${act(() => {
+          fixing.rid = s.id;
+          fixing.text = rows.filter((r) => r.s.id === s.id).map((r) => hhmm(r.m) === "00:00" && r.m >= 1440 ? "24:00" : (r.m >= 1440 ? `${Math.floor(r.m / 60)}:${String(r.m % 60).padStart(2, "0")}` : hhmm(r.m))).join(" ");
+          draw();
+        })}><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span><span class="grow"><small>${esc([s.start, s.end].filter(Boolean).join(" → ") || "")}</small></span></button>`).join("")}</div>`
+          : note("이 정류장에서 고칠 수 있는 노선을 아직 불러오는 중이거나, 노선 정류장 정보가 없어요.")) +
+        `<button class="link pad" ${act(() => { fixing = null; draw(); })}>취소</button>`;
+    }
+    const s = sums.find((x) => x.id === fixing.rid), plan = plans.get(fixing.rid), key = dayKey(day);
+    const off = Math.round(plan.baseOffset || 0), admin = Edits.isAdmin();
+    return head + `<div class="list"><div class="row col"><b><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span> ${esc(DAY_KEY_NAME[key])} · 이 정류장 시각</b>` +
+      `<small>기점에서 이 정류장까지 약 ${off}분으로 계산해요. 저장되면 기점 출발 = 이 시각 − ${off}분, 다른 정류장은 거리에 맞춰 함께 바뀌어요.</small>` +
+      `<textarea id="fixtimes" rows="6" placeholder="06:10 06:40 07:10 …">${esc(fixing.text || "")}</textarea>` +
+      `<input id="fixnote" type="text" maxlength="300" placeholder="고친 까닭 (예: 정류장 안내판 사진 기준)" value="${esc(fixing.noteText || "")}">` +
+      `<div class="flexrow"><button class="btn" ${act(() => sendFix(s, plan, key))}>${admin ? "바로 고치기 (관리자)" : "고치기 제안 보내기"}</button><button class="link" ${act(() => { fixing.rid = null; draw(); })}>다른 노선</button><button class="link" ${act(() => { fixing = null; draw(); })}>취소</button></div>` +
+      (fixing.msg ? note(fixing.msg) : "") + (admin ? "" : `<small>관리자가 확인하면 모두에게 반영돼요.</small>`) + `</div></div>`;
+  };
+  const sendFix = async (s, plan, key) => {
+    if (fixing.busy) return;
+    fixing.text = root.querySelector("#fixtimes")?.value || "";
+    fixing.noteText = root.querySelector("#fixnote")?.value || "";
+    const { times, bad } = parseTimes(fixing.text);
+    if (bad.length) { fixing.msg = `읽지 못한 시각이 있어요: ${bad.slice(0, 5).join(", ")} (예: 06:10)`; draw(); return; }
+    const cur = plan.sum && plan.sum.deps ? plan.sum.deps : { weekday: B.plannedTimes(plan.sum, 0, 1), sat: B.plannedTimes(plan.sum, 0, 6), holi: B.plannedTimes(plan.sum, 0, 7) };
+    const payload = busFixPayload(times, plan.baseOffset, key, cur);
+    fixing.busy = true; fixing.msg = "보내는 중..."; draw();
+    try {
+      if (Edits.isAdmin()) { await Edits.save("bustime", s.id, payload); fixing = null; plans.delete(s.id); B.plannedFor(stop, s).then((x) => { if (x) plans.set(s.id, x); draw(); }); return; }
+      await Edits.suggestTime("bustime", s.id, payload, `${stop.name} 정류장 ${DAY_KEY_NAME[key]} 기준. ${fixing.noteText}`.trim());
+      fixing.msg = "보냈어요. 관리자가 확인하면 모두에게 반영돼요."; fixing.busy = false; draw();
+    } catch (e) { fixing.busy = false; fixing.msg = e.message; draw(); }
+  };
   const draw = () => {
     if (!alive) return;
     const head = header(stop ? stop.name : "정류장", "정류장 시간표 · 지난 운행 기록 + 예상", { back: true }) +
       outsideLinks(stop) + `<div class="seg">${DAY_NAMES.map((n, i) => `<button class="${day === i + 1 ? "on" : ""}" ${act(() => { day = i + 1; draw(); })}>${n}</button>`).join("")}</div>`;
     if (!log || !sums) { root.innerHTML = head + note("불러오는 중..."); return; }
+    const editBtn = `<button class="link pad" ${act(() => { fixing = { rid: null }; draw(); })}>✎ 시간표 고치기</button>`;
     const noOf = new Map(sums.map((s) => [s.id, s]));
     // 노선마다 이 요일 시간표 → 여러 날(2일 넘게) 같은 무렵에 기록된 운행만
     const rows = [], recorded = new Set();
     let recDays = 0;
     for (const [rid, mins] of Object.entries(log)) {
       const s = noOf.get(rid);
-      if (!s) continue;
+      if (!s || Edits.busTimeFix(rid)) continue;   // 고친 시간표가 있으면 기록 대신 그것
       const t = B.timetable(mins, day);
       recDays = Math.max(recDays, t.days);
       for (const sl of t.slots) if (sl.days >= 2) { rows.push({ m: sl.expected, early: sl.earliest, late: sl.latest, days: sl.days, of: t.days, s }); recorded.add(rid); }
@@ -398,14 +440,17 @@ export function stopTable(root, p) {
       const { sum, offset, downOffset } = plans.get(s.id);
       if (!sum) continue;
       const ts = B.plannedTimes(sum, offset, day, downOffset);
-      if (ts.length) { if (sum.deps) officialCount++; else estCount++; }
+      if (ts.length && !sum.fixed) { if (sum.deps) officialCount++; else estCount++; }
       for (const m of ts) rows.push({ m, est: true, s, sum });
     }
     rows.sort((a, b) => a.m - b.m || naturalCompare(a.s.no, b.s.no));
+    if (fixing) { root.innerHTML = fixHtml(head, rows); return; }
+    const fixedCount = new Set(rows.filter((r) => r.sum && r.sum.fixed).map((r) => r.s.id)).size;
     const today = day === isoDay(), sn = seoulNow(), nowMin = sn.h * 60 + sn.mi;
     let html = head + note(`기록: 최근 6주 동안 버스가 이 정류장을 지난 시각 중 여러 날 같은 무렵에 온 운행 (${DAY_NAMES[day - 1]}요일 기록 ${recDays}일).` +
       (officialCount ? ` ~ 표시 중 노선 ${officialCount}개는 지자체 공식 배차시간표(기점 출발 시각)에 이 정류장까지 걸리는 시간을 더한 시각이에요.` : "") +
-      (estCount ? ` ~ 표시 중 노선 ${estCount}개는 첫차·막차·배차 간격으로 계산한 예상 시각이라 실제와 다를 수 있어요.` : ""));
+      (estCount ? ` ~ 표시 중 노선 ${estCount}개는 첫차·막차·배차 간격으로 계산한 예상 시각이라 실제와 다를 수 있어요.` : "") +
+      (fixedCount ? ` ✎ 표시 노선 ${fixedCount}개는 사람들이 고친 시간표예요.` : "")) + editBtn;
     if (failed) html += note("지난 운행 기록을 받지 못해 예상 시각만 보여 줘요.");
     if (!rows.length) {
       html += note("아직 이 요일 기록이 모자라고, 계산할 첫차·막차 정보도 없어요.");
@@ -421,7 +466,7 @@ export function stopTable(root, p) {
     for (const r of rows) { const h = Math.floor(r.m / 60) % 24; if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(r); }
     html += `<div class="list">${[...byHour.entries()].map(([h, list]) => `<div class="row col"><b>${String(h).padStart(2, "0")}시</b><span class="ttimes">${list.map((r) => {
       const tip = r.est && r.sum.deps ? `${r.sum.source || "공식 배차시간표"} 출발 시각 + 이 정류장까지 걸리는 시간 (예상)` : r.est ? `예상 · 기점 첫차 ${r.sum.first || "?"} 막차 ${r.sum.last || "?"}${B.intervalOn(r.sum, day) > 0 ? " 배차 " + B.intervalOn(r.sum, day) + "분" : ""}` : `${hhmm(r.early)}~${hhmm(r.late)} · ${r.days}일 기록`;
-      return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(tip)}"><b>${r.est ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
+      return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(r.sum && r.sum.fixed ? "고친 시간표 출발 시각 + 이 정류장까지 걸리는 시간" : tip)}"><b>${r.sum && r.sum.fixed ? "✎" : r.est ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
     }).join(" ")}</span></div>`).join("")}</div>`;
     root.innerHTML = html;
     if (today) root.querySelector(`.tt:not(.muted)`)?.scrollIntoView({ block: "center" });

@@ -1314,16 +1314,25 @@ export async function plannedFor(stop, rt) {
       sum = { ...(sum || {}), first: fmt(deps.weekday[0]), last: fmt(deps.weekday[deps.weekday.length - 1]), deps, source: deps.source };
     }
   }
+  // 사람이 고친 기점 출발 시각 (시간표 고치기 제안을 관리자가 승인, src/timefix.js): 공식·예상 시각 대신 이것.
+  // 정류장마다 시각은 이 출발 시각 + 기점에서 걸리는 시간(거리)으로 다시 계산됨
+  const fix = Edits.busTimeFix(rt.id);
+  if (fix) {
+    const all = [...(fix.weekday || []), ...(fix.sat || []), ...(fix.holi || [])].sort((a, b) => a - b);
+    const fmt = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+    const keepDown = sum && sum.deps ? Object.fromEntries(["weekdayDown", "satDown", "holiDown"].filter((k) => sum.deps[k]).map((k) => [k, sum.deps[k]])) : {};
+    sum = { ...(sum || {}), first: all.length ? fmt(all[0]) : (sum && sum.first) || null, last: all.length ? fmt(all[all.length - 1]) : (sum && sum.last) || null, deps: { ...keepDown, ...fix, source: "고친 시간표" }, source: "고친 시간표", fixed: true };
+  }
   if (!sum || !sum.first) return alightOnly ? { alightOnly: true, sum: null, offset: null, downOffset: null } : null;
-  if (alightOnly) return { alightOnly: true, sum, offset: offsetMinutes(r.stops, own), downOffset: null };
+  if (alightOnly) return { alightOnly: true, sum, offset: offsetMinutes(r.stops, own), baseOffset: offsetMinutes(r.stops, own), downOffset: null };
   const offset = offsetMinutes(r.stops, ids);
   if (offset == null) return null;
   // 주요 정류장 통과 시각표가 있으면 (대구·제주) 이 정류장 시각을 바로 계산. 방향별 표 여러 개면 정류장 순서가 맞는 표만
-  if (sum.deps && Array.isArray(sum.deps.tables) && sum.deps.tables.length) {
+  if (!sum.fixed && sum.deps && Array.isArray(sum.deps.tables) && sum.deps.tables.length) {
     const i = r.stops.findIndex((s) => ids.has(s.id) || ids.has(currentId(s.id || "")));
     const dayTimes = (key) => [...new Set(sum.deps.tables.filter((t) => (t.days || []).includes(key)).flatMap((t) => timesAtStop(t, r.stops, i)))].sort((a, b) => a - b);
     const at = { weekday: dayTimes("weekday"), sat: dayTimes("sat"), holi: dayTimes("holi") };
-    if (at.weekday.length || at.sat.length) return { sum: { ...sum, deps: { ...at, source: sum.deps.source } }, offset: 0, downOffset: null };
+    if (at.weekday.length || at.sat.length) return { sum: { ...sum, deps: { ...at, source: sum.deps.source } }, offset: 0, baseOffset: offset, downOffset: null };
   }
   // 종점에서도 출발하는 노선: 종점(회차) 정류장 뒤쪽이면 종점 출발 버스는 회차점부터 걸리는 시간
   let downOffset = null;
@@ -1333,7 +1342,7 @@ export async function plannedFor(stop, rt) {
     const turn = endName ? r.stops.findIndex((s, k) => k > 0 && sameName(normName(s.name), endName)) : -1;
     if (turn > 0) downOffset = offsetMinutes(r.stops, ids, turn);
   }
-  return { sum, offset, downOffset };
+  return { sum, offset, baseOffset: offset, downOffset };
 }
 
 /** 정류장 방면: 이 정류장을 지나는 노선에서 바로 다음 정류장 이름 (노선 몇 개를 보고 가장 많이 나온 것). 모르면 null */

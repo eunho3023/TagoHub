@@ -13,6 +13,7 @@ import { noteInterest, pollCron, pollStatus } from "./poll.js";
 import { handleJeonjuTime, handleBusTime } from "./timetable.js";
 import { handleReport } from "./report.js";
 import { handleEdits } from "./edits.js";
+import { handleTimefix } from "./timefix.js";
 import { handleNotices } from "./notices.js";
 import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
@@ -147,6 +148,14 @@ async function web(request, url, env, ctx) {
       if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
     }
     return handleEdits(request, env, ctx, url.pathname);
+  }
+  // 시간표 고치기 제안 (src/timefix.js): 아무나 제안, 관리자가 승인. 보내기(POST)는 주소마다 분당 제한
+  if (url.pathname === "/w/timefix" || url.pathname === "/w/timefix/review") {
+    if (request.method === "POST" && env.WEB_LIMIT) {
+      const { success } = await env.WEB_LIMIT.limit({ key: "timefix:" + (request.headers.get("CF-Connecting-IP") || "unknown") });
+      if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
+    }
+    return handleTimefix(request, env, ctx, url.pathname);
   }
   // 공지 후보 (src/newsalert.js): 관리자만, 뉴스에서 찾은 교통 파업·운행 중단
   if (url.pathname === "/w/notices/candidates") return handleCandidates(request, env, ctx);

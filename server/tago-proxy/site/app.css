@@ -394,3 +394,6 @@ textarea:focus { border-color: var(--primary); }
 .linepills { flex: none; display: flex; gap: 6px; padding: 4px 16px 8px; overflow-x: auto; background: var(--surface); }
 .linepills button { flex: none; padding: 4px 12px; border-radius: 999px; border: 2px solid var(--c); color: var(--c); background: var(--surface); font-weight: 700; font-size: 14px; white-space: nowrap; }
 .linepills button.on { background: var(--c); color: #fff; cursor: default; }
+/* 기차 시간 고치기 칸 (traintimes.js) */
+.tin { display: flex; flex-direction: column; align-items: flex-start; margin-left: 8px; }
+.tin input { width: auto; padding: 6px 8px; margin: 0; }

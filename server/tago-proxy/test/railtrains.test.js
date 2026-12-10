@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, meters, railNet, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, meters, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -319,4 +319,13 @@ test("중련: 평균 지연이 달라도 함께 가는 구간은 같은 지연�
   // 한쪽을 직접 고치면 짝도 그 값 (함께 가는 구간)
   setTrainLate(net, "438", { 가: 0 });
   assert.deepEqual(r530.late.slice(1), [0, 0, 0]);
+});
+
+test("고친 기차 시간표를 지도 계획에 씌움 (지연보다 먼저)", () => {
+  const net = railNet(TIMETABLE, STATIONS);
+  assert.equal(applyTrainFixes(net, { 1201: [["가", null, 630], ["다", 650, null]], 999: [["가", null, 1], ["다", 2, null]] }), 1);
+  const r = net.runs.find((x) => x.no === "1201");
+  assert.deepEqual(r.stops, [["가", 630, 630], ["다", 650, 650]]);
+  assert.equal(railPositions(net, { iso: 1, sec: 640 * 60 }).some((p) => p.no === "1201"), true);
+  assert.equal(railPositions(net, { iso: 1, sec: 605 * 60 }).some((p) => p.no === "1201"), false);
 });

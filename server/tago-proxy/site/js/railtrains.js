@@ -179,6 +179,23 @@ function railAt(net, r, m) {
   return null;
 }
 
+/**
+ * 사람이 고친 기차 시간표 (edits.js trainFix, 관리자가 승인한 제안): {열차 번호: [[역, 도착|null, 출발|null], …]} 를 그 번호 열차 계획에 씌움.
+ * 지연(withDelays)보다 먼저 불러야 함. 고친 열차 수를 돌려줌
+ */
+export function applyTrainFixes(net, fixes) {
+  let n = 0;
+  for (const r of (net && net.runs) || []) {
+    const f = fixes && fixes[r.no];
+    if (!Array.isArray(f)) continue;
+    const stops = f.map(([nm, a, d]) => [trainNorm(trainDisplay(nm)), d ?? a, a ?? d]).filter(([k]) => net.coords.has(k));
+    if (stops.length < 2) continue;
+    r.stops = stops; r.plan = stops; r.dest = trainDisplay(f[f.length - 1][0]); r.fixed = true;
+    n++;
+  }
+  return n;
+}
+
 /** 계획 정차역에 역마다 늦은 분을 더함 (늦춘 뒤에도 도착 ≤ 출발, 앞 역 출발 ≤ 뒤 역 도착) */
 function shifted(plan, late) {
   let prev = -Infinity;

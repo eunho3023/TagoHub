@@ -3,8 +3,8 @@
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead, sideOf } from "./trainpos.js";
-import { clockKST, railNet, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
-import { placeFix } from "./edits.js";
+import { clockKST, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
+import { placeFix, trainFixes, ready as editsReady } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
@@ -396,7 +396,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     railAsked = true;
     // 선로 모양 파일이 없으면(예전 자료) 역을 이어 그림
     Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv"), cachedText("data/files/rail_paths.tsv").catch(() => "")])
-      .then(([t, s, p]) => { rail = withDelays(applyMyLate(railNet(t, s, p)), railLate); if (alive) onChange(); }).catch(() => { railAsked = false; });
+      .then(async ([t, s, p]) => { const net = railNet(t, s, p); await editsReady().catch(() => null); applyTrainFixes(net, trainFixes()); rail = withDelays(applyMyLate(net), railLate); if (alive) onChange(); }).catch(() => { railAsked = false; });
     // 최근 2주 평균 지연 (없거나 못 받으면 계획 시각 그대로)
     getJson("w/ov/train/delays").then((d) => { railLate = d; if (rail) { withDelays(rail, d); if (alive) onChange(); } }).catch(() => { /* 계획 시각 그대로 */ });
     Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => { metro = metroData(t, p); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
