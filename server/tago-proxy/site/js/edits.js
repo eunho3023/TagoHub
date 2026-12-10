@@ -34,7 +34,7 @@ export async function setAdminKey(k) {
   try { localStorage.setItem(ADMIN_KEY, k); } catch (e) { /* 못 씀 */ }
   return true;
 }
-const EMPTY = { v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {} };
+const EMPTY = { v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {} };
 
 const POLL_MS = 15000;
 const listeners = new Set();
@@ -89,6 +89,33 @@ export function busFix(id) { return (data && id && data.bus[id]) || null; }
 export function groupEdits() { return (data && data.group) || {}; }
 /** 이 정류장에 손으로 고친 묶음 (없으면 null, 따로 뗀 것이면 []) */
 export function groupFix(id) { const g = groupEdits(); return (id && Array.isArray(g[id]) && g[id]) || null; }
+/** 승인된 기차 시간표 고침: 열차 번호 → [[역, 도착분|null, 출발분|null], …] (없으면 null) */
+export function trainFix(no) { return (data && no != null && data.train && data.train[String(no)]) || null; }
+export function trainFixes() { return (data && data.train) || {}; }
+/** 승인된 버스 기점 출발 시각 고침: 노선 id → {weekday, sat, holi: [분], exact?} (없으면 null) */
+export function busTimeFix(id) { return (data && id && data.bustime && data.bustime[id]) || null; }
+
+// ── 시간표 고치기 제안 (서버 src/timefix.js): 아무나 보내고 관리자가 승인 ──
+/** 제안 보내기. kind "train" | "bustime" */
+export async function suggestTime(kind, id, payload, noteText) {
+  const r = await fetch(BASE + "w/timefix", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, id, data: payload, note: noteText || "" }) });
+  if (!r.ok) throw new Error(r.status === 429 ? "오늘은 더 보낼 수 없어요. 내일 다시 보내 주세요" : r.status === 400 ? "시각을 확인해 주세요 (앞 역보다 늦어야 해요)" : "보내지 못했어요 (" + r.status + ")");
+  return true;
+}
+/** 관리자: 기다리는 제안 [{seq, kind, id, data, note, at}] */
+export async function pendingTimes() {
+  const r = await fetch(BASE + "w/timefix", { headers: await authHeaders(), cache: "no-store" });
+  if (!r.ok) throw new Error(r.status === 403 ? "관리자만 볼 수 있어요" : "받지 못했어요 (" + r.status + ")");
+  return (await r.json()).items || [];
+}
+/** 관리자: 승인(ok) 또는 거절. 승인하면 고친 목록을 다시 받음 */
+export async function reviewTime(seq, ok) {
+  const r = await fetch(BASE + "w/timefix/review", { method: "POST", headers: { "Content-Type": "application/json", ...(await authHeaders()) }, body: JSON.stringify({ seq, ok }) });
+  if (!r.ok) throw new Error(r.status === 409 ? "이미 처리된 제안이에요" : r.status === 403 ? "관리자만 할 수 있어요" : "처리하지 못했어요 (" + r.status + ")");
+  if (ok) await ready(true);
+  return true;
+}
+
 /** 인천 정류장 id 새·옛 번호(ICB3·4 ↔ ICB1·2)를 같은 것으로 (busdata.js legacyId 와 같음, 순환 import 를 피해 여기 따로) */
 const legacyKey = (id) => { const s = String(id || ""); return /^ICB[34]/.test(s) ? "ICB" + (s[3] === "3" ? "1" : "2") + s.slice(4) : s; };
 /** 다른 정류장 기록에 [id] 를 함께 묶을 정류장으로 적어 둔 정류장 id 들 */

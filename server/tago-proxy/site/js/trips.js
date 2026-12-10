@@ -7,6 +7,8 @@ import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
+import { go } from "./nav.js";
+import * as Edits from "./edits.js";
 import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
@@ -173,7 +175,7 @@ export function tripList(root, list, now, row) {
 export const nowMin = (st) => { if (st.day) return -1; const t = seoulNow(); return t.h * 60 + t.mi; };
 
 // ── 기차 ──
-const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
+export const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
 let trainsP = null, stationsP = null;
 function trains() {
   if (!trainsP) trainsP = cachedText("data/files/train_timetable.tsv").then((t) => t.split("\n").map((l) => {
@@ -186,7 +188,22 @@ function trains() {
   }).filter(Boolean));
   return trainsP;
 }
-function trainStations() {
+/**
+ * 승인된 기차 시간표 고침(edits.js trainFix: [[역, 도착|null, 출발|null], …])을 그 번호 열차에 씌움 (평일·토·일 모두).
+ * 시간표 화면·역 시간표·열차 정차역이 모두 이것을 씀
+ */
+export function withTrainFix(x) {
+  const f = Edits.trainFix(x.no);
+  if (!f) return x;
+  const stops = f.map(([n, a, d]) => [n, d ?? a, a ?? d]);
+  return { ...x, stops, keys: stops.map((s) => norm(s[0])), fixed: true };
+}
+/** 기차 시간표 (고친 것 반영) */
+export async function trainsNow() {
+  const [all] = await Promise.all([trains(), Edits.ready().catch(() => null)]);
+  return all.map(withTrainFix);
+}
+export function trainStations() {
   if (!stationsP) stationsP = Promise.all([trains(), cachedText("data/files/train_stations.tsv")]).then(([tr, t]) => {
     const known = new Set(tr.flatMap((x) => x.keys)), seen = new Set();
     return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NAT"))
@@ -194,7 +211,7 @@ function trainStations() {
   });
   return stationsP;
 }
-function runsOn(remark, d) {
+export function runsOn(remark, d) {
   const r = remark.replace(/^실적/, "");
   if (r === "평일") return d < 6;
   if (r === "토") return d === 6;
@@ -282,7 +299,7 @@ export function trainScreen(root, chipsHtml) {
     if (!train.dep || !train.arr) return;
     const t = dayOf(train), d = isoDay(t);
     let all = [];
-    try { all = await trains(); trips = directTrips(all, d, train.dep, train.arr); } catch (e) { failed = true; trips = []; }
+    try { all = await trainsNow(); trips = directTrips(all, d, train.dep, train.arr); } catch (e) { failed = true; trips = []; }
     // 직통이 없으면 환승 경로를 바로 찾아 줌 (앱과 같음)
     if (!failed && !trips.length) { transfers = trainTransfers(all, d, train.dep, train.arr); showTransfers = true; }
     draw();
@@ -319,7 +336,7 @@ export function trainScreen(root, chipsHtml) {
   const onPick = () => { if (alive) draw(); };
   window.addEventListener("trainpick", onPick);
   const transferHtml = () => {
-    if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trains(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
+    if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trainsNow(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
     if (!transfers.length) return note("환승 1회로 갈 수 있는 열차를 찾지 못했어요. 2회 이상 환승이 필요하거나 그날 운행이 없을 수 있어요.");
     const now = nowMin(train), leg = (x) => `${[x.kind, x.no].filter(Boolean).join(" ")} ${clock(x.depMin)}→${clock(x.arrMin)}`;
@@ -355,9 +372,12 @@ export function trainScreen(root, chipsHtml) {
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (failed) return done(note("시간표를 받지 못했어요. " + tryLater()));
     if (!trips.length) return done(note(`${train.dep} → ${train.arr} 그날 직통 열차가 시간표에 없어요`) + transferHtml());
-    const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)}</small></span>
+    // 역 시간표·열차 정차역 (사용자 요청 2026-12-10 "버스 시간표처럼 역 누르면 정차·출발 시간")
+    const dd = train.day || 0;
+    const stLinks = `<div class="flexrow"><button class="link pad" ${act(() => go("trainstation", train.dep, { day: dd }))}>${esc(train.dep)}역 시간표</button><button class="link pad" ${act(() => go("trainstation", train.arr, { day: dd }))}>${esc(train.arr)}역 시간표</button></div>`;
+    const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)} · <button class="link" ${act(() => go("traintrip", x.no, { day: dd }))}>정차역 ›</button></small></span>
       <span class="right"><b class="sm">${esc([x.kind, x.no].filter(Boolean).join(" "))}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done(r.html + transferHtml());
+    done(stLinks + r.html + transferHtml());
     if (!showTransfers && !pickedTrain()) r.after();
   }
   train.searched && train.dep && train.arr ? load() : draw();
