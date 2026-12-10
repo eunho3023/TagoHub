@@ -304,3 +304,19 @@ test("간선 열차: 고른 역부터 지연 고치기 (앞은 평균 그대로,
   p = at(621 * 60);
   assert.ok(p.stops[1][2] >= p.stops[0][1]);
 });
+
+test("중련: 평균 지연이 달라도 함께 가는 구간은 같은 지연으로 묶여 점 하나 (438·530)", () => {
+  const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.5", "N3\t다\t\t36.0\t128.0", "N4\t라\t\t36.3\t127.0"].join("\n");
+  const tt = ["438\tKTX-산천\t실적평일\t가@600;나@620;다@640", "530\tKTX-산천\t실적평일\t라@580;가@600;나@620;다@640"].join("\n");
+  const net = withDelays(railNet(tt, st), { trains: { 438: { 가: 0, 나: 1, 다: 2 }, 530: { 라: 0, 가: 2, 나: 2, 다: 3 } } });
+  const ps = coupleTrains(net, railPositions(net, { iso: 1, sec: 610 * 60 }));
+  assert.equal(ps.length, 1);
+  const r438 = net.runs.find((r) => r.no === "438"), r530 = net.runs.find((r) => r.no === "530");
+  assert.deepEqual(r438.late, [2, 2, 3]);
+  assert.deepEqual(r530.late, [0, 2, 2, 3]);
+  // 평균 배열은 그대로
+  assert.deepEqual(r438.avgLate, [0, 1, 2]);
+  // 한쪽을 직접 고치면 짝도 그 값 (함께 가는 구간)
+  setTrainLate(net, "438", { 가: 0 });
+  assert.deepEqual(r530.late.slice(1), [0, 0, 0]);
+});
