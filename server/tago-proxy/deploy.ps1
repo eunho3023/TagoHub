@@ -273,6 +273,12 @@ $preload = (Get-ChildItem (Join-Path $dist 'js') -Filter '*.js' -File | Where-Ob
 $indexHtml = [IO.File]::ReadAllText($indexPath)
 $appTag = '  <script type="module" src="js/app.js"></script>'
 if ($indexHtml.Contains($appTag)) { [IO.File]::WriteAllText($indexPath, $indexHtml.Replace($appTag, $preload + "`n" + $appTag), (New-Object Text.UTF8Encoding $false)) }
+# 화면 파일 이름에 내용 해시를 붙여 dist/a/ 에 (tools/hash_assets.py): 브라우저·서비스 워커(site/sw.js)가 오래 저장해 두고 바로 씀.
+# 못 하면 배포를 멈춤 (index.html 이 없는 파일을 가리키면 화면이 안 열리므로)
+if ($py) {
+    & $py (Join-Path $PSScriptRoot 'tools\hash_assets.py') $dist
+    if ($LASTEXITCODE -ne 0) { Write-Host '  화면 파일 이름 바꾸기에 실패해 배포를 멈췄어요. 아무것도 올리지 않았어요.' -ForegroundColor Red; exit 1 }
+} else { Write-Host '  파이썬이 없어 화면 파일을 해시 이름으로 바꾸지 못했어요 (예전처럼 js/ 를 늘 새로 확인)' -ForegroundColor Yellow }
 Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
 [IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`nwindow.TAGOHUB_KAKAO_JS_KEY = `"$jsKey`";`n", (New-Object Text.UTF8Encoding $false))
 # Pages 설정 (데이터베이스 번호가 들어가 저장소에는 안 올림: .gitignore)
