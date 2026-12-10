@@ -168,12 +168,12 @@ function railAt(net, r, m) {
     // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례), nextMin = 다음 역 도착
     if (m >= ta && m < tb) {
       const { at, dir } = along(hopPath(net, a, b, r.kind), (m - ta) / Math.max(0.01, tb - ta));
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null, run: r };
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null, latePts: r.latePts || null, run: r };
     }
     // 다음 역에 서 있음 (도착 ~ 출발)
     if (i + 2 < s.length && m >= tb && m < s[i + 1][1]) {
       const { at, dir } = along(hopPath(net, b, s[i + 2][0], r.kind), 0);
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null, run: r };
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null, latePts: r.latePts || null, run: r };
     }
   }
   return null;
@@ -216,16 +216,23 @@ export function withDelays(net, delays) {
   return net;
 }
 /**
- * 사용자가 고친 오늘 지연 (사용자 요청 2026-12-10 "지연이 없을 때도 있다"): 이 열차 번호를 모든 역에서 [min]분 늦게 (0 = 정시).
- * null 이면 고친 것을 지우고 평균 지연(있으면)으로. 고친 열차 수를 돌려줌
+ * 사용자가 고친 오늘 지연 (사용자 요청 2026-12-10 "지연이 없을 때도 있다", "고른 역부터 정시일 수도").
+ * [pts] = {역: 분}: 그 역부터 다음 고친 역 전까지 그 분만큼 늦게 (0 = 정시), 처음 고친 역 앞은 평균 지연(없으면 0) 그대로.
+ * 숫자면 모든 역을 그 분으로, null 이면 고친 것을 지우고 평균 지연으로. 고친 열차 수를 돌려줌
  */
-export function setTrainLate(net, no, min) {
+export function setTrainLate(net, no, pts) {
   let n = 0;
   for (const r of (net && net.runs) || []) {
     if (String(r.no) !== String(no)) continue;
     r.plan = r.plan || r.stops;
-    if (min == null) { r.late = r.avgLate || null; r.lateSrc = r.avgLate ? "avg" : null; }
-    else { r.late = r.plan.map(() => Math.max(0, Math.round(min))); r.lateSrc = "user"; }
+    if (pts == null) { r.late = r.avgLate || null; r.lateSrc = r.avgLate ? "avg" : null; r.latePts = null; }
+    else {
+      const P = typeof pts === "number" ? { [r.plan[0][0]]: pts } : pts;
+      let cur = null;
+      r.late = r.plan.map(([n], i) => { if (Number.isFinite(P[n])) cur = Math.max(0, Math.round(P[n])); return cur != null ? cur : r.avgLate ? r.avgLate[i] : 0; });
+      r.lateSrc = "user";
+      r.latePts = P;
+    }
     applyLate(r);
     n++;
   }

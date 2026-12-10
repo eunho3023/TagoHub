@@ -389,7 +389,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const LATE_KEY = "tagohub.trainLate";
   const today = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
   const myLate = () => { try { const v = JSON.parse(localStorage.getItem(LATE_KEY) || "null"); return v && v.d === today() && v.m ? v.m : {}; } catch (e) { return {}; } };
-  const saveLate = (no, min) => { const m = myLate(); if (min == null) delete m[no]; else m[no] = min; try { localStorage.setItem(LATE_KEY, JSON.stringify({ d: today(), m })); } catch (e) { /* 못 씀 */ } };
+  const saveLate = (no, pts) => { const m = myLate(); if (pts == null) delete m[no]; else m[no] = pts; try { localStorage.setItem(LATE_KEY, JSON.stringify({ d: today(), m })); } catch (e) { /* 못 씀 */ } };
   const applyMyLate = (net) => { for (const [no, min] of Object.entries(myLate())) setTrainLate(net, no, min); return net; };
   const loadTrains = () => {
     if (railAsked || !L("train")) return;
@@ -448,8 +448,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`, ...(cp ? [`시각·정차역은 ${p.no} 기준`] : [])],
       avgLate: !!p.late && !user, userLate: user,
       // 오늘 지연 고치기 (열차 카드 단추, trainpick.js): 지금 더한 분, 평균 지연(있으면), 고치기
-      lateCtl: { min: late || 0, user, avg: p.avgLate ? p.avgLate[p.nextIdx] : null,
-        set: (min) => { if (!rail) return; for (const no of cp ? cp.nos : [p.no]) { saveLate(no, min); setTrainLate(rail, no, min); } if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
+      // 역마다: names·late(지금 더한 분)·avg(평균)·pts(고친 역 {역: 분}), set(pts | null)
+      lateCtl: { no: p.no, names: p.plan.map((s) => s[0]), late: p.late || p.plan.map(() => 0), avg: p.avgLate || null, pts: p.latePts || {}, user, nextIdx: Math.min(p.nextIdx, last),
+        set: (pts) => { if (!rail) return; for (const no of cp ? cp.nos : [p.no]) { saveLate(no, pts); setTrainLate(rail, no, pts); } if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
       // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
       stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) };
   }
