@@ -251,6 +251,9 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .toolrow { display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: var(--surface); justify-content: space-between; }
 .segs { display: flex; gap: 6px; padding: 6px 16px; background: var(--surface); }
 .toolrow .segs { padding: 0; }
+/* 옆으로 미는 줄 (정류장에 서는 버스가 많을 때 잘리거나 번호가 두 줄로 꺾이지 않게) */
+.chiprow { justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.chiprow > * { flex: 0 0 auto; white-space: nowrap; }
 .segs button { padding: 5px 12px; border-radius: 8px; color: var(--muted); font-size: 14px; }
 .segs button.on { background: var(--text); color: var(--surface); font-weight: 700; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
