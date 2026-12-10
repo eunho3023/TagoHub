@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { parseWeekday, weekdayTrips } from "../site/js/coachweekday.js";
+import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips } from "../site/js/coachweekday.js";
 
 const SAMPLE = [
   "V\t202503",
@@ -34,4 +34,23 @@ test("실제 자료: 전주시외터미널 → 유성복합 (국토교통부 API
   assert.equal(t[0].depMin, 7 * 60 + 5);
   assert.ok(t.every((x) => x.arrMin > x.depMin && x.arrMin - x.depMin < 180));
   assert.ok(weekdayTrips(db, "NAEK020", "NAEK600").length >= 50);   // 센트럴시티 → 전주 고속
+});
+
+test("같은 이름·시·도 터미널은 하나로 묶고, 고속과 시외는 따로", () => {
+  const rows = ["NAEK600", "NAEK601", "NAEK602"].map((id) => ({ id, name: "전주", region: "전북", lat: 35.83, lng: 127.13 }))
+    .concat([{ id: "NAEK609", name: "전주시외", region: "전북" }, { id: "NAI5493301", name: "전주", region: "전북" }, { id: "NAEK700", name: "부산", region: "부산" }]);
+  const g = groupTerminals(rows);
+  assert.deepEqual(g.map((x) => [x.name, x.ids]), [["전주", ["NAEK600", "NAEK601", "NAEK602"]], ["전주시외", ["NAEK609"]], ["전주", ["NAI5493301"]], ["부산", ["NAEK700"]]]);
+  assert.equal(g[0].id, "NAEK600");
+  // 예전에 저장한 최근 조회(ids 없음)도 묶음으로
+  assert.deepEqual(idsOf({ id: "NAEK602", name: "전주" }, g), ["NAEK600", "NAEK601", "NAEK602"]);
+  assert.deepEqual(idsOf({ id: "NAX1" }, g), ["NAX1"]);
+  assert.deepEqual(codePairs(["A", "B"], ["B", "C"]), [["A", "B"], ["A", "C"], ["B", "C"]]);
+  assert.equal(codePairs(["a", "b", "c", "d", "e", "f"], ["1", "2", "3", "4", "5", "6"]).length, 30);
+});
+
+test("조합마다 받은 편 합치기: 같은 시각·등급은 하나(요금 있는 것), 시각 차례", () => {
+  const m = mergeTrips([[{ depMin: 600, arrMin: 780, grade: "우등", fare: null }, { depMin: 420, arrMin: 600, grade: "일반", fare: 18000 }],
+    [], [{ depMin: 600, arrMin: 780, grade: "우등", fare: 27000 }, { depMin: 600, arrMin: 780, grade: "일반", fare: 18000 }]]);
+  assert.deepEqual(m.map((x) => [x.depMin, x.grade, x.fare]), [[420, "일반", 18000], [600, "우등", 27000], [600, "일반", 18000]]);
 });
