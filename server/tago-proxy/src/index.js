@@ -485,7 +485,8 @@ async function uticRiskWeb(env, ctx) {
   try {
     const res = await upstreamFetch(u.url, {}, env);
     const items = res.ok ? uticRisks(await res.text()) : null;
-    if (!items) throw new Error("HTTP " + res.status);
+    // 빈 목록도 실패로 (저장하지 않음): 중계를 못 거치면 UTIC 가 "허용된 IP 아님"을 결과 없음처럼 줘서 30분 동안 빈 레이어였음 (2026-12-10)
+    if (!items || !items.length) throw new Error(items ? "empty" : "HTTP " + res.status);
     const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + u.ttl } });
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
