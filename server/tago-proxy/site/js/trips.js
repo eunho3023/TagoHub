@@ -336,7 +336,7 @@ export function trainScreen(root, chipsHtml) {
       const shown = stations.filter((s) => !q || norm(s.name).includes(q) || nameHit(s.name, q) || sidoMatch(s.region, q));
       const rank = (a, b) => (nameStarts(norm(a.name), q) ? 0 : 1) - (nameStarts(norm(b.name), q) ? 0 : 1) || a.name.length - b.name.length;
       const inp = drawPicker(root, train, h + pickTop(train, train.dep, train.arr, redraw), `<input id="q" type="search" placeholder="${train.editing === "dep" ? "출발역" : "도착역"} 이름·초성" value="${esc(train.q)}" autocomplete="off">`,
-        `${reachNote}${sortBar(draw)}<div class="list">${pickRows(shown, q, (s) => s.region, rank, (s, d) => `<button class="row" ${act(() => {
+        `${sortBar(draw)}<div class="list">${pickRows(shown, q, (s) => s.region, rank, (s, d) => `<button class="row" ${act(() => {
           train[train.editing] = s.name;
           // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
           train.editing = train.editing === "dep" && !train.arr ? "arr" : null; train.q = "";
@@ -461,7 +461,7 @@ export function coachScreen(root, chipsHtml) {
       const reachNote = other && wkDb && (reach || showAll) ? `<p class="note">${reach ? `${esc(other.name)}${forward ? "에서 갈 수 있는" : "(으)로 올 수 있는"} 곳만 보여요 (${WEEKDAY_SOURCE} 노선) · ` : "모든 터미널을 보여요 · "}<button class="link" ${act(() => { showAll = !showAll; draw(); })}>${reach ? "모두 보기" : "갈 수 있는 곳만"}</button></p>` : "";
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
       const inp = drawPicker(root, coach, h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw), `<input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름·초성" value="${esc(coach.q)}" autocomplete="off">`,
-        `${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
+        `${reachNote}${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
           if (coach.editing === "dep") { coach.dep = x; if (coach.arr && express(coach.arr) !== express(x)) coach.arr = null; coach.editing = coach.arr ? null : "arr"; }
           else { coach.arr = x; coach.editing = null; }
           coach.q = ""; extra = []; showAll = false; coach.editing ? draw() : redraw();
