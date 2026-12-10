@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -168,6 +168,7 @@ async function web(request, url, env, ctx) {
   }
   if (url.pathname === "/w/ov/cctv/fresh") return cctvFresh(request, url, env, ctx);
   if (url.pathname === "/w/its/event") return itsEventWeb(request, env, ctx);
+  if (url.pathname === "/w/utic/risk") return uticRiskWeb(env, ctx);
   if (url.pathname === "/w/dam") return hrfcoWeb(env, ctx, "dam", damMerge);
   if (url.pathname === "/w/river") return hrfcoWeb(env, ctx, "waterlevel", riverMerge);
   if (url.pathname.startsWith("/w/ov/")) return ovWeb(request, url, env, ctx);
@@ -447,21 +448,50 @@ async function cctvFresh(request, url, env, ctx) {
  * {at, items:[…]} 로 5분 저장. 지도 범위는 화면이 거름 (전국 300건 남짓이라 나눠 묻는 것보다 한 번이 싸다)
  */
 async function itsEventWeb(request, env, ctx) {
-  const r = itsEventRequest(env.ITS_API_KEY);
+  const r = itsEventRequest(env.ITS_API_KEY), u = uticRequest(env.UTIC_API_KEY, "incidents");
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
-  if (!r) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/" + r.cacheKey);
+  if (!r && !u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/its/event/all3");
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  // 국가교통정보센터(고속도로·국도·일부 시군도) + UTIC 돌발정보(경찰청·지자체 시내 도로, 2026-12-10). 하나만 돼도 씀
+  const get = async (req, parse) => {
+    if (!req) return null;
+    const res = await upstreamFetch(req.url, {}, env);
+    const items = res.ok ? parse(await res.text()) : null;
+    if (!items) throw new Error("HTTP " + res.status);
+    return items;
+  };
+  const [its, utic] = await Promise.allSettled([get(r, itsEvents), get(u, uticEvents)]);
+  const items = [...(its.status === "fulfilled" && its.value ? its.value : []), ...(utic.status === "fulfilled" && utic.value ? utic.value : [])];
+  const bad = (x) => (x.status === "rejected" ? String(x.reason && x.reason.message || x.reason).slice(0, 60) : null);
+  const got = { its: its.status === "fulfilled" && its.value ? its.value.length : bad(its), utic: utic.status === "fulfilled" && utic.value ? utic.value.length : bad(utic) };
+  if (!items.length) return new Response(JSON.stringify({ at: null, items: [], got }), { status: 502, headers });
+  // 한쪽이 안 됐으면 1분만 저장 (곧 다시 물음)
+  const ttl = typeof got.its === "number" && (!u || typeof got.utic === "number") ? 300 : 60;
+  const out = new Response(JSON.stringify({ at: Date.now(), items, got }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + ttl } });
+  ctx.waitUntil(cache.put(key, out.clone()));
+  return out;
+}
+
+/** 웹 지도 도로 위험 (/w/utic/risk, proxy.js uticRisks): UTIC 도로위험상황예보 전국을 30분 저장 */
+async function uticRiskWeb(env, ctx) {
+  const u = uticRequest(env.UTIC_API_KEY, "risk");
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/utic/risk");
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
   try {
-    const res = await upstreamFetch(r.url, {}, env);
-    const items = res.ok ? itsEvents(await res.text()) : null;
+    const res = await upstreamFetch(u.url, {}, env);
+    const items = res.ok ? uticRisks(await res.text()) : null;
     if (!items) throw new Error("HTTP " + res.status);
-    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + u.ttl } });
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
-    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).slice(0, 80) }), { status: 502, headers });
+    // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
+    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
   }
 }
 

@@ -565,6 +565,69 @@ export function itsEvents(text) {
   return out;
 }
 /**
+ * 도시교통정보센터 UTIC 개방데이터 (키는 서버 비밀 값 UTIC_API_KEY). 등록한 IP 에서만 답해서 국내 중계(집 노트북)를 거침 (krrelay.js RELAY_HOSTS).
+ * incidents: 돌발정보 XML (경찰청·지자체 시내 도로 공사·사고·통제, 2026-12-10 153건), risk: 도로위험상황예보 JSON (1,189곳)
+ */
+export function uticRequest(key, kind) {
+  if (!key || !key.trim()) return null;
+  const path = { incidents: "/guide/imsOpenData.do", risk: "/guide/getRoadAccJson.do" }[kind];
+  return path ? { url: "https://www.utic.go.kr" + path + "?key=" + encodeURIComponent(key.trim()), ttl: kind === "risk" ? 1800 : 300 } : null;
+}
+/** "2026년 12월 10일  14시 03분" → "2026-12-10 14:03" (못 읽으면 null) */
+const uticTime = (s) => { const m = /(\d{4})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})\D+(\d{1,2})/.exec(String(s || "")); return m ? `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")} ${m[4].padStart(2, "0")}:${m[5].padStart(2, "0")}` : null; };
+/** UTIC 돌발 유형 → 국가교통정보센터와 같은 이름 (1 사고, 2 공사, 5 통제. 사고 중 8 고장·9 장애물은 기타돌발) */
+const uticKind = (t, sub) => (t === "1" ? (sub === "8" || sub === "9" ? "기타돌발" : "교통사고") : t === "2" ? "공사" : t === "5" ? "통제" : null);
+/**
+ * UTIC 돌발정보 XML → 국가교통정보센터 itsEvents 와 같은 꼴 [{road, kind, detail, lat, lng, msg, from, to, lanes, src}].
+ * 고속도로(정보원 H000, 한국도로공사)는 국가교통정보센터에도 있어 뺌. 못 읽으면 null
+ */
+export function uticEvents(xml) {
+  const text = String(xml || "");
+  if (!/<result>/.test(text)) return null;
+  const tag = (r, t) => { const m = new RegExp(`<${t}>([\\s\\S]*?)</${t}>`).exec(r); return m ? m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim() : ""; };
+  const out = [], seen = new Set();
+  for (const m of text.matchAll(/<record>([\s\S]*?)<\/record>/g)) {
+    const r = m[1];
+    if (tag(r, "sourceCode") === "H000") continue;
+    const kind = uticKind(tag(r, "incidenteTypeCd"), tag(r, "incidenteSubTypeCd"));
+    if (!kind) continue;
+    const lat = parseFloat(tag(r, "locationDataY")), lng = parseFloat(tag(r, "locationDataX"));
+    if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
+    // 제목 "[공사] 제2자유로 킨텍스3교지하차도 산염교" 의 머리표는 떼고, 여러 건을 ", [공사] …" 로 이은 것은 " · " 로
+    const msg = tag(r, "incidentTitle").replace(/^\[[^\]]{1,6}\]\s*/, "").replace(/,\s*\[[^\]]{1,6}\]\s*/g, " · ").trim();
+    const k = `${lat.toFixed(4)},${lng.toFixed(4)}|${msg}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const lane = tag(r, "lane");
+    out.push({ road: tag(r, "roadName") || null, kind, detail: null, lat: +lat.toFixed(6), lng: +lng.toFixed(6), msg: msg || null,
+      from: uticTime(tag(r, "startDate")), to: uticTime(tag(r, "endDate")), lanes: /차로/.test(lane) ? lane : null, src: "UTIC" });
+  }
+  return out;
+}
+/** 강수 형태 (기상청 PTY 와 같은 값): 1 비, 2 비/눈, 3 눈, 4 소나기, 5 빗방울, 6 빗방울·눈날림, 7 눈날림 */
+const PTY = { 1: "비", 2: "비·눈", 3: "눈", 4: "소나기", 5: "빗방울", 6: "빗방울·눈날림", 7: "눈날림" };
+/**
+ * UTIC 도로위험상황예보 JSON → [{id, grade, lat, lng, addr, rain, mm, temp}] (rain: 강수 형태 글, mm: 시간당 강수량, temp: 기온 ℃).
+ * 등급 B·C·E (2026-12-10 B 1,144 · C 44 · E 1, 뜻을 밝힌 문서는 못 찾음: 글자 순서대로 높다고 봄). 못 읽으면 null
+ */
+export function uticRisks(text) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  if (!j || !Array.isArray(j.items)) return j && /^0[14]$/.test(String(j.resultCode)) ? [] : null;
+  const out = [], seen = new Set();
+  for (const x of j.items) {
+    const lat = parseFloat(x.LOCATION_Y), lng = parseFloat(x.LOCATION_X);
+    if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
+    const id = String(x.SAFEDATA_ID || `${lat},${lng}`);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
+    out.push({ id, grade: String(x.GRADE || "").trim() || null, lat: +lat.toFixed(6), lng: +lng.toFixed(6),
+      addr: String(x.ADDRESS_NEW || x.ADDRESS_JIBUN || "").trim() || null, rain: PTY[String(x.PTY || "").trim()] || null, mm: num(x.RN1), temp: num(x.TH1) });
+  }
+  return out;
+}
+/**
  * 웹 지도 댐 방류 (/w/dam): 한강홍수통제소 오픈API. 키가 주소 안에 들어감 (api.hrfco.go.kr/<키>/dam/…).
  * info: 댐 이름·관리 기관·위치 (68곳, 하루 저장), list: 10분 자료 (56곳, 저수위·유입량·총방류량). 키는 서버 비밀 값 HRFCO_API_KEY
  */
