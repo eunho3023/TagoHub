@@ -241,3 +241,11 @@ test("중계: 국가교통정보센터는 CCTV 목록·돌발상황(9443 /cctvIn
   assert.equal(allowedTarget("http://openapi.its.go.kr:9443/cctvInfo"), false);
   assert.equal(allowedTarget("https://apis.data.go.kr:9443/1613000/x"), false);
 });
+
+test("중계: UTIC 신호 계획은 http 이 길만", () => {
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo?serviceKey=x"), true);
+  assert.equal(allowedTarget("https://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo"), false);
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr/tsi/admin"), false);
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr:8080/tsi/api/PlanCrossRoadInfoService/x"), false);
+  assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do"), false);
+});

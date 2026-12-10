@@ -604,11 +604,47 @@ export function uticEvents(xml) {
   }
   return out;
 }
+/** UTIC 신호 개방 데이터를 주는 지역 (인천·대구, 앱 SignalPlans.REGIONS 와 같음) */
+export const SIGNAL_REGIONS = new Set(["L02", "L29"]);
+/** 교차로 신호 계획 세 가지: 시간대별 주기·현시, 요일 계획, 특수일 계획 */
+export const SIGNAL_OPS = { op: "getPlanCROPInfo", wd: "getPlanCRWDInfo", hd: "getPlanCRHDInfo" };
+/** UTIC 신호 계획 한 쪽 주소 (http 만 됨, 한 쪽에 100줄까지). 키·지역·이름이 이상하면 null */
+export function sigPlanUrl(key, op, region, name, page = 1) {
+  const k = String(key || "").trim();
+  if (!k || !SIGNAL_OPS[op] || !SIGNAL_REGIONS.has(region) || !name || name.length > 40) return null;
+  const q = new URLSearchParams({ type: "json", srchCTId: region, srchCRNm: name, pageNo: String(page), numOfRows: "100" });
+  return `http://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/${SIGNAL_OPS[op]}?serviceKey=${k.includes("%") ? k : encodeURIComponent(k)}&${q}`;
+}
+const SIG_KEEP = /^(INT_PLAN_NO|OPER_PLAN_HH|OPER_PLAN_MI|INT_OPER_CYCLE_VAL|INT_OPER_OFFSET_VAL|[AB]_RING_[1-8]_PHASE_VAL|PLAN_DY|HOLY_PLAN_MM|HOLY_PLAN_DD)$/;
+/** 신호 계획 답(첫 칸은 머리) → {pages, rows: 이 교차로 번호 줄(필요한 칸만)}. 못 읽거나 오류면 null */
+export function sigPlanRows(text, intNo) {
+  let j;
+  try { j = JSON.parse(text); } catch { return null; }
+  if (!Array.isArray(j) || !j.length || String(j[0].resultCode ?? "") !== "0") return null;
+  const rows = [];
+  for (const m of j.slice(1)) {
+    if (!m || String(m.INT_NO ?? "").trim() !== intNo) continue;
+    const o = {};
+    for (const [k, v] of Object.entries(m)) if (SIG_KEEP.test(k)) o[k] = v;
+    rows.push(o);
+  }
+  return { pages: Math.max(1, parseInt(j[0].totPage, 10) || 1), rows };
+}
+
 /** 강수 형태 (기상청 PTY 와 같은 값): 1 비, 2 비/눈, 3 눈, 4 소나기, 5 빗방울, 6 빗방울·눈날림, 7 눈날림 */
 const PTY = { 1: "비", 2: "비·눈", 3: "눈", 4: "소나기", 5: "빗방울", 6: "빗방울·눈날림", 7: "눈날림" };
+/** 위험 요소 (UTIC roadAcc_Code.xlsx S_CD) */
+const RISK_KIND = { SF20202: "안전거리 미확보", SF20204: "과속", SF20302: "급커브(굽은 도로)", SF20304: "급경사(내리막)", SF20306: "미끄러운 도로",
+  SF20309: "침수", SF20310: "비", SF20311: "눈", SF20313: "결빙" };
 /**
- * UTIC 도로위험상황예보 JSON → [{id, grade, lat, lng, addr, rain, mm, temp}] (rain: 강수 형태 글, mm: 시간당 강수량, temp: 기온 ℃).
- * 등급 B·C·E (2026-12-10 B 1,144 · C 44 · E 1, 뜻을 밝힌 문서는 못 찾음: 글자 순서대로 높다고 봄). 못 읽으면 null
+ * 등급 → [단계(1 경미, 2 주의, 3 위험), 날씨]. UTIC 「도로위험상황예보서비스 개선」 2025 기준 (A~D 비, E~H 비·눈, I~L 눈; 각각 경미·주의·주의·위험).
+ * 그 전 기준(A~G)과 글자가 겹쳐도 지금 주는 값은 2025 기준
+ */
+export const RISK_GRADE = { A: [1, "비"], B: [2, "비"], C: [2, "비"], D: [3, "비"], E: [1, "비·눈"], F: [2, "비·눈"], G: [2, "비·눈"], H: [3, "비·눈"],
+  I: [1, "눈"], J: [2, "눈"], K: [2, "눈"], L: [3, "눈"] };
+/**
+ * UTIC 도로위험상황예보 JSON → [{id, kind, level, grade, wx, lat, lng, addr, rain, mm, temp}]
+ * (kind: 위험 요소 "급경사(내리막)", level: 1 경미·2 주의·3 위험, wx: 등급의 날씨, rain: 지금 강수 형태, mm: 시간당 강수량, temp: 기온 ℃). 못 읽으면 null
  */
 export function uticRisks(text) {
   let j;
@@ -622,8 +658,10 @@ export function uticRisks(text) {
     if (seen.has(id)) continue;
     seen.add(id);
     const num = (v) => { const n = parseFloat(v); return Number.isFinite(n) ? n : null; };
-    out.push({ id, grade: String(x.GRADE || "").trim() || null, lat: +lat.toFixed(6), lng: +lng.toFixed(6),
-      addr: String(x.ADDRESS_NEW || x.ADDRESS_JIBUN || "").trim() || null, rain: PTY[String(x.PTY || "").trim()] || null, mm: num(x.RN1), temp: num(x.TH1) });
+    const grade = String(x.GRADE || "").trim() || null, g = RISK_GRADE[grade] || null;
+    out.push({ id, kind: RISK_KIND[String(x.S_CD || "").trim()] || null, level: g ? g[0] : null, grade, wx: g ? g[1] : null,
+      lat: +lat.toFixed(6), lng: +lng.toFixed(6), addr: String(x.ADDRESS_NEW || x.ADDRESS_JIBUN || "").trim() || null,
+      rain: PTY[String(x.PTY || "").trim()] || null, mm: num(x.RN1), temp: num(x.TH1) });
   }
   return out;
 }

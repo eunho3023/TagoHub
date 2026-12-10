@@ -114,9 +114,11 @@ test("UTIC 도로위험 예보: 좌표·등급·날씨, 같은 id 는 하나", (
     { SAFEDATA_ID: "L3", GRADE: "C", PTY: "3", TH1: "-2", LOCATION_X: 128.6, LOCATION_Y: 35.8, ADDRESS_JIBUN: "대구 수성구" },
   ] });
   assert.deepEqual(uticRisks(j), [
-    { id: "L1", grade: "B", lat: 37.5921, lng: 126.9675, addr: "서울특별시 종로구 창의문로 119", rain: "비", mm: 0.5, temp: 3 },
-    { id: "L3", grade: "C", lat: 35.8, lng: 128.6, addr: "대구 수성구", rain: "눈", mm: null, temp: -2 },
+    { id: "L1", kind: null, level: 2, grade: "B", wx: "비", lat: 37.5921, lng: 126.9675, addr: "서울특별시 종로구 창의문로 119", rain: "비", mm: 0.5, temp: 3 },
+    { id: "L3", kind: null, level: 2, grade: "C", wx: "비", lat: 35.8, lng: 128.6, addr: "대구 수성구", rain: "눈", mm: null, temp: -2 },
   ]);
+  const k = uticRisks(JSON.stringify({ resultCode: "00", items: [{ SAFEDATA_ID: "x", S_CD: "SF20304", GRADE: "L", LOCATION_X: 127, LOCATION_Y: 37 }] }))[0];
+  assert.deepEqual([k.kind, k.level, k.wx], ["급경사(내리막)", 3, "눈"]);
   assert.deepEqual(uticRisks(JSON.stringify({ resultCode: "01", resultMsg: "데이터가 존재하지 않습니다" })), []);
   assert.equal(uticRisks("<html>"), null);
 });
