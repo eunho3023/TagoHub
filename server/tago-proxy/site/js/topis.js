@@ -3,7 +3,7 @@
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead, sideOf } from "./trainpos.js";
-import { clockKST, railNet, withDelays, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
+import { clockKST, railNet, withDelays, setTrainLate, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
@@ -385,12 +385,18 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const timer = setInterval(refresh, 120000);
   // 시간표 열차: 파일은 켰을 때 한 번 받고(이 브라우저에 저장), 자리는 5초마다 다시 계산 (서버 요청 없음)
   let rail = null, metro = null, railAsked = false, railLate = null;
+  // 사용자가 고친 오늘 열차 지연 (이 기기, 한국 날짜가 바뀌면 버림): {d: "YYYY-MM-DD", m: {열차번호: 분}}
+  const LATE_KEY = "tagohub.trainLate";
+  const today = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const myLate = () => { try { const v = JSON.parse(localStorage.getItem(LATE_KEY) || "null"); return v && v.d === today() && v.m ? v.m : {}; } catch (e) { return {}; } };
+  const saveLate = (no, min) => { const m = myLate(); if (min == null) delete m[no]; else m[no] = min; try { localStorage.setItem(LATE_KEY, JSON.stringify({ d: today(), m })); } catch (e) { /* 못 씀 */ } };
+  const applyMyLate = (net) => { for (const [no, min] of Object.entries(myLate())) setTrainLate(net, no, min); return net; };
   const loadTrains = () => {
     if (railAsked || !L("train")) return;
     railAsked = true;
     // 선로 모양 파일이 없으면(예전 자료) 역을 이어 그림
     Promise.all([cachedText("data/files/train_timetable.tsv"), cachedText("data/files/train_stations.tsv"), cachedText("data/files/rail_paths.tsv").catch(() => "")])
-      .then(([t, s, p]) => { rail = withDelays(railNet(t, s, p), railLate); if (alive) onChange(); }).catch(() => { railAsked = false; });
+      .then(([t, s, p]) => { rail = withDelays(applyMyLate(railNet(t, s, p)), railLate); if (alive) onChange(); }).catch(() => { railAsked = false; });
     // 최근 2주 평균 지연 (없거나 못 받으면 계획 시각 그대로)
     getJson("w/ov/train/delays").then((d) => { railLate = d; if (rail) { withDelays(rail, d); if (alive) onChange(); } }).catch(() => { /* 계획 시각 그대로 */ });
     Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => { metro = metroData(t, p); if (alive) onChange(); }).catch(() => { /* 파일 없음: 간선 열차만 */ });
@@ -435,10 +441,14 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   function railInfo(p) {
     // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
     const s0 = p.plan[0], s1 = p.plan[p.plan.length - 1], last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
-    const lateTxt = late == null ? "" : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
+    const user = p.lateSrc === "user";
+    const lateTxt = late == null ? "" : user ? (late > 0 ? ` · 오늘 ${late}분 늦음 (직접 고침)` : " · 오늘 정시 (직접 고침)") : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
     return { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[2] % 1440)} 도착`,
       (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],
-      avgLate: !!p.late,
+      avgLate: !!p.late && !user, userLate: user,
+      // 오늘 지연 고치기 (열차 카드 단추, trainpick.js): 지금 더한 분, 평균 지연(있으면), 고치기
+      lateCtl: { min: late || 0, user, avg: p.avgLate ? p.avgLate[p.nextIdx] : null,
+        set: (min) => { if (!rail) return; saveLate(p.no, min); setTrainLate(rail, p.no, min); if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
       // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
       stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) };
   }

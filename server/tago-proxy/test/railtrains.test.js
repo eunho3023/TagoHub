@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, meters, railNet, withDelays, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, meters, railNet, withDelays, setTrainLate, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -239,4 +239,29 @@ test("간선 열차: 최근 2주 평균 지연을 더한 자리, 카드용 계�
   assert.deepEqual(q.stops, q.plan);
   // 지연 자료가 없으면 아무것도 바꾸지 않음
   assert.equal(railPositions(withDelays(railNet(TIMETABLE, STATIONS), null), { iso: 1, sec: 613 * 60 }).find((x) => x.no === "1201").late, null);
+});
+
+test("간선 열차: 오늘 지연을 직접 고침 (정시·분), 지우면 평균으로, 평균 자료가 늦게 와도 고친 값 유지", () => {
+  const net = railNet(TIMETABLE, STATIONS);
+  const at = (sec) => railPositions(net, { iso: 1, sec }).find((p) => p.no === "1201");
+  assert.equal(setTrainLate(net, "1201", 10), 1);
+  let p = at(613 * 60);
+  assert.equal(p.lateSrc, "user");
+  assert.deepEqual(p.late, [10, 10, 10]);
+  assert.deepEqual(p.stops[1], ["나", 622, 622]);
+  // 평균 지연 자료가 뒤에 와도 고친 값 그대로
+  withDelays(net, { trains: { 1201: { 나: 3, 다: 5 } } });
+  assert.deepEqual(at(613 * 60).late, [10, 10, 10]);
+  // 정시로
+  setTrainLate(net, "1201", 0);
+  p = at(613 * 60);
+  assert.deepEqual(p.stops, p.plan);
+  assert.equal(p.lateSrc, "user");
+  // 지우면 평균대로
+  setTrainLate(net, "1201", null);
+  p = at(613 * 60);
+  assert.equal(p.lateSrc, "avg");
+  assert.deepEqual(p.late, [0, 3, 5]);
+  assert.deepEqual(p.avgLate, [0, 3, 5]);
+  assert.equal(setTrainLate(net, "없는열차", 5), 0);
 });

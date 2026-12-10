@@ -267,6 +267,10 @@ small.blue { color: var(--primary); }
 .eta-m.soon { color: var(--soon); }
 .shead.live { background: var(--bg); color: var(--primary); font-weight: 700; }
 .flexrow { display: flex; align-items: center; gap: 8px; }
+/* 열차 카드 오늘 지연 고치기 (trainpick.js) */
+.latectl { margin: 8px 0 4px; }
+.latectl .flexrow, .picked-train .latectl .flexrow { gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.pillbtn.on { background: var(--text); color: var(--surface); border-color: var(--text); }
 .cbars { display: flex; align-items: flex-end; gap: 1px; height: 56px; margin-top: 8px; }
 .cbars i { flex: 1; display: block; }
 .cticks { display: flex; justify-content: space-between; }

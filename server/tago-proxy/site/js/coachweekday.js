@@ -78,3 +78,33 @@ export function mergeTrips(lists) {
   }
   return [...by.values()].sort((a, b) => a.depMin - b.depMin);
 }
+
+/**
+ * 고른 터미널과 이어지는 터미널 코드들 (평일 기준표의 노선으로): forward 면 [ids] 에서 타고 갈 수 있는 곳, 아니면 [ids] 로 올 수 있는 곳.
+ * 고른 터미널이 표에 없으면 null (거르지 않음). 사용자 요청 2026-12-10: 출발을 고르면 거기서 못 가는 도착은 안 보이게, 거꾸로도
+ */
+export function reachable(db, ids, forward = true) {
+  const mine = new Set();
+  for (const id of ids) for (const s of db.term.get(id) || []) mine.add(s);
+  if (!mine.size) return null;
+  if (!db.legs) db.legs = db.trips.map((t) => t.legs.split(";").map((x) => +x.split("@")[0]));
+  if (!db.stopTerms) {
+    db.stopTerms = new Map();
+    for (const [id, stops] of db.term) for (const s of stops) (db.stopTerms.get(s) || db.stopTerms.set(s, []).get(s)).push(id);
+  }
+  const stops = new Set();
+  for (const legs of db.legs) {
+    if (forward) {
+      const i = legs.findIndex((s) => mine.has(s));
+      if (i >= 0) for (let k = i + 1; k < legs.length; k++) stops.add(legs[k]);
+    } else {
+      let j = -1;
+      for (let k = legs.length - 1; k >= 0; k--) if (mine.has(legs[k])) { j = k; break; }
+      for (let k = 0; k < j; k++) stops.add(legs[k]);
+    }
+  }
+  const out = new Set();
+  for (const s of stops) for (const id of db.stopTerms.get(s) || []) out.add(id);
+  for (const id of ids) out.delete(id);
+  return out;
+}

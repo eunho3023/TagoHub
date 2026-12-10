@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips } from "../site/js/coachweekday.js";
+import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "../site/js/coachweekday.js";
 
 const SAMPLE = [
   "V\t202503",
@@ -53,4 +53,13 @@ test("조합마다 받은 편 합치기: 같은 시각·등급은 하나(요금 
   const m = mergeTrips([[{ depMin: 600, arrMin: 780, grade: "우등", fare: null }, { depMin: 420, arrMin: 600, grade: "일반", fare: 18000 }],
     [], [{ depMin: 600, arrMin: 780, grade: "우등", fare: 27000 }, { depMin: 600, arrMin: 780, grade: "일반", fare: 18000 }]]);
   assert.deepEqual(m.map((x) => [x.depMin, x.grade, x.fare]), [[420, "일반", 18000], [600, "우등", 27000], [600, "일반", 18000]]);
+});
+
+test("이어지는 터미널: 출발에서 갈 수 있는 곳 / 도착으로 올 수 있는 곳, 표에 없으면 null", () => {
+  const db = parseWeekday(["V\t1", "M\tA\t1", "M\tB\t2", "M\tC\t3", "M\tD\t4", "M\tE\t5", "T\tr1\t1@600@600;2@650@640;3@700@700", "T\tr2\t4@600@600;2@700@690", "T\tr3\t5@600@600;1@700@700"].join("\n"));
+  assert.deepEqual([...reachable(db, ["A"])].sort(), ["B", "C"]);
+  assert.deepEqual([...reachable(db, ["B"])].sort(), ["C"]);
+  assert.deepEqual([...reachable(db, ["B"], false)].sort(), ["A", "D"]);
+  assert.deepEqual([...reachable(db, ["A"], false)].sort(), ["E"]);
+  assert.equal(reachable(db, ["Z"]), null);
 });
