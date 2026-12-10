@@ -15,6 +15,7 @@ import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
+import { intersections as sigAll, loadPlan, planLines, SIGNAL_REGIONS } from "./sigplan.js";
 import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
 
 const SEOUL = { s: 37.41, n: 37.72, w: 126.76, e: 127.19 };
@@ -23,7 +24,8 @@ const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, pa
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
   ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) + 시내 도로 (경찰청·지자체 UTIC) · 주황 공사 · 빨강 사고·통제·재난"],
-  ["risk", "도로 위험 예보", "비·눈·결빙 등으로 위험한 구간 (도시교통정보센터 UTIC, 30분마다) · 주황 주의 · 빨강 위험"],
+  ["risk", "도로 위험 예보", "비·눈이 올 때 급커브·급경사·결빙·침수 등 조심할 구간 (도시교통정보센터 UTIC, 매시) · 노랑 경미 · 주황 주의 · 빨강 위험"],
+  ["signal", "신호 계획", "인천·대구 교차로의 오늘 신호 주기·현시 시간 (경찰청 UTIC 운영계획, 하루 한 번) · 실시간 신호는 아님"],
   ["dam", "댐 방류", "전국 댐 (한강홍수통제소, 10분마다) · 진한 파랑 많이 · 파랑 방류 중 · 회색 멈춤"],
   ["warn", "기상특보", "시·도·바다 구역마다 (기상청, 5분마다) · 빨강 경보 · 주황 주의보 · 회색 예비특보"],
   ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
@@ -56,12 +58,17 @@ export const EVENT_ZOOM = 9;
 export const eventColor = (kind) => (kind === "공사" ? AMBER : RED);
 /** 도로 위험 예보 점은 이 확대부터 (전국 1,000곳 남짓) */
 export const RISK_ZOOM = 10;
-/** 도로 위험 예보 색: 등급 B 주황, C 빨강, E 보라 (등급 뜻을 밝힌 문서는 못 찾음, 글자 순서대로 높다고 봄 — 2026-12-10 B 1,144 · C 44 · E 1) */
-export const riskColor = (g) => (g === "E" ? "#7c3aed" : g === "C" ? RED : AMBER);
-/** 도로 위험 예보 카드 줄: [제목, 줄…] (서버 /w/utic/risk 한 건) */
+/** 신호 계획 교차로를 보이는 확대 (인천·대구 4,873곳이라 많이 확대했을 때만) */
+export const SIG_ZOOM = 15;
+const SIG_COLOR = "#0f766e";
+/** 도로 위험 예보 색: 단계 1 경미 노랑, 2 주의 주황, 3 위험 빨강 (UTIC 2025 등급 기준, 서버 proxy.js RISK_GRADE) */
+export const riskColor = (level) => (level >= 3 ? RED : level === 2 ? AMBER : "#eab308");
+const RISK_LEVEL = ["", "경미", "주의", "위험"];
+/** 도로 위험 예보 카드 줄: [제목, 줄…] (서버 /w/utic/risk 한 건). 제목은 위험 요소("급경사(내리막)") */
 export function riskLines(x) {
-  const wx = [x.rain, x.mm != null && x.mm > 0 ? `시간당 ${x.mm}mm` : null, x.temp != null ? `기온 ${x.temp}℃` : null].filter(Boolean).join(" · ");
-  return [`도로 위험 예보${x.grade ? " (" + x.grade + "등급)" : ""}`, x.addr, wx && "예보 날씨: " + wx, "도시교통정보센터(UTIC)"].filter(Boolean);
+  const lv = [RISK_LEVEL[x.level] || null, x.wx].filter(Boolean).join(" · ");
+  const now = [x.rain, x.mm != null && x.mm > 0 ? `시간당 ${x.mm}mm` : null, x.temp != null ? `${x.temp}℃` : null].filter(Boolean).join(" · ");
+  return [x.kind ? `${x.kind} 주의 구간` : "도로 위험 예보", lv && `도로 위험 예보 ${lv}`, x.addr, now && "지금 날씨: " + now, "도시교통정보센터(UTIC) · 기상청 예보와 사고 다발·상습 결빙·침수 구간을 합친 예방 안내"].filter(Boolean);
 }
 /** 댐 점은 이 확대부터 (전국 68곳) */
 export const DAM_ZOOM = 7;
@@ -185,7 +192,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const L = (k) => !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
@@ -282,6 +289,8 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       getJson("w/utic/risk").then((v) => { risks = Array.isArray(v && v.items) ? v.items : []; if (!risks.length) riskAt = now - 1680000; if (alive) onChange(); })
         .catch(() => { riskAt = now - 1680000; });
     }
+    // 신호 계획 교차로 표(자료 파일, 이 브라우저에 저장): 한 번만
+    if (L("signal") && MapView.zoom() >= SIG_ZOOM && !sigs.length) sigAll().then((v) => { if (v.length && v !== sigs) { sigs = v; if (alive) onChange(); } });
     // 댐 방류(한강홍수통제소, 서버 10분 저장): 전국을 한 번에. 못 받으면 1분 뒤 다시
     if (L("dam") && MapView.zoom() >= DAM_ZOOM && now - damAt > 600000) {
       damAt = now;
@@ -534,7 +543,10 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         }
       }
       if (L("risk") && MapView.zoom() >= RISK_ZOOM) for (const x of risks) {
-        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "rk:" + x.id, lat: x.lat, lng: x.lng, color: riskColor(x.grade), ring: "#fff", r: x.grade === "B" ? 6 : 8 });
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "rk:" + x.id, lat: x.lat, lng: x.lng, color: riskColor(x.level), ring: "#fff", r: x.level >= 3 ? 9 : x.level === 2 ? 7 : 6 });
+      }
+      if (L("signal") && MapView.zoom() >= SIG_ZOOM) for (const x of sigs) {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "sg:" + x.id, lat: x.lat, lng: x.lng, color: SIG_COLOR, ring: "#fff", r: 5 });
       }
       if (L("event") && MapView.zoom() >= EVENT_ZOOM) events.forEach((x, i) => {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "ev:" + i, lat: x.lat, lng: x.lng, color: eventColor(x.kind), ring: "#fff", r: 7 });
@@ -596,6 +608,14 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         if (!x) return null;
         const [title, ...rest] = riskLines(x);
         return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+      }
+      if (id.startsWith("sg:")) {
+        const x = sigs.find((v) => "sg:" + v.id === id);
+        if (!x) return null;
+        const head = `<div><b>${esc(x.name)}</b><small>${esc(SIGNAL_REGIONS[x.r] || "")} 교차로 신호 운영계획</small>`;
+        const foot = "<small>경찰청 UTIC 계획(하루 한 번 갱신)이라 감응·점멸 제어 등으로 실제와 다를 수 있고, 현시가 어느 방향인지는 이 자료에 없어요</small></div>";
+        loadPlan(x).then((p) => fill(head + planLines(p).map((l) => `<small>${esc(l)}</small>`).join("") + foot));
+        return head + "<small>신호 계획을 불러오는 중...</small>" + foot;
       }
       if (id.startsWith("ev:")) {
         const x = events[+id.slice(3)];

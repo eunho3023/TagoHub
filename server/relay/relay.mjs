@@ -70,10 +70,14 @@ export const ITS_CCTV = { host: "openapi.its.go.kr", port: "9443", path: "/cctvI
 /** 국가교통정보센터에서 물어도 되는 길: CCTV 목록 + 돌발상황(공사·사고·통제, 2026-12-09 웹 지도 공사·통제 표시) */
 export const ITS_PATHS = new Set([ITS_CCTV.path, "/eventInfo"]);
 
-/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 (국가교통정보센터 CCTV 목록·돌발상황만 9443) */
+/** UTIC 신호 개방 데이터(교차로 신호 운영계획)는 http 만 되는 곳이라 이 길만 http 로 (2026-12-10 웹 지도 신호 계획) */
+export const UTIC_SIGNAL = { host: "tsihub.utic.go.kr", path: "/tsi/api/PlanCrossRoadInfoService/" };
+
+/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 (국가교통정보센터 CCTV 목록·돌발상황만 9443, UTIC 신호 계획만 http) */
 export function allowedTarget(u) {
   try {
     const t = new URL(u);
+    if (t.hostname === UTIC_SIGNAL.host) return t.protocol === "http:" && t.port === "" && t.pathname.startsWith(UTIC_SIGNAL.path) && !t.pathname.includes("..");
     if (t.protocol === "https:" && t.hostname === ITS_CCTV.host) return t.port === ITS_CCTV.port && ITS_PATHS.has(t.pathname);
     return t.protocol === "https:" && ALLOWED.has(t.hostname) && (t.port === "" || t.port === "443");
   } catch {

@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -169,6 +169,7 @@ async function web(request, url, env, ctx) {
   if (url.pathname === "/w/ov/cctv/fresh") return cctvFresh(request, url, env, ctx);
   if (url.pathname === "/w/its/event") return itsEventWeb(request, env, ctx);
   if (url.pathname === "/w/utic/risk") return uticRiskWeb(env, ctx);
+  if (url.pathname === "/w/utic/sigplan") return sigPlanWeb(url, env, ctx);
   if (url.pathname === "/w/dam") return hrfcoWeb(env, ctx, "dam", damMerge);
   if (url.pathname === "/w/river") return hrfcoWeb(env, ctx, "waterlevel", riverMerge);
   if (url.pathname.startsWith("/w/ov/")) return ovWeb(request, url, env, ctx);
@@ -479,7 +480,7 @@ async function uticRiskWeb(env, ctx) {
   const u = uticRequest(env.UTIC_API_KEY, "risk");
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   if (!u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/utic/risk2");
+  const cache = caches.default, key = new Request("https://cache.tagohub/utic/risk3");
   const hit = await cache.match(key);
   if (hit) return new Response(hit.body, hit);
   try {
@@ -493,6 +494,41 @@ async function uticRiskWeb(env, ctx) {
   } catch (e) {
     // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
     return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+  }
+}
+
+/**
+ * 웹 지도 교차로 신호 계획 (/w/utic/sigplan?r=L02&n=교차로이름&no=교차로번호, proxy.js sigPlanUrl·sigPlanRows, 화면 sigplan.js):
+ * 세 가지(시간대별 주기·현시, 요일 계획, 특수일 계획)를 이름으로 찾고 번호가 같은 줄만 {op, wd, hd} 로 6시간 저장 (UTIC 가 하루 한 번 갱신).
+ * 한 쪽 100줄까지라 쪽이 더 있으면 4쪽까지 더 받음. UTIC 는 등록한 IP 만 받아서 국내 중계로
+ */
+async function sigPlanWeb(url, env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  const r = url.searchParams.get("r") || "", n = (url.searchParams.get("n") || "").trim(), no = (url.searchParams.get("no") || "").trim();
+  if (!/^\d{1,6}$/.test(no) || !sigPlanUrl(env.UTIC_API_KEY, "op", r, n)) return new Response(JSON.stringify({ message: "bad" }), { status: env.UTIC_API_KEY ? 400 : 503, headers });
+  const cache = caches.default, key = new Request(`https://cache.tagohub/utic/sigplan/${r}/${no}`);
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  const one = async (op) => {
+    const get = async (page) => {
+      const res = await upstreamFetch(sigPlanUrl(env.UTIC_API_KEY, op, r, n, page), {}, env);
+      const v = res.ok ? sigPlanRows(await res.text(), no) : null;
+      if (!v) throw new Error("HTTP " + res.status);
+      return v;
+    };
+    const first = await get(1);
+    const more = await Promise.all(Array.from({ length: Math.min(first.pages, 5) - 1 }, (_, i) => get(i + 2)));
+    return [first, ...more].flatMap((v) => v.rows);
+  };
+  try {
+    const [op, wd, hd] = await Promise.all(Object.keys(SIGNAL_OPS).map(one));
+    // 계획 줄이 없으면 저장은 짧게 (이름이 바뀌었거나 잠깐 빈 답)
+    const out = new Response(JSON.stringify({ at: Date.now(), op, wd, hd }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + (op.length ? 21600 : 600) } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
+    return new Response(JSON.stringify({ message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
   }
 }
 
