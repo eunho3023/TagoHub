@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, meters, railNet, withDelays, setTrainLate, railPositions, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, meters, railNet, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -264,4 +264,25 @@ test("간선 열차: 오늘 지연을 직접 고침 (정시·분), 지우면 평
   assert.deepEqual(p.late, [0, 3, 5]);
   assert.deepEqual(p.avgLate, [0, 3, 5]);
   assert.equal(setTrainLate(net, "없는열차", 5), 0);
+});
+
+test("중련: 같은 구간을 같은 시각에 달리는 두 번호는 점 하나로, 종점을 방면으로", () => {
+  const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.111", "N3\t다\t\t36.0\t127.222", "N4\t라\t\t36.2\t127.222"].join("\n");
+  const tt = ["23\tKTX-산천\t실적평일\t가@600;나@612;다@624", "209\tKTX-산천\t실적평일\t가@600;나@612;라@630", "8\tKTX-산천\t실적평일\t다@700;나@712;가@724", "292\tKTX-산천\t실적평일\t라@690;나@712;가@724"].join("\n");
+  const net = railNet(tt, st);
+  const at = (m) => coupleTrains(net, railPositions(net, { iso: 1, sec: m * 60 }));
+  // 가~나 함께: 점 하나 (작은 번호 자리)
+  let ps = at(605);
+  assert.equal(ps.length, 1);
+  assert.equal(ps[0].no, "23");
+  assert.deepEqual(coupledText(ps[0]).line, "중련 운행 · 23 다 방면 + 209 라 방면");
+  assert.equal(coupledText(ps[0]).title, "KTX-산천 23·209 중련 · 다·라 방면");
+  // 나 뒤로 갈라지면 따로
+  assert.equal(at(618).length, 2);
+  // 나부터 합쳐져 가로: 같은 종점이면 "나부터 함께"
+  assert.equal(at(705).length, 2);
+  ps = at(718);
+  assert.equal(ps.length, 1);
+  assert.equal(coupledText(ps[0]).line, "중련 운행 · 8·292 가 방면 (나부터 함께)");
+  assert.equal(coupledText({ ...ps[0], coupled: [] }), null);
 });
