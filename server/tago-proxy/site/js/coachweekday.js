@@ -39,3 +39,42 @@ export function weekdayTrips(db, depId, arrId) {
   }
   return out.sort((x, y) => x.depMin - y.depMin || (x.arrMin ?? 1e9) - (y.arrMin ?? 1e9));
 }
+
+/**
+ * 터미널 표 줄들 → 같은 이름·같은 시·도는 하나로 묶은 목록 [{id(첫 코드), ids, name, region, lat, lng}].
+ * 국토교통부 고속버스는 한 터미널이 노선마다 다른 코드를 써서(전주 NAEK600~604, 센트럴시티 NAEK020·021) 고르는 목록에 같은 이름이 5개씩 보였고,
+ * 엉뚱한 코드를 고르면 0편이라 요금·도착 시각이 없는 평일 기준표로 넘어갔음 (사용자 보고 2026-12-10: 센트럴시티→전주는 NAEK021→NAEK602 에만 110편)
+ */
+export function groupTerminals(rows) {
+  const by = new Map(), out = [];
+  for (const x of rows) {
+    const k = x.name + "|" + x.region + "|" + (x.id || "").slice(0, 4);   // 고속(NAEK)과 시외는 섞지 않음
+    const g = by.get(k);
+    if (g) { if (!g.ids.includes(x.id)) g.ids.push(x.id); continue; }
+    const n = { ...x, ids: [x.id] };
+    by.set(k, n);
+    out.push(n);
+  }
+  return out;
+}
+/** 묶인 터미널 코드들 (예전에 저장한 최근 조회처럼 ids 가 없으면 그 코드가 든 묶음, 없으면 그 코드 하나) */
+export function idsOf(x, groups = []) {
+  if (x && Array.isArray(x.ids) && x.ids.length) return x.ids;
+  const g = groups.find((v) => v.ids.includes(x.id));
+  return g ? g.ids : [x.id];
+}
+/** 출발·도착 코드 조합 (너무 많으면 앞에서부터 max 개) */
+export function codePairs(depIds, arrIds, max = 30) {
+  const out = [];
+  for (const d of depIds) for (const a of arrIds) if (d !== a && out.length < max) out.push([d, a]);
+  return out;
+}
+/** 조합마다 받은 편들을 합침: 같은 출발 시각·등급은 하나 (요금·도착 시각이 있는 것을 남김), 출발 시각 차례 */
+export function mergeTrips(lists) {
+  const by = new Map();
+  for (const x of lists.flat()) {
+    const k = x.depMin + "|" + x.grade, have = by.get(k);
+    if (!have || (have.fare == null && x.fare != null) || (have.arrMin == null && x.arrMin != null)) by.set(k, x);
+  }
+  return [...by.values()].sort((a, b) => a.depMin - b.depMin);
+}

@@ -7,7 +7,7 @@ import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
-import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE } from "./coachweekday.js";
+import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -371,7 +371,7 @@ let termP = null;
 function terminals() {
   if (!termP) termP = cachedText("data/files/coach_terminals.tsv").then((t) => {
     const seen = new Set();
-    return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((x) => !seen.has(x.id) && seen.add(x.id));
+    return groupTerminals(t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((x) => !seen.has(x.id) && seen.add(x.id)));
   });
   return termP;
 }
@@ -381,10 +381,21 @@ async function suburbTerminals(q) {
   catch (e) { return []; }
 }
 const planMinute = (s) => { const d = (s || "").replace(/\D/g, ""); return d.length >= 12 ? +d.slice(8, 10) * 60 + +d.slice(10, 12) : null; };
+/**
+ * 묶인 터미널이면 출발·도착 코드 조합을 모두 물어 합침 (groupTerminals: 한 터미널이 노선마다 다른 코드라 맞는 조합에만 편이 있음).
+ * 조합이 모두 실패해야 실패 (하나라도 받으면 그것으로)
+ */
 async function coachTrips(dep, arr, day) {
   const path = express(dep) && express(arr) ? "w/dg/1613000/ExpBusInfo/GetStrtpntAlocFndExpbusInfo" : !express(dep) && !express(arr) ? "w/dg/1613000/SuburbsBusInfo/GetStrtpntAlocFndSuberbsBusInfo" : null;
   if (!path) return [];
-  const rows = xmlRows(await getText(path, { depTerminalId: dep.id, arrTerminalId: arr.id, depPlandTime: day }));
+  const groups = await terminals().catch(() => []);
+  const got = await Promise.allSettled(codePairs(idsOf(dep, groups), idsOf(arr, groups)).map(([d, a]) => coachPair(path, d, a, day)));
+  const ok = got.filter((g) => g.status === "fulfilled").map((g) => g.value);
+  if (!ok.length) throw (got[0] && got[0].reason) || new Error("no trips");
+  return mergeTrips(ok);
+}
+async function coachPair(path, depId, arrId, day) {
+  const rows = xmlRows(await getText(path, { depTerminalId: depId, arrTerminalId: arrId, depPlandTime: day }));
   const seen = new Set();
   return rows.map((r) => {
     const d = planMinute(r.depplandtime); if (d == null) return null;
@@ -396,7 +407,10 @@ async function coachTrips(dep, arr, day) {
 let weekdayP = null;
 async function coachWeekday(dep, arr) {
   if (!weekdayP) weekdayP = cachedText("data/files/coach_weekday.tsv").then(parseWeekday).catch((e) => { weekdayP = null; throw e; });
-  return weekdayTrips(await weekdayP, dep.id, arr.id).map((x) => ({ depMin: x.depMin, arrMin: x.arrMin, grade: "평일 기준", fare: null, route: x.route, weekday: true }));
+  const db = await weekdayP, groups = await terminals().catch(() => []);
+  const all = codePairs(idsOf(dep, groups), idsOf(arr, groups)).flatMap(([d, a]) => weekdayTrips(db, d, a));
+  const seen = new Set();
+  return all.filter((x) => !seen.has(x.depMin + "|" + x.route) && seen.add(x.depMin + "|" + x.route)).sort((a, b) => a.depMin - b.depMin).map((x) => ({ depMin: x.depMin, arrMin: x.arrMin, grade: "평일 기준", fare: null, route: x.route, weekday: true }));
 }
 async function coachAll(dep, arr, day) {
   let live = [], err = null;
@@ -426,7 +440,8 @@ export function coachScreen(root, chipsHtml) {
     let h = header("타볼까", "고속·시외버스 시간표") + chipsHtml;
     if (coach.editing) {
       const q = coach.q.replace(/ /g, ""), other = coach.editing === "arr" ? coach.dep : null, seen = new Set();
-      const shown = [...list, ...extra].filter((x) => !seen.has(x.id) && seen.add(x.id))
+      // 묶음의 코드가 하나라도 이미 나왔으면 뺌 (검색으로 더 받은 시외 터미널이 목록의 묶음과 겹칠 때)
+      const shown = [...list, ...groupTerminals(extra)].filter((x) => { const ids = x.ids || [x.id]; if (ids.some((i) => seen.has(i))) return false; ids.forEach((i) => seen.add(i)); return true; })
         .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other));
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
       const inp = drawPicker(root, coach, h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw), `<input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름·초성" value="${esc(coach.q)}" autocomplete="off">`,
