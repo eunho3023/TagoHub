@@ -22,7 +22,8 @@ const SAVE = "tagohub.traffic";   // 예전: 모두 한꺼번에 켜고 끄기 (
 const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, park, pl:종류…}
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
-  ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) · 주황 공사 · 빨강 사고·통제·재난"],
+  ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) + 시내 도로 (경찰청·지자체 UTIC) · 주황 공사 · 빨강 사고·통제·재난"],
+  ["risk", "도로 위험 예보", "비·눈·결빙 등으로 위험한 구간 (도시교통정보센터 UTIC, 30분마다) · 주황 주의 · 빨강 위험"],
   ["dam", "댐 방류", "전국 댐 (한강홍수통제소, 10분마다) · 진한 파랑 많이 · 파랑 방류 중 · 회색 멈춤"],
   ["warn", "기상특보", "시·도·바다 구역마다 (기상청, 5분마다) · 빨강 경보 · 주황 주의보 · 회색 예비특보"],
   ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
@@ -53,6 +54,15 @@ const GREEN = "#16a34a", AMBER = "#f59e0b", RED = "#dc2626";
 export const EVENT_ZOOM = 9;
 /** 공사·사고·통제 점 색: 공사는 주황, 나머지(사고·통제·재난·고장)는 빨강 */
 export const eventColor = (kind) => (kind === "공사" ? AMBER : RED);
+/** 도로 위험 예보 점은 이 확대부터 (전국 1,000곳 남짓) */
+export const RISK_ZOOM = 10;
+/** 도로 위험 예보 색: 등급 B 주황, C 빨강, E 보라 (등급 뜻을 밝힌 문서는 못 찾음, 글자 순서대로 높다고 봄 — 2026-12-10 B 1,144 · C 44 · E 1) */
+export const riskColor = (g) => (g === "E" ? "#7c3aed" : g === "C" ? RED : AMBER);
+/** 도로 위험 예보 카드 줄: [제목, 줄…] (서버 /w/utic/risk 한 건) */
+export function riskLines(x) {
+  const wx = [x.rain, x.mm != null && x.mm > 0 ? `시간당 ${x.mm}mm` : null, x.temp != null ? `기온 ${x.temp}℃` : null].filter(Boolean).join(" · ");
+  return [`도로 위험 예보${x.grade ? " (" + x.grade + "등급)" : ""}`, x.addr, wx && "예보 날씨: " + wx, "도시교통정보센터(UTIC)"].filter(Boolean);
+}
 /** 댐 점은 이 확대부터 (전국 68곳) */
 export const DAM_ZOOM = 7;
 /** 댐 점 색: 총방류량(m³/s) 100 이상 진한 파랑, 1 이상 파랑, 그 밖(멈춤·모름) 회색 */
@@ -88,7 +98,7 @@ export function riverLines(x) {
 export function eventLines(x) {
   const title = [x.kind === "교통사고" ? "사고" : x.kind, x.detail].filter(Boolean).join(" · ");
   const when = [x.from && x.from.slice(5) + "부터", x.to && x.to.slice(5) + "까지"].filter(Boolean).join(" ");
-  return [title, [x.road, x.lanes && x.lanes + " 막힘"].filter(Boolean).join(" · "), x.msg, when].filter(Boolean);
+  return [title, [x.road, x.lanes && x.lanes + " 막힘"].filter(Boolean).join(" · "), x.msg, when, x.src === "UTIC" ? "경찰청·지자체 (UTIC)" : "국가교통정보센터"].filter(Boolean);
 }
 /** 열차 자리를 다시 계산하는 간격 (ms, 서버 요청 없음) */
 const TRAIN_TICK_MS = 2000;
@@ -175,7 +185,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const L = (k) => !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
@@ -265,6 +275,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       eventAt = now;
       getJson("w/its/event").then((v) => { events = Array.isArray(v && v.items) ? v.items : []; if (!events.length) eventAt = now - 240000; if (alive) onChange(); })
         .catch(() => { eventAt = now - 240000; });
+    }
+    // 도로 위험 예보(UTIC, 서버 30분 저장): 전국을 한 번에. 못 받으면(집 노트북 중계가 꺼짐 등) 2분 뒤 다시
+    if (L("risk") && MapView.zoom() >= RISK_ZOOM && now - riskAt > 1800000) {
+      riskAt = now;
+      getJson("w/utic/risk").then((v) => { risks = Array.isArray(v && v.items) ? v.items : []; if (!risks.length) riskAt = now - 1680000; if (alive) onChange(); })
+        .catch(() => { riskAt = now - 1680000; });
     }
     // 댐 방류(한강홍수통제소, 서버 10분 저장): 전국을 한 번에. 못 받으면 1분 뒤 다시
     if (L("dam") && MapView.zoom() >= DAM_ZOOM && now - damAt > 600000) {
@@ -517,6 +533,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
           out.push({ id: "rv:" + x.id, lat: x.lat, lng: x.lng, color: RIVER_COLORS[x.stage || 0], ring: "#fff", r: x.stage > 0 ? 8 : 5 });
         }
       }
+      if (L("risk") && MapView.zoom() >= RISK_ZOOM) for (const x of risks) {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "rk:" + x.id, lat: x.lat, lng: x.lng, color: riskColor(x.grade), ring: "#fff", r: x.grade === "B" ? 6 : 8 });
+      }
       if (L("event") && MapView.zoom() >= EVENT_ZOOM) events.forEach((x, i) => {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "ev:" + i, lat: x.lat, lng: x.lng, color: eventColor(x.kind), ring: "#fff", r: 7 });
       });
@@ -570,6 +589,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         const x = dams.find((v) => "dam:" + v.id === id);
         if (!x) return null;
         const [title, ...rest] = damLines(x);
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+      }
+      if (id.startsWith("rk:")) {
+        const x = risks.find((v) => "rk:" + v.id === id);
+        if (!x) return null;
+        const [title, ...rest] = riskLines(x);
         return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
       }
       if (id.startsWith("ev:")) {

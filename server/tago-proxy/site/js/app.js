@@ -387,7 +387,7 @@ export function stopsMap(host, focus) {
         }
         // 열차는 대중교통 › 기차 탭에서 크게 (사용자 요청 2026-12-08)
         if (d.id.startsWith("tr:") && traffic && traffic.openTrain(d.id)) return;
-        if (/^(acc|ev|dam|rv|fy|wr|bike|park|pl|cctv|rest|gas|st|tr):/.test(d.id)) {
+        if (/^(acc|ev|rk|dam|rv|fy|wr|bike|park|pl|cctv|rest|gas|st|tr):/.test(d.id)) {
           picked = null;
           // 늦게 채워지는 카드(휴게소 상세)는 그사이 다른 점을 눌렀으면 버림
           const asked = cardSeq;

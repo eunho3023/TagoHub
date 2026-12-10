@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { itsEventRequest, itsEvents, damRequests, dms, damMerge, hrfcoRequests, riverStage, riverMerge } from "../src/proxy.js";
+import { itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, damRequests, dms, damMerge, hrfcoRequests, riverStage, riverMerge } from "../src/proxy.js";
 
 test("국가교통정보센터 돌발상황: 전국 한 번에, 9443 포트, 키가 없으면 묻지 않음", () => {
   assert.equal(itsEventRequest(""), null);
@@ -79,4 +79,44 @@ test("하천 수위: 관심·주의·경보·심각 단계, 정보와 10분 자�
   const out = riverMerge(info, list);
   assert.equal(out.length, 1);
   assert.deepEqual(out[0], { id: "1001602", name: "평창군(송정교)", lat: 37.62417, lng: 128.55111, at: "21:40", wl: 4.3, stage: 2, att: 3.1, wrn: 4.1, alm: 5, srs: 6 });
+});
+
+test("UTIC 돌발정보: 시내 도로 공사·사고·통제를 국가교통정보센터와 같은 꼴로, 고속도로(H000)는 뺌", () => {
+  assert.equal(uticRequest("", "incidents"), null);
+  assert.equal(uticRequest("k", "x"), null);
+  assert.equal(uticRequest(" k ", "incidents").url, "https://www.utic.go.kr/guide/imsOpenData.do?key=k");
+  assert.equal(uticRequest("k", "risk").ttl, 1800);
+  const rec = (o) => "<record>" + Object.entries(o).map(([k, v]) => `<${k}>${v}</${k}>`).join("") + "</record>";
+  const xml = `<?xml version="1.0" encoding="utf-8" ?><result>` +
+    rec({ incidenteTypeCd: 2, incidenteSubTypeCd: 255, locationDataX: "126.7701", locationDataY: "37.6702", incidentTitle: "[공사] 제2자유로 킨텍스3교지하차도 산염교", startDate: "2024년 12월 28일  00시 00분", endDate: "2027년 08월 31일  00시 00분", lane: "", roadName: "제2자유로", sourceCode: "W001" }) +
+    rec({ incidenteTypeCd: 5, incidenteSubTypeCd: 10, locationDataX: "127.4", locationDataY: "36.6", incidentTitle: "[통제] 공항로 4차로 공사, [공사] 변속차로 개선공사", startDate: "2026년 06월 23일  09시 46분", endDate: "", lane: "4차로", roadName: "공항로", sourceCode: "W008" }) +
+    rec({ incidenteTypeCd: 1, incidenteSubTypeCd: 8, locationDataX: "126.9", locationDataY: "37.3", incidentTitle: "[사고] 영동고속도로 고장", roadName: "영동고속도로", sourceCode: "H000" }) +
+    rec({ incidenteTypeCd: 1, incidenteSubTypeCd: 1, locationDataX: "127.0", locationDataY: "37.5", incidentTitle: "[사고] 강남대로 추돌", roadName: "강남대로", sourceCode: "P000" }) +
+    rec({ incidenteTypeCd: 3, locationDataX: "127.0", locationDataY: "37.5", incidentTitle: "[행사] 마라톤", sourceCode: "W001" }) + "</result>";
+  const out = uticEvents(xml);
+  assert.deepEqual(out.map((x) => [x.kind, x.road, x.msg, x.lanes]), [
+    ["공사", "제2자유로", "제2자유로 킨텍스3교지하차도 산염교", null],
+    ["통제", "공항로", "공항로 4차로 공사 · 변속차로 개선공사", "4차로"],
+    ["교통사고", "강남대로", "강남대로 추돌", null],
+  ]);
+  assert.equal(out[0].from, "2024-12-28 00:00");
+  assert.equal(out[0].to, "2027-08-31 00:00");
+  assert.equal(out[1].to, null);
+  assert.equal(out[0].src, "UTIC");
+  assert.equal(uticEvents("허용된 IP가 아닙니다"), null);
+});
+
+test("UTIC 도로위험 예보: 좌표·등급·날씨, 같은 id 는 하나", () => {
+  const j = JSON.stringify({ resultCode: "00", items: [
+    { SAFEDATA_ID: "L1", GRADE: "B", PTY: "1", RN1: 0.5, TH1: "3", LOCATION_X: 126.9675, LOCATION_Y: 37.5921, ADDRESS_JIBUN: "서울 종로구 청운동 산 15", ADDRESS_NEW: "서울특별시 종로구 창의문로 119" },
+    { SAFEDATA_ID: "L1", GRADE: "B", LOCATION_X: 126.9675, LOCATION_Y: 37.5921 },
+    { SAFEDATA_ID: "L2", GRADE: "C", PTY: "0", LOCATION_X: 0, LOCATION_Y: 0 },
+    { SAFEDATA_ID: "L3", GRADE: "C", PTY: "3", TH1: "-2", LOCATION_X: 128.6, LOCATION_Y: 35.8, ADDRESS_JIBUN: "대구 수성구" },
+  ] });
+  assert.deepEqual(uticRisks(j), [
+    { id: "L1", grade: "B", lat: 37.5921, lng: 126.9675, addr: "서울특별시 종로구 창의문로 119", rain: "비", mm: 0.5, temp: 3 },
+    { id: "L3", grade: "C", lat: 35.8, lng: 128.6, addr: "대구 수성구", rain: "눈", mm: null, temp: -2 },
+  ]);
+  assert.deepEqual(uticRisks(JSON.stringify({ resultCode: "01", resultMsg: "데이터가 존재하지 않습니다" })), []);
+  assert.equal(uticRisks("<html>"), null);
 });
