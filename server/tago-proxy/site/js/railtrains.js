@@ -168,12 +168,12 @@ function railAt(net, r, m) {
     // stops·next: 눌렀을 때 카드에 출발역 → 종착역과 정차역 목록 (next = 다음에 설 역 차례), nextMin = 다음 역 도착
     if (m >= ta && m < tb) {
       const { at, dir } = along(hopPath(net, a, b, r.kind), (m - ta) / Math.max(0.01, tb - ta));
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null };
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: tb % 1440, sec: Math.round((tb - m) * 60), stops: s, nextIdx: i + 1, stopped: false, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null, run: r };
     }
     // 다음 역에 서 있음 (도착 ~ 출발)
     if (i + 2 < s.length && m >= tb && m < s[i + 1][1]) {
       const { at, dir } = along(hopPath(net, b, s[i + 2][0], r.kind), 0);
-      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null };
+      return { no: r.no, kind: r.kind, dest: r.dest, lat: at[0], lng: at[1], dir, next: b, nextMin: s[i + 1][1] % 1440, sec: Math.round((s[i + 1][1] - m) * 60), stops: s, nextIdx: i + 1, stopped: true, plan: r.plan || s, late: r.late || null, lateSrc: r.lateSrc || null, avgLate: r.avgLate || null, run: r };
     }
   }
   return null;
@@ -243,6 +243,78 @@ export function railPositions(net, clock) {
     if (p && !out.has(p.no)) out.set(p.no, p);
   }
   return [...out.values()];
+}
+
+/**
+ * 붙어 가는 열차 (중련·병결, 사용자 요청 2026-12-10). 시간표에 따로 적혀 있지 않고, 열차 번호 둘이 같은 구간을
+ * 같은 시각에 달리는 것으로 나타남 (예: KTX-산천 23 부산행 + 209 진주행이 행신~동대구 함께).
+ * 같은 운행일 종류에서 [역, 계획 출발] → [다음 역, 계획 도착] 이 같은 열차를 짝으로: r.mates = Map(구간 i → [다른 열차 번호…]). 한 번만 계산
+ */
+function coupleIndex(net) {
+  if (net.coupleDone) return;
+  const seg = new Map();
+  for (const r of net.runs) {
+    const s = r.plan || r.stops;
+    for (let i = 0; i + 1 < s.length; i++) {
+      const k = `${r.remark}|${s[i][0]}|${s[i][1]}|${s[i + 1][0]}|${s[i + 1][2]}`;
+      (seg.get(k) || seg.set(k, []).get(k)).push([r, i]);
+    }
+  }
+  for (const list of seg.values()) {
+    if (list.length < 2) continue;
+    for (const [r, i] of list) (r.mates || (r.mates = new Map())).set(i, list.filter(([q]) => q.no !== r.no).map(([q]) => q.no));
+  }
+  net.coupleDone = true;
+}
+
+/**
+ * railPositions 결과에서 지금 붙어 가는 열차를 하나로 (번호가 작은 열차 자리에, coupled: [{no, kind, dest, from}]).
+ * 지금 달리는 구간(서 있으면 들어온·나갈 구간)이 짝 구간이고 실제 자리가 [nearM] 안일 때만 (지연을 따로 고쳐 떨어지면 따로).
+ * from = 함께 달리기 시작하는 역 (처음부터 함께면 null)
+ */
+export function coupleTrains(net, ps, nearM = 1500) {
+  coupleIndex(net);
+  const byNo = new Map(ps.map((p) => [String(p.no), p])), used = new Set(), out = [];
+  const num = (p) => parseInt(p.no, 10) || 0;
+  for (const p of ps) {
+    if (used.has(p)) continue;
+    const m = p.run && p.run.mates, group = [p];
+    if (m) for (const i of p.stopped ? [p.nextIdx - 1, p.nextIdx] : [p.nextIdx - 1]) for (const no of m.get(i) || []) {
+      const q = byNo.get(String(no));
+      if (q && !used.has(q) && !group.includes(q) && meters([p.lat, p.lng], [q.lat, q.lng]) < nearM) group.push(q);
+    }
+    if (group.length === 1) { out.push(p); continue; }
+    for (const q of group) used.add(q);
+    group.sort((a, b) => num(a) - num(b));
+    const from = (q) => {
+      const mm = q.run && q.run.mates;
+      const idx = mm ? [...mm].filter(([, nos]) => group.some((g) => g !== q && nos.includes(g.no))).map(([i]) => i) : [];
+      const i0 = idx.length ? Math.min(...idx) : 0;
+      return i0 > 0 ? q.plan[i0][0] : null;
+    };
+    out.push({ ...group[0], coupled: group.slice(1).map((q) => ({ no: q.no, kind: q.kind, dest: q.dest, from: from(q) })), coupledFrom: from(group[0]) });
+  }
+  return out;
+}
+
+/**
+ * 중련 열차 카드 글: 종점이 방면 (사용자 요청 "갈라짐 말고 방면, 종점이 방면").
+ * 종점이 다르면 "23 부산 방면 + 209 진주 방면", 같으면 "8·292 서울 방면" (중간 역부터 함께면 "(동대구부터 함께)")
+ */
+export function coupledText(p) {
+  if (!p.coupled || !p.coupled.length) return null;
+  const all = [{ no: p.no, kind: p.kind, dest: p.dest, from: p.coupledFrom }, ...p.coupled];
+  const dests = [...new Set(all.map((x) => x.dest))];
+  const kinds = new Set(all.map((x) => x.kind));
+  const nos = kinds.size === 1 ? `${p.kind} ${all.map((x) => x.no).join("·")}` : all.map((x) => `${x.kind} ${x.no}`).join("·");
+  const froms = [...new Set(all.map((x) => x.from).filter(Boolean))];
+  return {
+    title: `${nos} 중련 · ${dests.join("·")} 방면`,
+    line: dests.length > 1 ? "중련 운행 · " + all.map((x) => `${x.no} ${x.dest} 방면`).join(" + ")
+      : `중련 운행 · ${all.map((x) => x.no).join("·")} ${dests[0]} 방면` + (froms.length === 1 ? ` (${froms[0]}부터 함께)` : ""),
+    label: kinds.size === 1 ? `${p.kind} ${all.map((x) => x.no).join("+")}` : all.map((x) => `${x.kind} ${x.no}`).join("+"),
+    nos: all.map((x) => String(x.no)),
+  };
 }
 
 /** 열차 종류 색 (앱과 같음) */

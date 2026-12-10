@@ -3,7 +3,7 @@
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead, sideOf } from "./trainpos.js";
-import { clockKST, railNet, withDelays, setTrainLate, railPositions, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
+import { clockKST, railNet, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
@@ -442,13 +442,14 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
     const s0 = p.plan[0], s1 = p.plan[p.plan.length - 1], last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
     const user = p.lateSrc === "user";
+    const cp = coupledText(p);
     const lateTxt = late == null ? "" : user ? (late > 0 ? ` · 오늘 ${late}분 늦음 (직접 고침)` : " · 오늘 정시 (직접 고침)") : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
-    return { title: `${p.kind} ${p.no} · ${p.dest}행`, lines: [`${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[2] % 1440)} 도착`,
-      (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],
+    return { title: cp ? cp.title : `${p.kind} ${p.no} · ${p.dest}행`, lines: [...(cp ? [cp.line] : []), `${s0[0]} ${hhmm(s0[1] % 1440)} 출발 → ${s1[0]} ${hhmm(s1[2] % 1440)} 도착`,
+      (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`, ...(cp ? [`시각·정차역은 ${p.no} 기준`] : [])],
       avgLate: !!p.late && !user, userLate: user,
       // 오늘 지연 고치기 (열차 카드 단추, trainpick.js): 지금 더한 분, 평균 지연(있으면), 고치기
       lateCtl: { min: late || 0, user, avg: p.avgLate ? p.avgLate[p.nextIdx] : null,
-        set: (min) => { if (!rail) return; saveLate(p.no, min); setTrainLate(rail, p.no, min); if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
+        set: (min) => { if (!rail) return; for (const no of cp ? cp.nos : [p.no]) { saveLate(no, min); setTrainLate(rail, no, min); } if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
       // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
       stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) };
   }
@@ -458,11 +459,11 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const clock = clockKST(), z = MapView.zoom(), out = [];
     const dLat = (b.n - b.s) * 0.05, dLng = (b.e - b.w) * 0.05;
     const inB = (la, lo) => la >= b.s - dLat && la <= b.n + dLat && lo >= b.w - dLng && lo <= b.e + dLng;
-    if (rail) for (const p of railPositions(rail, clock)) {
+    if (rail) for (const p of coupleTrains(rail, railPositions(rail, clock))) {
       if (!inB(p.lat, p.lng)) continue;
       const id = "tr:r:" + p.no;
       trainShown.set(id, railInfo(p));
-      out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? `${p.kind} ${p.no}` : null });
+      out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null });
     }
     if (metro && z >= METRO_ZOOM) {
       for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {
@@ -574,7 +575,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       const snap = trainShown.get(id);
       if (!snap) return false;
       const net = rail, no = id.startsWith("tr:r:") ? id.slice(5) : null;
-      const get = no && net ? () => { const p = railPositions(net, clockKST()).find((q) => String(q.no) === no); return p ? railInfo(p) : null; }
+      const get = no && net ? () => { const p = coupleTrains(net, railPositions(net, clockKST())).find((q) => String(q.no) === no || (q.coupled || []).some((c) => String(c.no) === no)); return p ? railInfo(p) : null; }
         : () => trainShown.get(id) || null;
       pickTrain(get, snap);
       return true;
