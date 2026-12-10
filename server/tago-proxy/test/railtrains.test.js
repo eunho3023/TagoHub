@@ -286,3 +286,21 @@ test("중련: 같은 구간을 같은 시각에 달리는 두 번호는 점 하�
   assert.equal(coupledText(ps[0]).line, "중련 운행 · 8·292 가 방면 (나부터 함께)");
   assert.equal(coupledText({ ...ps[0], coupled: [] }), null);
 });
+
+test("간선 열차: 고른 역부터 지연 고치기 (앞은 평균 그대로, 뒤로 갈수록 줄어듦)", () => {
+  const net = withDelays(railNet(TIMETABLE, STATIONS), { trains: { 1201: { 가: 4, 나: 6, 다: 6 } } });
+  const at = (sec) => railPositions(net, { iso: 1, sec }).find((p) => p.no === "1201");
+  // 다 역부터 정시: 가·나는 평균 4·6분, 다는 0분
+  setTrainLate(net, "1201", { 다: 0 });
+  let p = at(605 * 60);
+  assert.deepEqual(p.late, [4, 6, 0]);
+  assert.deepEqual(p.latePts, { 다: 0 });
+  assert.deepEqual(p.stops.map((s) => s[2]), [604, 618, 624]);
+  // 나부터 2분, 다부터 정시
+  setTrainLate(net, "1201", { 나: 2, 다: 0 });
+  assert.deepEqual(at(605 * 60).late, [4, 2, 0]);
+  // 늦게 출발해서 줄어도 앞 역 출발보다 뒤 역 도착이 앞서지 않음
+  setTrainLate(net, "1201", { 가: 20, 나: 0 });
+  p = at(621 * 60);
+  assert.ok(p.stops[1][2] >= p.stops[0][1]);
+});

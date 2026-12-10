@@ -271,6 +271,9 @@ small.blue { color: var(--primary); }
 .latectl { margin: 8px 0 4px; }
 .latectl .flexrow, .picked-train .latectl .flexrow { gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 .pillbtn.on { background: var(--text); color: var(--surface); border-color: var(--text); }
+.latectl .latemin { min-width: 40px; text-align: center; font-weight: 700; }
+.trainstops li[data-act] { cursor: pointer; }
+.trainstops li.sel { background: var(--pcont); outline: 2px solid var(--primary); outline-offset: 1px; border-radius: 6px; }
 .cbars { display: flex; align-items: flex-end; gap: 1px; height: 56px; margin-top: 8px; }
 .cbars i { flex: 1; display: block; }
 .cticks { display: flex; justify-content: space-between; }
