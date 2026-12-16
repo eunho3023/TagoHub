@@ -90,8 +90,12 @@ class StationDetail(val group: StationGroup) {
     val dayType = MutableStateFlow(DayType.today())
     val upDown = MutableStateFlow("U")
     val schedule = MutableStateFlow<Load<List<SubwayDeparture>>>(Load.Idle)
-    /** 토요일 시간표가 비어 일요일·공휴일 시간표로 대신 보이는 중 */
-    val scheduleFromHoliday = MutableStateFlow(false)
+    /**
+     * 이 역(노선)은 토요일 시간표가 따로 없음 → 요일을 "평일 / 토요일·휴일" 둘로 보이고 토요일엔 휴일 시간표.
+     * 국토교통부 지하철 시간표는 서울교통공사·코레일 수도권 전철·인천 등의 토요일 칸을 비워 줌 (평일·휴일 두 가지로 다님).
+     * 토요일이 따로 있는 부산 도시철도·우이신설 등은 평일·토요일·일요일 셋 그대로 (사용자 요청 2026-12-16)
+     */
+    val noSaturday = MutableStateFlow(false)
     val timetableSource = MutableStateFlow(SubwayTimetableSource.Tago)
     val kricTimetable = MutableStateFlow<Load<List<KricTrainStop>>>(Load.Idle)
     val kricRoute = MutableStateFlow<Load<List<KricRouteStation>>>(Load.Idle)
@@ -227,19 +231,12 @@ class StationDetailController(
         d.scheduleJob?.cancel()
         d.scheduleJob = scope.launch {
             d.schedule.value = Load.Loading
-            d.scheduleFromHoliday.value = false
-            val got = tago.subwaySchedule(s.id, d.dayType.value.code, d.upDown.value)
-            // 국토교통부 지하철 시간표는 토요일을 대부분 비워 줌 (역·방향 2,216곳 중 494곳만, 서울역 1호선도 0편, 2026-12-16).
-            // 서울 지하철 등은 토요일도 휴일 시간표와 거의 같아서, 비어 있으면 일요일·공휴일 시간표로 대신 보이고 그렇다고 알림
-            if (d.dayType.value == DayType.Saturday && (got as? TagoResult.Success)?.data?.isEmpty() != false) {
-                val holi = tago.subwaySchedule(s.id, DayType.Sunday.code, d.upDown.value)
-                if ((holi as? TagoResult.Success)?.data?.isNotEmpty() == true) {
-                    d.scheduleFromHoliday.value = true
-                    d.schedule.value = holi.toLoad()
-                    return@launch
-                }
-            }
-            d.schedule.value = got.toLoad()
+            // 토요일 칸이 양방향 모두 비고 휴일 칸은 있으면 "토요일·휴일" 하나로 (역 id 가 노선마다 달라 노선을 고를 때마다 봄)
+            val satEmpty = listOf("U", "D").all { ud -> (tago.subwaySchedule(s.id, DayType.Saturday.code, ud) as? TagoResult.Success)?.data?.isEmpty() == true }
+            val holiAny = satEmpty && listOf("U", "D").any { ud -> (tago.subwaySchedule(s.id, DayType.Sunday.code, ud) as? TagoResult.Success)?.data?.isNotEmpty() == true }
+            d.noSaturday.value = satEmpty && holiAny
+            val day = if (d.noSaturday.value && d.dayType.value == DayType.Saturday) DayType.Sunday else d.dayType.value
+            d.schedule.value = tago.subwaySchedule(s.id, day.code, d.upDown.value).toLoad()
         }
     }
 
