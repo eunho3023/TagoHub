@@ -516,7 +516,8 @@ def jeonju_stops(db_path):
 
 
 def jeonju_lines(net, centers, db_path, key, prev, log=print, fetch=None):
-    """전주 노선마다 공식 그림을 받아 도로 밖 구간을 고친 선 → {노선 id: TSV 한 줄} (고친 곳이 있는 노선만).
+    """전주 노선마다 공식 그림을 받아 도로 밖 구간을 고친 선 → {노선 id: TSV 한 줄} (정류장과 맞는 그림은 고칠 곳이 없어도 모두).
+    그림이 없거나 고쳐도 정류장의 95% 가 120m 안에 없으면, 다른 지역처럼 정류장 사이를 도로로 이은 선.
     그림을 못 받은 노선은 지난 줄(prev)을 그대로. 도로중심선이 없으면(노트북 러너) 고치지 않고 지난 줄만
     (표준노드링크만으로는 작은 길 위 그림도 '도로 밖'으로 보여 잘못 고침)"""
     routes = jeonju_stops(db_path)
@@ -529,18 +530,31 @@ def jeonju_lines(net, centers, db_path, key, prev, log=print, fetch=None):
     roads, extra = net.roads(tm_box(pts)), centers.roads(pts)
     fetch = fetch or (lambda rid: fetch_jeonju(rid, key))
     out, got, runs = {}, 0, 0
+    road_n = 0
     for rid, stops in sorted(routes.items()):
         draw = fetch(rid)
-        if not draw:
-            if rid in old:
-                out[rid] = old[rid]
-            continue
-        got += 1
-        line, fixed = fix_cuts(draw, roads, extra)
-        if fixed and ic.fits(line, stops, 120, 0.95):
-            out[rid] = ic.tsv_line(rid, line)
-            runs += fixed
-    log(f"전주 공식 그림 고치기: 노선 {len(routes)}개 중 그림 {got}개, 고친 노선 {len(out)}개 (구간 {runs}곳, {time.time() - t0:.0f}초)")
+        if draw:
+            got += 1
+            line, fixed = fix_cuts(draw, roads, extra)
+            if ic.fits(line, stops, 120, 0.95):
+                # 고칠 곳이 없어도 넣음: 서버가 공식 그림을 못 쓰고(정류장을 달리 앎) 버스 GPS 기록 선을 줘서,
+                # 앱·웹이 블록을 대각선으로 가로지르는 선을 그렸음 (420번 월드컵경기장→중인동, 2026-12-16).
+                # 자료 조각은 앱·웹이 서버보다 먼저 봄
+                out[rid] = ic.tsv_line(rid, line)
+                runs += fixed
+                continue
+        # 그림이 없거나 정류장과 안 맞으면(서버도 공식 그림을 안 씀) 다른 지역처럼 정류장 사이를 도로로 이음.
+        # 예전엔 이때 서버가 버스 GPS 기록으로 만든 선을 써서 블록을 대각선으로 가로질렀음 (420번 월드컵경기장→중인동, 2026-12-16)
+        if len(stops) >= 2:
+            line, share, gap = route_line(stops, roads, extra)
+            if accept(line, share, gap, stops):
+                out[rid] = ic.tsv_line(rid, simplify(line))
+                road_n += 1
+                continue
+        if rid in old:
+            out[rid] = old[rid]
+    log(f"전주 공식 그림 고치기: 노선 {len(routes)}개 중 그림 {got}개, 그림을 쓴 노선 {len(out) - road_n}개 (고친 구간 {runs}곳), "
+        f"그림을 못 써 도로로 이은 노선 {road_n}개 ({time.time() - t0:.0f}초)")
     return out
 
 
