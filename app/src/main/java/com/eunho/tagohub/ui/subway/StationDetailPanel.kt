@@ -504,6 +504,13 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
                     ) { Text(label) }
                 }
             }
+            val fromHoliday by d.scheduleFromHoliday.collectAsStateWithLifecycle()
+            if (fromHoliday) Text(
+                "토요일 시간표가 없어 일요일·공휴일 시간표로 보여요",
+                Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             LoadView(
                 schedule,
                 onRetry = { c.loadSchedule(d) },
@@ -836,6 +843,13 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                 }
             }
             if (source == SubwayTimetableSource.Tago) {
+                val fromHoliday by d.scheduleFromHoliday.collectAsStateWithLifecycle()
+                if (fromHoliday) Text(
+                    "토요일 시간표가 없어 일요일·공휴일 시간표로 보여요",
+                    Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 LoadView(
                     schedule,
                     onRetry = { c.loadSchedule(d) },

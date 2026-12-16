@@ -54,8 +54,8 @@ enum class DayType(val code: String, val kricCode: String, val label: String) {
     Weekday("01", "8", "평일"), Saturday("02", "7", "토요일"), Sunday("03", "9", "일요일·공휴일");
 
     companion object {
-        /** 공휴일은 판별하지 않는다 (요일만) */
-        fun today(): DayType = when (LocalDate.now().dayOfWeek) {
+        /** 공휴일이면 일요일·공휴일 ([com.eunho.tagohub.data.Holidays]) */
+        fun today(): DayType = when (com.eunho.tagohub.data.Holidays.scheduleDay(LocalDate.now())) {
             DayOfWeek.SATURDAY -> Saturday
             DayOfWeek.SUNDAY -> Sunday
             else -> Weekday
@@ -90,6 +90,8 @@ class StationDetail(val group: StationGroup) {
     val dayType = MutableStateFlow(DayType.today())
     val upDown = MutableStateFlow("U")
     val schedule = MutableStateFlow<Load<List<SubwayDeparture>>>(Load.Idle)
+    /** 토요일 시간표가 비어 일요일·공휴일 시간표로 대신 보이는 중 */
+    val scheduleFromHoliday = MutableStateFlow(false)
     val timetableSource = MutableStateFlow(SubwayTimetableSource.Tago)
     val kricTimetable = MutableStateFlow<Load<List<KricTrainStop>>>(Load.Idle)
     val kricRoute = MutableStateFlow<Load<List<KricRouteStation>>>(Load.Idle)
@@ -225,7 +227,19 @@ class StationDetailController(
         d.scheduleJob?.cancel()
         d.scheduleJob = scope.launch {
             d.schedule.value = Load.Loading
-            d.schedule.value = tago.subwaySchedule(s.id, d.dayType.value.code, d.upDown.value).toLoad()
+            d.scheduleFromHoliday.value = false
+            val got = tago.subwaySchedule(s.id, d.dayType.value.code, d.upDown.value)
+            // 국토교통부 지하철 시간표는 토요일을 대부분 비워 줌 (역·방향 2,216곳 중 494곳만, 서울역 1호선도 0편, 2026-12-16).
+            // 서울 지하철 등은 토요일도 휴일 시간표와 거의 같아서, 비어 있으면 일요일·공휴일 시간표로 대신 보이고 그렇다고 알림
+            if (d.dayType.value == DayType.Saturday && (got as? TagoResult.Success)?.data?.isEmpty() != false) {
+                val holi = tago.subwaySchedule(s.id, DayType.Sunday.code, d.upDown.value)
+                if ((holi as? TagoResult.Success)?.data?.isNotEmpty() == true) {
+                    d.scheduleFromHoliday.value = true
+                    d.schedule.value = holi.toLoad()
+                    return@launch
+                }
+            }
+            d.schedule.value = got.toLoad()
         }
     }
 

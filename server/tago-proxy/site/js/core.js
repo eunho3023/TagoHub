@@ -1,3 +1,4 @@
+import { scheduleIso } from "./holidays.js";
 // 공통: 서버 묻기, 응답 해석(XML·JSON), 이 기기 저장, 시간·거리·글자 도우미.
 // 서버 주소는 이 페이지를 내준 서버. 시험할 때는 ?server=https://….workers.dev/ 로 바꿀 수 있음.
 
@@ -318,6 +319,8 @@ export function ymd(t = seoulNow()) { return `${t.y}${pad2(t.m)}${pad2(t.d)}`; }
 export function addDays(t, n) { const d = new Date(Date.UTC(t.y, t.m - 1, t.d + n)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: 0, mi: 0, dow: d.getUTCDay() }; }
 /** 요일 번호 (월 1 … 일 7) */
 export function isoDay(t = seoulNow()) { return t.dow === 0 ? 7 : t.dow; }
+/** 버스·지하철 시간표를 고를 요일 (월 1 … 일 7): 공휴일이면 일요일 7 (holidays.js, 앱 Holidays.scheduleDay 와 같음) */
+export function scheduleDay(t = seoulNow()) { return scheduleIso(t.y, t.m, t.d, isoDay(t)); }
 
 /** 두 점 사이 거리(m), 짧은 거리용 근사 */
 export function meters(la1, lo1, la2, lo2) {

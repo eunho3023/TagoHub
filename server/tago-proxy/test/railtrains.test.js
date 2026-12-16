@@ -11,8 +11,8 @@ const STATIONS = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.111", "N3\t다
 const TIMETABLE = ["1201\t\t실적평일\t가@600;나@612;다@624", "101\t\t실적평일\t가@620;다@640", "301\t\t실적토\tS가@700;다@720"].join("\n");
 
 test("한국 시각: 브라우저 시간대와 상관없이 (UTC 2026-12-07 01:30 = 한국 월요일 10:30)", () => {
-  assert.deepEqual(clockKST(Date.UTC(2026, 11, 7, 1, 30, 15)), { iso: 1, sec: 10 * 3600 + 30 * 60 + 15 });
-  assert.deepEqual(clockKST(Date.UTC(2026, 11, 6, 15, 0)), { iso: 1, sec: 0 });   // 일요일 UTC 15시 = 월요일 0시
+  assert.deepEqual(clockKST(Date.UTC(2026, 11, 7, 1, 30, 15)), { iso: 1, sec: 10 * 3600 + 30 * 60 + 15, ms: Date.UTC(2026, 11, 7, 1, 30, 15) });
+  assert.deepEqual(clockKST(Date.UTC(2026, 11, 6, 15, 0)), { iso: 1, sec: 0, ms: Date.UTC(2026, 11, 6, 15, 0) });   // 일요일 UTC 15시 = 월요일 0시
 });
 
 test("간선 열차: 직통 구간은 사이 역을 거쳐 가고, 시각 비율만큼 간 자리", () => {
