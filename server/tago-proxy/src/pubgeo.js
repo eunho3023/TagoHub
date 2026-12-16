@@ -404,8 +404,16 @@ export function pubRequest(pathname, search) {
     return {
       cacheKey: `here?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
-        const b = spbdBuilding(await get(vwUrl("data", { service: "data", request: "GetFeature", data: "LT_C_SPBD", geomFilter: `POINT(${lo} ${la})`,
-          size: "1", page: "1", geometry: "false", attribute: "true", crs: "EPSG:4326", domain: "tabolkka.pages.dev" }, env.VWORLD_KEY)));
+        let b;
+        try {
+          b = spbdBuilding(await get(vwUrl("data", { service: "data", request: "GetFeature", data: "LT_C_SPBD", geomFilter: `POINT(${lo} ${la})`,
+            size: "1", page: "1", geometry: "false", attribute: "true", crs: "EPSG:4326", domain: "tabolkka.pages.dev" }, env.VWORLD_KEY)));
+        } catch {
+          // 브이월드가 안 되면(국내 중계가 멈추면 Cloudflare 에서 바로 물어 520) 상가정보에서 25m 안 가장 가까운 가게의 건물로, 짧게 저장
+          const qs = new URLSearchParams({ radius: "30", cx: lo, cy: la, type: "json", numOfRows: "200", pageNo: "1" });
+          b = nearestBuilding(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), +la, +lo);
+          if (b) b.short = true;
+        }
         if (!b) return { none: true, places: [] };
         return { ...b, places: await buildingShops(env, get, b.key) };
       },
@@ -476,6 +484,19 @@ export function spbdBuilding(body) {
   const no = String(a.buld_no || "").trim();
   const road = [a.sido, a.sigungu, a.rd_nm].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
   return { key, building: String(a.buld_nm || "").trim() || null, address: road ? (no && no !== "0" ? road + " " + no : road) : null };
+}
+
+/** 상가정보 반경 응답 → 이 자리에서 25m 안 가장 가까운 가게의 건물 { key, building, address } (없으면 null) */
+export function nearestBuilding(body, lat, lng, maxM = 25) {
+  const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
+  let best = null;
+  for (const it of items) {
+    const key = String(it.bldMngNo || ""), la = num(it.lat), lo = num(it.lon);
+    if (!/^\d{10,30}$/.test(key) || la == null || lo == null) continue;
+    const d = meters(lat, lng, la, lo);
+    if (d <= maxM && (!best || d < best.d)) best = { d, key, building: String(it.bldNm || "").trim() || null, address: String(it.rdnmAdr || it.lnoAdr || "").trim() || null };
+  }
+  return best && { key: best.key, building: best.building, address: best.address };
 }
 
 /** 상가정보 반경 응답 → 건물마다 하나 [{bldg, name, address, lat, lng, count, top}] (가게 많은 건물 먼저, top: 이름 셋) */

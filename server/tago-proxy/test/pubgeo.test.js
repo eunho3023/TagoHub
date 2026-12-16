@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -325,4 +325,22 @@ test("지도 건물 가게: 건물마다 하나로 묶고 가게 많은 건물 �
   assert.deepEqual(out.map((b) => [b.bldg, b.count]), [["1111111111", 2], ["2222222222", 1]]);   // 번호가 짧은(잘못된) 것은 뺌
   assert.equal(out[0].name, "나빌딩"); assert.equal(out[0].lat, 37.5001); assert.deepEqual(out[0].top, ["c", "d"]);
   assert.equal(out[1].name, null);
+});
+
+test("누른 자리 건물: 브이월드가 안 되면 상가정보 25m 안 가장 가까운 가게의 건물, 5분만 저장", async () => {
+  const near = { body: { items: [
+    { bldMngNo: "2222222222", bldNm: "먼빌딩", lat: "37.5003", lon: "127.0" },
+    { bldMngNo: "1111111111", bldNm: "가까운빌딩", rdnmAdr: "도로 5", lat: "37.50005", lon: "127.0" },
+  ] } };
+  assert.deepEqual(nearestBuilding(near, 37.5, 127.0), { key: "1111111111", building: "가까운빌딩", address: "도로 5" });
+  assert.equal(nearestBuilding({ body: { items: [{ bldMngNo: "2222222222", lat: "37.5003", lon: "127.0" }] } }, 37.5, 127.0), null);   // 33m
+  const f = async (u) => {
+    if (String(u).includes("vworld")) return new Response("x", { status: 520 });
+    if (String(u).includes("storeListInRadius")) return new Response(JSON.stringify(near));
+    return new Response(JSON.stringify({ body: { items: [{ bizesNm: "가게", flrNo: "1" }] } }));
+  };
+  const r = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/here?lat=37.5&lng=127.0"), { VWORLD_KEY: "vk", DATA_GO_KR_KEY: "dk" }, ctx, { fetcher: f });
+  const j = await r.json();
+  assert.equal(j.key, "1111111111"); assert.equal(j.places.length, 1);
+  assert.match(r.headers.get("Cache-Control"), /max-age=300/);
 });
