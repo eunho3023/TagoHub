@@ -1,0 +1,105 @@
+package com.eunho.tagohub.ui.map
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.eunho.tagohub.data.BuildingShops
+import com.eunho.tagohub.data.ItsRoadFeature
+import com.eunho.tagohub.data.PublicGeo
+
+/** 층마다 한 줄: 왼쪽 층 이름, 오른쪽 가게들 (층마다 30곳까지) */
+@Composable
+fun ShopFloorList(shops: List<PublicGeo.Shop>) {
+    Column {
+        BuildingShops.floorGroups(shops).forEach { (floor, list) ->
+            HorizontalDivider()
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Text(floor, Modifier.width(76.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    list.take(30).joinToString(" · ") { s -> s.name + (s.category?.let { " ($it)" } ?: "") } + if (list.size > 30) " 외 ${list.size - 30}곳" else "",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        Text("소상공인시장진흥공단 상가정보", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/**
+ * 장소 카드: 누른 자리가 건물이면 "○○빌딩 가게 N곳" (누르면 층별로 펼침). 건물 밖이거나 가게가 없으면 아무것도 안 그림
+ */
+@Composable
+fun PlaceBuildingShops(lat: Double, lng: Double) {
+    val here by produceState<PublicGeo.Here?>(null, lat, lng) { value = PublicGeo.here(lat, lng) }
+    val h = here ?: return
+    if (h.shops.isEmpty()) return
+    var open by remember(h.key) { mutableStateOf(false) }
+    Column(Modifier.padding(top = 4.dp, end = 10.dp)) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${h.building ?: "이 건물"} 가게 ${h.shops.size}곳",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
+            )
+            Icon(if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = if (open) "접기" else "층별로 보기")
+        }
+        if (open) ShopFloorList(h.shops)
+    }
+}
+
+/** 지도 "건물 가게" 점을 누름: 건물 이름·주소와 층별 가게 */
+@Composable
+fun BuildingShopsDialog(feature: ItsRoadFeature, onDismiss: () -> Unit) {
+    val key = BuildingShops.keyOf(feature)
+    val shops by produceState<List<PublicGeo.Shop>?>(null, key) { value = key?.let { PublicGeo.building(it) }.orEmpty() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(12.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text(feature.title, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                feature.details.lines().firstOrNull()?.takeIf { it.isNotBlank() && !it.startsWith("가게 ") }?.let {
+                    Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                when (val s = shops) {
+                    null -> Text("가게를 불러오는 중...", style = MaterialTheme.typography.bodyMedium)
+                    else -> if (s.isEmpty()) Text(feature.details.lines().last(), style = MaterialTheme.typography.bodyMedium)
+                    else {
+                        Text("가게 ${s.size}곳", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        ShopFloorList(s)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
+}

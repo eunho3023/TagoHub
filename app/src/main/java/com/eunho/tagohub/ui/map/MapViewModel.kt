@@ -528,6 +528,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (box[2] - box[0] > ITS_ROAD_MAX_LAT_SPAN || box[3] - box[1] > ITS_ROAD_MAX_LNG_SPAN) return
+        // 건물 가게는 많이 확대했을 때만 (넓게 받은 빈 범위를 받은 것으로 여겨 확대해도 안 뜨지 않게, 묻기 전에 거름)
+        if (id == com.eunho.tagohub.data.BuildingShops.LAYER &&
+            (box[2] - box[0] > com.eunho.tagohub.data.BuildingShops.MAX_SPAN || box[3] - box[1] > com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.25)) return
         val now = android.os.SystemClock.elapsedRealtime()
         // 1분에 한 번은 이미 받은 범위 안에서 새 값만 받을 때. 받지 않은 곳으로 옮기면 바로 받음
         // (예전엔 옮겨도 1분을 기다려 휴게소·주차장 등이 늦게 떴음, 사용자 제보 2026-12-08: 웹은 바로 뜨는데 앱은 기다려야 뜸)
@@ -652,6 +655,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .filter { id ->
                 id in STATIC_ITS_ROAD_LAYERS || itsRoadCoverage[id]?.intersectsBounds(box) == true
             }
+            // 건물 가게 점은 많이 확대했을 때만 (넓게 보면 점이 너무 많음)
+            .filter { id -> id != com.eunho.tagohub.data.BuildingShops.LAYER || box[2] - box[0] <= com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.6 }
             .flatMap { id ->
                 val latMargin = (box[2] - box[0]).coerceAtLeast(0.0) * 0.1
                 val lngMargin = (box[3] - box[1]).coerceAtLeast(0.0) * 0.1
@@ -3904,6 +3909,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             com.eunho.tagohub.data.Parking.LAYER,
             // 전기차 충전소 (한국전력, data/EvCharger.kt): 지금 충전 가능한 대수
             com.eunho.tagohub.data.EvCharger.LAYER,
+            // 건물 가게 (상가정보, data/BuildingShops.kt): 건물마다 가게 수, 누르면 층별 목록
+            com.eunho.tagohub.data.BuildingShops.LAYER,
         ) + com.eunho.tagohub.data.Amenity.LAYERS // 편의시설 (화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터, data/Amenity.kt)
         val STATIC_ITS_ROAD_LAYERS = setOf("its_vds", "its_ice_sections")
         const val UTIC_REFRESH_INTERVAL_MS = 60_000L
