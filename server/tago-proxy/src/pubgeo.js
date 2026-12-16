@@ -12,6 +12,8 @@ const OPINET = "https://www.opinet.co.kr/api/aroundAll.do";
 const SDSC = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInRadius";
 const SDSC_ZONE = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeZoneInRadius";
 const SDSC_BLDG = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInBuilding";
+// 통계청 SGIS (국가데이터처, 옛 sgisapi.kostat.go.kr): 브이월드가 안 될 때 좌표 → 주소 (2026-12-17)
+const SGIS = "https://sgisapi.mods.go.kr/OpenAPI3/";
 const COORD = /^-?\d{1,3}(\.\d{1,17})?$/;
 const HEADERS = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" };
 
@@ -251,6 +253,48 @@ const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) r
 
 const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅크", SOL: "S-OIL", RTE: "알뜰주유소", RTX: "고속도로 알뜰", NHO: "농협 알뜰", ETC: "자가상표", E1G: "E1", SKG: "SK가스" };
 /** 오피넷 반경 검색 → [{id, name, brand, price 휘발유 원, lat, lng, dist m}] (가까운 순) */
+/** SGIS 접근 토큰 (몇 시간 쓸 수 있음. 워커가 살아 있는 동안 같이 씀) */
+let sgisToken = null;
+export function resetSgisToken() { sgisToken = null; }
+async function sgisAuth(env, get, fresh) {
+  if (!fresh && sgisToken && sgisToken.until > Date.now() + 60000) return sgisToken.token;
+  const body = await get(SGIS + "auth/authentication.json?" + new URLSearchParams({ consumer_key: String(env.SGIS_KEY).trim(), consumer_secret: String(env.SGIS_SECRET).trim() }));
+  const r = body && body.result;
+  if (!body || +body.errCd !== 0 || !r || !r.accessToken) throw new Error("sgis auth " + (body && body.errCd));
+  // accessTimeout: 끝나는 때 (문서엔 1970년부터 초. 밀리초로 올 수도 있어 둘 다). 모르면 1시간
+  const t = +r.accessTimeout, now = Date.now();
+  const until = t > 1e12 ? t : t > 1e9 ? t * 1000 : now + 3600000;
+  sgisToken = { token: r.accessToken, until: Math.min(until, now + 3 * 3600000) };
+  return sgisToken.token;
+}
+
+/** SGIS 좌표 → 주소 (WGS84): 도로명(addr_type 10)과 지번(21)을 같이 물어 브이월드 답과 같은 모양으로 */
+async function sgisLookup(env, get, la, lo) {
+  const ask = async (type, fresh = false) => {
+    const qs = new URLSearchParams({ accessToken: await sgisAuth(env, get, fresh), x_coor: lo, y_coor: la, addr_type: type });
+    const body = await get(SGIS + "addr/rgeocodewgs84.json?" + qs);
+    // -401: 토큰이 끝남 → 새로 받아 한 번 더
+    return !fresh && body && +body.errCd === -401 ? ask(type, true) : body;
+  };
+  const [road, lot] = await Promise.all([ask("10"), ask("21")]);
+  return sgisWhere(road, lot);
+}
+
+/**
+ * SGIS 좌표 → 주소 응답 둘(도로명, 행정동)을 { name, road, parcel, legal, region } 로. 둘 다 없으면 null
+ * SGIS 지번(addr_type 21)은 법정동이 아닌 행정동 이름에 번지를 붙여("효자5동 1") 실제 지번 주소와 달라서 지번은 비우고,
+ * 도로명이 없는 땅(단지 안·공터)이면 행정동까지만 이름으로 씀
+ */
+export function sgisWhere(roadBody, lotBody) {
+  const first = (b) => b && +b.errCd === 0 && Array.isArray(b.result) && b.result[0] || null;
+  const r = first(roadBody), l = first(lotBody), at = l || r;
+  const road = (r && r.full_addr || "").trim() || null;
+  const region = at ? [at.sido_nm, at.sgg_nm, at.emdong_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ") || null : null;
+  if (!road && !(l && l.emdong_nm)) return null;
+  const building = [r && r.bd_nm, r && r.sub_bd_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ");
+  return { name: building || road || region, road, parcel: null, legal: null, region };
+}
+
 export function opinetStations(body) {
   const list = body && body.RESULT && body.RESULT.OIL;
   if (!Array.isArray(list)) return [];
@@ -318,7 +362,15 @@ export function pubRequest(pathname, search) {
       // where3: 학교 둘레를 눌러도 학교라 하던 답(where2)을 쓰지 않게 (2026-12-08)
       cacheKey: `where3?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
-        const body = await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY));
+        let body;
+        try {
+          body = await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY));
+        } catch (e) {
+          // 브이월드가 안 됨(국내 중계가 멈추면 HTTP 520) → 통계청 SGIS 주소. 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로
+          const s = env.SGIS_KEY && env.SGIS_SECRET ? await sgisLookup(env, get, la, lo).catch(() => null) : null;
+          if (s && s.name) return { ...s, short: true };
+          throw e;
+        }
         const w = vworldWhere(body) || { name: null, road: null, parcel: null, legal: null, region: null };
         const building = vworldBuilding(body);
         const ask = landmarkQueries(building);
