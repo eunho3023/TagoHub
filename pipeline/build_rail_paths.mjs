@@ -8,6 +8,7 @@
 // 형식: 역A \t 역B \t 위도,경도;위도,경도;…  (A→B 차례. B→A 는 거꾸로 씀. 역 이름은 railtrains.js trainNorm 으로 맞춘 이름)
 // 자료: pipeline/cache/osm_rail.json (없으면 Overpass 에서 받음, © OpenStreetMap 기여자, ODbL)
 //       pipeline/cache/ngii_rail.json (있으면 선로 점을 이 위로 옮김: 국토지리정보원 연속수치지도 철도, pipeline/build_ngii_rail.py, 2026-12-10)
+//       pipeline/cache/rail_tunnels.json (있으면 터널 점을 이 위치로: 지도 그림의 철도 선, pipeline/build_rail_tunnels.mjs)
 // 실행: node pipeline/build_rail_paths.mjs   (한 구간만 살펴보기: RAIL_DEBUG="대전,옥천")
 import fs from "node:fs";
 import path from "node:path";
@@ -67,6 +68,18 @@ const shown = new Map();   // 그릴 때 쓰는 점 위치 (국토지리정보�
 const moved = snapToNgii();
 for (const [a, b, w8] of edges) { const d = meters(coord.get(a), coord.get(b)) * w8; link(a, b, d); link(b, a, d); }
 if (moved) console.log(`국토지리정보원 철도 선에 맞춰 옮긴 점 ${moved.n}개 (평균 ${moved.avg.toFixed(1)}m)`);
+const tunMoved = new Set(), tunBetween = new Map();
+/** 터널 점 [a]→[b] 사이에 넣을 점들 */
+const tunnelMid = (a, b) => tunBetween.get(a + "-" + b) || [...(tunBetween.get(b + "-" + a) || [])].reverse();
+// 터널 점: 브이월드 지도 그림의 철도 선 위로 (pipeline/build_rail_tunnels.mjs, 국토지리정보원 자료에 땅 밑 철도가 없어서)
+const TUN = path.join(ROOT, "pipeline/cache/rail_tunnels.json");
+if (fs.existsSync(TUN)) {
+  const j = JSON.parse(fs.readFileSync(TUN, "utf8"));
+  let n = 0;
+  for (const [id, p] of Object.entries(j.nodes)) if (coord.has(+id) && tunnel.has(+id)) { shown.set(+id, p); tunMoved.add(+id); n++; }
+  for (const [k, m] of Object.entries(j.between || {})) tunBetween.set(k, m);
+  console.log(`지도 그림의 철도 선에 맞춰 옮긴 터널 점 ${n}개`);
+}
 
 /**
  * OSM 선로 점을 국토지리정보원 연속수치지도 철도 선(pipeline/cache/ngii_rail.json, pipeline/build_ngii_rail.py) 위로 옮김.
@@ -177,7 +190,27 @@ function railPath(a, b, one = false, hs = false, trim = hs, fixA = null, fixB = 
   let drawn = nodes.map((n) => shown.get(n) || coord.get(n));
   if (trim) drawn = trimBack(drawn);
   // 남길 점은 raw 로 골라 같은 차례의 옮긴 점을 씀 (옮긴 점으로 고르면 역 뒤로 갔다 오는 짧은 곁가지가 드러남: 창원역 차량기지 선로)
-  const draw = drawn.length === raw.length ? simplify(raw, SIMPLIFY_M, true).map((i) => drawn[i]) : simplify(drawn, SIMPLIFY_M);
+  let draw;
+  if (drawn.length !== raw.length) draw = simplify(drawn, SIMPLIFY_M);
+  else {
+    draw = [];
+    const keep = simplify(raw, SIMPLIFY_M, true), aligned = drawn.length === nodes.length;
+    for (let q = 0; q < keep.length; q++) {
+      const i = keep[q];
+      // 옮긴 터널 점이 있는 사이는 그 사이 점(지도 그림을 따라 찍은 25m 간격 점)까지 넣고 따로 단순화
+      if (q && aligned) {
+        const j = keep[q - 1];
+        let tun = false;
+        for (let k = j; k <= i && !tun; k++) tun = tunMoved.has(nodes[k]);
+        if (tun) {
+          const piece = [drawn[j]];
+          for (let k = j + 1; k <= i; k++) { piece.push(...tunnelMid(nodes[k - 1], nodes[k])); piece.push(drawn[k]); }
+          draw.push(...simplify(piece, SIMPLIFY_M).slice(1, -1));
+        }
+      }
+      draw.push(drawn[i]);
+    }
+  }
   if (draw.length < 2) draw.push(draw[0]);
   // 양 끝은 역 좌표가 아니라 역에 붙인 선로 점: 역 좌표(국토교통부)는 역 건물·광장이라 선로에서 100m 넘게 떨어진 곳이 많아
   // 서 있는 열차가 역 건물 위에 그려지고, 들고 날 때 선로를 벗어났음 (전주역 ITX-마음 1523, 2026-12-08)
