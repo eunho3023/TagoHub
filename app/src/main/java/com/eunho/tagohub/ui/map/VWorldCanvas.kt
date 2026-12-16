@@ -526,7 +526,7 @@ class VWorldCanvas(
         }
         points.forEach { f ->
             val grade = when {
-                f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" -> f.id.split(':').getOrNull(1)
+                f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" || f.layer == com.eunho.tagohub.data.BuildingShops.LAYER -> f.id.split(':').getOrNull(1)
                 f.layer == "parking" && f.id.startsWith("parking:live:") -> f.id.split(':').getOrNull(2)
                 else -> null
             }
@@ -558,6 +558,8 @@ class VWorldCanvas(
             else -> icons.letterBadge(0xFF1565C0.toInt(), grade)
         }
         "ev" -> icons.letterBadge(if (grade == "0") 0xFF9E9E9E.toInt() else 0xFF00897B.toInt(), grade ?: "충")
+        // 건물 가게: 가게 수 (한 곳이면 "가") — 웹 건물 점과 같은 보라
+        com.eunho.tagohub.data.BuildingShops.LAYER -> icons.letterBadge(0xFF5E35B1.toInt(), grade?.takeIf { it != "1" } ?: "가")
         in com.eunho.tagohub.data.Amenity.KINDS -> com.eunho.tagohub.data.Amenity.KINDS.getValue(layer).let { icons.letterBadge(it.color, it.label) }
         else -> icons.letterBadge(ITS_CCTV_COLOR, "I")
     }

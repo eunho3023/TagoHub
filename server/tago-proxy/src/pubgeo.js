@@ -391,10 +391,36 @@ export function pubRequest(pathname, search) {
     const key = p.get("key") || "";
     if (!/^\d{10,30}$/.test(key)) return null;
     return {
-      cacheKey: `bldg?key=${key}`, ttl: 86400,
+      cacheKey: `bldg2?key=${key}`, ttl: 86400,
+      async run(env, get) { return { places: await buildingShops(env, get, key) }; },
+    };
+  }
+  // 누른 자리의 건물과 그 안 가게 (장소 카드, 2026-12-16): 브이월드 도로명주소 건물(LT_C_SPBD)로 건물관리번호를 찾고
+  // (상가정보 bldMngNo 와 같은 번호) 상가정보 건물 단위 목록으로. 건물 밖이면 { none: true }
+  if (pathname === "/w/pub/here") {
+    const lat = p.get("lat"), lng = p.get("lng");
+    if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
+    const la = (+lat).toFixed(5), lo = (+lng).toFixed(5);   // 약 1m: 이웃 건물과 섞이지 않게
+    return {
+      cacheKey: `here?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
-        const qs = new URLSearchParams({ key, type: "json", numOfRows: "300", pageNo: "1" });
-        return { places: sdscBuilding(await get(`${SDSC_BLDG}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`)) };
+        const b = spbdBuilding(await get(vwUrl("data", { service: "data", request: "GetFeature", data: "LT_C_SPBD", geomFilter: `POINT(${lo} ${la})`,
+          size: "1", page: "1", geometry: "false", attribute: "true", crs: "EPSG:4326", domain: "tabolkka.pages.dev" }, env.VWORLD_KEY)));
+        if (!b) return { none: true, places: [] };
+        return { ...b, places: await buildingShops(env, get, b.key) };
+      },
+    };
+  }
+  // 지도 "건물 가게" 층 (2026-12-16): 약 200m 칸 가운데에서 160m 안 가게를 건물마다 하나로 (가게 수 · 이름)
+  if (pathname === "/w/pub/bldgs") {
+    const lat = p.get("lat"), lng = p.get("lng");
+    if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
+    const la = (Math.round(+lat * 500) / 500).toFixed(3), lo = (Math.round(+lng * 500) / 500).toFixed(3);
+    return {
+      cacheKey: `bldgs?lat=${la}&lng=${lo}`, ttl: 86400,
+      async run(env, get) {
+        const qs = new URLSearchParams({ radius: String(BLDG_RADIUS), cx: lo, cy: la, type: "json", numOfRows: "1000", pageNo: "1" });
+        return { places: sdscBuildings(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`)) };
       },
     };
   }
@@ -431,6 +457,43 @@ export function sdscZone(body, lat, lng) {
   }
   return best;
 }
+/** 지도 건물 칸 반경(m): 칸(0.002도, 약 220×180m)의 대각선 절반보다 조금 넓게 */
+export const BLDG_RADIUS = 160;
+
+/** 상가정보 건물 단위 목록 (큰 건물은 수백 곳이라 1,000까지) */
+async function buildingShops(env, get, key) {
+  const qs = new URLSearchParams({ key, type: "json", numOfRows: "1000", pageNo: "1" });
+  return sdscBuilding(await get(`${SDSC_BLDG}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`));
+}
+
+/** 브이월드 도로명주소 건물 응답 → { key: 건물관리번호, building: 건물 이름, address: 도로명 } (없으면 null) */
+export function spbdBuilding(body) {
+  const r = body && body.response;
+  const f = r && r.status === "OK" && r.result && r.result.featureCollection && Array.isArray(r.result.featureCollection.features) ? r.result.featureCollection.features[0] : null;
+  const a = (f && f.properties) || {};
+  const key = String(a.bd_mgt_sn || "");
+  if (!/^\d{10,30}$/.test(key)) return null;
+  const no = String(a.buld_no || "").trim();
+  const road = [a.sido, a.sigungu, a.rd_nm].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
+  return { key, building: String(a.buld_nm || "").trim() || null, address: road ? (no && no !== "0" ? road + " " + no : road) : null };
+}
+
+/** 상가정보 반경 응답 → 건물마다 하나 [{bldg, name, address, lat, lng, count, top}] (가게 많은 건물 먼저, top: 이름 셋) */
+export function sdscBuildings(body) {
+  const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
+  const by = new Map();
+  for (const it of items) {
+    const key = String(it.bldMngNo || ""), la = num(it.lat), lo = num(it.lon), nm = String(it.bizesNm || "").trim();
+    if (!/^\d{10,30}$/.test(key) || la == null || lo == null || !nm) continue;
+    let b = by.get(key);
+    if (!b) by.set(key, b = { bldg: key, name: String(it.bldNm || "").trim() || null, address: String(it.rdnmAdr || it.lnoAdr || "").trim() || null, la: 0, lo: 0, count: 0, names: [] });
+    b.la += la; b.lo += lo; b.count++;
+    if (b.names.length < 3) b.names.push(nm);
+  }
+  return [...by.values()].map((b) => ({ bldg: b.bldg, name: b.name, address: b.address, lat: +(b.la / b.count).toFixed(6), lng: +(b.lo / b.count).toFixed(6), count: b.count, top: b.names }))
+    .sort((a, b) => b.count - a.count);
+}
+
 /** 건물 안 가게 응답 → [{name, category, floor}] (층 낮은 순, 같은 이름은 하나) */
 export function sdscBuilding(body) {
   const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
@@ -487,7 +550,7 @@ export function sdscStores(body, lat, lng, keep = null, bad = null, need = null)
 }
 
 /** 키 이름 (없으면 그 요청은 500) */
-const NEEDS = { "/w/pub/place": "VWORLD_KEY", "/w/pub/address": "VWORLD_KEY", "/w/pub/where": "VWORLD_KEY", "/w/pub/gas": "OPINET_KEY", "/w/pub/store": "DATA_GO_KR_KEY", "/w/pub/zone": "DATA_GO_KR_KEY", "/w/pub/building": "DATA_GO_KR_KEY" };
+const NEEDS = { "/w/pub/place": "VWORLD_KEY", "/w/pub/address": "VWORLD_KEY", "/w/pub/where": "VWORLD_KEY", "/w/pub/gas": "OPINET_KEY", "/w/pub/store": "DATA_GO_KR_KEY", "/w/pub/zone": "DATA_GO_KR_KEY", "/w/pub/building": "DATA_GO_KR_KEY", "/w/pub/here": "DATA_GO_KR_KEY", "/w/pub/bldgs": "DATA_GO_KR_KEY" };
 
 /** GET /w/pub/... (src/index.js). limit: 저장에 없을 때만 주소마다 분당 제한 */
 export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit = null } = {}) {

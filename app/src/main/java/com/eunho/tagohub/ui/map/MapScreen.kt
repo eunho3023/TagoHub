@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Hotel
@@ -548,7 +549,10 @@ fun MapScreen(
     selectedItsRoadFeature?.takeIf { it.layer == com.eunho.tagohub.data.ExMapLayers.REST }?.let { feature ->
         RestAreaDialog(feature, vm::dismissItsRoadFeature)
     }
-    selectedItsRoadFeature?.takeIf { it.layer != com.eunho.tagohub.data.ExMapLayers.REST }?.let { feature ->
+    selectedItsRoadFeature?.takeIf { it.layer == com.eunho.tagohub.data.BuildingShops.LAYER }?.let { feature ->
+        BuildingShopsDialog(feature, vm::dismissItsRoadFeature)
+    }
+    selectedItsRoadFeature?.takeIf { it.layer != com.eunho.tagohub.data.ExMapLayers.REST && it.layer != com.eunho.tagohub.data.BuildingShops.LAYER }?.let { feature ->
         val lines = feature.details.lines().filter { it.isNotBlank() }
         val period = lines.filter { Regex("""\d{4}-\d{2}-\d{2}""").containsMatchIn(it) }
         MapInfoDialog(
@@ -622,6 +626,8 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("parking"), "주차장", Icons.Filled.LocalParking),
         // 전기차 충전소(한국전력): 지금 충전 가능한 대수
         MapLayerOption(listOf("ev"), "전기차 충전", Icons.Filled.EvStation),
+        // 건물 가게(상가정보): 많이 확대했을 때 건물마다 가게 수, 누르면 층별 목록
+        MapLayerOption(listOf(com.eunho.tagohub.data.BuildingShops.LAYER), "건물 가게", Icons.Filled.Store),
         // 편의시설 (표준데이터, data/Amenity.kt): 공중화장실, 교통약자(전동휠체어 충전기·이동지원센터 예약 전화), 졸음쉼터, 환승센터
         MapLayerOption(listOf("amenity_toilet"), "화장실", Icons.Filled.Wc),
         MapLayerOption(listOf("amenity_wheel", "amenity_mobility"), "교통약자", Icons.Filled.Accessible),
@@ -1061,6 +1067,8 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.Work) }) { Text("회사로 저장") }
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.School) }) { Text("학교로 저장") }
             }
+            // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
+            PlaceBuildingShops(p.lat, p.lng)
             // 주변 찾기: 카카오 카테고리 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)
             var busOpen by remember(p) { mutableStateOf(false) }
             val chips = remember {

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -197,7 +197,10 @@ test("같은 건물 가게: 층 낮은 순(지하 먼저), 지점명 붙이고 �
 test("상권·건물 요청 모양: 좌표·건물관리번호만, 잘못된 값은 거절", () => {
   assert.equal(pubRequest("/w/pub/zone", "?lat=37.49791&lng=127.02762").cacheKey, "zone?lat=37.4980&lng=127.0275");
   assert.equal(pubRequest("/w/pub/zone", "?lat=abc&lng=127"), null);
-  assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg?key=1165010800113180008019994");
+  assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg2?key=1165010800113180008019994");
+  assert.equal(pubRequest("/w/pub/here", "?lat=37.5671485&lng=126.9787201").cacheKey, "here?lat=37.56715&lng=126.97872");
+  assert.equal(pubRequest("/w/pub/here", "?lat=x&lng=1"), null);
+  assert.equal(pubRequest("/w/pub/bldgs", "?lat=37.4979&lng=127.0276").cacheKey, "bldgs?lat=37.498&lng=127.028");
   assert.equal(pubRequest("/w/pub/building", "?key=../x"), null);
 });
 
@@ -287,4 +290,39 @@ test("누른 곳 이름: 아파트 단지 이름 글자(건물 밖)를 누르면
   assert.equal(whereLandmark([school], 37.4947, 127.0570, { parcel: "서울특별시 강남구 대치동 1027" }), null);
   assert.equal(parcelBuilding(vw([{ address: { bldnm: "", parcel: "대치동 1027-1" } }, { address: { bldnm: "래미안 대치 팰리스", parcel: "서울특별시 강남구 대치동 1027" } }]), "서울특별시 강남구 대치동 1027"), "래미안 대치 팰리스");
   assert.equal(parcelBuilding(vw([{ address: { bldnm: "래미안", parcel: "대치동 1027-1" } }]), "서울특별시 강남구 대치동 1027"), null);
+});
+
+test("누른 자리 건물: 브이월드 도로명주소 건물 → 건물관리번호·이름·도로명", () => {
+  const body = { response: { status: "OK", result: { featureCollection: { features: [{ properties: {
+    bd_mgt_sn: "1114010100100250001000001", buld_nm: "원창빌딩", sido: "서울특별시", sigungu: "중구", rd_nm: "세종대로20길", buld_no: "23" } }] } } } };
+  assert.deepEqual(spbdBuilding(body), { key: "1114010100100250001000001", building: "원창빌딩", address: "서울특별시 중구 세종대로20길 23" });
+  assert.equal(spbdBuilding({ response: { status: "NOT_FOUND" } }), null);
+});
+
+test("누른 자리 건물 가게: 건물 찾고 그 건물 가게, 건물 밖이면 none (짧게 저장)", async () => {
+  const spbd = { response: { status: "OK", result: { featureCollection: { features: [{ properties: { bd_mgt_sn: "1114010100100250001000001", buld_nm: "원창빌딩" } }] } } } };
+  const shops = { body: { items: [{ bizesNm: "카페A", indsSclsNm: "카페", flrNo: "1" }, { bizesNm: "식당B", indsSclsNm: "한식", flrNo: "B1" }] } };
+  const f = fakeFetch([["LT_C_SPBD", spbd], ["storeListInBuilding", shops]]);
+  const env = { VWORLD_KEY: "vk", DATA_GO_KR_KEY: "dk" };
+  const r = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/here?lat=37.56715&lng=126.97872"), env, ctx, { fetcher: f });
+  const j = await r.json();
+  assert.equal(j.key, "1114010100100250001000001"); assert.equal(j.building, "원창빌딩");
+  assert.deepEqual(j.places.map((x) => x.name), ["식당B", "카페A"]);
+  assert.ok(f.calls.some((c) => c.u.includes("key=1114010100100250001000001")));
+  const none = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/here?lat=37.5&lng=127.0"), env, ctx, { fetcher: fakeFetch([["LT_C_SPBD", { response: { status: "NOT_FOUND" } }]]) });
+  assert.deepEqual(await none.json(), { none: true, places: [] });
+  assert.match(none.headers.get("Cache-Control"), /max-age=300/);
+});
+
+test("지도 건물 가게: 건물마다 하나로 묶고 가게 많은 건물 먼저", () => {
+  const body = { body: { items: [
+    { bldMngNo: "1111", bldNm: "가빌딩", bizesNm: "a", lat: "37.5", lon: "127.0", rdnmAdr: "도로 1" },
+    { bldMngNo: "2222222222", bldNm: "", bizesNm: "b", lat: "37.6", lon: "127.1" },
+    { bldMngNo: "1111111111", bldNm: "나빌딩", bizesNm: "c", lat: "37.5", lon: "127.0" },
+    { bldMngNo: "1111111111", bldNm: "나빌딩", bizesNm: "d", lat: "37.5002", lon: "127.0002" },
+  ] } };
+  const out = sdscBuildings(body);
+  assert.deepEqual(out.map((b) => [b.bldg, b.count]), [["1111111111", 2], ["2222222222", 1]]);   // 번호가 짧은(잘못된) 것은 뺌
+  assert.equal(out[0].name, "나빌딩"); assert.equal(out[0].lat, 37.5001); assert.deepEqual(out[0].top, ["c", "d"]);
+  assert.equal(out[1].name, null);
 });

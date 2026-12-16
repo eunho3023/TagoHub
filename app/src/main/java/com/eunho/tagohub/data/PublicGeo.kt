@@ -95,6 +95,57 @@ object PublicGeo {
         return parseShops(root).also { shopMemo[key] = it }
     }
 
+    /** 누른 자리의 건물 (건물관리번호·이름·도로명)과 그 안 가게 */
+    data class Here(val key: String, val building: String?, val address: String?, val shops: List<Shop>)
+
+    fun parseHere(root: Map<*, *>?): Here? {
+        if (root == null || root["none"] == true || root["none"]?.toString() == "true") return null
+        val key = root["key"].str()?.takeIf { it.length in 10..30 && it.all(Char::isDigit) } ?: return null
+        return Here(key, root["building"].str(), root["address"].str(), parseShops(root))
+    }
+
+    private val hereMemo = java.util.concurrent.ConcurrentHashMap<String, Here>()
+    private val noHere = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    /**
+     * 누른 자리의 건물과 그 안 가게 (서버 /w/pub/here: 브이월드 도로명주소 건물 → 상가정보 건물 목록, 2026-12-16).
+     * 건물 밖이거나 못 물으면 null
+     */
+    suspend fun here(lat: Double, lng: Double): Here? {
+        if (!on()) return null
+        val la = "%.5f".format(java.util.Locale.ROOT, lat)
+        val lo = "%.5f".format(java.util.Locale.ROOT, lng)
+        val k = "$la,$lo"
+        hereMemo[k]?.let { return it }
+        if (k in noHere) return null
+        val root = get("here", "lat" to la, "lng" to lo) ?: return null
+        if (hereMemo.size > 100) { hereMemo.clear(); noHere.clear() }
+        return parseHere(root)?.also { hereMemo[k] = it; shopMemo[it.key] = it.shops } ?: run { noHere += k; null }
+    }
+
+    /** 지도 "건물 가게" 층의 건물 하나 (가게 수 · 이름 셋) */
+    data class Bldg(val key: String, val name: String?, val address: String?, val lat: Double, val lng: Double, val count: Int, val top: List<String>)
+
+    fun parseBldgs(root: Map<*, *>?): List<Bldg> =
+        (root?.get("places") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { m ->
+            val key = m["bldg"].str()?.takeIf { it.length in 10..30 && it.all(Char::isDigit) } ?: return@mapNotNull null
+            Bldg(key, m["name"].str(), m["address"].str(), m["lat"].dbl() ?: return@mapNotNull null, m["lng"].dbl() ?: return@mapNotNull null,
+                m["count"].dbl()?.toInt() ?: 0, (m["top"] as? List<*>).orEmpty().mapNotNull { it.str() })
+        }
+
+    private val bldgsMemo = java.util.concurrent.ConcurrentHashMap<String, List<Bldg>>()
+
+    /** 0.002도 칸 하나의 건물들 (서버 /w/pub/bldgs, 칸 가운데에서 160m). 못 물으면 빈 목록, 칸마다 한 번 */
+    suspend fun buildings(cellLat: Double, cellLng: Double): List<Bldg> {
+        if (!on()) return emptyList()
+        val la = "%.3f".format(java.util.Locale.ROOT, cellLat)
+        val lo = "%.3f".format(java.util.Locale.ROOT, cellLng)
+        bldgsMemo["$la,$lo"]?.let { return it }
+        val root = get("bldgs", "lat" to la, "lng" to lo) ?: return emptyList()
+        if (bldgsMemo.size > 200) bldgsMemo.clear()
+        return parseBldgs(root).also { bldgsMemo["$la,$lo"] = it }
+    }
+
     /** 상가정보로 찾는 분류 단추 (카카오 분류 코드): 편의점·카페·음식점·약국·병원 */
     val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8")
 
