@@ -81,7 +81,8 @@ function railMask(buf) {
     else if (type === 0 || type === 4) { r = g = b = out[i * bpp]; }
     else { r = out[i * bpp]; g = out[i * bpp + 1]; b = out[i * bpp + 2]; }
     const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-    // 검은 철도 점선 + 연회색 점선 (산속 터널은 연회색 점선으로 그림: 원주·태백 솔안터널)
+    // 검은 철도 점선 + 연회색 점선 (산속 터널은 연회색 점선으로 그림: 원주)
+    // 전철 노선 색 선(경춘선 청록 등)은 쓰지 않음: 철도와 따로 수십 m 옆에 그려져 반쯤 옮겨 갔음 (팔당·강촌, 2026-12-16)
     m[i] = (mx < 115 && mx - mn < 40) || (mx - mn <= 3 && mx >= 170 && mx <= 192) ? 1 : 0;
   }
   // 점선의 흰 칸을 메움 (둘레 2칸)
@@ -117,13 +118,13 @@ const isRail = (x, y) => { const m = tiles.get((x >> 8) + ":" + (y >> 8)); retur
 
 // ── OSM 터널 줄 ──
 const osm = JSON.parse(fs.readFileSync(OSM, "utf8"));
-const coord = new Map(), surfaceNode = new Set(), tw = [];
+const coord = new Map(), surfaceNode = new Set(), tw = [], nodeName = new Map();
 for (const w of osm.elements) {
   if (w.type !== "way" || !w.geometry || !w.nodes) continue;
   const t = w.tags || {};
   w.nodes.forEach((n, i) => coord.set(n, [w.geometry[i].lat, w.geometry[i].lon]));
   const tun = t.tunnel && t.tunnel !== "no" && !t.service;
-  if (tun) tw.push(w.nodes); else for (const n of w.nodes) surfaceNode.add(n);
+  if (tun) { tw.push(w.nodes); for (const n of w.nodes) if (t.name && !nodeName.has(n)) nodeName.set(n, t.name); } else for (const n of w.nodes) surfaceNode.add(n);
 }
 // 두 터널 선만 만나는 끝(땅 위 선 없이)은 이어 붙임
 const ends = new Map();
@@ -378,7 +379,7 @@ if (dropped) console.log(`이웃과 따로 놀아 버린 줄 ${dropped}개`);
 fs.writeFileSync(OUT, JSON.stringify({ source: "브이월드 Base 지도 그림의 철도 선 (z15)", nodes: result, between }));
 // 살펴보기: 줄마다 OSM 선에서 가장 가까운 검은 철도 칸까지 (빼는 칸 없이) → pipeline/cache/rail_tunnels_report.tsv
 if (process.env.RAIL_TUN_REPORT) {
-  const rows = ["줄\t길이m\t씀\t찾은비율\t가까운칸중앙m\t위도\t경도"];
+  const rows = ["줄\t길이m\t씀\t찾은비율\t가까운칸중앙m\t위도\t경도\t이름\t처음\t끝"];
   for (const [ci, w] of work.entries()) {
     const { seq, pts } = w, mpp = mPerPx(coord.get(seq[0])[0]), R = Math.round(SEARCH_M / mpp), n = pts.length, ds = [];
     for (let i = 0; i < n; i++) {
@@ -390,7 +391,7 @@ if (process.env.RAIL_TUN_REPORT) {
     }
     ds.sort((x, y) => x - y);
     const mid = coord.get(seq[seq.length >> 1]);
-    rows.push([ci, Math.round(n * STEP_M), usedChain.has(ci) ? 1 : 0, (ds.length / n).toFixed(2), ds.length ? Math.round(ds[ds.length >> 1]) : "", mid[0].toFixed(4), mid[1].toFixed(4)].join("\t"));
+    rows.push([ci, Math.round(n * STEP_M), usedChain.has(ci) ? 1 : 0, (ds.length / n).toFixed(2), ds.length ? Math.round(ds[ds.length >> 1]) : "", mid[0].toFixed(4), mid[1].toFixed(4), nodeName.get(seq[seq.length >> 1]) || "", coord.get(seq[0]).map((v) => v.toFixed(4)).join(","), coord.get(seq[seq.length - 1]).map((v) => v.toFixed(4)).join(",")].join("\t"));
   }
   fs.writeFileSync(path.join(ROOT, "pipeline/cache/rail_tunnels_report.tsv"), rows.join("\n") + "\n");
 }
