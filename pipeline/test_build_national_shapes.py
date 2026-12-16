@@ -237,6 +237,36 @@ def test_jeonju_lines_keeps_previous_without_centerlines():
         assert got == {"JUB305001814": prev["JUB305001814"]}
 
 
+def test_jeonju_lines_falls_back_to_roads_when_drawing_misses_stops():
+    """전주 그림이 정류장과 안 맞으면 정류장 사이를 도로로 이은 선, 맞으면 고칠 곳이 없어도 그림 그대로 넣음"""
+    import sqlite3, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        db = pathlib.Path(d) / "s.db"
+        c = sqlite3.connect(db)
+        c.executescript("CREATE TABLE stops (id TEXT, lat REAL, lng REAL); CREATE TABLE route_stops (route_id TEXT, seq INT, stop_id TEXT, lat REAL, lng REAL);"
+                        "INSERT INTO route_stops VALUES ('JUB1', 1, 'a', 35.80, 127.10), ('JUB1', 2, 'b', 35.81, 127.10),"
+                        "('JUB2', 1, 'a', 35.80, 127.10), ('JUB2', 2, 'b', 35.81, 127.10);")
+        c.commit(); c.close()
+
+        class Fake:
+            def roads(self, _box):
+                return self
+        far = [(35.90, 127.30), (35.91, 127.30)]           # JUB1 그림: 정류장에서 멀리
+        near = [(35.80, 127.10), (35.81, 127.10)]          # JUB2 그림: 정류장 위
+        draws = {"JUB1": far, "JUB2": near}
+        road = [(35.80, 127.10), (35.805, 127.1001), (35.81, 127.10)]
+        saved = n.fix_cuts, n.route_line
+        try:
+            n.fix_cuts = lambda line, roads, extra=None: (line, 0)
+            n.route_line = lambda stops, roads, extra=None: (list(road), 1.0, 0.0)
+            got = n.jeonju_lines(Fake(), Fake(), db, "key", {}, log=lambda _m: None, fetch=draws.get)
+        finally:
+            n.fix_cuts, n.route_line = saved
+        assert sorted(got) == ["JUB1", "JUB2"]
+        assert got["JUB1"] == n.ic.tsv_line("JUB1", n.simplify(road))                                                # 도로선
+        assert got["JUB2"] == n.ic.tsv_line("JUB2", near)                                                              # 그림
+
+
 def test_resume_keeps_only_finished_regions():
     """중간에 멈춘 뒤 --resume: 끝낸 지역의 줄만 남기고, 쓰다 만 지역·쓰다 만 줄은 버림"""
     import tempfile
