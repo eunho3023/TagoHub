@@ -344,3 +344,35 @@ test("누른 자리 건물: 브이월드가 안 되면 상가정보 25m 안 가�
   assert.equal(j.key, "1111111111"); assert.equal(j.places.length, 1);
   assert.match(r.headers.get("Cache-Control"), /max-age=300/);
 });
+
+test("/w/pub/where: 브이월드가 안 되면 통계청 SGIS 주소 (5분만 저장), 토큰이 끝나면 새로 받음", async () => {
+  const { sgisWhere, resetSgisToken } = await import("../src/pubgeo.js");
+  const road = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", full_addr: "전북특별자치도 전주시 완산구 효자로 225", bd_nm: "전북특별자치도청", sub_bd_nm: "" }] };
+  const lot = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", emdong_nm: "효자동", full_addr: "전북특별자치도 전주시 완산구 효자동3가 1" }] };
+  assert.deepEqual(sgisWhere(road, lot), { name: "전북특별자치도청", road: "전북특별자치도 전주시 완산구 효자로 225", parcel: "전북특별자치도 전주시 완산구 효자동3가 1", legal: null, region: "전북특별자치도 전주시 완산구 효자동" });
+  assert.equal(sgisWhere({ errCd: -100, errMsg: "검색결과가 존재하지 않습니다" }, lot).name, "전북특별자치도 전주시 완산구 효자동3가 1");
+  assert.equal(sgisWhere(null, { errCd: -100 }), null);
+
+  resetSgisToken();
+  let auths = 0, expired = true;
+  const asked = [];
+  const get = async (u) => {
+    asked.push(u);
+    if (u.includes("vworld")) throw new Error("HTTP 520");
+    if (u.includes("/auth/")) { auths++; return { errCd: 0, result: { accessToken: "t" + auths, accessTimeout: String(Math.floor(Date.now() / 1000) + 14400) } }; }
+    if (u.includes("accessToken=t1") && expired) return { errCd: -401, errMsg: "인증정보가 존재하지 않습니다" };
+    return u.includes("addr_type=10") ? road : lot;
+  };
+  const job = pubRequest("/w/pub/where", "?lat=35.82031&lng=127.11052");
+  const w = await job.run({ VWORLD_KEY: "k", SGIS_KEY: "a", SGIS_SECRET: "b" }, get);
+  assert.equal(w.name, "전북특별자치도청");
+  assert.equal(w.short, true);
+  assert.ok(asked.some((u) => u.startsWith("https://sgisapi.mods.go.kr/OpenAPI3/addr/rgeocodewgs84.json?") && u.includes("x_coor=127.1105") && u.includes("y_coor=35.8203")));
+  assert.ok(auths >= 2);
+  // 토큰은 다시 씀
+  expired = false; const before = auths;
+  await job.run({ VWORLD_KEY: "k", SGIS_KEY: "a", SGIS_SECRET: "b" }, get);
+  assert.equal(auths, before);
+  // SGIS 키가 없으면 예전처럼 오류
+  await assert.rejects(job.run({ VWORLD_KEY: "k" }, get), /520/);
+});
