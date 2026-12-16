@@ -8,7 +8,8 @@ enum class DayKind(val label: String) {
     Weekday("평일"), Saturday("토요일"), Holiday("일요일·공휴일");
 
     companion object {
-        fun today(): DayKind = when (LocalDate.now().dayOfWeek) {
+        /** 공휴일이면 일요일·공휴일 ([Holidays]) */
+        fun today(): DayKind = when (Holidays.scheduleDay(LocalDate.now())) {
             DayOfWeek.SATURDAY -> Saturday
             DayOfWeek.SUNDAY -> Holiday
             else -> Weekday

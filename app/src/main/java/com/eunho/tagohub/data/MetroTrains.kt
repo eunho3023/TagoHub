@@ -62,7 +62,7 @@ object MetroTrains {
     /** 운행일 기준 새벽 4시 전은 전날 운행 (자정 넘은 막차) */
     private const val SERVICE_START_SEC = 4 * 3600
 
-    /** (요일 코드, 운행일 0시부터 초). 공휴일은 판별하지 않음 (요일만, 역 시간표 화면과 같음) */
+    /** (요일 코드, 운행일 0시부터 초). 공휴일은 일요일 시간표 ([Holidays], 역 시간표 화면과 같음) */
     fun serviceClock(now: LocalDateTime): Pair<String, Int> {
         var sec = now.toLocalTime().toSecondOfDay()
         var date = now.toLocalDate()
@@ -70,7 +70,7 @@ object MetroTrains {
             date = date.minusDays(1)
             sec += 86_400
         }
-        val day = when (date.dayOfWeek) {
+        val day = when (Holidays.scheduleDay(date)) {
             DayOfWeek.SATURDAY -> "7"
             DayOfWeek.SUNDAY -> "9"
             else -> "8"

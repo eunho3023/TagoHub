@@ -1,5 +1,5 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
-import { esc, busColor, naturalCompare, isoDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
+import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
 import { act, header, note, sectionHead, bindInput, icon } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -168,7 +168,7 @@ export function stopScreen(root, p) {
   /** 매초: 남은 시간 글자만 바꿈 (줄을 다시 만들면 누르는 중인 것이 사라짐) */
   const tickTimes = () => {
     if (!alive) return;
-    const el = elapsedNow(), day = isoDay();
+    const el = elapsedNow(), day = scheduleDay();
     rows.forEach((r, i) => {
       const sp = root.querySelector(`[data-r="${i}"]`);
       const html = rightOf(r, el, day);
@@ -238,7 +238,7 @@ export function stopScreen(root, p) {
     // 오는 버스가 없는 갈래 노선들이 번호·기점→종점·오른쪽 글(시간표 시각 등)까지 같으면 한 줄만
     // (제주공항 202번 갈래 여러 개가 "시간표 19:53 · 12분 후" 로 똑같이 여러 줄 나왔음, 2026-11-27. 제주 시간표는 노선 번호로 받음)
     {
-      const seen = new Set(), day = isoDay();
+      const seen = new Set(), day = scheduleDay();
       rows = rows.filter((r) => {
         if (r.arr && r.arr.some((a) => !B.passed(a, elapsed))) return true;
         const k = [r.no, endsOf(r), rightOf(r, elapsed, day)].join("|");
@@ -376,7 +376,7 @@ const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.c
 const DAY_KEY_NAME = { weekday: "평일(월~금)", sat: "토요일", holi: "일요일·공휴일" };
 
 export function stopTable(root, p) {
-  let alive = true, day = isoDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
+  let alive = true, day = scheduleDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
   const plans = new Map();   // 노선 id → {sum, offset} (예상 시간표 재료)
   // 시간표 고치기 (사용자 요청 2026-12-10): null | {rid: 노선 id 또는 null(고르는 중), text, noteText, msg, busy}
   let fixing = null;
@@ -446,7 +446,7 @@ export function stopTable(root, p) {
     rows.sort((a, b) => a.m - b.m || naturalCompare(a.s.no, b.s.no));
     if (fixing) { root.innerHTML = fixHtml(head, rows); return; }
     const fixedCount = new Set(rows.filter((r) => r.sum && r.sum.fixed).map((r) => r.s.id)).size;
-    const today = day === isoDay(), sn = seoulNow(), nowMin = sn.h * 60 + sn.mi;
+    const today = day === scheduleDay(), sn = seoulNow(), nowMin = sn.h * 60 + sn.mi;
     let html = head + note(`기록: 최근 6주 동안 버스가 이 정류장을 지난 시각 중 여러 날 같은 무렵에 온 운행 (${DAY_NAMES[day - 1]}요일 기록 ${recDays}일).` +
       (officialCount ? ` ~ 표시 중 노선 ${officialCount}개는 지자체 공식 배차시간표(기점 출발 시각)에 이 정류장까지 걸리는 시간을 더한 시각이에요.` : "") +
       (estCount ? ` ~ 표시 중 노선 ${estCount}개는 첫차·막차·배차 간격으로 계산한 예상 시각이라 실제와 다를 수 있어요.` : "") +
@@ -757,7 +757,7 @@ export function routeScreen(root, p, ctx) {
       r.sum && B.inService(r.sum.first, r.sum.last, B.kstMinute()) ? `실시간 위치가 들어오지 않아요 · 시간표상 운행 시간이에요 (${B.planText({ first: r.sum.first, last: r.sum.last }, 0).startsWith("하루") ? B.planText({ first: r.sum.first, last: r.sum.last }, 0) : r.sum.first + "~" + r.sum.last})` :
       "지금 운행 중인 버스가 없어요";
     const s = r.sum;
-    const plan = B.planText(s, isoDay());
+    const plan = B.planText(s, scheduleDay());
     const list = root.querySelector("#stops");
     // 들어온 정류장까지 오는 버스: "3정류장 전 · 5분 후" (앞 두 대, 걸리는 시간은 정류장 시간표와 같은 거리 어림)
     let come = "", aways = null;
@@ -784,7 +784,7 @@ export function routeScreen(root, p, ctx) {
     // 버스 몰림·빈 구간 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)
     let spacing = "";
     if ((pos?.buses || []).length >= 2) {
-      const sp = B.busSpacing(r.stops, pos.buses.map((b) => stopIdx(b)), B.intervalOn(r.sum || {}, isoDay()));
+      const sp = B.busSpacing(r.stops, pos.buses.map((b) => stopIdx(b)), B.intervalOn(r.sum || {}, scheduleDay()));
       // 셋 넘게 붙어 다니면 이웃한 쌍이 여럿이라 같은 정류장 이름이 겹침 → 정류장마다 한 번, 대수는 붙은 만큼
       const near = new Map();
       for (const x of sp.bunched) { const k = r.stops[x.j].name; near.set(k, (near.get(k) || 1) + 1); }

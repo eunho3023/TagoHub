@@ -1,6 +1,6 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
-import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare } from "./core.js";
+import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay } from "./core.js";
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
 
@@ -1203,8 +1203,8 @@ export async function routeDeps(id, no) {
   if ((!deps || !Array.isArray(deps.weekday)) && FILE_TIME_AREAS.has(area)) deps = (await cached(`data/times/${area}.json`).catch(() => ({})))[id.slice(3)] || null;
   return deps && Array.isArray(deps.weekday) && (deps.weekday.length || (deps.holi || []).length) ? deps : null;
 }
-/** 오늘(한국 시각 요일) 시간표 칸: 토 → sat, 일 → holi, 나머지 weekday (공휴일은 모름). 빈 칸은 평일 것으로 (exact 면 빈 채로) */
-export function todayDeps(deps, dow = new Date(Date.now() + 9 * 3600 * 1000).getUTCDay()) {
+/** 오늘(한국 시각 요일) 시간표 칸: 토 → sat, 일·공휴일 → holi, 나머지 weekday. 빈 칸은 평일 것으로 (exact 면 빈 채로) */
+export function todayDeps(deps, dow = scheduleDay() % 7) {
   if (!deps) return [];
   const k = dow === 6 ? "sat" : dow === 0 ? "holi" : "weekday";
   // exact(제천): 빈 칸은 그날 운행 없음

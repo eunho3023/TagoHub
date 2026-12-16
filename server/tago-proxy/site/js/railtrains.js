@@ -5,11 +5,13 @@
 //    SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX
 //  - 대구·대전·광주 지하철, 부산김해경전철: data/files/metro_trains.tsv (pipeline/build_metro_trains.mjs, KRIC 역별 시각표를 열차별로 묶음)
 
-/** 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초} (브라우저 시간대와 상관없이) */
+import { scheduleIso } from "./holidays.js";
+
+/** 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초, ms} (브라우저 시간대와 상관없이) */
 export function clockKST(ms = Date.now()) {
   const d = new Date(ms + 9 * 3600 * 1000);
   const dow = d.getUTCDay();
-  return { iso: dow === 0 ? 7 : dow, sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds() };
+  return { iso: dow === 0 ? 7 : dow, sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds(), ms };
 }
 
 const R = Math.PI / 180;
@@ -430,10 +432,15 @@ export function metroTrack(data, key, a, b) {
   return r ? [...r].reverse() : [[a.lat, a.lng], [b.lat, b.lng]];
 }
 
-/** (요일 코드 8 평일·7 토·9 휴일, 운행일 0시부터 초). 공휴일은 판별하지 않음 (요일만, 앱과 같음) */
+/** (요일 코드 8 평일·7 토·9 휴일, 운행일 0시부터 초). 공휴일은 휴일 (holidays.js, 앱과 같음) */
 export function metroClock(clock) {
   let { iso, sec } = clock;
-  if (sec < SERVICE_START_SEC) { iso = iso === 1 ? 7 : iso - 1; sec += 86400; }
+  let back = 0;
+  if (sec < SERVICE_START_SEC) { iso = iso === 1 ? 7 : iso - 1; sec += 86400; back = 1; }
+  if (clock.ms != null) {
+    const d = new Date(clock.ms + 9 * 3600 * 1000 - back * 86400 * 1000);
+    iso = scheduleIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), iso);
+  }
   return { day: iso === 6 ? "7" : iso === 7 ? "9" : "8", sec };
 }
 
