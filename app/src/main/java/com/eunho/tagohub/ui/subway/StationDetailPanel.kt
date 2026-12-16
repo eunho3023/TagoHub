@@ -504,13 +504,6 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
                     ) { Text(label) }
                 }
             }
-            val fromHoliday by d.scheduleFromHoliday.collectAsStateWithLifecycle()
-            if (fromHoliday) Text(
-                "토요일 시간표가 없어 일요일·공휴일 시간표로 보여요",
-                Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             LoadView(
                 schedule,
                 onRetry = { c.loadSchedule(d) },
@@ -806,6 +799,7 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
         val schedule by d.schedule.collectAsStateWithLifecycle()
         val kricSchedule by d.kricTimetable.collectAsStateWithLifecycle()
         val kricStops by d.kricStops.collectAsStateWithLifecycle()
+        val noSaturday by d.noSaturday.collectAsStateWithLifecycle()
         val lineColor = subwayLineColor(line.routeName)
         Column(Modifier.fillMaxSize()) {
             SingleChoiceSegmentedButtonRow(
@@ -823,8 +817,15 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                     }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(DayType.entries) { t ->
-                    FilterChip(selected = t == day, onClick = { c.setDay(d, t) }, label = { Text(t.label) })
+                // 토요일 시간표가 따로 없는 역(서울 등): "평일 / 토요일·휴일" 둘 (열차별 시간표는 그대로 셋)
+                val shown = if (noSaturday && source == SubwayTimetableSource.Tago) listOf(DayType.Weekday, DayType.Sunday) else DayType.entries
+                items(shown) { t ->
+                    val merged = noSaturday && source == SubwayTimetableSource.Tago && t == DayType.Sunday
+                    FilterChip(
+                        selected = t == day || (merged && day == DayType.Saturday),
+                        onClick = { c.setDay(d, t) },
+                        label = { Text(if (merged) "토요일·휴일" else t.label) },
+                    )
                 }
             }
             if (source == SubwayTimetableSource.Tago) {
@@ -843,19 +844,17 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                 }
             }
             if (source == SubwayTimetableSource.Tago) {
-                val fromHoliday by d.scheduleFromHoliday.collectAsStateWithLifecycle()
-                if (fromHoliday) Text(
-                    "토요일 시간표가 없어 일요일·공휴일 시간표로 보여요",
-                    Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 LoadView(
                     schedule,
                     onRetry = { c.loadSchedule(d) },
                     isEmpty = { it.isEmpty() },
                     emptyText = "이 조건의 시간표가 없어요. 종착역이면 반대 방향을 확인하세요.",
-                ) { list -> TimetableBoard(list, lineColor, live = day == DayType.today()) }
+                ) { list ->
+                    // 토요일·휴일을 하나로 보이는 역이면 토요일에 "토요일·휴일"을 골라도 오늘 시간표
+                    val weekend = setOf(DayType.Saturday, DayType.Sunday)
+                    val today = DayType.today()
+                    TimetableBoard(list, lineColor, live = day == today || (noSaturday && day in weekend && today in weekend))
+                }
             } else {
                 LoadView(
                     kricSchedule,

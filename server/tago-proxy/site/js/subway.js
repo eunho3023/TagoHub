@@ -257,20 +257,22 @@ export function stationScreen(root, p) {
   if (lines.length < 2) linesAt(s).then((ls) => { if (alive && ls.length >= 2) { lines = ls; draw(); } }).catch(() => {});
   Recent.addStation(s);
   let nb = null;
-  let alive = true, tab = 0, day = dayCode(scheduleDay()), fromHoli = false, all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][scheduleDay() - 1];
+  let alive = true, tab = 0, day = dayCode(scheduleDay()), noSat = null, all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][scheduleDay() - 1];
   const realtime = !!lineIdOf(s);
   const timers = [];
   const segs = (list, cur, set) => `<div class="segs">${list.map(([k, l]) => `<button class="${k === cur ? "on" : ""}" ${act(() => { set(k); draw(); })}>${l}</button>`).join("")}</div>`;
   const loadSched = async () => {
-    up = down = null; failed = false; fromHoli = false; draw();
+    up = down = null; failed = false; draw();
     try {
-      [up, down] = await Promise.all([schedule(s.id, day, "U"), schedule(s.id, day, "D")]);
-      // 국토교통부 지하철 시간표는 토요일을 대부분 비워 줌 (역·방향 2,216곳 중 494곳만, 서울역 1호선도 0편, 2026-12-16).
-      // 토요일도 휴일 시간표와 거의 같아서, 비어 있으면 일·공휴일 시간표로 대신 보이고 그렇다고 알림 (앱과 같음)
-      if (day === "02" && !up.length && !down.length) {
-        const [hu, hd] = await Promise.all([schedule(s.id, "03", "U"), schedule(s.id, "03", "D")]);
-        if (hu.length || hd.length) { [up, down] = [hu, hd]; fromHoli = true; }
+      // 국토교통부 지하철 시간표는 서울교통공사·코레일 수도권 전철·인천 등의 토요일 칸을 비워 줌 (평일·휴일 두 가지로 다님,
+      // 역·방향 2,216곳 중 494곳만 토요일이 있음). 그런 역은 요일을 "평일 / 토요일·휴일" 둘로 (앱과 같음, 사용자 요청 2026-12-16).
+      // 토요일이 따로 있는 부산 도시철도·우이신설 등은 셋 그대로
+      if (noSat === null) {
+        const [su, sd] = await Promise.all([schedule(s.id, "02", "U"), schedule(s.id, "02", "D")]);
+        noSat = !su.length && !sd.length;
       }
+      if (noSat && day === "02") day = "03";
+      [up, down] = await Promise.all([schedule(s.id, day, "U"), schedule(s.id, day, "D")]);
     } catch (e) { failed = true; }
     draw();
   };
@@ -338,7 +340,7 @@ export function stationScreen(root, p) {
       box.innerHTML = [...groups].map(([c, ds]) => sectionHead(c) + `<div class="list">${[...ds].map((d) => `<div class="row">${esc(d)}</div>`).join("")}</div>`).join("");
       return;
     }
-    h += `<div class="toolrow">${segs([["01", "평일"], ["02", "토요일"], ["03", "일·공휴일"]], day, (k) => { day = k; loadSched(); })}<button class="link" ${act(() => { all = !all; draw(); })}>${all ? "다음 열차만" : "전체 시간표"}</button></div>`;
+    h += `<div class="toolrow">${segs(noSat ? [["01", "평일"], ["03", "토요일·휴일"]] : [["01", "평일"], ["02", "토요일"], ["03", "일·공휴일"]], day, (k) => { day = k; loadSched(); })}<button class="link" ${act(() => { all = !all; draw(); })}>${all ? "다음 열차만" : "전체 시간표"}</button></div>`;
     // 서울 실시간 노선: 지도에 노선·열차 위치 (버스 노선 화면처럼)
     if (realtime) h += `<button class="link pad" ${act(() => go("subwayline", lineIdOf(s), { station: s.name }))}>${esc(s.line)} 노선·열차 위치 보기 ›</button>`;
     // 대구·대전·광주·김해: 실시간 위치가 없어 시간표 위치로 (railtrains.js)
@@ -346,8 +348,7 @@ export function stationScreen(root, p) {
     h += liveHtml();
     if (failed) { root.innerHTML = h + note("시간표를 받지 못했어요. " + tryLater()); return; }
     if (!up || !down) { root.innerHTML = h + note("시간표를 불러오는 중..."); return; }
-    if (fromHoli) h += note("토요일 시간표가 없어 일·공휴일 시간표로 보여요");
-    const today = day === dayCode(scheduleDay());
+    const today = day === dayCode(scheduleDay()) || (noSat && day === "03" && dayCode(scheduleDay()) === "02");
     const t = seoulNow(), nowSec = (t.h * 3600 + t.mi * 60 + new Date().getSeconds()) + (t.h < 3 ? 86400 : 0);
     // 상행·하행이 섞여 온 노선(김해경전철 등)은 행선지로 다시 나눔 (subwaydirs.js). 2호선은 순환이라 그대로
     const dirs = directions(up, down, /^2호선$/.test(String(s.line).trim()) && !Object.keys(CITY).some((k) => s.id.startsWith(k)));
