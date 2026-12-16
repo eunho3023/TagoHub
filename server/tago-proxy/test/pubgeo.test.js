@@ -348,9 +348,10 @@ test("누른 자리 건물: 브이월드가 안 되면 상가정보 25m 안 가�
 test("/w/pub/where: 브이월드가 안 되면 통계청 SGIS 주소 (5분만 저장), 토큰이 끝나면 새로 받음", async () => {
   const { sgisWhere, resetSgisToken } = await import("../src/pubgeo.js");
   const road = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", full_addr: "전북특별자치도 전주시 완산구 효자로 225", bd_nm: "전북특별자치도청", sub_bd_nm: "" }] };
-  const lot = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", emdong_nm: "효자동", full_addr: "전북특별자치도 전주시 완산구 효자동3가 1" }] };
-  assert.deepEqual(sgisWhere(road, lot), { name: "전북특별자치도청", road: "전북특별자치도 전주시 완산구 효자로 225", parcel: "전북특별자치도 전주시 완산구 효자동3가 1", legal: null, region: "전북특별자치도 전주시 완산구 효자동" });
-  assert.equal(sgisWhere({ errCd: -100, errMsg: "검색결과가 존재하지 않습니다" }, lot).name, "전북특별자치도 전주시 완산구 효자동3가 1");
+  const lot = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", emdong_nm: "효자5동", main_no: "1", full_addr: "전북특별자치도 전주시 완산구 효자5동 1" }] };
+  assert.deepEqual(sgisWhere(road, lot), { name: "전북특별자치도청", road: "전북특별자치도 전주시 완산구 효자로 225", parcel: null, legal: null, region: "전북특별자치도 전주시 완산구 효자5동" });
+  // 도로명이 없는 땅: 행정동 이름에 붙은 번지는 실제 지번이 아니라서 동까지만
+  assert.equal(sgisWhere({ errCd: -100, errMsg: "검색결과가 존재하지 않습니다" }, lot).name, "전북특별자치도 전주시 완산구 효자5동");
   assert.equal(sgisWhere(null, { errCd: -100 }), null);
 
   resetSgisToken();

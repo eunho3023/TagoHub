@@ -280,18 +280,19 @@ async function sgisLookup(env, get, la, lo) {
   return sgisWhere(road, lot);
 }
 
-/** SGIS 좌표 → 주소 응답 둘(도로명, 지번)을 { name, road, parcel, legal, region } 로. 둘 다 없으면 null */
+/**
+ * SGIS 좌표 → 주소 응답 둘(도로명, 행정동)을 { name, road, parcel, legal, region } 로. 둘 다 없으면 null
+ * SGIS 지번(addr_type 21)은 법정동이 아닌 행정동 이름에 번지를 붙여("효자5동 1") 실제 지번 주소와 달라서 지번은 비우고,
+ * 도로명이 없는 땅(단지 안·공터)이면 행정동까지만 이름으로 씀
+ */
 export function sgisWhere(roadBody, lotBody) {
   const first = (b) => b && +b.errCd === 0 && Array.isArray(b.result) && b.result[0] || null;
-  const r = first(roadBody), l = first(lotBody);
-  const road = (r && r.full_addr || "").trim() || null, parcel = (l && l.full_addr || "").trim() || null;
-  if (!road && !parcel) return null;
+  const r = first(roadBody), l = first(lotBody), at = l || r;
+  const road = (r && r.full_addr || "").trim() || null;
+  const region = at ? [at.sido_nm, at.sgg_nm, at.emdong_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ") || null : null;
+  if (!road && !(l && l.emdong_nm)) return null;
   const building = [r && r.bd_nm, r && r.sub_bd_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ");
-  const at = l || r;
-  return {
-    name: building || road || parcel, road, parcel, legal: null,
-    region: [at.sido_nm, at.sgg_nm, at.emdong_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ") || null,
-  };
+  return { name: building || road || region, road, parcel: null, legal: null, region };
 }
 
 export function opinetStations(body) {
