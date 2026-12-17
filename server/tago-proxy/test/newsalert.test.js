@@ -43,7 +43,13 @@ test("공지 후보 거르기와 같은 일 열쇠 (긴급·안내)", () => {
   assert.equal(eventKey("부산 시내버스 파업 예고"), "버스|파업|부산");
   assert.equal(eventKey("부산 도시철도 파업"), "지하철|파업|부산");
   assert.equal(eventKey("풍랑에 여객선 결항"), "여객선|결항");
-  assert.equal(eventKey("지하철 2호선 운행 중단"), "지하철|운행 중단");
+  assert.equal(eventKey("지하철 2호선 운행 중단"), "지하철|운행 중단|2호선");
+  // 2026-12-18: 파리 RER 기사와 국내 전철 사고가 한 묶음, 제주공항 결항과 다른 항공사 기사가 한 묶음이었음
+  assert.equal(relevant("지하철, RER, 트랜실리앙: 9월 14일부터 20일까지의 운행 차질"), false);
+  assert.equal(relevant("지하철 운행 차질 안내", "Sortir à Paris"), false);
+  assert.notEqual(eventKey("사다리차 쓰러져 퇴근길 전철 운행 중단"), eventKey("지하철 운행 차질 안내"));
+  assert.equal(eventKey("제주공항 7편 결항…전국 17편 멈춰서"), "항공|결항|제주");
+  assert.equal(eventKey("파라타항공, 기령 17년 이상 80%…잦은 '결항·지연' 잇따라"), "항공|결항");
   assert.equal(eventKey("양산도시철도 9년 공사 끝에 개통…31일부터 본격 운행"), "지하철|개통|양산");
   assert.equal(eventKey("홍천군, 용문~홍천 철도 개통 대비 역세권 개발"), "철도|개통");
   assert.equal(eventKey("여수시, 시내버스 노선 개편 추진"), "버스|노선 개편|여수");
