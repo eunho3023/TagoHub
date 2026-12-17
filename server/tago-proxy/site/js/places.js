@@ -21,9 +21,9 @@ const legsOf = () => { const pts = [dir.from, ...dir.vias, dir.to]; return pts.s
 /** 출발·경유·도착이 바뀌면 받은 경로를 모두 버림 */
 function changed() { dir.routes = null; dir.picked = null; dir.other = {}; }
 
-export async function searchPlaces(q, near) {
-  // 공공기관(브이월드, 못 찾으면 서버가 카카오로 한 번 더): 서버가 정리한 모양 그대로
-  const body = JSON.parse(await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat }));
+export async function searchPlaces(q, near, r = null) {
+  // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)
+  const body = JSON.parse(await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat, ...(r ? { r } : {}) }));
   return (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
 }
 

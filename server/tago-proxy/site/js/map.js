@@ -240,7 +240,13 @@ async function leafletImpl() {
   let meMark = null, meCircle = null, lineObjs = new Map(), dotObjs = new Map();
   return {
     view(lat, lng, z) { map.setView([lat, lng], z); },
-    fit(pts) { if (pts.length) map.fitBounds(pts, { padding: [40, 40] }); },
+    // 위는 분류 단추 줄·「현 지도에서 검색」, 오른쪽은 점 이름표 자리만큼 더 비움
+    // 넓은 화면은 왼쪽 칸(420px)이 지도를 덮고 있어 그만큼 더
+    fit(pts) {
+      if (!pts.length) return;
+      const covered = el.closest("#side") && matchMedia("(min-width: 860px)").matches ? 440 : 0;
+      map.fitBounds(pts, { paddingTopLeft: [40 + covered, 100], paddingBottomRight: [110, 30] });
+    },
     lines(ls) {
       lineObjs = reconcile(lineObjs, ls, lineKey, (l) => [
         ...(l.casing === false ? [] : [L.polyline(l.pts, { color: "#fff", weight: l.width + 4, opacity: 0.9 }).addTo(lineLayer)]),
@@ -366,6 +372,8 @@ export const MapView = {
   },
   /** 지도를 이 칸 안으로 옮김 */
   mount(container) { if (el.parentElement !== container) { container.appendChild(el); impl?.relayout(); } },
+  /** 지도 칸 크기가 바뀐 뒤 바로 맞춤 (접었던 홈 지도를 펼치고 결과에 맞출 때: ResizeObserver 는 한 박자 늦음) */
+  relayout() { impl?.relayout(); },
   view(lat, lng, z) { if (impl) impl.view(lat, lng, z); else pendingView = () => impl.view(lat, lng, z); },
   /** 지금 보는 지도 가운데 [위도, 경도] (지도가 아직 없으면 null) */
   center() { try { return impl?.center?.() || null; } catch (_) { return null; } },
