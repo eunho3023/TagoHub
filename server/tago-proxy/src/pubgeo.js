@@ -258,7 +258,7 @@ export function roadKey(s) {
   return all.length ? all[all.length - 1][1] + " " + all[all.length - 1][2] : null;
 }
 // 그 주소의 "곳"으로 치지 않는 브이월드 장소 (금연구역·대피소·배출시설 신고 같은 것)
-const NOT_AT = /(금연|대피소|배출시설|정류장|주차|화장실|수위실|경비실|자동화기기|ATM|충전소|입구|정문|후문|진출입)/;
+const NOT_AT = /(금연|대피소|배출시설|정류장|주차|화장실|수유|수위실|경비실|자동화기기|ATM|충전소|충전기|입구|정문|후문|진출입)/;
 const MAIN_CAT = /(청$|교육청|관공서|행정|학교|대학|병원|역$|터미널|공항|우체국|경찰|소방|도서관|박물관|미술관|문화|체육|주민센터|법원|세무서|백화점|마트|공사|공단)/;
 /**
  * 브이월드 장소 검색 "*"(누른 자리 둘레) 결과 중 그 도로명주소에 있는 곳 → { main 대표 이름(관공서·학교·병원 등 먼저, 없으면 null), list [{name, category}] }
@@ -273,8 +273,10 @@ export function addressPlaces(items, address) {
     if (!name || NOT_AT.test(name) || NOT_AT.test(cat) || roadKey(it.address && it.address.road) !== key) continue;
     if (!list.some((x) => x.name === name)) list.push({ name, category: cat || null });
   }
-  const mains = list.filter((x) => MAIN_CAT.test(x.category || "") || MAIN_CAT.test(x.name)).sort((a, b) => a.name.length - b.name.length);
-  return { main: mains.length ? mains[0].name : null, list };
+  // 분류로 맞는 곳 먼저 (이름에 "마트"가 든 작은 가게 "에이마트"가 교육청을 이겼음), 그다음 이름으로, 짧은 이름
+  const score = (x) => (MAIN_CAT.test(x.category || "") ? 0 : MAIN_CAT.test(x.name) ? 1 : 2);
+  const mains = list.filter((x) => score(x) < 2).sort((a, b) => score(a) - score(b) || a.name.length - b.name.length);
+  return { main: mains.length ? mains[0].name : null, list: [...mains, ...list.filter((x) => score(x) === 2)] };
 }
 const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
 
@@ -531,7 +533,7 @@ export function pubRequest(pathname, search) {
     const la = (+lat).toFixed(5), lo = (+lng).toFixed(5);   // 약 1m: 이웃 건물과 섞이지 않게
     return {
       // here2: 그 주소에 있는 기관(브이월드 장소)을 더하기 전 답을 쓰지 않게
-      cacheKey: `here2?lat=${la}&lng=${lo}`, ttl: 86400,
+      cacheKey: `here3?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
         let b;
         try {
