@@ -33,3 +33,19 @@ export function chipsHtml(active, open) {
 }
 /** 열쇠 → 필요한 확대 (모르면 0) */
 export const chipZoom = (k) => (CHIPS.find((c) => c[0] === k) || [])[4] || 0;
+
+export const chipName = (k) => (CHIPS.find((c) => c[0] === k) || [])[1] || "";
+/** 단추 결과 목록에 띄울 수 (지도 가운데에서 가까운 순) · 지도에 이름표를 붙일 수 */
+export const CHIP_LIST_MAX = 45, CHIP_LABEL_MAX = 15;
+
+// 지도 위 분류 단추 검색 결과 (카카오·네이버 지도처럼 왼쪽 목록 + 지도 점, 2026-12-17 사용자).
+// topis.js 가 채우고(set·close), home.js 가 목록으로 그리고(on), app.js 가 목록에서 고른 점의 카드를 엶(open)
+const subs = new Set();
+export const ChipResults = {
+  /** { key, name, items: [{ id 점 id, name, sub, lat, lng, dist }], far 확대가 모자람 } 또는 null(꺼짐) */
+  now: null,
+  set(v) { this.now = v; subs.forEach((f) => f(v)); },
+  on(f) { subs.add(f); return () => subs.delete(f); },
+  close: () => {},
+  open: () => {},
+};

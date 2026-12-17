@@ -11,6 +11,7 @@ import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
 import { MapView } from "./map.js";
+import { ChipResults } from "./chips.js";
 
 // 지역 도착(전주·제주·울산·대전·경기)을 기다리는 시간. 넘으면 TAGO 도착부터 (정류장 화면 bus.js 와 같은 값)
 const QUICK_LOCAL_MS = 3000;
@@ -35,7 +36,7 @@ function homeStops(now = Date.now()) {
 }
 
 /** 아래 「홈」을 누름: 검색어를 지우고 처음 홈으로 (사용자 요청 2026-12-17 "홈 버튼 누르면 홈으로") */
-export function reset() { st.q = ""; }
+export function reset() { st.q = ""; ChipResults.close(); }
 
 export function render(root, _p, ctx) {
   let alive = true;
@@ -49,8 +50,25 @@ export function render(root, _p, ctx) {
   if (mapSlot) { ctx.useMap(mapSlot); stopMap = stopsMap(mapSlot, null); }
   let seq = 0;
 
+  // 지도 위 분류 단추(음식점·카페…)를 켜면 홈 자리에 그 결과 목록 (카카오·네이버 지도처럼, 2026-12-17 사용자). 검색어가 있으면 검색 결과가 먼저
+  const drawChip = (c) => {
+    const rows = c.items.map((x, i) => `<button class="row" data-ci="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(x.name)}</b><small>${esc([x.sub, distText(x.dist)].filter(Boolean).join(" · "))}</small></span></button>`).join("");
+    body.innerHTML = `<div class="chiphead"><b class="grow">${esc(c.name)}</b><button class="link" id="chipx">닫기</button></div>` +
+      `<p class="muted chipnote">${c.far ? "지도를 조금 더 확대하면 보여요" : c.items.length ? `지금 보는 지도 안 ${c.items.length}곳 · 지도 가운데에서 가까운 순 · 지도를 옮기면 그 자리에서 다시 찾아요` : "이 지도 안에서 찾는 중이에요. 계속 없으면 지도를 옮기거나 넓혀 보세요"}</p>` +
+      (rows ? `<div class="list">${rows}</div>` : "");
+    body.querySelector("#chipx").addEventListener("click", () => ChipResults.close());
+    body.querySelectorAll("button[data-ci]").forEach((b) => b.addEventListener("click", () => {
+      const x = c.items[+b.dataset.ci];
+      if (!x) return;
+      ChipResults.open(x);
+      mapSlot?.scrollIntoView({ behavior: "smooth", block: "nearest" });   // 좁은 화면: 카드가 뜨는 지도가 보이게
+    }));
+  };
+  const offChip = ChipResults.on(() => { if (alive && !st.q.trim()) draw(); });
+
   const draw = async () => {
     if (!alive) return;
+    if (!st.q.trim() && ChipResults.now) { drawChip(ChipResults.now); return; }
     if (st.q.trim()) {
       const my = ++seq;
       if (st.q.trim().length < 2) { body.innerHTML = note("두 글자 이상 입력해 주세요"); return; }
@@ -323,6 +341,7 @@ export function render(root, _p, ctx) {
   draw();
   return () => {
     alive = false;
+    offChip();
     if (stopMap) stopMap();
     favPoll.stop(); clearInterval(tk);
     livePollH.stop();

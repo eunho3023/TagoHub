@@ -13,6 +13,7 @@ import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
+import { ChipResults } from "./chips.js";
 import { liveTracker, lineOf } from "./klidlive.js";
 import * as home from "./home.js";
 import * as bus from "./bus.js";
@@ -360,6 +361,7 @@ export function stopsMap(host, focus) {
   drawBanner();
   // 서울 실시간 교통 (켜기 버튼은 지도 오른쪽 위, 내 위치 아래): 확대하면 도로 소통 색, 돌발·교통량 지점 (topis.js). 아래 draw 를 만든 뒤에 만듦
   let traffic = null;
+  let dotHandler = null;   // 점을 눌렀을 때 (분류 단추 목록에서 고른 곳도 같은 카드로, home.js → ChipResults.open)
   const draw = () => {
     MapView.lines([...(traffic ? traffic.lines() : []), ...[...moves.values()].map((m) => ({ pts: [m.orig, m.to], color: "#9aa3b2", width: 2, dash: true }))]);
     // 점이 빽빽하면(300개 넘게) 화면 22px 칸마다 하나만 (mapdiff.js thinDots): 확대·축소 때 카카오 지도가 점 수백 개를 다시 맞추느라 멈췄음.
@@ -371,7 +373,7 @@ export function stopsMap(host, focus) {
         // 고른 정류장은 앱처럼 아이콘 위에 이름
         .map((s) => { const on = picked && s.id === picked.id, at = movedAt("stop:" + s.id, s.lat, s.lng); return { id: s.id, lat: at[0], lng: at[1], color: on ? "#D7262E" : moves.has("stop:" + s.id) ? "#E08A00" : BUS_STOP_COLOR, ring: "#fff", r: on ? 11 : 8, bus: true, label: on ? s.name : null, labelUp: on }; }),
       ...(traffic ? traffic.dots() : []).map((d) => { const m = moves.get("place:" + d.id); return m ? { ...d, lat: m.to[0], lng: m.to[1], ring: "#E08A00" } : d; })], MapView.metersPerPx()),
-      (d) => {
+      dotHandler = (d) => {
         // 지도 버스: 그 노선 화면 (정류장에서 노선 번호를 누른 것처럼)
         if (d.go) {
           // 초정밀 버스 노선 id 가 우리 id 와 다른 지역(구미·양산)은 노선 번호로 찾음
@@ -449,6 +451,8 @@ export function stopsMap(host, focus) {
   };
   let busPoll = null;
   traffic = trafficLayer(() => { if (alive) draw(); });
+  // 목록에서 고른 곳: 목록은 지금 화면 안 곳이라 지도는 그대로 두고 그 점의 카드만 (지도를 옮기면 목록 순서가 바뀜)
+  ChipResults.open = (x) => { if (alive && dotHandler) dotHandler({ id: x.id, lat: x.lat, lng: x.lng }); };
   const off = MapView.onIdle(load);
   // 누가 정류장 위치를 고치면 바로 다시 (지도는 그대로)
   const offEdit = Edits.onChange(() => { drawBanner(); load(); });
@@ -492,7 +496,8 @@ MapView.onContext((ll) => {
   const shops = hereStores(place.lat, place.lng).then((r) => { here = r; });
   const fill = () => {
     if (my !== pickSeq) return;
-    const list = here && !here.none ? here.places || [] : [];
+    // 상가정보 가게 + 상가정보에 없는 그 주소의 기관·시설 (교육청·어린이집·은행 지점, 2026-12-17)
+    const list = here && !here.none ? [...(here.at || []).map((x) => ({ ...x, at: true })), ...(here.places || [])] : [];
     // 건물 안을 눌렀으면 건물 도로명주소로: 한 건물이 지번 여러 개에 걸쳐 있어도(대형 건물·단지) 어디를 누르든 같은 주소·같은 목록 (2026-12-17 사용자)
     if (here && !here.none && here.address) {
       place.address = here.address;
