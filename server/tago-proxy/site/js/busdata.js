@@ -1155,16 +1155,38 @@ export function nextPlanned(plan, day, nowMin) {
   const at = ts.find((t) => t >= nowMin);
   return at == null ? null : { at, wait: at - nowMin };
 }
-/** 노선 정류장 목록에서 from 번째 정류장부터 이 정류장(ids 중 하나)까지 걸리는 분 (거리 ÷ 시속 18km + 정류장마다 18초). 못 찾으면 null */
+/**
+ * k 번째 정류장 → 다음 정류장까지 걸리는 분: 실제 운행 기록으로 잰 평균(stops.segs, 서버 /w/log/segs)이 있으면 그것,
+ * 없으면 거리 ÷ 시속 18km + 정류장마다 18초 (앱 RouteTravel.timetableFn 과 같음, 2026-12-17)
+ */
+export function segMinutes(stops, k) {
+  const a = stops[k], b = stops[k + 1];
+  const segs = stops.segs;
+  if (segs && a.id && b.id) {
+    const sec = segs.get(a.id + "|" + b.id) ?? segs.get(currentId(a.id) + "|" + currentId(b.id)) ?? segs.get(legacyId(a.id) + "|" + legacyId(b.id));
+    if (sec != null) return sec / 60;
+  }
+  return (a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) / EST_M_PER_MIN : 0) + EST_STOP_MIN;
+}
+/** 서버가 모은 정류장 사이 실제 소요시간 → "정류장a|정류장b" → 초 */
+export function segMap(body) {
+  const m = new Map();
+  for (const s of (body && body.segs) || []) if (Array.isArray(s) && s.length >= 3 && Number.isFinite(s[2])) m.set(s[0] + "|" + s[1], s[2]);
+  return m;
+}
+/** 노선 r 에 정류장 사이 실제 소요시간을 붙임 (r.stops.segs). 1시간 기억, 못 받으면 거리 어림 그대로 */
+export async function withSegs(r, routeId) {
+  if (!r || !Array.isArray(r.stops) || r.stops.segs || !routeId) return r;
+  const segs = await remembered("segs|" + routeId, 3600000, async () => segMap(await getJson("w/log/segs", { route: routeId }))).catch(() => null);
+  if (segs && !r.stops.segs) Object.defineProperty(r.stops, "segs", { value: segs, enumerable: false, configurable: true });
+  return r;
+}
+/** 노선 정류장 목록에서 from 번째 정류장부터 이 정류장(ids 중 하나)까지 걸리는 분 (정류장 사이마다 segMinutes). 못 찾으면 null */
 export function offsetMinutes(stops, ids, from = 0) {
   const i = stops.findIndex((s, k) => k >= from && (ids.has(s.id) || ids.has(currentId(s.id || ""))));
   if (i < 0) return null;
   let m = 0;
-  for (let k = from; k < i; k++) {
-    const a = stops[k], b = stops[k + 1];
-    if (a.lat != null && b.lat != null) m += meters(a.lat, a.lng, b.lat, b.lng) / EST_M_PER_MIN;
-    m += EST_STOP_MIN;
-  }
+  for (let k = from; k < i; k++) m += segMinutes(stops, k);
   return m;
 }
 /** 노선 ID 앞 글자 → 공식 배차시간표를 주는 지역 (서버 src/timetable.js) */
@@ -1259,10 +1281,7 @@ const sameName = (a, b) => !!a && !!b && (a === b || (Math.min(a.length, b.lengt
 export function timesAtStop(table, stops, i) {
   if (!table || !Array.isArray(table.points) || !Array.isArray(table.trips) || i < 0) return [];
   const cum = [0];
-  for (let k = 1; k < stops.length; k++) {
-    const a = stops[k - 1], b = stops[k];
-    cum.push(cum[k - 1] + (a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) / EST_M_PER_MIN : 0) + EST_STOP_MIN);
-  }
+  for (let k = 1; k < stops.length; k++) cum.push(cum[k - 1] + segMinutes(stops, k - 1));
   let from = 0;
   const at = table.points.map((p) => {
     const n = normName(p);
@@ -1300,6 +1319,8 @@ export async function plannedFor(stop, rt) {
   const ids = new Set([stop, ...(await sameSpot(stop))].flatMap((s) => [s.id, currentId(s.id)]));
   const r = await remembered("route|" + rt.id, 600000, () => route(rt.id, rt.city || (/^\d+$/.test(stop.city) ? stop.city : null)));
   if (!r) return null;
+  // 정류장 사이 실제 소요시간 (서버가 버스 위치로 잰 것). 2.5초 안에 못 받으면 거리 어림으로
+  await Promise.race([withSegs(r, rt.id), new Promise((ok) => setTimeout(ok, 2500))]);
   // 이 정류장(같은 자리 묶음 말고 이 id 만)이 노선 맨 끝에만 있으면 종점 내리는 곳: 기점 출발 문구 대신 도착 예상으로
   // (구례공영버스터미널: 타는 곳 3310262 가 모든 노선 첫 정류장, 내리는 곳 3310054 가 마지막. 20m 라 같은 자리로 묶여 둘 다 "기점"으로 보였음, 2026-11-27)
   const own = new Set([stop.id, currentId(stop.id)]);
@@ -2045,13 +2066,10 @@ export function arriveStage(a, elapsed = 0) {
   if ((sec != null && sec <= 300) || (n != null && n <= 3)) return 1;
   return 0;
 }
-/** 노선 첫 정류장부터 각 정류장까지 걸리는 분 (offsetMinutes 와 같은 어림) */
+/** 노선 첫 정류장부터 각 정류장까지 걸리는 분 (offsetMinutes 와 같은 계산) */
 export function cumMinutes(stops) {
   const out = [0];
-  for (let k = 0; k < stops.length - 1; k++) {
-    const a = stops[k], b = stops[k + 1];
-    out.push(out[k] + (a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) / EST_M_PER_MIN : 0) + EST_STOP_MIN);
-  }
+  for (let k = 0; k < stops.length - 1; k++) out.push(out[k] + segMinutes(stops, k));
   return out;
 }
 /**
