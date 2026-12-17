@@ -13,6 +13,9 @@ import { noteUse, pruneUse } from "./usage.js";
 
 const PER_DAY = 3000, PER_RUN = 3, ACTIVE = 6, GAP_MS = 2 * 60000, KEEP_MS = 7 * 86400000;
 export const SWEEP_PER_DAY = 2000, SWEEP_GROUP = 6, SWEEP_ROUNDS = 5;
+// 요청 사이 간격: 관심 노선 3개 + 전국 돌기 3개를 잇달아 물으니 기관이 초당 한도(persec)로 막았음 (하루 38번, 2026-12-17)
+const SPACING_MS = 400;
+const spacing = (env) => new Promise((r) => setTimeout(r, env.POLL_SPACING_MS != null ? +env.POLL_SPACING_MS : SPACING_MS));
 const ID = /^[A-Za-z0-9_-]{1,32}$/;
 let ready = false;
 
@@ -121,13 +124,14 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
   const rows = await db.prepare("SELECT route_id, city, polled FROM route_interest WHERE at > ? ORDER BY score DESC LIMIT ?").bind(nowMs - KEEP_MS, ACTIVE).all();
   const due = (rows.results || []).filter((r) => nowMs - r.polled >= GAP_MS - 10000).sort((a, b) => a.polled - b.polled).slice(0, Math.min(PER_RUN, limit - used));
   let n = 0;
+  const pace = { n: 0 };
   for (const r of due) {
     // 묻기 전에 바로 셈: 예전엔 끝에 한꺼번에 세서, 요청이 매달려 작업이 끊기면 빠졌음 (실패 340 > 물은 수 186, 2026-11-23)
-    if (!(await pollRoute(env, fetcher, r.route_id, r.city, nowMs, day, () => bump(db, "day:" + day, 1), "cron")).asked) continue;
+    if (!(await pollRoute(env, fetcher, r.route_id, r.city, nowMs, day, () => bump(db, "day:" + day, 1), "cron", pace)).asked) continue;
     n++;
     await db.prepare("UPDATE route_interest SET polled = ? WHERE route_id = ?").bind(nowMs, r.route_id).run();
   }
-  const sweep = await sweepRun(env, fetcher, nowMs, day).catch(() => null);
+  const sweep = await sweepRun(env, fetcher, nowMs, day, pace).catch(() => null);
   return { polled: n, used: used + n, sweep };
 }
 
@@ -135,12 +139,13 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
  * 노선 하나의 버스 위치를 물어 통과 기록·정류장 사이 시간·GPS 칸을 쌓음. count 는 묻기 직전에 부름 (하루 센 수).
  * {asked, why}: why 는 실패 까닭 (badWhy) 또는 null
  */
-async function pollRoute(env, fetcher, routeId, city, nowMs, day, count, src) {
+async function pollRoute(env, fetcher, routeId, city, nowMs, day, count, src, pace = { n: 0 }) {
   const db = env.DB;
   const w = webRequest("/w/dg/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList", `?cityCode=${city}&routeId=${encodeURIComponent(routeId)}`);
   if (!w) return { asked: false, why: null };
   await count();
   await noteUse(db, w.path, src, nowMs, true).catch(() => false);
+  if (pace.n++) await spacing(env);
   try {
     const res = await fetcher(upstreamUrl(w.path, w.search, env.DATA_GO_KR_KEY), { headers: { Accept: "application/xml" } });
     const body = await res.text();
@@ -178,7 +183,7 @@ export function resetSweepList() { sweepList = null; }
  * 전국 노선 돌기 한 번 (1분마다): 지금 묶음(6개) 중 2분 넘게 안 물은 노선을 3개까지 물음. 묶음을 SWEEP_ROUNDS 번씩 다 물었으면 다음 6개.
  * 상태(목록 위치·묶음·오늘 센 수·멈춤)는 sweep_state 한 줄. 하루 SWEEP_PER_DAY 번, 기관이 하루 한도(quota)라고 하면 그날은 멈춤
  */
-export async function sweepRun(env, fetcher, nowMs, day) {
+export async function sweepRun(env, fetcher, nowMs, day, pace = { n: 0 }) {
   const db = env.DB;
   const raw = env.SWEEP_PER_DAY;
   const limit = raw != null && raw !== "" && Number.isFinite(+raw) ? +raw : SWEEP_PER_DAY;
@@ -199,7 +204,7 @@ export async function sweepRun(env, fetcher, nowMs, day) {
   const due = st.group.filter((g) => g.n < SWEEP_ROUNDS && nowMs - g.at >= GAP_MS - 10000).sort((a, b) => a.at - b.at).slice(0, Math.min(PER_RUN, limit - st.used));
   let asked = 0;
   for (const g of due) {
-    const r = await pollRoute(env, fetcher, g.id, g.city, nowMs, day, async () => { st.used++; }, "sweep");
+    const r = await pollRoute(env, fetcher, g.id, g.city, nowMs, day, async () => { st.used++; }, "sweep", pace);
     g.n++;
     g.at = nowMs;
     if (r.asked) asked++;

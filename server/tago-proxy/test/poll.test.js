@@ -94,7 +94,7 @@ test("전국 노선 돌기: 6개씩 2분 간격 5번 보고 다음 6개, 하루 
   const asked = [];
   let quota = false;
   const fetcher = async (u) => { asked.push(new URL(u).searchParams.get("routeId")); return new Response(quota ? "<resultCode>22</resultCode>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR" : xml(5, "N5")); };
-  const env = { DB: db, DATA_GO_KR_KEY: "k", ASSETS: { fetch: async (req) => new Response(req.url.endsWith("/data/sweep.json") ? JSON.stringify(list) : "{}", { status: req.url.endsWith("/data/sweep.json") ? 200 : 404 }) } };
+  const env = { DB: db, DATA_GO_KR_KEY: "k", POLL_SPACING_MS: 0, ASSETS: { fetch: async (req) => new Response(req.url.endsWith("/data/sweep.json") ? JSON.stringify(list) : "{}", { status: req.url.endsWith("/data/sweep.json") ? 200 : 404 }) } };
   const t0 = 1_800_000_000_000;
   // 1분마다 부름: 묶음 6개를 3개씩 번갈아 → 노선마다 2분 간격
   for (let m = 0; m < 2 * SWEEP_ROUNDS; m++) await sweepRun(env, fetcher, t0 + m * 60000, "2026-12-17");
@@ -117,4 +117,16 @@ test("전국 노선 돌기: 6개씩 2분 간격 5번 보고 다음 6개, 하루 
   assert.ok((await sweepRun(env, fetcher, t0 + 86400000, "2026-12-18")).asked > 0);
   // 끄기
   assert.equal((await sweepRun({ ...env, SWEEP_PER_DAY: "0" }, fetcher, t0, "2026-12-18")).skip, "off");
+});
+
+test("예약 작업: 기관에 잇달아 물을 때 사이를 띄움 (초당 한도)", async () => {
+  globalThis.caches = { default: memCache() };
+  resetSweepList();
+  const state = new Map();
+  const db = { prepare: (sql) => ({ run: async () => {}, bind: (...a) => ({ first: async () => (state.has(a[0]) && sql.startsWith("SELECT v FROM sweep_state") ? { v: state.get(a[0]) } : null), all: async () => ({ results: [] }), run: async () => { if (sql.startsWith("INSERT INTO sweep_state")) state.set(a[0], a[1]); } }) }), batch: async () => {} };
+  const at = [];
+  const env = { DB: db, DATA_GO_KR_KEY: "k", POLL_SPACING_MS: 50, ASSETS: { fetch: async () => new Response(JSON.stringify([["A", "22"], ["B", "22"], ["C", "22"]])) } };
+  await sweepRun(env, async () => { at.push(Date.now()); return new Response(xml(5, "N5")); }, 1_800_000_000_000, "2026-12-17");
+  assert.equal(at.length, 3);
+  assert.ok(at[1] - at[0] >= 45 && at[2] - at[1] >= 45);
 });

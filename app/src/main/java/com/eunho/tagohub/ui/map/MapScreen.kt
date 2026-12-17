@@ -133,7 +133,6 @@ import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.Dangerous
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.AcUnit
-import androidx.compose.material.icons.filled.Terrain
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.filled.AirportShuttle
@@ -648,8 +647,6 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("ex_safe"), "안전주행 안내", Icons.Filled.Warning),
         MapLayerOption(listOf("ex_rest"), "휴게소", Icons.Filled.Place),
         MapLayerOption(listOf("ex_toll", "ex_ic"), "영업소·IC", Icons.Filled.Directions),
-        MapLayerOption(listOf("bicycle_road"), "자전거도로", Icons.AutoMirrored.Filled.DirectionsBike),
-        MapLayerOption(listOf("hill_shading"), "지형도", Icons.Filled.Terrain),
     )
     val anyLoading = uticLoading || uticRiskLoading || uticSafetyLoading || itsCctvLoading || loadingLayers.isNotEmpty()
     val blue = Color(0xFF3B8CFF)

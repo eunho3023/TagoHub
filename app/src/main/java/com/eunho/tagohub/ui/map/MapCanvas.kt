@@ -48,7 +48,7 @@ data class TripSegment(val points: List<LatLng>, val color: Int, val dashed: Boo
 data class TripMark(val lat: Double, val lng: Double, val label: String, val color: Int, val tag: Boolean = false, val key: String? = null)
 
 interface MapCanvas {
-    /** 지도 겹쳐 보기: 카카오 오버레이 id ("traffic_info" 교통정보, "bicycle_road" 자전거도로, "hill_shading" 지형도) */
+    /** 지도 겹쳐 보기: 레이어 버튼에서 켠 id 들 (utic_incidents, its_cctv, traffic_lights …) */
     fun setOverlays(ids: Set<String>) {}
     /** 지도에서 꾹 누르거나 고른 곳 표시 (null 이면 지움) */
     fun setPin(lat: Double?, lng: Double?) {}
