@@ -52,14 +52,31 @@ test("위치로 지나감: 3정류장 지난 버스의 낡은 '도착'은 뺌", 
   assert.equal(verdict(18, [30], 0), "keep");
 });
 
-test("도착 없음 → 운행종료·첫차까지·다음 출발 (앱 NoLiveText 와 같음)", async () => {
+test("도착 없음 → 운행 종료·첫차까지·다음 출발 (앱 NoLiveText 와 같음)", async () => {
   const { noLive, waitText } = await import("../site/js/busdata.js");
-  assert.deepEqual(noLive("06:10", "19:30", 290, 101), { main: "운행종료", sub: "첫차 06:10 · 4시간 29분 후", ended: true });
+  assert.deepEqual(noLive("06:10", "19:30", 290, 101), { main: "운행 종료", sub: "첫차 06:10 · 4시간 29분 후", ended: true });
   assert.equal(noLive("06:10", "19:30", null, 21 * 60 + 30).sub, "내일 첫차 06:10 · 8시간 40분 후");
   assert.equal(noLive("06:00", "22:00", 20, 14 * 60 + 25).main, "다음 출발 약 14:40");
   assert.equal(noLive("05:30", "00:30", null, 23 * 60 + 50).main, "막차 00:30");
   assert.equal(noLive(null, "22:00", 10, 600), null);
+  assert.equal(noLive("06:10", "19:30", null, 20 * 60).main, "운행 종료");   // 막차 떠난 뒤 오는 차 없음 (예전 "막차 출발함")
   assert.equal(waitText(60), "1시간");
+});
+
+test("오는 버스가 첫차·막차인지 (앱 NoLiveText.tripTag 와 같음)", async () => {
+  const { tripTag } = await import("../site/js/busdata.js");
+  const at = (h, m) => h * 60 + m;
+  assert.equal(tripTag("06:00", "22:00", 15, at(5, 50), 0, 2), "첫차");
+  assert.equal(tripTag("06:00", "22:00", 15, at(6, 10), 0, 1), "첫차");
+  assert.equal(tripTag("06:00", "22:00", 15, at(6, 10), 1, 2), null);
+  assert.equal(tripTag("06:00", "22:00", 15, at(6, 20), 0, 1), null);
+  assert.equal(tripTag("06:00", "22:00", 15, at(22, 20), 0, 1), "막차");
+  assert.equal(tripTag("06:00", "22:00", 15, at(22, 20), 0, 2), null);
+  assert.equal(tripTag("06:00", "22:00", 15, at(21, 50), 0, 1), null);
+  assert.equal(tripTag("05:30", "00:30", 20, at(0, 50), 0, 1), "막차");
+  assert.equal(tripTag("05:30", "00:30", 20, at(5, 20), 0, 1), "첫차");
+  assert.equal(tripTag("06:00", "06:00", null, at(6, 5), 0, 1), null);
+  assert.equal(tripTag(null, "22:00", 15, at(22, 20), 0, 1), null);
 });
 
 test("시간표상 운행 시간 안인지 (실시간 위치가 안 오는 노선 문구, 앱 TagoTime.inService 와 같음)", () => {
@@ -76,8 +93,8 @@ test("시간표상 운행 시간 안인지 (실시간 위치가 안 오는 노�
 test("하루 한 번만 다니는 노선(첫차 = 막차): 하루 1번 시각으로", async () => {
   const { noLive, planText } = await import("../site/js/busdata.js");
   assert.deepEqual(noLive("22:40", "22:40", null, 20 * 60 + 43), { main: "하루 1번 22:40", sub: "1시간 57분 후 · 기점", ended: false });
-  assert.deepEqual(noLive("06:00", "06:00", null, 7 * 60), { main: "출발함", sub: "내일 06:00 · 하루 1번 · 23시간 후", ended: false });
-  assert.equal(noLive("06:00", "06:00", null, 20 * 60 + 43).main, "운행종료");
+  assert.deepEqual(noLive("06:00", "06:00", null, 7 * 60), { main: "운행 종료", sub: "내일 06:00 · 하루 1번 · 23시간 후", ended: false });
+  assert.equal(noLive("06:00", "06:00", null, 20 * 60 + 43).main, "운행 종료");
   assert.equal(planText({ first: "06:00", last: "06:00", interval: 15 }, 1), "하루 1번 06:00");
   assert.equal(planText({ first: "06:00", last: "22:20", interval: 15 }, 1), "첫차 06:00 · 막차 22:20 · 배차 15분");
 });

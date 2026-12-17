@@ -1802,7 +1802,7 @@ export const markWaiting = (stopName, start, end, list) =>
 export const passed = (a, elapsed) => !a.waiting && !a.departing && a.arrSeconds != null && a.arrSeconds - elapsed < -3 && (a.prevStops == null || a.prevStops <= 1);
 
 // ── 실시간 도착이 없는 노선 줄: "정보없음" 대신 첫차·막차·배차(기점 출발)로 (앱 NoLiveText 와 같은 규칙) ──
-// 운행 시간 밖이면 "운행종료" + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림(배차를 알면)·막차. 첫차·막차를 모르면 null
+// 운행 시간 밖이면 "운행 종료" + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림(배차를 알면)·막차. 첫차·막차를 모르면 null
 const toMin = (t) => { const m = /(\d{1,2}):(\d{2})/.exec(t || ""); return m ? +m[1] * 60 + +m[2] : null; };
 /** "22:30" → 1350 (못 읽으면 null) */
 export const toMinutes = (t) => toMin(t);
@@ -1829,17 +1829,32 @@ export function noLive(first, last, interval, nowMin) {
   // 하루 한 번만 다니는 갈래 노선(첫차 = 막차, 전주 165 효자로전북도청→전주동물원 06:00 등): "첫차 06:00 · 막차 06:00" 대신 (앱 NoLiveText 와 같음)
   if (f === l) {
     if (n <= f) return { main: `하루 1번 ${fc}`, sub: `${afterText(f - n)} · 기점`, ended: false };
-    return { main: n > l + 90 ? "운행종료" : "출발함", sub: `내일 ${fc} · 하루 1번 · ${afterText(f + 1440 - n)}`, ended: n > l + 90 };
+    return { main: "운행 종료", sub: `내일 ${fc} · 하루 1번 · ${afterText(f + 1440 - n)}`, ended: n > l + 90 };
   }
-  if (n < f - 30) return { main: "운행종료", sub: `첫차 ${fc} · ${afterText(f - n)}`, ended: true };
-  if (n > l + 90) return { main: "운행종료", sub: `내일 첫차 ${fc} · ${afterText(f + 1440 - n)}`, ended: true };
-  if (n > l) return { main: "막차 출발함", sub: `내일 첫차 ${fc} · ${afterText(f + 1440 - n)}`, ended: false };
+  if (n < f - 30) return { main: "운행 종료", sub: `첫차 ${fc} · ${afterText(f - n)}`, ended: true };
+  if (n > l + 90) return { main: "운행 종료", sub: `내일 첫차 ${fc} · ${afterText(f + 1440 - n)}`, ended: true };
+  if (n > l) return { main: "운행 종료", sub: `내일 첫차 ${fc} · ${afterText(f + 1440 - n)}`, ended: false };
   if (n < f) return { main: `첫차 ${fc}`, sub: `${afterText(f - n)} · 기점`, ended: false };
   if (interval > 0) {
     const t = f + Math.ceil((n - f) / interval) * interval;
     if (t <= l) return { main: `다음 출발 약 ${clockOf(t)}`, sub: `${afterText(t - n)} · 기점`, ended: false };
   }
   return { main: `막차 ${clockOf(l)}`, sub: `${afterText(l - n)} · 기점`, ended: false };
+}
+/**
+ * 오는 버스가 첫차·막차인지 (앱 NoLiveText.tripTag 와 같은 규칙). index: 오는 차 중 몇 번째(0부터), count: 오는 차 수.
+ * 첫차: 맨 앞 차이고 첫차 출발 1시간 전 ~ 첫차 뒤 배차 간격(모르면 10분) 안. 막차: 막차가 기점을 떠난 뒤(4시간 안) 오는 차가 하나뿐.
+ * 하루 한 번 노선이나 첫차·막차를 모르면 null (사용자 요청 2026-12-17)
+ */
+export function tripTag(first, last, interval, nowMin, index, count) {
+  const f = toMin(first);
+  let l = toMin(last), n = nowMin;
+  if (f == null || l == null || f === l || index < 0 || index >= count) return null;
+  const gap = interval >= 3 && interval <= 180 ? interval : 10;
+  if (index === 0 && n >= f - 60 && n < f + gap) return "첫차";
+  if (l < f) { l += 1440; if (n < f) n += 1440; }
+  if (count === 1 && n >= l && n <= l + 240) return "막차";
+  return null;
 }
 
 

@@ -209,24 +209,34 @@ internal fun StopRouteItem(
             // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
             val noLive = if (first == null) com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, java.time.LocalTime.now().let { it.hour * 60 + it.minute }) else null
             if (first == null) {
-                Text(noLive?.main ?: if (row.ended) "운행종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
+                Text(noLive?.main ?: if (row.ended) "운행 종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
                 noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
             } else {
+                // 오는 차가 첫차·막차면 시각 앞에 표시 (사용자 요청 2026-12-17)
+                val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+                val tags = listOf(0, 1).map { com.eunho.tagohub.data.NoLiveText.tripTag(row.firstTime, row.lastTime, row.interval, nowMin, it, row.arrivals.size) }
                 for ((i, a) in listOf(first, second).withIndex()) {
                     if (a == null) {
-                        // 다음 차: 막차 시각을 알면 그것, 모르면 정보없음
-                        if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else "막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
+                        // 다음 차: 막차가 오는 중이면 그 뒤로는 운행 종료, 아니면 막차 시각을 알면 그것, 모르면 정보없음
+                        if (i == 1 && tags[0] == "막차") Text("이후 운행 종료", style = MaterialTheme.typography.bodyMedium, color = variant)
+                        else if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else "막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
                         continue
                     }
-                    AnimatedValueText(arrivalLine(a, elapsedSec), label = "bus-stop-arrival-$i") { value ->
-                        Text(
-                            compactArrival(value),
-                            style = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum),
-                            color = if (a.estimated || a.scheduled || a.departing) variant else live,
-                            fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Medium,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                            maxLines = 1,
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        tags[i]?.let { t ->
+                            com.eunho.tagohub.ui.common.Pill(t, if (t == "막차") cs.error else cs.primary)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        AnimatedValueText(arrivalLine(a, elapsedSec), label = "bus-stop-arrival-$i") { value ->
+                            Text(
+                                compactArrival(value),
+                                style = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum),
+                                color = if (a.estimated || a.scheduled || a.departing) variant else live,
+                                fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Medium,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }

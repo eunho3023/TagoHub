@@ -113,6 +113,8 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .route .grow small { margin-top: 4px; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eta { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .eta.soon, .eta-s.soon { color: var(--soon); }
+.ttag { display: inline-block; margin-right: 4px; padding: 0 5px; border-radius: 5px; font-size: 11px; font-weight: 800; line-height: 17px; vertical-align: 2px; background: var(--primary); color: var(--on-primary); }
+.ttag.last { background: var(--soon); }
 .eta-s { font-size: 13px; font-weight: 800; color: var(--muted); white-space: nowrap; }
 .mini { font-size: 13px; color: var(--primary); padding: 4px 6px; white-space: nowrap; }
 .mini.on { color: var(--soon); }
