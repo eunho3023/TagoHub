@@ -54,7 +54,6 @@ keytool -exportcert -alias tagohub -keystore tagohub-release.jks | openssl sha1 
 ## 5. 개인정보 처리방침과 데이터 보안 양식 (⬜ 직접 검토)
 
 - 위치 정보를 쓰는 앱은 **개인정보 처리방침 주소**가 필수입니다. ✅ 공개본은 `server/tago-proxy/site/legal/privacy.html` → https://tabolkka.pages.dev/legal/privacy (연락처 포함). 이 주소를 Play Console 에 넣으세요.
-- Play Console "데이터 보안" 양식 답변 초안은 `docs/play-data-safety.md` 에 있습니다.
 - 백그라운드 위치는 **쓰지 않습니다**(경로 안내·하차 알림은 앱을 화면에 띄워 시작하는 포그라운드 서비스).
 
 ## 6. 기술 요건 (⬜ 확인 필요)
