@@ -13,7 +13,8 @@ import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments } fro
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
-import { MOVED_TO_PICK } from "./nearbytext.js";
+import { CHIP_KEYS, chipsHtml, chipZoom } from "./chips.js";
+import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
 import { intersections as sigAll, loadPlan, planLines, SIGNAL_REGIONS } from "./sigplan.js";
 import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
@@ -189,18 +190,21 @@ function seoulLinks() {
 export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {}) {
   // 레이어마다 켜고 끄기 (지도 오른쪽 위 레이어 단추 → 고르기 창). 하나라도 켜져 있으면 on
   const layers = loadLayers(store, defaults);
-  // 지도 탭에서는 주유소·주차장·공중화장실·휴게소를 레이어에서 빼고 오른쪽 클릭 카드로 옮김 (2026-12-17 사용자, nearby.js).
-  // 도로 화면(고속도로·국도 보기)은 휴게소·주유소가 길 정보라 그대로 둠
-  const moved = store === LAYERS ? MOVED_TO_PICK : new Set();
+  // 지도 탭에서는 주유소·주차장·공중화장실·휴게소를 레이어에서 빼고 지도 위 분류 단추로 (2026-12-17 사용자, chips.js).
+  // 단추는 하나만 켜지고(chip), 다시 누르면 끔. 도로 화면(고속도로·국도 보기)은 휴게소·주유소가 길 정보라 레이어 그대로
+  const chipsOn = store === LAYERS;
+  const moved = chipsOn ? CHIP_KEYS : new Set();
   const list = LAYER_LIST.filter(([k]) => !moved.has(k));
-  // "bd"(건물 가게)와 옮긴 레이어는 예전에 켜 둔 저장값이 있어도 그리지 않음
-  const L = (k) => k !== "bd" && !moved.has(k) && !!layers[k];
-  let on = list.some(([k]) => L(k));
+  let chip = null, chipOpen = false;
+  // "bd"(건물 가게)는 뺀 레이어, 단추 분류는 예전에 켜 둔 저장값이 있어도 그리지 않고 단추로만
+  const L = (k) => (moved.has(k) ? chip === k : k !== "bd" && !!layers[k]);
+  const anyOn = () => !!chip || list.some(([k]) => L(k));
+  let on = anyOn();
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
-  const places = {}, placeSeq = {};
+  const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
   const speeds = new Map(); // 링크 id → [km/h, 초]
   const groupAt = new Map(); // 묶음 번호 → 받은 때 (받는 중이면 -1)
   const btn = document.createElement("button");
@@ -236,14 +240,39 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     if (!k) return;
     layers[k] = e.target.checked;
     try { localStorage.setItem(store, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
-    on = list.some(([x]) => L(x));
+    on = anyOn();
     btn.classList.toggle("on", on);
     refresh();
   });
   // 지도 다른 곳을 누르면 닫음
   const closeMenu = () => { menu.style.display = "none"; };
   document.addEventListener("pointerdown", closeMenu);
-  MapView.ready.then(() => { if (alive) { MapView.el.appendChild(btn); MapView.el.appendChild(menu); } });
+  // 지도 위 분류 단추 줄 (네이버·카카오 지도처럼, 지도 탭만)
+  const chipBar = document.createElement("div");
+  chipBar.className = "chipbar";
+  const drawChips = () => { chipBar.innerHTML = chipsHtml(chip, chipOpen); };
+  for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "wheel", "contextmenu"]) chipBar.addEventListener(ev, (e) => e.stopPropagation());
+  chipBar.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (e.target.closest("[data-more]")) { chipOpen = !chipOpen; drawChips(); return; }
+    const c = e.target.closest("[data-chip]");
+    if (!c) return;
+    const k = c.dataset.chip;
+    chip = chip === k ? null : k;
+    chipOpen = false;
+    drawChips();
+    on = anyOn();
+    btn.classList.toggle("on", on);
+    // 그 분류가 보이는 확대보다 멀리 보고 있으면 지도 가운데로 확대
+    const z = chip ? chipZoom(chip) : 0, ctr = MapView.center();
+    if (chip && ctr && MapView.zoom() < z) MapView.view(ctr[0], ctr[1], z);
+    refresh();
+    onChange();
+  });
+  const closeChips = () => { if (chipOpen) { chipOpen = false; drawChips(); } };
+  document.addEventListener("pointerdown", closeChips);
+  if (chipsOn) drawChips();
+  MapView.ready.then(() => { if (alive) { MapView.el.appendChild(btn); MapView.el.appendChild(menu); if (chipsOn) MapView.el.appendChild(chipBar); } });
 
   const inSeoul = (b) => b && b.n > SEOUL.s && b.s < SEOUL.n && b.e > SEOUL.w && b.w < SEOUL.e;
   async function refresh() {
@@ -269,6 +298,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     if (L("gas") && b && MapView.zoom() >= GAS_ZOOM) {
       const seq = ++gasSeq;
       gasIn(b).then((v) => { if (seq !== gasSeq) return; gases = v; if (alive) onChange(); }).catch(() => {});
+    }
+    // 상가정보 분류(음식점·카페·편의점·약국·병원, 지도 위 단추): 지도 가운데 칸마다 한 번. 늦게 온 옛 화면 것은 버림
+    for (const kind of Object.keys(STORE_KINDS)) {
+      if (!L("st:" + kind) || !b || MapView.zoom() < STORE_ZOOM) continue;
+      const seq = storeSeq[kind] = (storeSeq[kind] || 0) + 1;
+      storesAt(kind, b).then((v) => { if (seq !== storeSeq[kind]) return; stores[kind] = v; if (alive) onChange(); }).catch(() => {});
     }
     // 편의시설: 주차장과 같은 방식, 종류마다 보이기 시작하는 확대가 다름
     for (const [kind, k] of Object.entries(PLACE_KINDS)) {
@@ -532,6 +567,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (!on || !b) return [];
       const out = L("traffic") && inSeoul(b) ? acc.map((a) => ({ id: "acc:" + a.id, lat: a.lat, lng: a.lng, color: RED, ring: "#fff", r: 7 })) : [];
       for (const [kind, k] of Object.entries(PLACE_KINDS)) if (L("pl:" + kind) && MapView.zoom() >= k.zoom) out.push(...placeDots(places[kind] || [], b));
+      if (MapView.zoom() >= STORE_ZOOM) for (const kind of Object.keys(STORE_KINDS)) if (L("st:" + kind)) out.push(...storeDots(stores[kind]));
       if (L("park") && MapView.zoom() >= PARKING_ZOOM) out.push(...parkingDots(parks, b));
       if (L("gas") && MapView.zoom() >= GAS_ZOOM) out.push(...gasDots(gases, b));
       if (L("rest") && MapView.zoom() >= REST_ZOOM) out.push(...restDots(rests, b));
@@ -651,6 +687,10 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         const x = rests.find((v) => "rest:" + v.id === id);
         return x ? restCard(x, fill) : null;
       }
+      if (id.startsWith("st:")) {
+        const x = (stores[id.slice(3).split(":")[0]] || []).find((v) => "st:" + v.id === id);
+        return x ? storeCard(x, fill) : null;
+      }
       if (id.startsWith("gas:")) {
         const x = gases.find((v) => "gas:" + v.id === id);
         return x ? gasCard(x) : null;
@@ -663,6 +703,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       }
       return null;
     },
-    destroy() { alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
   };
 }

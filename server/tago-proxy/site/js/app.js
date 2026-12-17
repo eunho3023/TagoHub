@@ -6,7 +6,6 @@ import { go, isWide, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
 import { hereStores, shopsHtml } from "./stores.js";
-import { nearbyAround, nearbyHtml, NEARBY_KINDS } from "./nearby.js";
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
@@ -480,36 +479,40 @@ MapView.onContext((ll) => {
   const my = ++pickSeq;
   const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
-  const named = getText("w/pub/where", { lat: place.lat.toFixed(6), lng: place.lng.toFixed(6) }).then((t) => {
+  let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
+  const naming = getText("w/pub/where", { lat: place.lat.toFixed(6), lng: place.lng.toFixed(6) }).then((t) => {
     const w = JSON.parse(t) || {};
-    if (w.name) place.name = w.name; else if (w.road || w.parcel) place.name = w.road || w.parcel;
+    // 이름이 "둔산로 100 (둔산동)"처럼 주소뿐이면 이름으로 치지 않음
+    if (w.name) { place.name = w.name; named = !(w.road && w.name.startsWith(w.road)); } else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
   }).catch(() => {});
   // 누른 자리가 건물이면 그 안에 입주한 곳(가게·학원·병원 등)을 층별로 (상가정보, 2026-12-16). 펼침 상자라 카드는 그대로 작게
   // 학원·유치원도 들어 있어 "가게" 대신 "입주"로 씀 (2026-12-17 사용자)
   let here = null;
   const shops = hereStores(place.lat, place.lng).then((r) => { here = r; });
-  // 주변 주유소·주차장·공중화장실·휴게소 (지도 탭 레이어에서 옮겨 옴, 2026-12-17): 받는 대로 주소 아래에
-  const near = {};
-  nearbyAround(place.lat, place.lng, (kind, found) => { near[kind] = found; fill(); });
   const fill = () => {
     if (my !== pickSeq) return;
     const list = here && !here.none ? here.places || [] : [];
+    // 건물 안을 눌렀으면 건물 도로명주소로: 한 건물이 지번 여러 개에 걸쳐 있어도(대형 건물·단지) 어디를 누르든 같은 주소·같은 목록 (2026-12-17 사용자)
+    if (here && !here.none && here.address) {
+      place.address = here.address;
+      if (here.building) place.name = here.building; else if (!named) place.name = here.address;
+    }
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
-    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>${shopsHtml(list, title)}${Object.keys(NEARBY_KINDS).map((k) => nearbyHtml(k, near[k])).join("")}</div>` +
+    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;
       pickCard.style.display = "none";
       if (k === "x") return;
-      await Promise.race([named, new Promise((r) => setTimeout(r, 1500))]);
+      await Promise.race([naming, new Promise((r) => setTimeout(r, 1500))]);
       pickPlace(k, { ...place });
     }));
   };
   MapView.el.appendChild(pickCard);
   pickCard.style.display = "flex";
   fill();
-  named.then(fill);
+  naming.then(fill);
   shops.then(fill);
 });
 // 다른 화면으로 가면 고르기 카드는 닫음
