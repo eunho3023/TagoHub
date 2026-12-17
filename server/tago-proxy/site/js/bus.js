@@ -146,13 +146,19 @@ export function stopScreen(root, p) {
     }
     const parts = B.arrivalParts(f, elapsed);
     const soon = (f.arrSeconds ?? 0) - elapsed <= 180;
-    const next = r.arr.filter((a) => !B.passed(a, elapsed))[1];
+    const coming = r.arr.filter((a) => !B.passed(a, elapsed));
+    const next = coming[1];
+    // 오는 차가 첫차·막차면 시각 앞에 표시, 막차 뒤로는 "이후 운행 종료" (앱과 같음, 사용자 요청 2026-12-17)
+    const ts = r.sum && (r.sum.first || r.sum.last) ? r.sum : infos.get(r.id) || r.sum;
+    const tsn = seoulNow();
+    const tag = (i) => { const t = ts ? B.tripTag(ts.first, ts.last, B.intervalOn(ts, day), tsn.h * 60 + tsn.mi, i, coming.length) : null; return t ? `<span class="ttag ${t === "막차" ? "last" : ""}">${t}</span>` : ""; };
+    const tag0 = tag(0);
     const last = lastSoon(r);
     // 다음 저상버스: 먼저 오는 차가 저상이 아니면 그 뒤 저상버스 (차 종류를 주는 지역만)
     const nl = B.LowFloor.on() ? null : B.nextLow(r.arr, elapsed);
     const low = nl ? `다음 저상 ${B.arrivalParts(nl, elapsed)[0]}` : nl === false ? `오는 ${r.arr.filter((a) => !B.passed(a, elapsed)).length}대 중 저상 없음` : null;
-    return `<b class="eta ${soon ? "soon" : ""}">${esc(parts[0])}</b>${parts.length > 1 ? `<small>${esc(parts.slice(1).join(" · "))}</small>` : ""}` +
-      (next ? `<small>다음 ${esc(B.arrivalParts(next, elapsed).join(" · "))}</small>` : "") + (last ? `<small class="eta soon">${esc(last)}</small>` : "") + (low ? `<small>${esc(low)}</small>` : "");
+    return `${tag0}<b class="eta ${soon ? "soon" : ""}">${esc(parts[0])}</b>${parts.length > 1 ? `<small>${esc(parts.slice(1).join(" · "))}</small>` : ""}` +
+      (next ? `<small>${tag(1)}다음 ${esc(B.arrivalParts(next, elapsed).join(" · "))}</small>` : tag0.includes("막차") ? `<small>이후 운행 종료</small>` : "") + (last ? `<small class="eta soon">${esc(last)}</small>` : "") + (low ? `<small>${esc(low)}</small>` : "");
   };
   const elapsedNow = () => (live ? Math.max(0, Math.floor((Date.now() - live.at) / 1000)) : 0);
   /** 기점 막차가 한 시간 안이면 "막차 22:30 · 40분 남음" (기점 출발 시각 기준) */
