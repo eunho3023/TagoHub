@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsSubway
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -162,6 +163,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
             )
         }
 
+        if (scope == SearchScope.All && query.trim().length >= 2) AiPlaceSearch(vm, query.trim(), actions)
         if (places.isNotEmpty()) {
             SectionHeader("장소 ${places.size}")
             places.take(8).forEach { pl ->
@@ -227,5 +229,60 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
         val nothing = settled == query && progress == null && places.isEmpty() && stations.isEmpty() &&
             (scope == SearchScope.Subway || (busResult as? Load.Ok)?.value?.let { it.stops.isEmpty() && it.routes.isEmpty() } == true)
         if (nothing) MessageBox("검색 결과가 없어요.")
+    }
+}
+
+/**
+ * AI 장소 검색 (2026-12-17 사용자 요청): "조용한 카페", "주차 되는 국밥집"처럼 말로 찾기.
+ * 누를 때만 서버(/w/ai/place → Claude)에 물음. 찾은 곳은 보통 장소 결과처럼 누르면 고름
+ */
+@Composable
+private fun AiPlaceSearch(vm: MapViewModel, query: String, actions: SearchActions) {
+    var asked by remember(query) { mutableStateOf(false) }
+    val result by produceState<com.eunho.tagohub.data.PublicGeo.AiPlaces?>(null, query, asked) {
+        value = null
+        if (asked) value = vm.aiPlaces(query)
+    }
+    if (!asked) {
+        Row(
+            Modifier.fillMaxWidth().clickable { asked = true }.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("AI로 장소 찾기", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+                Text("「$query」에 맞는 곳을 AI가 찾아요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        return
+    }
+    val r = result
+    SectionHeader(if (r == null || r.error != null) "AI 장소 찾기" else "AI 장소 찾기 ${r.places.size}")
+    when {
+        r == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+        r.error != null -> Text(
+            when (r.error) { "no_key" -> "AI 검색은 아직 준비 중이에요"; "busy", "daily_limit" -> "AI 검색을 많이 썼어요. 잠시 뒤 다시 해 주세요"; else -> "AI 검색이 지금 안 돼요. 잠시 뒤 다시 해 주세요" },
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+        )
+        else -> {
+            val why = listOfNotNull(r.explain, r.queries.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "찾은 말: ")).joinToString(" · ")
+            if (why.isNotEmpty()) Text(why, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (r.places.isEmpty()) Text("맞는 장소를 못 찾았어요", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+            r.places.take(10).forEach { pl ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { actions.onPlace(pl) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.Place, contentDescription = null, tint = Color(0xFFE53935), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(pl.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                        Text(listOfNotNull(pl.category, pl.address).joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
     }
 }

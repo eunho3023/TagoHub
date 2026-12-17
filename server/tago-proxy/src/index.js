@@ -9,6 +9,7 @@ import { recordGps, gpsInfo } from "./gps.js";
 import { storeKey, getStored, putStored, DAY_MS } from "./tagostore.js";
 import { handleSeoulTraffic } from "./seoultraffic.js";
 import { handlePub } from "./pubgeo.js";
+import { handleAiPlace } from "./aisearch.js";
 import { noteInterest, pollCron, pollStatus } from "./poll.js";
 import { handleJeonjuTime, handleBusTime } from "./timetable.js";
 import { handleReport } from "./report.js";
@@ -197,6 +198,19 @@ async function web(request, url, env, ctx) {
   if (url.pathname.startsWith("/w/topis/")) return handleSeoulTraffic(url, env, ctx);
   if (url.pathname.startsWith("/w/seoul/")) return seoulWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/kakao/")) return kakaoWeb(request, url, env, ctx);
+  // AI 장소 검색 (src/aisearch.js): 말을 Claude 가 검색어로 바꾸고 공공 장소 검색으로 찾음. 주소마다 분당 제한
+  if (url.pathname === "/w/ai/place") {
+    const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+    if (env.WEB_LIMIT && !(await env.WEB_LIMIT.limit({ key: "ai:" + ip })).success) return new Response(JSON.stringify({ error: "busy" }), { status: 429, headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8" } });
+    const searchPlace = async (q, x, y) => {
+      const u = new URL("https://tabolkka.local/w/pub/place");
+      u.searchParams.set("q", q);
+      if (x != null && y != null) { u.searchParams.set("x", String(x)); u.searchParams.set("y", String(y)); }
+      const r = await handlePub(new Request(u), u, env, ctx, { fetcher: (a, i) => upstreamFetch(a, i || {}, env) });
+      return r.ok ? ((await r.json()).places || []) : [];
+    };
+    return handleAiPlace(url, env, ctx, searchPlace);
+  }
   // 공공기관 장소·주소·주유소 (src/pubgeo.js, 브이월드·오피넷): 카카오 대신. 저장에 없을 때만 주소마다 분당 제한
   if (url.pathname.startsWith("/w/pub/")) {
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
