@@ -12,7 +12,7 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-// 배포용 서명 정보: 저장소 루트의 keystore.properties (git 에 올리지 않음, docs/release-checklist.md 참고). 없으면 서명 없이 빌드됨
+// 배포용 서명 정보: 저장소 루트의 keystore.properties (git 에 올리지 않음). 없으면 서명 없이 빌드됨
 val keystoreProps = Properties().apply {
     val f = rootProject.file("keystore.properties")
     if (f.exists()) f.inputStream().use { load(it) }
