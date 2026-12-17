@@ -270,7 +270,9 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 shapes[bucket(rid)][rid] = poly
     for rid, pts in seoul_shapes(assets / "bus_route_shapes.tsv").items():
         shapes[bucket(rid)][rid] = encode_polyline(pts)
-    for name in ("bus_route_shapes_ic.tsv", "bus_route_shapes_dg.tsv"):   # 인천·대구 (앱 id 그대로)
+    # bus_route_shapes_fix.tsv: 위 자료로 못 그리거나 잘못 그려지던 노선을 표준노드링크·도로중심선으로 따로 이은 길
+    # (2026-12-17: 대구 156, 인천 901-1·901-2, 철원 13, 서울 501). 마지막에 읽어 앞의 것을 덮어씀
+    for name in ("bus_route_shapes_ic.tsv", "bus_route_shapes_dg.tsv", "bus_route_shapes_fix.tsv"):   # 인천·대구·고친 것 (앱 id 그대로)
         for rid, pts in seoul_shapes(assets / name, prefix="").items():
             shapes[bucket(rid)][rid] = encode_polyline(pts)
     # + 그 밖의 전국 노선: 표준노드링크로 정류장 사이를 이은 길 (위 공식·지역 자료가 있는 노선은 그대로)
