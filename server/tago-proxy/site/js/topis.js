@@ -13,6 +13,7 @@ import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments } fro
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
+import { MOVED_TO_PICK } from "./nearbytext.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
 import { intersections as sigAll, loadPlan, planLines, SIGNAL_REGIONS } from "./sigplan.js";
 import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
@@ -188,9 +189,13 @@ function seoulLinks() {
 export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {}) {
   // 레이어마다 켜고 끄기 (지도 오른쪽 위 레이어 단추 → 고르기 창). 하나라도 켜져 있으면 on
   const layers = loadLayers(store, defaults);
-  // "bd"(건물 가게)는 뺀 레이어: 예전에 켜 둔 저장값이 있어도 그리지 않음
-  const L = (k) => k !== "bd" && !!layers[k];
-  let on = LAYER_LIST.some(([k]) => L(k));
+  // 지도 탭에서는 주유소·주차장·공중화장실·휴게소를 레이어에서 빼고 오른쪽 클릭 카드로 옮김 (2026-12-17 사용자, nearby.js).
+  // 도로 화면(고속도로·국도 보기)은 휴게소·주유소가 길 정보라 그대로 둠
+  const moved = store === LAYERS ? MOVED_TO_PICK : new Set();
+  const list = LAYER_LIST.filter(([k]) => !moved.has(k));
+  // "bd"(건물 가게)와 옮긴 레이어는 예전에 켜 둔 저장값이 있어도 그리지 않음
+  const L = (k) => k !== "bd" && !moved.has(k) && !!layers[k];
+  let on = list.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
@@ -212,7 +217,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const type = MapView.mapType();
     menu.innerHTML = `<b>지도 종류</b><div class="seg">${[["normal", "일반"], ["sky", "위성"]].map(([t, l]) =>
       `<button type="button" data-type="${t}" class="${type === t ? "on" : ""}">${l}</button>`).join("")}</div>` +
-      `<b>레이어</b>` + LAYER_LIST.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></label>`).join("");
+      `<b>레이어</b>` + list.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></label>`).join("");
   };
   for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "wheel"]) { btn.addEventListener(ev, (e) => e.stopPropagation()); menu.addEventListener(ev, (e) => e.stopPropagation()); }
   btn.addEventListener("click", (e) => {
@@ -231,7 +236,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     if (!k) return;
     layers[k] = e.target.checked;
     try { localStorage.setItem(store, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
-    on = LAYER_LIST.some(([x]) => L(x));
+    on = list.some(([x]) => L(x));
     btn.classList.toggle("on", on);
     refresh();
   });
