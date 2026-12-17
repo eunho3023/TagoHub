@@ -1,0 +1,251 @@
+import { test, beforeEach } from "node:test";
+import assert from "node:assert/strict";
+import { upstreamFetch, handleRelay, relayUrl, _reset } from "../src/krrelay.js";
+import { handle, allowedTarget, cronOnce, askUpstream, flaky } from "../../relay/relay.mjs";
+
+/** kr_relay 표 하나만 흉내 내는 D1 */
+function fakeDb() {
+  let row = null;
+  return {
+    set(r) { row = r; },
+    prepare(sql) {
+      const st = {
+        args: [],
+        bind(...a) { st.args = a; return st; },
+        async run() { if (/^INSERT/.test(sql)) row = { url: st.args[0], at: st.args[1] }; return {}; },
+        async first() { return row; },
+      };
+      return st;
+    },
+  };
+}
+const KEY = "k".repeat(64);
+const DG = "https://apis.data.go.kr/1613000/X/y?serviceKey=s&a=1";
+
+beforeEach(() => _reset());
+
+test("중계가 켜져 있으면 공공데이터포털은 중계로", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc-def.trycloudflare.com", at: Date.now() });
+  const seen = [];
+  const fetcher = async (u, init) => { seen.push([u, init.headers["X-Relay-Key"]]); return new Response("ok", { headers: { "X-Relay-Upstream": "200" } }); };
+  const r = await upstreamFetch(DG, {}, { DB: db, RELAY_KEY: KEY }, { fetcher });
+  assert.equal(await r.text(), "ok");
+  assert.equal(r.headers.get("X-Via"), "kr-relay");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][0], "https://abc-def.trycloudflare.com/f?u=" + encodeURIComponent(DG));
+  assert.equal(seen[0][1], KEY);
+});
+
+test("중계가 실패하면 바로 묻고(이유를 X-Relay-Why 에), 잇달아 3번 실패해야 잠깐 건너뜀", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  const seen = [];
+  const fetcher = async (u) => { seen.push(u); if (u.includes("trycloudflare")) throw new Error("down"); return new Response("direct"); };
+  const env = { DB: db, RELAY_KEY: KEY };
+  const r1 = await upstreamFetch(DG, {}, env, { fetcher });
+  assert.equal(await r1.text(), "direct");
+  assert.equal(r1.headers.get("X-Via"), "direct");
+  assert.match(r1.headers.get("X-Relay-Why"), /^error /);
+  await upstreamFetch(DG, {}, env, { fetcher });          // 두 번째 실패: 아직 중계에 물음
+  await upstreamFetch(DG, {}, env, { fetcher });          // 세 번째 실패: 이제 잠깐 건너뜀
+  const r4 = await upstreamFetch(DG, {}, env, { fetcher });
+  assert.equal(r4.headers.get("X-Relay-Why"), "down");
+  // 중계 두 번(새 연결로 한 번 더) × 3 + 바로 3, 넷째는 바로만
+  assert.deepEqual(seen.map((u) => u.includes("trycloudflare")), [true, true, false, true, true, false, true, true, false, false]);
+});
+
+test("중계 자체 오류(X-Relay-Upstream 없음)도 바로 묻기로", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  const fetcher = async (u) => (u.includes("trycloudflare") ? new Response("bad", { status: 502 }) : new Response("direct"));
+  assert.equal(await (await upstreamFetch(DG, {}, { DB: db, RELAY_KEY: KEY }, { fetcher })).text(), "direct");
+});
+
+test("기관이 낸 오류는 중계 답 그대로", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  const fetcher = async () => new Response("limit", { status: 429, headers: { "X-Relay-Upstream": "429" } });
+  const r = await upstreamFetch(DG, {}, { DB: db, RELAY_KEY: KEY }, { fetcher });
+  assert.equal(r.status, 429);
+});
+
+test("다른 호스트·POST·꺼진 중계(15분 넘게 소식 없음)는 바로", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  const seen = [];
+  const fetcher = async (u) => { seen.push(u); return new Response("x"); };
+  const env = { DB: db, RELAY_KEY: KEY };
+  await upstreamFetch("https://bus.example.kr/a", {}, env, { fetcher });
+  await upstreamFetch(DG, { method: "POST" }, env, { fetcher });
+  _reset(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() - 16 * 60 * 1000 });
+  await upstreamFetch(DG, {}, env, { fetcher });
+  assert.ok(seen.every((u) => !u.includes("trycloudflare")));
+  assert.equal(await relayUrl({ DB: db }), null);   // 열쇠가 없으면 중계 안 씀
+});
+
+test("주소 알리기: 열쇠·주소 모양을 봄, 상태에는 주소를 내보내지 않음", async () => {
+  const db = fakeDb();
+  const env = { DB: db, RELAY_KEY: KEY };
+  const post = (key, url) => handleRelay(new Request("https://t/w/relay/register", { method: "POST", headers: key ? { "X-Relay-Key": key } : {}, body: JSON.stringify({ url }) }), new URL("https://t/w/relay/register"), env);
+  assert.equal((await post("wrong", "https://a.trycloudflare.com")).status, 403);
+  assert.equal((await post(null, "https://a.trycloudflare.com")).status, 403);
+  assert.equal((await post(KEY, "https://evil.example.com")).status, 400);
+  assert.equal((await post(KEY, "https://a-b.trycloudflare.com/")).status, 200);
+  assert.equal(await relayUrl(env), "https://a-b.trycloudflare.com");
+  const st = await (await handleRelay(new Request("https://t/w/relay/status"), new URL("https://t/w/relay/status"), env)).json();
+  assert.equal(st.on, true);
+  assert.equal(JSON.stringify(st).includes("trycloudflare"), false);
+});
+
+test("PC 중계: 열쇠·허락한 호스트만, 기관 답에 X-Relay-Upstream", async () => {
+  const req = (u, key) => ({ url: "/f?u=" + encodeURIComponent(u), method: "GET", headers: key ? { "x-relay-key": key } : {} });
+  const fetcher = async () => new Response("<ok/>", { status: 200, headers: { "content-type": "application/xml" } });
+  assert.equal((await handle(req(DG, "nope"), KEY, fetcher)).status, 403);
+  assert.equal((await handle(req("https://evil.example.com/x", KEY), KEY, fetcher)).status, 400);
+  assert.equal((await handle(req("http://apis.data.go.kr/x", KEY), KEY, fetcher)).status, 400);
+  const ok = await handle(req(DG, KEY), KEY, fetcher);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers["X-Relay-Upstream"], "200");
+  assert.equal(ok.body.toString(), "<ok/>");
+  const fail = await handle(req(DG, KEY), KEY, async () => { throw new Error("x"); });
+  assert.equal(fail.status, 502);
+  assert.equal(fail.headers["X-Relay-Upstream"], "0");   // 중계는 살아 있음 (기관 쪽 문제)
+  assert.equal(allowedTarget("https://apis.data.go.kr:8443/x"), false);
+});
+
+test("중계가 늦으면 4초 뒤 중계에 한 번 더 묻고 빠른 답을 씀", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  let n = 0;
+  const fetcher = async (u, init) => {
+    const i = n++;
+    await new Promise((r, j) => { const t = setTimeout(r, i === 0 ? 2000 : 5); init.signal.addEventListener("abort", () => { clearTimeout(t); j(new Error("abort")); }); });
+    return new Response("n" + i, { headers: { "X-Relay-Upstream": "200" } });
+  };
+  const r = await upstreamFetch(DG, {}, { DB: db, RELAY_KEY: KEY }, { fetcher, hedgeMs: 30, totalMs: 1000 });
+  assert.equal(await r.text(), "n1");
+  assert.equal(r.headers.get("X-Via"), "kr-relay");
+});
+
+test("중계가 기관 오류(X-Relay-Upstream 0)를 내도 중계는 살아 있는 것으로", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  const seen = [];
+  const fetcher = async (u) => { seen.push(u); return new Response("x", { status: 504, headers: { "X-Relay-Upstream": "0" } }); };
+  const env = { DB: db, RELAY_KEY: KEY };
+  assert.equal((await upstreamFetch(DG, {}, env, { fetcher, hedgeMs: 10 })).status, 504);
+  await upstreamFetch(DG, {}, env, { fetcher, hedgeMs: 10 });
+  assert.ok(seen.every((u) => u.includes("trycloudflare")));   // 바로 묻기로 넘어가지 않음
+});
+
+test("중계가 전혀 답이 없으면 504 로 끝냄 (바로 묻기로 더 기다리지 않음)", async () => {
+  const db = fakeDb(); db.set({ url: "https://abc.trycloudflare.com", at: Date.now() });
+  const seen = [];
+  const fetcher = (u, init) => { seen.push(u); return new Promise((r, j) => init.signal.addEventListener("abort", () => j(new Error("abort")))); };
+  const env = { DB: db, RELAY_KEY: KEY };
+  const r = await upstreamFetch(DG, {}, env, { fetcher, hedgeMs: 10, totalMs: 60 });
+  assert.equal(r.status, 504);
+  assert.ok(seen.every((u) => u.includes("trycloudflare")));
+  const fast = async (u) => { seen.push(u); return new Response("direct"); };
+  assert.equal(await (await upstreamFetch(DG, {}, env, { fetcher: fast })).text(), "direct");
+});
+
+test("노트북 중계가 타볼까 예약 작업을 부름 (POST /w/cron, X-Cron-Key)", async () => {
+  let seen = null;
+  const st = await cronOnce("ck", async (u, init) => { seen = { u, init }; return new Response("{}", { status: 200 }); });
+  assert.equal(st, 200);
+  assert.equal(seen.u, "https://tabolkka.pages.dev/w/cron");
+  assert.equal(seen.init.method, "POST");
+  assert.equal(seen.init.headers["X-Cron-Key"], "ck");
+  assert.equal(await cronOnce("bad", async () => new Response("forbidden", { status: 403 })), 403);
+  assert.equal(await cronOnce("ck", async () => { throw new TypeError("fetch failed"); }), "error");
+});
+
+test("브이월드도 국내 중계로 (Cloudflare 에서 막힘), 다른 곳은 안 됨", async () => {
+  const { RELAY_HOSTS } = await import("../src/krrelay.js");
+  assert.ok(RELAY_HOSTS.has("api.vworld.kr"));
+  assert.ok(RELAY_HOSTS.has("bus.jeju.go.kr"));
+  assert.ok(RELAY_HOSTS.has("www.utic.go.kr"));   // 제주 버스정보도 Cloudflare 에서 504
+  assert.equal(allowedTarget("https://bus.jeju.go.kr/data/schedule/downScheduleExcel?gscheduleId=1"), true);
+  assert.equal(allowedTarget("https://api.vworld.kr/req/search?x=1"), true);
+  assert.equal(allowedTarget("https://www.utic.go.kr/guide/imsOpenData.do?key=x"), true);   // 도시교통정보센터: 등록한 IP(집)에서만
+  assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do?key=x"), false);
+  assert.equal(allowedTarget("https://www.opinet.co.kr/api/aroundAll.do"), false);
+});
+
+/** 시험용 기관: 차례마다 [지연ms, 본문] (끊기면 abort 오류) */
+function slowUpstream(plan, seen = []) {
+  return (u, init) => {
+    const i = seen.length;
+    seen.push(u);
+    const [ms, body, status = 200] = plan[Math.min(i, plan.length - 1)];
+    return new Promise((r, j) => {
+      const t = setTimeout(() => r(new Response(body, { status, headers: { "content-type": "application/json" } })), ms);
+      init.signal.addEventListener("abort", () => { clearTimeout(t); j(Object.assign(new Error("abort"), { name: "AbortError" })); });
+    });
+  };
+}
+const BAD = '{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"HTTP_ERROR","returnReasonCode":"04"}}}';
+
+test("노트북 중계: 공공데이터포털이 늦으면 하나 더 물어 먼저 온 좋은 답 (HTTP_ERROR 는 건너뜀)", async () => {
+  assert.equal(flaky(200, Buffer.from(BAD)), true);
+  assert.equal(flaky(200, Buffer.from('{"response":{"header":{"resultCode":"00"}}}')), false);
+  assert.equal(flaky(502, Buffer.from("x")), true);
+
+  // 첫 요청은 늦게 HTTP_ERROR, 둘째는 빨리 정상 → 둘째 답
+  let seen = [];
+  let r = await askUpstream(DG, {}, slowUpstream([[300, BAD], [5, "ok2"]], seen), { hedgeMs: 20, tries: 3, totalMs: 1000 });
+  assert.equal(r.body.toString(), "ok2");
+  assert.equal(r.tries, 2);
+
+  // HTTP_ERROR 가 빨리 와도 다음 요청을 바로 보냄
+  seen = [];
+  r = await askUpstream(DG, {}, slowUpstream([[5, BAD], [5, BAD], [5, "ok3"]], seen), { hedgeMs: 500, tries: 3, totalMs: 1000 });
+  assert.equal(r.body.toString(), "ok3");
+  assert.equal(seen.length, 3);
+
+  // 모두 탈 나면 마지막 답 그대로 (예전처럼 HTTP_ERROR 를 돌려줌)
+  r = await askUpstream(DG, {}, slowUpstream([[5, BAD]]), { hedgeMs: 5, tries: 3, totalMs: 1000 });
+  assert.equal(flaky(r.status, r.body), true);
+  assert.equal(r.tries, 3);
+
+  // 빠른 정상 답이면 한 번만
+  seen = [];
+  r = await askUpstream(DG, {}, slowUpstream([[5, "ok"]], seen), { hedgeMs: 200, tries: 3, totalMs: 1000 });
+  assert.equal(seen.length, 1);
+
+  // 브이월드는 겹쳐 묻지 않음
+  seen = [];
+  await askUpstream("https://api.vworld.kr/req/search?x=1", {}, slowUpstream([[60, "v"]], seen), { hedgeMs: 5, tries: 3, totalMs: 1000 });
+  assert.equal(seen.length, 1);
+
+  // 아무 답도 없으면 TimeoutError → handle 은 504
+  const never = (u, init) => new Promise((_, j) => init.signal.addEventListener("abort", () => j(new Error("abort"))));
+  await assert.rejects(askUpstream(DG, {}, never, { hedgeMs: 5, tries: 2, totalMs: 40 }), (e) => e.name === "TimeoutError");
+  const req = { url: "/f?u=" + encodeURIComponent(DG), method: "GET", headers: { "x-relay-key": KEY } };
+  assert.equal((await handle(req, KEY, never, { hedgeMs: 5, tries: 2, totalMs: 40 })).status, 504);
+  const ok = await handle(req, KEY, slowUpstream([[300, BAD], [5, "fine"]]), { hedgeMs: 20, tries: 3, totalMs: 1000 });
+  assert.equal(ok.body.toString(), "fine");
+  assert.equal(ok.headers["X-Relay-Tries"], "2");
+});
+
+test("D1 이 막혀도 중계 알림은 받고(200), 상태는 오류 없이 답함", async () => {
+  const { handleRelay } = await import("../src/krrelay.js");
+  const boom = { prepare: () => { throw new Error("D1_ERROR: exceeded daily row read limit"); } };
+  const env = { DB: boom, RELAY_KEY: "k" };
+  const reg = await handleRelay(new Request("https://x.dev/w/relay/register", { method: "POST", headers: { "X-Relay-Key": "k" }, body: JSON.stringify({ url: "https://abc-def.trycloudflare.com" }) }), new URL("https://x.dev/w/relay/register"), env);
+  assert.equal(reg.status, 200);
+  const st = await handleRelay(new Request("https://x.dev/w/relay/status"), new URL("https://x.dev/w/relay/status"), env);
+  assert.equal(st.status, 200);
+});
+
+test("중계: 국가교통정보센터는 CCTV 목록·돌발상황(9443 /cctvInfo·/eventInfo)만", () => {
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/cctvInfo?apiKey=x"), true);
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/eventInfo?apiKey=x"), true);
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/trafficInfo?apiKey=x"), false);
+  assert.equal(allowedTarget("https://openapi.its.go.kr/cctvInfo"), false);
+  assert.equal(allowedTarget("http://openapi.its.go.kr:9443/cctvInfo"), false);
+  assert.equal(allowedTarget("https://apis.data.go.kr:9443/1613000/x"), false);
+});
+
+test("중계: UTIC 신호 계획은 http 이 길만", () => {
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo?serviceKey=x"), true);
+  assert.equal(allowedTarget("https://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo"), false);
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr/tsi/admin"), false);
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr:8080/tsi/api/PlanCrossRoadInfoService/x"), false);
+  assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do"), false);
+});

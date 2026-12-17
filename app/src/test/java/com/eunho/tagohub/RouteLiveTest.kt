@@ -17,6 +17,33 @@ class RouteLiveTest {
     }
 
     @Test
+    fun officialHeadlineUsesTheStopScreenArrivals() {
+        fun a(prev: Int?, sec: Int?, est: Boolean = false) = com.eunho.tagohub.data.BusArrival("R", "6211", null, null, prev, sec, estimated = est)
+        val name = "신당동떡볶이타운.중구여성플라자"
+        // 정류장 화면과 같은 남은 초에서 지난 시간만큼 줄여서
+        assertEquals("${name}까지 · 2정류장 전 · 2분 44초 / 다음 5정류장 전 · 11분", RouteLive.officialHeadline(name, listOf(a(5, 660), a(2, 164)), 0))
+        assertEquals("${name}까지 · 2정류장 전 · 2분 34초", RouteLive.officialHeadline(name, listOf(a(2, 164)), 10))
+        assertEquals("$name 도착 / 다음 5정류장 전 · 11분", RouteLive.officialHeadline(name, listOf(a(0, 0), a(5, 660)), 0))
+        // 위치로 어림한 값만 있거나, 너무 오래됐으면 null (버스 위치 어림으로)
+        assertNull(RouteLive.officialHeadline(name, listOf(a(3, 240, est = true)), 0))
+        assertNull(RouteLive.officialHeadline(name, listOf(a(2, 164)), RouteLive.OFFICIAL_MAX_AGE_SEC + 1))
+        assertNull(RouteLive.officialHeadline(name, emptyList(), 0))
+        // 버스 위치(배치도)와 1정류장 넘게 다르면 쓰지 않음: 전주 530, 위치는 4정류장 전인데 도착정보는 7정류장 전
+        assertNull(RouteLive.officialHeadline("고산터미널", listOf(a(7, 130)), 0, positionStops = listOf(4)))
+        assertEquals("고산터미널까지 · 4정류장 전 · 2분 10초", RouteLive.officialHeadline("고산터미널", listOf(a(4, 130)), 0, positionStops = listOf(5)))
+    }
+
+    @Test
+    fun headlineSaysArrivedWhenTheFirstBusIsAtTheStop() {
+        val at = RouteLive.Approach(0, 0.0)
+        val far = RouteLive.Approach(24, 38 * 60.0)
+        assertEquals("효자현대아파트 도착 / 다음 24정류장 전 · 38분 후", RouteLive.headline("효자현대아파트", listOf(at, far)))
+        assertEquals("효자현대아파트까지 · 24정류장 전 · 38분 후", RouteLive.headline("효자현대아파트", listOf(far)))
+        assertEquals("기점 출발 대기", RouteLive.headline("기점", listOf(RouteLive.Approach(0, 0.0, waiting = true))))
+        assertEquals("효자현대아파트까지 · 오는 버스 없음", RouteLive.headline("효자현대아파트", emptyList()))
+    }
+
+    @Test
     fun textMatchesTheArrivalScreenWording() {
         assertEquals("7정류장 전 · 약 9분", RouteLive.text(7, 9))
         assertEquals("3정류장 전", RouteLive.text(3, null))

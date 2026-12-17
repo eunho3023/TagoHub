@@ -28,6 +28,75 @@ object RouteLive {
         val left: List<Int>,
     )
 
+    /** 고른 정류장까지: 몇 정류장 전인지와 걸리는 초. [waiting] 은 기점(첫 정류장)에서 아직 출발하지 않은 버스 */
+    data class Approach(val stops: Int, val sec: Double, val waiting: Boolean = false)
+
+    /**
+     * 배치도 위치 [fraction](3.0 = 3번째 정류장, 3.5 = 3~4번째 사이)에 있는 버스가 [focus] 번째 정류장까지 몇 정류장·몇 초 남았는지.
+     * [segSec] 는 k 번째 → k+1 번째 정류장 사이 걸리는 초 (배치도 버스를 움직이는 것과 같은 값). 이미 지나간 버스는 null.
+     */
+    fun approach(fraction: Float, focus: Int, segSec: (Int) -> Double): Approach? {
+        if (fraction > focus + 0.001f) return null
+        // 기점에 서 있는 버스는 출발 시각을 기다리는 중: 기점을 고르면 "도착"이 아니라 "출발 대기"
+        if (focus == 0 && fraction < 0.001f) return Approach(0, 0.0, waiting = true)
+        val i = kotlin.math.floor(fraction.toDouble()).toInt().coerceAtLeast(0)
+        val t = (fraction - i).toDouble().coerceIn(0.0, 1.0)
+        var sec = 0.0
+        for (k in i until focus) sec += segSec(k)
+        if (i < focus) sec -= t * segSec(i)
+        return Approach(focus - i, sec.coerceAtLeast(0.0))
+    }
+
+    /** "3정류장 전 · 5분 후" / "1정류장 전 · 곧 도착" / "도착" / 기점에서 "출발 대기" */
+    fun approachText(a: Approach, short: Boolean = false): String {
+        if (a.waiting) return "출발 대기"
+        if (a.stops <= 0) return "도착"
+        val min = Math.ceil(a.sec / 60.0).toInt()
+        val time = if (a.sec < 60) "곧 도착" else if (short) "${min}분" else "${min}분 후"
+        return "${a.stops}정류장 전 · $time"
+    }
+
+    /**
+     * 노선 화면 머리줄: 먼저 오는 버스가 그 정류장에 서 있으면 "효자현대아파트 도착 / 다음 24정류장 전 · 38분 후",
+     * 기점에서 기다리면 "○○ 출발 대기 / …", 아니면 "○○까지 · 3정류장 전 · 4분 후 / 다음 …" (사용자 요청 2026-11-30: 정차 중인데 "까지"로 보였음)
+     */
+    fun headline(name: String, coming: List<Approach>): String {
+        if (coming.isEmpty()) return "${name}까지 · 오는 버스 없음"
+        val first = coming.first()
+        val rest = coming.drop(1).joinToString("") { " / 다음 " + approachText(it) }
+        return if (first.waiting || first.stops <= 0) "$name ${approachText(first)}$rest" else "${name}까지 · ${approachText(first)}$rest"
+    }
+
+    /** 정류장 화면의 도착 예정 정보를 이만큼(초) 넘게 못 새로 받았으면 노선 화면 머리줄에 쓰지 않음 (버스 위치 어림으로) */
+    const val OFFICIAL_MAX_AGE_SEC = 120
+
+    /**
+     * 노선 화면 머리줄을 정류장 화면과 같은 도착 예정 정보(서울시·경기도·TAGO 도착 API 의 남은 초·정류장 수)로:
+     * "신당동떡볶이타운.중구여성플라자까지 · 2정류장 전 · 2분 44초 / 다음 6정류장 전 · 11분" (사용자 요청 2026-11-30:
+     * 정류장 화면은 2분 44초인데 노선 화면은 버스 위치로 어림해 4분으로 달랐음).
+     * 위치로 어림한 값([BusArrival.estimated])·배차 어림([BusArrival.scheduled])·이미 지나간 버스는 빼고, 쓸 것이 없거나
+     * 받은 지 [OFFICIAL_MAX_AGE_SEC] 가 넘었으면 null (그러면 [headline] 의 버스 위치 어림)
+     */
+    fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): String? {
+        if (elapsedSec > OFFICIAL_MAX_AGE_SEC) return null
+        // 정류장 수에 비해 말이 안 되게 짧은 시간(금산 940 "20정류장 전 · 곧 도착")은 머리줄에 안 씀 → 버스 위치 어림으로
+        val live = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) && !ArrivalText.implausible(it) }
+            .sortedBy { it.arrSeconds }.take(2)
+        if (live.isEmpty()) return null
+        // 도착정보가 센 정류장 수가 지금 버스 위치와 1정류장 넘게 다르면(API 가 늦게 갱신됨) 쓰지 않음:
+        // 배치도 버스는 4정류장 전인데 머리줄만 "7정류장 전 · 2분 10초"였음 (사용자 신고 2026-12-04, 전주 530)
+        if (positionStops != null && !useApiAtFocus(live[0].prevStops, positionStops)) return null
+        fun part(a: BusArrival): String {
+            val sec = (a.arrSeconds!! - elapsedSec).coerceAtLeast(0)
+            if (a.waiting) return "출발 대기"
+            if (a.prevStops == 0 && sec <= 30) return "도착"
+            return listOfNotNull(a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, ArrivalText.time(sec)).joinToString(" · ")
+        }
+        val first = part(live[0])
+        val rest = live.drop(1).joinToString("") { " / 다음 " + part(it) }
+        return if (first == "도착" || first == "출발 대기") "$name $first$rest" else "${name}까지 · $first$rest"
+    }
+
     /** 이 정류장 반경 안은 정차 중으로 봄 */
     const val AT_STOP_M = 60.0
 
@@ -85,13 +154,35 @@ object RouteLive {
         private val fixed: Float?,
         private val sinceMs: Long,
         private val travelSec: Double,
+        /** 이 위치를 받은(만든) 시각: 위치가 고정인 버스도 남은 시간은 이때부터 줄어든다 */
+        val seenMs: Long = System.currentTimeMillis(),
     ) {
         /** 시간에 따라 움직이는 버스인지 (정류장에 서 있거나 GPS 위치가 고정이면 false) */
         val animated: Boolean get() = fixed == null
 
-        /** [nowMs] 에 배치도에서 그릴 위치: 3.0 = 3번째 정류장, 3.5 = 3~4번째 사이 */
+        /**
+         * [nowMs] 에 배치도에서 그릴 위치: 3.0 = 3번째 정류장, 3.5 = 3~4번째 사이.
+         * 시간으로만 어림하는 버스는 다음 정류장에 [TIMED_MAX] 까지만 다가간다: 정말 닿았는지는 다음 위치 자료가 알려 줄 때까지
+         * 모르므로 "도착"이 아니라 "1정류장 전 · 곧 도착"으로 둔다 (사용자 신고 2026-12-04: 어림만으로 "도착"이 떴다가
+         * 다시 열면 앞 정류장으로 돌아가 "도착 예정"으로 보였음).
+         */
         fun fraction(nowMs: Long): Float =
-            fixed ?: (from + progress(sinceMs, nowMs, travelSec).toFloat())
+            fixed ?: (from + progress(sinceMs, nowMs, travelSec).coerceAtMost(TIMED_MAX).toFloat())
+    }
+
+    /** 시간으로만 움직이는 버스가 다음 정류장 쪽으로 갈 수 있는 끝 (1.0 이면 어림만으로 "도착"이 됨) */
+    const val TIMED_MAX = 0.95
+
+    /**
+     * [m] 버스가 [focus] 번째 정류장까지 [nowMs] 에 몇 정류장·몇 초 남았는지.
+     * 위치가 고정인 버스(GPS·정류장에 서 있음)는 위치 자료가 바뀌지 않는 동안에도 받은 뒤 지난 시간만큼 남은 시간을 줄인다
+     * (사용자 신고 2026-12-04: 새로고침을 눌러야만 남은 시간이 바뀜). 정류장 수는 위치 자료대로 둔다.
+     */
+    fun approachAt(m: Motion, nowMs: Long, focus: Int, segSec: (Int) -> Double): Approach? {
+        val a = approach(m.fraction(nowMs), focus, segSec) ?: return null
+        if (m.animated || a.waiting || a.stops <= 0) return a
+        val age = ((nowMs - m.seenMs) / 1000.0).coerceAtLeast(0.0)
+        return a.copy(sec = (a.sec - age).coerceAtLeast(0.0))
     }
 
     /** 정류장 목록을 순번·정류장 ID 로 한 번만 찾도록 만든 색인 */
@@ -220,61 +311,11 @@ object RouteLive {
                 return@mapNotNull Motion(i, f, 0, 0.0)
             }
             if (b.state == 1 || i == 0 || i >= stops.lastIndex || !noGps(b, here)) {
-                return@mapNotNull Motion(i, 0f, 0, 0.0)
+                return@mapNotNull Motion(i, i.toFloat(), 0, 0.0)
             }
-            val start = since(b, i) ?: return@mapNotNull Motion(i, 0f, 0, 0.0)
+            val start = since(b, i) ?: return@mapNotNull Motion(i, i.toFloat(), 0, 0.0)
             Motion(i, null, start, travelSec(i, i + 1) ?: 60.0)
         }
-    }
-
-    /** 목록·배치도가 한 번의 계산으로 함께 쓰는 버스 배치 ([placement] + [motions]) */
-    class Snapshot(
-        val placement: Placement,
-        val motions: List<Motion>,
-    )
-
-    /**
-     * [placement] 와 [motions] 를 정류장 색인 한 번, 버스 한 대당 판정 한 번으로 함께 만든다.
-     * 목록 화면처럼 배치도가 필요 없을 때는 [withMotions] 를 false 로 두어 두 번째 순회를 생략한다.
-     */
-    fun snapshot(
-        buses: List<BusLocation>,
-        stops: List<RouteStop>,
-        since: (BusLocation, Int) -> Long?,
-        travelSec: (Int, Int) -> Double?,
-        withMotions: Boolean = true,
-        nowMs: Long = System.currentTimeMillis(),
-    ): Snapshot {
-        val at = HashMap<Int, MutableList<BusLocation>>()
-        val between = HashMap<Int, MutableList<BusLocation>>()
-        val fractions = ArrayList<Float>(buses.size)
-        val motions = if (withMotions) ArrayList<Motion>(buses.size) else null
-        val index = Index(stops)
-        for (b in buses) {
-            val i = index.of(b)
-            if (i < 0) continue
-            val here = stops[i]
-            val departed = departedAlong(b, here, stops.getOrNull(i + 1))
-            if (departed != null) {
-                between.getOrPut(i) { ArrayList() } += b
-                fractions += i + departed.coerceIn(0.15, 0.85).toFloat()
-                motions?.add(Motion(i, (i + departed).toFloat().coerceIn(i.toFloat(), (i + 1).toFloat()), 0, 0.0))
-                continue
-            }
-            // GPS 없이 순번만 오는 버스만 시간으로 어림한다 (기점·종점은 제외)
-            val start = if (b.state == 1 || i == 0 || i >= stops.lastIndex || !noGps(b, here)) null else since(b, i)
-            val travel = if (start != null) travelSec(i, i + 1) ?: 60.0 else 0.0
-            val timed = timedAlong(start, nowMs, travel)
-            if (timed != null) {
-                between.getOrPut(i) { ArrayList() } += b
-                fractions += i + timed.coerceIn(0.15, 0.85).toFloat()
-            } else {
-                at.getOrPut(i) { ArrayList() } += b
-                fractions += i.toFloat()
-            }
-            motions?.add(if (start == null) Motion(i, 0f, 0, 0.0) else Motion(i, null, start, travel))
-        }
-        return Snapshot(Placement(at, between, fractions), motions.orEmpty())
     }
 
     /** 위치상 가장 가까운 버스가 도착정보의 첫 버스보다 이만큼(정류장) 이상 더 가까우면 무조건 도착정보에 빠진 버스로 봄 */

@@ -404,7 +404,7 @@ fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
     com.eunho.tagohub.ui.common.RideCard(
         accent = kc,
         depText = t.dep?.let(TagoTime::hm) ?: "--:--",
-        arrText = (t.arr?.let(TagoTime::hm) ?: "--:--") + if (dayShift > 0) " +${dayShift}일" else "",
+        arrText = (if (t.note != null && t.arr != null) "약 " else "") + (t.arr?.let(TagoTime::hm) ?: "--:--") + if (dayShift > 0) " +${dayShift}일" else "",
         depLabel = t.depName,
         arrLabel = t.arrName,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -416,7 +416,9 @@ fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
         emphasized = next,
         headNote = if (next) "다음 출발" else null,
     ) {
-        if (t.prices.isEmpty()) {
+        if (t.note != null) {
+            Text(t.note, style = MaterialTheme.typography.bodySmall, color = variant)
+        } else if (t.prices.isEmpty()) {
             Text("요금 정보 없음", style = MaterialTheme.typography.bodySmall, color = variant)
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -538,7 +540,7 @@ private fun TransferCard(t: TrainTransfer, accent: Color, stopsMap: Map<String, 
                 if (c.supportsHistory) HistorySection(historyMap[c.stopsKey(leg)], accent) { c.toggleHistory(leg) }
                 if (i == 0) {
                     Text(
-                        "${t.hub}에서 ${t.waitMinutes}분 기다려 갈아타기",
+                        if (t.to != null) "${t.hub}역에서 내려 ${t.to}역으로 옮겨 타기 (지하철·택시, ${t.waitMinutes}분)" else "${t.hub}에서 ${t.waitMinutes}분 기다려 갈아타기",
                         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 16.dp, vertical = 6.dp),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,

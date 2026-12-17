@@ -62,14 +62,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import com.eunho.tagohub.core.Fmt
 import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.core.Load
@@ -154,120 +152,117 @@ internal fun StopRouteItem(
     dirLabel: String? = null,
     bellOn: Boolean = false,
     onBell: (() -> Unit)? = null,
-    /** 짙은 남색 실시간 보드 위에 놓을 때 true: 판 전용 글자색·강조색을 쓴다 */
-    onBoard: Boolean = false,
-    /**
-     * 도착정보를 받은 시각. 값이 있으면 이 행 안에서만 1초마다 경과 초를 다시 센다
-     * (정류장 패널 전체가 매초 재구성되던 것을 행 단위로 좁힌다).
-     */
-    updated: LocalTime? = null,
     onClick: () -> Unit,
 ) {
-    val elapsed = if (updated != null) rememberElapsedSec(updated) else elapsedSec
     // API 가 "정류장 도착"을 계속 주는 지역(전주 등)은 버스가 떠난 뒤에도 몇 분씩 남는다.
     // 도착 예정 시각이 1분 넘게 지난 "도착"만 화면에서 숨긴다 (값을 새로 만들지는 않음).
+    // 전주처럼 버스가 있는 정류장을 주는 곳은 "1개 전"도: 도착 예정이 1분 넘게 지났는데 아직 한 정류장 앞이면 이미 지나간 것 (자료가 1~2분 늦음)
     val row = row0.copy(arrivals = row0.arrivals.filterNot { a ->
         val sec = a.arrSeconds
-        a.prevStops == 0 && sec != null && sec + STALE_ARRIVED_SEC < elapsed
+        !a.waiting && !a.departing && (a.prevStops == 0 || (a.prevStops == 1 && a.atStop != null)) && sec != null && sec + STALE_ARRIVED_SEC < elapsedSec
     })
-    // 보드(어두운 판) 위에서는 판 전용 색, 흰 카드에서는 테마 색을 그대로 쓴다
-    val variant = if (onBoard) BoardColor.Muted else MaterialTheme.colorScheme.onSurfaceVariant
-    // 곧 도착 강조색: 보드에서는 라임, 흰 카드에서는 테마 오류색 (라이트 진한 빨강 / 다크 밝은 빨강)
-    val soon = if (onBoard) BoardColor.Live else MaterialTheme.colorScheme.error
-    val strong = if (onBoard) BoardColor.On else MaterialTheme.colorScheme.onSurface
+    val cs = MaterialTheme.colorScheme
+    val variant = cs.onSurfaceVariant
+    // 실시간 값은 빨강(오류색), 위치·배차로 어림한 값은 회색
+    val live = cs.error
+    // 노선 한 칸: 흰 바탕에 [종류 배지][번호 (기점-종점)] / 방향 줄, 오른쪽에 도착 두 줄과 동그란 종 버튼. 칸 사이는 가는 줄
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(start = 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 왼쪽: 노선 종류 배지 + 큰 노선번호, 아래에 방면(없으면 기점 → 종점)
         Column(Modifier.weight(1f)) {
-            // 노선 번호: 노선 색 칩에 흰 글씨 (종류는 색으로)
-            Text(
-                row.routeNo,
-                Modifier.background(busRouteColor(row.routeType), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
-                color = Color.White, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                row.routeType?.takeIf { it.isNotBlank() }?.let { t ->
+                    Text(
+                        t.removeSuffix("버스"),
+                        Modifier.background(busRouteColor(t), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                        color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
+                val ends = listOfNotNull(row.startName, row.endName).joinToString("-")
+                // 번호는 늘 다 보이게 따로 (예전엔 번호·기종점을 한 글로 잘라서, 오른쪽 글이 길면 번호까지 ".." 만 보였음 2026-12-01)
+                Text(
+                    row.routeNo, color = cs.onSurface, fontSize = 18.sp, lineHeight = 22.sp, fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1, softWrap = false,
+                )
+                if (ends.isNotEmpty()) Text(
+                    "($ends)", Modifier.weight(1f, fill = false),
+                    color = cs.onSurface, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             val a0 = row.arrivals.firstOrNull()
             val roundTrip = com.eunho.tagohub.data.RouteDirections.isRoundTrip(row.startName, row.endName)
-            // 방면(지역 API, 없으면 순환 노선의 방향) · 현재 정류장(지역 API)
-            val dir = a0?.towards?.let { "$it 방면" } ?: if (roundTrip) dirLabel?.let { "$it 방면" } else null
-            val ends = listOfNotNull(row.startName, row.endName).joinToString(" → ")
-            val sub = listOfNotNull(row.region, dir ?: ends.ifEmpty { null }, a0?.atStop?.let { "현재 $it" })
-                .joinToString("   ").ifEmpty { null }
-            if (sub != null) Text(sub, style = MaterialTheme.typography.bodyMedium, color = variant)
+            // 방향(지역 API, 없으면 순환 노선의 방향) · 다른 시군 · 현재 정류장(지역 API)
+            val dir = a0?.towards?.let { "$it 방향" } ?: if (roundTrip) dirLabel?.let { "$it 방향" } else null
+            val sub = listOfNotNull(row.region, dir, a0?.atStop?.let { "현재 $it" }).joinToString(" · ").ifEmpty { null }
+            if (sub != null) Text(sub, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.width(8.dp))
-        // 오른쪽: 가장 빠른 버스의 남은 시간을 크게, 정류장 수·저상은 작게. 다음 버스는 그 아래 한 줄
-        Column(horizontalAlignment = Alignment.End) {
+        Spacer(Modifier.width(10.dp))
+        // 오른쪽: 첫 차·다음 차를 한 줄씩 "4분 17초 (6개 전)". 너비를 묶어 긴 글("내일 09:10 · 하루 1번 · …")은 두 줄로 (왼쪽 번호 자리를 밀어내지 않게)
+        Column(Modifier.widthIn(max = 168.dp), horizontalAlignment = Alignment.End) {
             val first = row.arrivals.getOrNull(0)
             val second = row.arrivals.getOrNull(1)
+            // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
+            val noLive = if (first == null) com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, java.time.LocalTime.now().let { it.hour * 60 + it.minute }) else null
             if (first == null) {
-                Text(if (row.ended) "운행종료" else "도착 정보 없음", style = MaterialTheme.typography.bodyLarge, color = variant)
+                Text(noLive?.main ?: if (row.ended) "운행종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
+                noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
             } else {
-                AnimatedValueText(arrivalLine(first, elapsed), label = "bus-stop-first-arrival") { value ->
-                    val parts = value.split(" · ")
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            parts.first(),
-                            style = MaterialTheme.typography.titleLarge.merge(Tnum),
-                            color = if (first.estimated || (first.arrSeconds ?: 0) - elapsed > 180) strong else soon,
-                            fontWeight = FontWeight.Black,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                        )
-                        if (parts.size > 1) Text(parts.drop(1).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = variant, textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                for ((i, a) in listOf(first, second).withIndex()) {
+                    if (a == null) {
+                        // 다음 차: 막차 시각을 알면 그것, 모르면 정보없음
+                        if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else "막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
+                        continue
                     }
-                }
-                if (second != null) AnimatedValueText(arrivalLine(second, elapsed), label = "bus-stop-second-arrival") { value ->
-                    Text(
-                        value,
-                        style = MaterialTheme.typography.bodyLarge.merge(Tnum),
-                        color = if (second.estimated || (second.arrSeconds ?: 0) - elapsed > 180) variant else soon,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                    )
+                    AnimatedValueText(arrivalLine(a, elapsedSec), label = "bus-stop-arrival-$i") { value ->
+                        Text(
+                            compactArrival(value),
+                            style = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum),
+                            color = if (a.estimated || a.scheduled || a.departing) variant else live,
+                            fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Medium,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
         if (onBell != null) {
-            IconButton(onClick = onBell, modifier = Modifier.size(40.dp)) {
-                Icon(
-                    if (bellOn) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                    contentDescription = if (bellOn) "승차 알림 끄기" else "승차 알림",
-                    tint = if (bellOn) (if (onBoard) BoardColor.Live else ModeColor.Bus) else variant,
-                    modifier = Modifier.size(22.dp),
-                )
+            Spacer(Modifier.width(10.dp))
+            Surface(
+                onClick = onBell,
+                shape = CircleShape,
+                color = if (bellOn) cs.primaryContainer else Color.Transparent,
+                border = androidx.compose.foundation.BorderStroke(1.dp, if (bellOn) cs.primary else cs.outlineVariant),
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        if (bellOn) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                        contentDescription = if (bellOn) "승차 알림 끄기" else "승차 알림",
+                        tint = if (bellOn) cs.primary else variant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
         }
     }
+}
+
+/** "4분 17초 · 6정류장 전 · 저상" → "4분 17초 (6개 전 · 저상)" (정류장 칸 오른쪽에 한 줄로) */
+private fun compactArrival(line: String): String {
+    val parts = line.split(" · ")
+    if (parts.size < 2) return line
+    val rest = parts.drop(1).joinToString(" · ") { it.replace("정류장 전", "개 전") }
+    return "${parts.first()} ($rest)"
 }
 
 /** 도착 문구: 항상 초까지 + 남은 정류장 + 저상 (TAGO 버스도착정보 필드 그대로) */
 internal fun arrivalLine(a: BusArrival, elapsedSec: Int): String = com.eunho.tagohub.data.ArrivalText.line(a, elapsedSec)
-
-/**
- * 이 행에서만 1초마다 경과 초를 다시 센다. 화면이 보일 때만 돌고, 목록 밖으로 스크롤되면 멈춘다.
- * (패널 상위에서 tick 하면 보이지 않는 행까지 매초 재구성됐다.)
- */
-@Composable
-private fun rememberElapsedSec(since: LocalTime): Int {
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val state = remember(since) { mutableIntStateOf(elapsedSecSince(since)) }
-    LaunchedEffect(since, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                state.intValue = elapsedSecSince(since)
-                delay(1000)
-            }
-        }
-    }
-    return state.intValue
-}
-
-private fun elapsedSecSince(since: LocalTime): Int =
-    java.time.Duration.between(since, LocalTime.now()).seconds.toInt().coerceIn(0, 600)
 
 /** 노선 타임라인 왼쪽 여백 너비 (차량번호·회차 알약이 들어감) */
 private val TIMELINE_GUTTER = 108.dp
@@ -302,6 +297,8 @@ internal fun TimelineRow(
     focused: Boolean,
     /** 이 정류장 첫차·막차 예상 시각 ("07:24 - 23:12") */
     times: String? = null,
+    /** 실시간 도착 ("3정류장 전 · 5분 후"). 있으면 이름 아래에 빨간 글씨로 */
+    live: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -318,7 +315,7 @@ internal fun TimelineRow(
                 Column(horizontalAlignment = Alignment.End) {
                     // 차량번호는 ... 으로 잘리지 않게: 자리가 모자라면 글자만 줄여 끝까지 보임
                     FitText(
-                        (b.vehicleNo?.takeIf { !it.startsWith("#") } ?: "운행 중") + if (buses.size > 1) " 외 ${buses.size - 1}" else "",
+                        (busTag(b) ?: "운행 중") + (b.crowd?.let { " · $it" } ?: "") + if (buses.size > 1) " 외 ${buses.size - 1}" else "",
                         Modifier
                             .padding(end = 6.dp)
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
@@ -332,7 +329,7 @@ internal fun TimelineRow(
             between.firstOrNull()?.let { b ->
                 Column(Modifier.align(Alignment.BottomEnd).padding(bottom = 2.dp), horizontalAlignment = Alignment.End) {
                     FitText(
-                        (b.vehicleNo?.takeIf { !it.startsWith("#") } ?: "운행 중") + if (between.size > 1) " 외 ${between.size - 1}" else "",
+                        (busTag(b) ?: "운행 중") + (b.crowd?.let { " · $it" } ?: "") + if (between.size > 1) " 외 ${between.size - 1}" else "",
                         Modifier
                             .padding(end = 6.dp)
                             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
@@ -411,6 +408,7 @@ internal fun TimelineRow(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = if (focused || buses.isNotEmpty()) FontWeight.Black else FontWeight.Medium,
             )
+            if (live != null) Text(live, style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.ExtraBold, color = Color(0xFFD92D20))
             val sub = listOfNotNull(times, s.nodeNo).joinToString("   ")
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall.merge(Tnum), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

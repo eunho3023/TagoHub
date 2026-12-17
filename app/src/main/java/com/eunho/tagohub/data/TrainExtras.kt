@@ -3,8 +3,11 @@ package com.eunho.tagohub.data
 import java.time.Duration
 import java.time.LocalDateTime
 
-/** 환승 1회 경로: 첫 열차로 [hub] 까지 가서 [waitMinutes] 분 기다렸다가 둘째 열차로 도착역까지 */
-data class TrainTransfer(val hub: String, val waitMinutes: Int, val legs: List<Trip>) {
+/**
+ * 환승 1회 경로: 첫 열차로 [hub] 까지 가서 [waitMinutes] 분 기다렸다가 둘째 열차로 도착역까지.
+ * [to] 가 있으면 같은 도시의 다른 역으로 옮겨 탐 (서울역 → 용산역처럼 지하철·택시로, [waitMinutes] 는 옮기는 시간까지)
+ */
+data class TrainTransfer(val hub: String, val waitMinutes: Int, val legs: List<Trip>, val to: String? = null) {
     val dep: LocalDateTime? get() = legs.first().dep
     val arr: LocalDateTime? get() = legs.last().arr
 
@@ -30,15 +33,27 @@ object TrainTransfers {
     /** 갈아타는 데 필요한 최소 시간(분) */
     const val MIN_WAIT_MIN = 10
 
+    /**
+     * 같은 도시의 다른 역: 한 역에 내려 다른 역에서 타는 환승도 찾음 (예: 일요일 강릉 → 목포는 서울역에 내려 용산역에서 탐).
+     * 웹 trips.js CITY_STATIONS 와 같음
+     */
+    val CITY_STATIONS = listOf(
+        listOf("서울", "용산", "청량리", "영등포", "상봉", "행신"), listOf("대전", "서대전"), listOf("광주송정", "광주"),
+        listOf("부산", "부전"), listOf("동대구", "대구"), listOf("천안아산", "천안"),
+    )
+
+    /** 다른 역으로 옮겨 탈 때 필요한 최소 시간(분): 지하철·택시로 옮기는 시간 */
+    const val MOVE_MIN = 30
+
     /** 첫 열차마다, 환승 시간을 지키면서 가장 빨리 도착하는 둘째 열차 하나를 짝지음 */
-    fun combine(first: List<Trip>, second: List<Trip>, hub: String, minWait: Int = MIN_WAIT_MIN): List<TrainTransfer> {
+    fun combine(first: List<Trip>, second: List<Trip>, hub: String, minWait: Int = MIN_WAIT_MIN, to: String? = null): List<TrainTransfer> {
         val seconds = second.filter { it.dep != null && it.arr != null }
         return first.mapNotNull { a ->
             val aArr = a.arr ?: return@mapNotNull null
             val b = seconds
                 .filter { !it.dep!!.isBefore(aArr.plusMinutes(minWait.toLong())) }
                 .minByOrNull { it.arr!! } ?: return@mapNotNull null
-            TrainTransfer(hub, Duration.between(aArr, b.dep).toMinutes().toInt(), listOf(a, b))
+            TrainTransfer(hub, Duration.between(aArr, b.dep).toMinutes().toInt(), listOf(a, b), to)
         }
     }
 
@@ -77,7 +92,7 @@ object PlaceGroups {
         list.sortedBy { it.name }.groupBy { initial(it.name) }.toSortedMap(compareBy<Char>({ it == '#' }, { CHO.indexOf(it) })).map { (k, v) -> k.toString() to v }
 
     private val REGIONS = listOf(
-        listOf("서울"), listOf("세종"), listOf("부산"), listOf("대구"), listOf("인천"), listOf("광주"), listOf("대전"), listOf("울산"),
+        listOf("서울"), listOf("세종"), listOf("부산"), listOf("대구"), listOf("인천"), listOf("광주", "전남광주"), listOf("대전"), listOf("울산"),
         listOf("경기"), listOf("강원"), listOf("충청북", "충북"), listOf("충청남", "충남"), listOf("전북", "전라북"), listOf("전라남", "전남"),
         listOf("경상북", "경북"), listOf("경상남", "경남"), listOf("제주"),
     )
@@ -85,19 +100,25 @@ object PlaceGroups {
     private fun rank(region: String): Int =
         REGIONS.indexOfFirst { names -> names.any { region.startsWith(it) } }.let { if (it < 0) REGIONS.size else it }
 
-    /** 화면에 보여줄 시·도 이름: 충청·경상·전라는 남북을 구분해 충북·충남·경북·경남·전북·전남으로 짧게 (나머지는 그대로) */
-    fun shortRegion(name: String): String = when {
-        name.startsWith("충청북") || name.startsWith("충북") -> "충북"
-        name.startsWith("충청남") || name.startsWith("충남") -> "충남"
-        name.startsWith("경상북") || name.startsWith("경북") -> "경북"
-        name.startsWith("경상남") || name.startsWith("경남") -> "경남"
-        name.startsWith("전라북") || name.startsWith("전북") -> "전북"
-        name.startsWith("전라남") || name.startsWith("전남") -> "전남"
-        else -> name
+    /**
+     * 화면에 보여줄 시·도 이름은 정식 이름: "강원" → "강원특별자치도", "전북" → "전북특별자치도", "충남" → "충청남도", "인천" → "인천광역시".
+     * 광주광역시와 전라남도는 전남광주통합특별시로 합쳐짐 (한국해양교통안전공단 여객선 자료도 이 이름). 모르는 이름은 그대로. 웹 trips.js fullSido 와 같음
+     */
+    fun fullRegion(name: String): String {
+        val t = name.trim()
+        return SIDO.firstOrNull { (prefixes, _) -> prefixes.any { t.startsWith(it) } }?.second ?: t
     }
 
+    private val SIDO = listOf(
+        listOf("서울") to "서울특별시", listOf("부산") to "부산광역시", listOf("대구") to "대구광역시", listOf("인천") to "인천광역시",
+        listOf("광주", "전남광주", "전라남", "전남") to "전남광주통합특별시", listOf("대전") to "대전광역시", listOf("울산") to "울산광역시",
+        listOf("세종") to "세종특별자치시", listOf("경기") to "경기도", listOf("강원") to "강원특별자치도", listOf("충청북", "충북") to "충청북도",
+        listOf("충청남", "충남") to "충청남도", listOf("전라북", "전북") to "전북특별자치도", listOf("경상북", "경북") to "경상북도",
+        listOf("경상남", "경남") to "경상남도", listOf("제주") to "제주특별자치도",
+    )
+
     fun byRegion(list: List<Place>): List<Pair<String, List<Place>>> =
-        list.groupBy { it.sub?.takeIf(String::isNotBlank)?.let(::shortRegion) ?: "기타" }
+        list.groupBy { it.sub?.takeIf(String::isNotBlank)?.let(::fullRegion) ?: "기타" }
             .toList().sortedWith(compareBy({ rank(it.first) }, { it.first }))
             .map { (k, v) -> k to v.sortedBy { it.name } }
 }

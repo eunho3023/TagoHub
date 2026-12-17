@@ -1,26 +1,28 @@
-// 항공: 국내선 시간표(서버에 올린 운항 파일) + 한국공항공사 실시간 운항, 공항 화면(실시간 혼잡도·출발·도착·기본 정보), 인천공항 운항.
-import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, pad2 } from "./core.js";
+// 항공: 국내선·국제선 시간표(서버에 올린 운항 파일, 인천공항 국제선은 들어 있지 않아 "인천공항 운항"으로) + 한국공항공사 실시간 운항, 공항 화면(실시간 혼잡도·출발·도착·기본 정보), 인천공항 운항.
+import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note, sectionHead, chips } from "./ui.js";
 import { go } from "./nav.js";
 import { clock } from "./subway.js";
+import { RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, bindDate, pickRows, sortBar, pickSub } from "./trips.js";
 
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const WEEK = "월화수목금토일";
-const PREFERRED = ["GMP", "CJU", "PUS", "TAE", "CJJ", "KWJ", "MWX", "YNY", "USN", "RSU", "HIN", "KPO", "KUV", "WJU", "ICN"];
 export const ICN = "ICN";
 const LOT_AIRPORT = { GMP: "김포", PUS: "김해", CJU: "제주", TAE: "대구", KWJ: "광주", RSU: "여수", USN: "울산", KUV: "군산", WJU: "원주", CJJ: "청주", MWX: "무안", HIN: "사천", YNY: "양양" };
 
 // ── 시간표 파일 ──
 let dataP = null;
 function load() {
-  if (!dataP) dataP = Promise.all(["air_schedule.tsv", "air_airports.tsv", "air_airlines.tsv"].map((f) => getText("data/files/" + f))).then(([s, a, l]) => {
+  if (!dataP) dataP = Promise.all(["air_schedule.tsv", "air_airports.tsv", "air_airlines.tsv"].map((f) => cachedText("data/files/" + f))).then(([s, a, l]) => {
     const names = (t) => Object.fromEntries(t.split("\n").map((x) => x.split("\t")).filter((f) => f.length >= 2 && f[0].trim()).map((f) => [f[0].trim(), f[1].trim()]));
     const min = (t) => { const [h, m] = t.split(":").map((x) => parseInt(x, 10)); return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null; };
     const rows = s.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 10).map((f) => ({
       intl: f[0] === "I", airline: f[1], flight: f[2], dep: f[3], arr: f[4], depMin: min(f[5]), arrMin: min(f[6]),
       days: new Set([...f[7]].map((c) => WEEK.indexOf(c) + 1).filter((x) => x > 0)), start: f[8].trim(), end: f[9].trim(),
     })).filter((r) => r.depMin != null && r.arrMin != null && /^\d{4}-\d\d-\d\d$/.test(r.start));
-    return { rows, airports: names(a), airlines: names(l) };
+    // 공항 지역 (셋째 칸: 한국·일본·중국·아시아·미주…). 국제선 출·도착 공항을 고르기 목록에서 지역별로 묶음
+    const areas = Object.fromEntries(a.split("\n").map((x) => x.split("\t")).filter((f) => f.length >= 2 && f[0].trim()).map((f) => [f[0].trim(), (f[2] || "").trim()]));
+    return { rows, airports: names(a), airlines: names(l), areas };
   }).catch((e) => { dataP = null; throw e; });
   return dataP;
 }
@@ -118,52 +120,94 @@ async function staticInfo(code) {
 const levelLabel = (l) => ({ 1: "원활", 2: "보통", 3: "혼잡", 4: "매우 혼잡" })[l] || "정보 없음";
 const levelColor = (l) => ({ 1: "#2E9E5B", 2: "#3B7DDD", 3: "#F08C00", 4: "#D7262E" })[l] || "#9E9E9E";
 
-// ── 국내선 시간표 화면 (대중교통 → 항공) ──
-const air = { dep: "GMP", arr: "CJU", tomorrow: false, editing: null };
+// 국내 공항 이름 (공항 이름 파일 air_airports.tsv 에 김해·사천이 빠져 "PUS"·"HIN" 으로 보였음)
+const KR_AIRPORTS = { GMP: "김포", CJU: "제주", PUS: "김해", TAE: "대구", CJJ: "청주", KWJ: "광주", YNY: "양양", USN: "울산", RSU: "여수",
+  HIN: "사천", KPO: "포항경주", KUV: "군산", WJU: "원주", MWX: "무안", ICN: "인천" };
+
+// 국내 공항 자리 [위도, 경도] (가까운순 고르기용)
+const AIRPORT_POS = { GMP: [37.5583, 126.7906], CJU: [33.5113, 126.4930], PUS: [35.1795, 128.9382], TAE: [35.8941, 128.6589], CJJ: [36.7166, 127.4991],
+  KWJ: [35.1264, 126.8089], YNY: [38.0613, 128.6692], USN: [35.5935, 129.3518], RSU: [34.8423, 127.6169], HIN: [35.0886, 128.0703],
+  KPO: [35.9879, 129.4204], KUV: [35.9038, 126.6158], WJU: [37.4381, 127.9604], MWX: [34.9914, 126.3828], ICN: [37.4602, 126.4407] };
+
+// ── 항공 시간표 화면 (대중교통 → 항공): 국내선 + 김포·김해·제주·대구·청주 등 국제선 (2026-12-02 국제선도) ──
+// 앱처럼 출발·도착은 빈칸에서 시작 (예전엔 김포→제주가 미리 들어가 있었음), 아래 날짜와 "시간표 조회" 버튼
+const air = blank();
 export function airScreen(root, chipsHtml) {
+  const MAX = 30;
   let alive = true, data = null, failed = false, liveMap = new Map();
-  const name = (c) => { const n = data?.airports[c]; return n ? (n.endsWith("공항") ? n : n + "공항") : c; };
+  const name = (c) => { const n = data?.airports[c] || KR_AIRPORTS[c]; return n ? (n.endsWith("공항") ? n : n + "공항") : c; };
+  /** 고르기 목록 묶음: 국내 공항 먼저, 해외는 지역(일본·중국·아시아·미주…) */
+  const areaOf = (c) => { const a = data?.areas?.[c]; return KR_AIRPORTS[c] || a === "한국" ? "국내 공항" : a || "해외"; };
   const loadLive = async () => {
     liveMap = new Map();
-    if (air.tomorrow) return;
+    // 실시간 운항은 오늘만
+    if (air.day || !air.searched || !air.dep) return;
+    const want = air.dep;
     const st = await status(air.dep, ymd()).catch(() => []);
+    if (want !== air.dep) return;
     liveMap = new Map(st.filter((s) => s.departure && s.other).map((s) => [normNo(s.flight), s]));
     if (alive) draw();
   };
+  const search = () => { air.searched = true; air.editing = null; RecentRoutes.add("air", air.dep, air.arr); root.scrollTop = 0; draw(); loadLive(); };
+  const redraw = () => { draw(); if (air.searched && !air.editing) loadLive(); };
   function draw() {
     if (!alive) return;
-    let h = header("TagoHub", "국내선 항공 시간표") + chipsHtml;
-    if (failed) { root.innerHTML = h + note("시간표를 받지 못했어요. 잠시 뒤 다시 시도해 주세요."); return; }
+    let h = header("타볼까", "항공 시간표 (국내선·국제선)") + chipsHtml;
+    if (failed) { root.innerHTML = h + note("시간표를 받지 못했어요. " + tryLater()); return; }
     if (!data) { root.innerHTML = h + note("시간표를 불러오는 중..."); return; }
-    const t = air.tomorrow ? addDays(seoulNow(), 1) : seoulNow();
-    const box = (k, title) => `<button class="pbox ${air.editing === k ? "on" : ""}" ${act(() => { air.editing = k; draw(); })}><small>${title}</small><b>${esc(name(air[k]))}</b></button>`;
-    h += `<div class="searchtop"><div class="pboxes">${box("dep", "출발")}<button class="swap" ${act(() => { [air.dep, air.arr] = [air.arr, air.dep]; draw(); loadLive(); })}>⇄</button>${box("arr", "도착")}</div>
-      <div class="toolrow"><div class="segs">${[["오늘", false], ["내일", true]].map(([l, v]) => `<button class="${air.tomorrow === v ? "on" : ""}" ${act(() => { air.tomorrow = v; draw(); loadLive(); })}>${l}</button>`).join("")}</div><small>${t.m}월 ${t.d}일 (${WEEK[isoDay(t) - 1]})</small></div></div>`;
     if (air.editing) {
-      const codes = [...new Set(data.rows.filter((r) => !r.intl).flatMap((r) => [r.dep, r.arr]))].sort((a, b) => (PREFERRED.indexOf(a) + 100) % 100 - (PREFERRED.indexOf(b) + 100) % 100);
-      root.innerHTML = h + `<div class="list">${codes.map((c) => `<button class="row" ${act(() => { air[air.editing] = c; air.editing = null; draw(); loadLive(); })}><b class="grow">${esc(name(c))}</b><small>${c}</small></button>`).join("")}</div>`;
+      const box = (k, title) => `<button class="pbox ${air.editing === k ? "on" : ""} ${air[k] ? "" : "empty"}" ${act(() => { air.editing = k; draw(); })}><small>${title}</small><b>${esc(air[k] ? name(air[k]) : title + " 고르기")}</b></button>`;
+      // 가나다순(공항 이름) · 가까운순 (trips.js sortBar). 한 목록이라 시·도 머리 없이
+      // 한쪽을 골랐으면 그 공항과 바로 잇는 공항만 (국제선이 들어와 공항이 80곳 넘음)
+      const other = air.editing === "arr" ? air.dep : null;
+      const pairs = other ? data.rows.filter((r) => r.dep === other || r.arr === other) : data.rows;
+      const codes = [...new Set(pairs.flatMap((r) => [r.dep, r.arr]))].filter((c) => c !== other).map((c) => ({ code: c, name: name(c), area: areaOf(c) }));
+      const byName = (a, b) => a.name.localeCompare(b.name, "ko");
+      root.innerHTML = h + `<div class="searchtop"><div class="pboxes">${box("dep", "출발")}<span class="swap"></span>${box("arr", "도착")}</div></div>${sortBar(draw)}` +
+        note(other ? `${name(other)}에서 바로 가는 공항만 보여요` : "인천공항 국제선은 시간표 파일에 없어 아래 '인천공항 운항'에서 실시간으로 볼 수 있어요") +
+        `<div class="list">${pickRows(codes, "", (x) => x.area, byName, ({ code: c }, d) => `<button class="row" ${act(() => {
+        air[air.editing] = c;
+        // 출발을 바꿨는데 도착과 바로 잇는 편이 없으면 도착을 비움
+        if (air.editing === "dep" && air.arr && !data.rows.some((r) => r.dep === c && r.arr === air.arr)) air.arr = null;
+        // 출발을 고르고 도착이 비었으면 도착 고르기로 (조회는 버튼으로)
+        air.editing = air.editing === "dep" && !air.arr ? "arr" : null;
+        draw();
+      })}><span class="grow"><b>${esc(name(c))}</b>${d != null ? `<small>${esc(pickSub("", d))}</small>` : ""}</span><small>${c}</small></button>`, (x) => AIRPORT_POS[x.code])}</div>`;
       return;
     }
+    if (!air.searched) {
+      root.innerHTML = h + searchForm(air, { key: "air", depName: air.dep && name(air.dep), arrName: air.arr && name(air.arr), label: name, max: MAX, redraw, search });
+      bindDate(root, air, MAX, redraw);
+      return;
+    }
+    const t = dayOf(air);
+    h += resultTop(air, name(air.dep), name(air.arr), MAX, redraw);
     h += `<div class="links">${[air.dep, air.arr].map((c) => `<button class="link" ${act(() => go("airport", c, { name: name(c) }))}>${esc(name(c))} 정보</button>`).join("")}<button class="link" ${act(() => go("airport", ICN, { name: "인천국제공항" }))}>인천공항 운항</button></div>`;
     const r = flights(data.rows, air.dep, air.arr, t);
-    if (!r.list.length) { root.innerHTML = h + note(`${name(air.dep)} → ${name(air.arr)} 그날 운항편이 없어요`); return; }
-    const now = air.tomorrow ? -1 : seoulNow().h * 60 + seoulNow().mi;
+    if (!r.list.length) { root.innerHTML = h + note(`${name(air.dep)} → ${name(air.arr)} 그날 운항편이 없어요`); bindDate(root, air, MAX, redraw); return; }
+    const now = nowMin(air);
+    // 국제선은 출발·도착이 각 공항 현지 시각이라 걸리는 시간을 빼서 보이지 않음
+    const intl = areaOf(air.dep) !== "국내 공항" || areaOf(air.arr) !== "국내 공항";
     const next = Math.max(0, r.list.findIndex((f) => f.depMin >= now));
-    h += `<p class="note">${r.list.length}편${air.tomorrow ? "" : ` · 남은 편 ${r.list.filter((f) => f.depMin >= now).length}`}${r.projected ? " · 시간표 기간이 지나 지난주 운항으로 예상" : ""}</p>
+    h += `<p class="note">${r.list.length}편${air.day ? "" : ` · 남은 편 ${r.list.filter((f) => f.depMin >= now).length}`}${r.projected ? " · 시간표 기간이 지나 지난주 운항으로 예상" : ""}</p>
       <div class="list">${r.list.map((f, i) => {
         const s = liveMap.get(normNo(f.flight));
         const tt = s ? [s.remark, s.estimated && s.estimated !== s.scheduled ? "변경 " + s.estimated : null, s.gate ? "탑승구 " + s.gate : null].filter(Boolean).join(" · ") : "";
-        return `<div class="row ${f.depMin < now ? "gone" : ""}" data-i="${i}"><span class="grow"><b class="trip">${clock(f.depMin)}  →  ${clock(f.arrMin)}</b><small>${duration(f.arrMin - f.depMin)}</small></span>
+        return `<div class="row ${f.depMin < now ? "gone" : ""}" data-i="${i}"><span class="grow"><b class="trip">${clock(f.depMin)}  →  ${clock(f.arrMin)}</b><small>${intl ? "현지 시각" : duration(f.arrMin - f.depMin)}</small></span>
           <span class="right"><b class="sm">${esc(data.airlines[f.airline] || f.airline)}</b><small>${esc(f.flight)}</small>${tt ? `<small class="${/지연|결항|변경/.test(tt) ? "red" : "blue"}">${esc(tt)}</small>` : ""}</span></div>`;
       }).join("")}</div>`;
     const y = root.scrollTop;
     root.innerHTML = h;
+    bindDate(root, air, MAX, redraw);
     if (y) root.scrollTop = y; else root.querySelector(`[data-i="${next}"]`)?.scrollIntoView({ block: "start" });
   }
-  load().then((d) => { data = d; draw(); }).catch(() => { failed = true; draw(); });
+  const loadAll = () => { failed = false; load().then((d) => { data = d; draw(); }).catch(() => { failed = true; draw(); }); };
+  loadAll();
   loadLive();
   draw();
-  return () => { alive = false; };
+  // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
+  const offReturn = onReturn(() => { if (alive && failed) { loadAll(); draw(); } });
+  return () => { alive = false; offReturn(); };
 }
 
 // ── 공항 화면 ──

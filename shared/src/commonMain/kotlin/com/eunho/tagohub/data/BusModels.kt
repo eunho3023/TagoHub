@@ -62,6 +62,17 @@ data class BusArrival(
     val scheduled: Boolean = false,
     /** [scheduled] 인데 배차 간격이 아니라 지난 운행 기록으로 어림함 ("지난 기록 기준") */
     val fromLog: Boolean = false,
+    /** 차 안 혼잡·빈자리 ("여유", "혼잡", "빈자리 22", "만차"). 서울·경기 도착 API 만 줌 ([Crowd]) */
+    val crowd: String? = null,
+    /** 기점에 서서 출발 시각을 기다리는 버스 (도착정보는 "0정류장 전"으로 줌, [OriginWait]) */
+    val waiting: Boolean = false,
+    /**
+     * 이 정류장이 아닌 노선 기점에 아직 서 있는 버스 (전주시 API: 버스가 있는 정류장이 기점인데 "5정류장 전 · 312초"처럼 줌).
+     * 출발 시각을 모르는 채 바로 출발할 것처럼 센 값이라 시간은 보이지 않고 "기점 출발 전"으로 ([OriginWait.markDeparting])
+     */
+    val departing: Boolean = false,
+    /** [departing] 버스의 다음 기점 출발까지 남은 초 (받은 때 기준, 노선 출발 시각표로). 모르면 null → "기점 출발 전" */
+    val departInSec: Int? = null,
 )
 
 data class RouteStop(
@@ -85,6 +96,10 @@ data class BusLocation(
     val lowFloor: Boolean? = null,
     /** 상태 (경기 stateCd: 0 교차로통과, 1 정류소 도착, 2 정류소 출발). 모르면 null */
     val state: Int? = null,
+    /** 이 위치 자료의 시각(epoch ms, 서울 dataTm). 모르면 null — 지도에서 늦은 만큼 앞으로 당겨 그릴 때 씀 */
+    val dataAtMs: Long? = null,
+    /** 차 안 혼잡 ("여유", "보통", "혼잡", "매우혼잡", "만차"). 서울 버스 위치 API 만 줌 ([Crowd.seoul]) */
+    val crowd: String? = null,
 )
 
 data class BusSearch(

@@ -94,3 +94,54 @@ class AlightTracker(
         const val PASSED_EXTRA_M = 250.0
     }
 }
+
+/**
+ * 하차 알림의 남은 정거장 (2026-12-01, 진행 막대·"문정까지 3정거장"). [stops] 는 노선 차례대로 내릴 곳까지(마지막이 내릴 곳).
+ * 위치에서 [NEAR_M] 안의 정류장 중 지금까지 지난 곳보다 뒤에 있는 가장 가까운 곳을 "지금 정류장"으로 봄 (뒤로 가지 않음).
+ * 처음 잡힌 정류장이 탄 곳 → 진행 막대는 거기서 내릴 곳까지
+ */
+class AlightProgress(private val stops: List<LatLng>, private val nearM: Double = NEAR_M) {
+    /** 지금 정류장 번호 (아직 모르면 -1) */
+    var current = -1
+        private set
+    /** 처음 잡힌 정류장 (탄 곳으로 봄) */
+    var start = -1
+        private set
+    val known: Boolean get() = stops.size >= 2 && current >= 0
+    /** 내릴 곳까지 남은 정거장 수 (모르면 null) */
+    val remaining: Int? get() = if (known) stops.lastIndex - current else null
+    /** 진행 막대: (전체, 지난 칸). 모르면 null */
+    val bar: Pair<Int, Int>? get() = if (known && stops.lastIndex > start) (stops.lastIndex - start) to (current - start) else null
+
+    fun update(lat: Double, lng: Double): Int? {
+        if (stops.size < 2) return null
+        var best = -1
+        var bestD = nearM
+        for (i in max(0, current) until stops.size) {
+            val d = Geo.meters(lat, lng, stops[i].lat, stops[i].lng)
+            if (d <= bestD) { bestD = d; best = i }
+        }
+        if (best >= 0 && best >= current) {
+            current = best
+            if (start < 0) start = best
+        }
+        return remaining
+    }
+
+    companion object {
+        const val NEAR_M = 250.0
+
+        /** 노선 정류장 목록에서 탄 곳(모르면 처음)부터 내릴 곳까지 (내릴 곳을 못 찾으면 빈 목록) */
+        fun slice(all: List<LatLng?>, targetIndex: Int, fromIndex: Int = 0): List<LatLng> {
+            if (targetIndex !in all.indices || fromIndex !in 0..targetIndex) return emptyList()
+            return all.subList(fromIndex, targetIndex + 1).filterNotNull()
+        }
+
+        /** 알림 맨 앞 짧은 글 ("3정거장", 내릴 곳이면 "이번") */
+        fun chip(remaining: Int?): String? = when {
+            remaining == null -> null
+            remaining <= 0 -> "이번"
+            else -> "${remaining}정거장"
+        }
+    }
+}

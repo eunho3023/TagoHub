@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.home
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -86,6 +87,64 @@ private sealed interface LiveState {
     data class Problem(val text: String) : LiveState
 }
 
+/**
+ * 마지막으로 그린 카드. 휴대폰에도 저장해 앱을 닫았다 열어도 회색 막대 대신 이것을 바로 보여 주고, 뒤에서 새로 받아 바꿈.
+ * 10분 안이면 지난 시간만큼 도착 시간을 줄이고(이미 지나갔을 버스는 뺌), 30분 안이면 노선만(시간 없이), 그보다 오래되면 쓰지 않음.
+ */
+private object LiveMemory {
+    private const val AGE_MS = 10 * 60_000L
+    private const val KEEP_MS = 30 * 60_000L
+    private const val PREFS = "home_live"
+    @Volatile private var last: Pair<Long, LiveState.Ready>? = null
+
+    fun get(ctx: Context, now: Long = System.currentTimeMillis()): LiveState.Ready? {
+        val (t, s) = last ?: load(ctx)?.also { last = it } ?: return null
+        val age = now - t
+        if (age < 0 || age >= KEEP_MS) return null
+        val sec = if (age < AGE_MS) (age / 1000).toInt() else null
+        val stops = s.stops.map { it.copy(routes = HomeText.aged(it.routes, sec)) }
+        return if (stops.all { it.routes.isEmpty() }) null else s.copy(stops = stops)
+    }
+
+    fun put(ctx: Context, s: LiveState.Ready) {
+        val now = System.currentTimeMillis()
+        last = now to s
+        runCatching {
+            val js = org.json.JSONObject().put("t", now).put("at", s.at).put("s", org.json.JSONArray().apply {
+                s.stops.forEach { r ->
+                    put(org.json.JSONObject().put("c", r.stop.cityCode).put("id", r.stop.nodeId).put("n", r.stop.name)
+                        .put("no", r.stop.nodeNo).put("la", r.stop.lat).put("lo", r.stop.lng).put("m", r.meters)
+                        .put("r", org.json.JSONArray().apply {
+                            r.routes.forEach { e -> put(org.json.JSONObject().put("no", e.routeNo).put("ty", e.routeType).put("sec", e.seconds)) }
+                        }))
+                }
+            })
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("last", js.toString()).apply()
+        }
+    }
+
+    private fun load(ctx: Context): Pair<Long, LiveState.Ready>? = runCatching {
+        val js = org.json.JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("last", null) ?: return null)
+        fun org.json.JSONObject.str(k: String) = if (isNull(k)) null else optString(k)
+        fun org.json.JSONObject.num(k: String) = if (isNull(k)) null else optDouble(k)
+        val arr = js.getJSONArray("s")
+        val stops = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            val rs = o.getJSONArray("r")
+            LiveStopRow(
+                BusStop(o.getString("c"), o.getString("id"), o.getString("n"), o.str("no"), o.num("la"), o.num("lo")),
+                o.getInt("m"),
+                (0 until rs.length()).map { j ->
+                    val e = rs.getJSONObject(j)
+                    val sec = if (e.isNull("sec")) null else e.getInt("sec")
+                    RouteEta(e.getString("no"), e.str("ty"), sec?.let(HomeText::shortEta), sec)
+                },
+            )
+        }
+        js.getLong("t") to LiveState.Ready(stops, js.getString("at"))
+    }.getOrNull()
+}
+
 private fun clockNow(): String =
     java.text.SimpleDateFormat("HH:mm", java.util.Locale.KOREA).format(java.util.Date())
 
@@ -103,11 +162,14 @@ internal fun LiveArrivalsCard(
     val context = LocalContext.current
     // 「새로고침」을 누르면 이 값이 바뀌어 produceState 가 처음부터 다시 받는다.
     var retry by remember { mutableStateOf(0) }
-    val state by produceState<LiveState>(LiveState.Checking, retry) {
+    val state by produceState<LiveState>(LiveMemory.get(context) ?: LiveState.Checking, retry) {
         if (!hasLocationPermission(context)) {
             value = LiveState.NoPermission
             return@produceState
         }
+        var fails = 0
+        // 처음 한 번은 지자체 도착이 3초 넘게 걸리는 정류장은 TAGO 도착을 먼저 (정류장 화면을 처음 열 때와 같음). 다음 갱신부터 지자체 도착
+        var first = true
         while (true) {
             AppState.awaitForeground()
             val place = lastKnownLocation(context) ?: currentLocation(context)
@@ -129,22 +191,38 @@ internal fun LiveArrivalsCard(
                 continue
             }
             // 정류장마다 동시에 받고(앱은 공공 API 동시 요청을 4개로 제한), 한 곳이 늦어도 나머지는 바로 보여 준다.
+            // 못 받은 정류장은 지난번 것을 그대로 (예전엔 빈 목록으로 바뀌어 "오는 버스 없음"처럼 보였음)
+            val before = (value as? LiveState.Ready)?.stops.orEmpty().associate { it.stop.nodeId to it.routes }
             val got = LinkedHashMap<String, List<RouteEta>>()
+            var failed = false
+            // 이미 보여 준 도착이 있으면(새로고침·저장본) 지역 도착을 끝까지 기다림 — 늦을 때마다 TAGO 로 바뀌어 정보가 달라 보이지 않게
+            val quick = if (first && before.values.all { it.isEmpty() }) com.eunho.tagohub.ui.bus.QUICK_LOCAL_MS else null
+            first = false
+            // 받은 정류장부터 바로 그림 (예전엔 두 곳을 다 받을 때까지 회색 막대만 보였음). 아직 못 받은 곳은 지난번 것
+            fun show() {
+                val s = LiveState.Ready(
+                    near.map { (s, meters) -> LiveStopRow(s, meters.toInt(), got[s.nodeId] ?: before[s.nodeId].orEmpty()) },
+                    clockNow(),
+                )
+                value = s
+                LiveMemory.put(context, s)
+            }
             coroutineScope {
                 near.forEach { (s, _) ->
                     launch {
-                        got[s.nodeId] = when (val r = runCatching { arrivalsFor(Graph.repo, s) }.getOrNull()) {
+                        got[s.nodeId] = when (val r = runCatching { arrivalsFor(Graph.repo, s, quickMs = quick) }.getOrNull()) {
                             is TagoResult.Success -> HomeText.routeEtas(r.data)
-                            else -> emptyList()
+                            else -> { failed = true; before[s.nodeId].orEmpty() }
                         }
+                        // 도착이 하나라도 생기면 그림. 둘 다 비면 다 받은 뒤 한 번 ("도착 정보 없음"이 잠깐 깜박이지 않게)
+                        if (got[s.nodeId].orEmpty().isNotEmpty() || got.size == near.size) show()
                     }
                 }
             }
-            value = LiveState.Ready(
-                near.map { (s, meters) -> LiveStopRow(s, meters.toInt(), got[s.nodeId].orEmpty()) },
-                clockNow(),
-            )
-            delay(30_000L)
+            show()
+            // 못 받은 정류장이 있으면 2·4·6초 뒤 다시, 다른 앱에 갔다 오면 바로
+            fails = if (failed) fails + 1 else 0
+            AppState.pause(AppState.retryMs(fails, 15_000L))   // 정류장 화면과 같은 15초 (예전엔 30초)
         }
     }
     LiveCard(
@@ -255,7 +333,7 @@ private fun LiveRow(st: LiveStopRow, route: RouteEta, live: Color, onStop: (BusS
                 val where = if (st.meters >= 1000) "%.1fkm".format(st.meters / 1000.0) else "${st.meters}m"
                 Text(
                     listOfNotNull(where, st.stop.nodeNo).joinToString(" · "),
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     color = BoardColor.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

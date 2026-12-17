@@ -54,8 +54,8 @@ enum class DayType(val code: String, val kricCode: String, val label: String) {
     Weekday("01", "8", "평일"), Saturday("02", "7", "토요일"), Sunday("03", "9", "일요일·공휴일");
 
     companion object {
-        /** 공휴일은 판별하지 않는다 (요일만) */
-        fun today(): DayType = when (LocalDate.now().dayOfWeek) {
+        /** 공휴일이면 일요일·공휴일 ([com.eunho.tagohub.data.Holidays]) */
+        fun today(): DayType = when (com.eunho.tagohub.data.Holidays.scheduleDay(LocalDate.now())) {
             DayOfWeek.SATURDAY -> Saturday
             DayOfWeek.SUNDAY -> Sunday
             else -> Weekday
@@ -90,6 +90,12 @@ class StationDetail(val group: StationGroup) {
     val dayType = MutableStateFlow(DayType.today())
     val upDown = MutableStateFlow("U")
     val schedule = MutableStateFlow<Load<List<SubwayDeparture>>>(Load.Idle)
+    /**
+     * 이 역(노선)은 토요일 시간표가 따로 없음 → 요일을 "평일 / 토요일·휴일" 둘로 보이고 토요일엔 휴일 시간표.
+     * 국토교통부 지하철 시간표는 서울교통공사·코레일 수도권 전철·인천 등의 토요일 칸을 비워 줌 (평일·휴일 두 가지로 다님).
+     * 토요일이 따로 있는 부산 도시철도·우이신설 등은 평일·토요일·일요일 셋 그대로 (사용자 요청 2026-12-16)
+     */
+    val noSaturday = MutableStateFlow(false)
     val timetableSource = MutableStateFlow(SubwayTimetableSource.Tago)
     val kricTimetable = MutableStateFlow<Load<List<KricTrainStop>>>(Load.Idle)
     val kricRoute = MutableStateFlow<Load<List<KricRouteStation>>>(Load.Idle)
@@ -139,14 +145,17 @@ class StationDetailController(
             d.arrivals.value = Load.Ok(emptyList())
             return
         }
+        var fails = 0
         while (true) {
             com.eunho.tagohub.core.AppState.awaitMapVisible()
             val fetched = seoul.arrivals(d.group)
+            fails = if (fetched is TagoResult.Success) 0 else fails + 1
             // 새로고침해도 남은 시간이 거꾸로 늘지 않게
             val r = if (fetched is TagoResult.Success) TagoResult.Success(com.eunho.tagohub.data.ArrivalSmoothing.subway((d.arrivals.value as? Load.Ok)?.value, fetched.data, java.time.LocalDateTime.now())) else fetched
             if (r is TagoResult.Success || d.arrivals.value !is Load.Ok) d.arrivals.value = r.toLoad()
             if (r is TagoResult.Success) d.arrivalsUpdated.value = LocalTime.now()
-            delay(20_000)
+            // 못 받으면 2·4·6초 뒤 다시(받아 둔 도착은 그대로), 다른 앱에 갔다 오면 바로
+            com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(fails, 20_000), map = true)
         }
     }
 
@@ -222,7 +231,12 @@ class StationDetailController(
         d.scheduleJob?.cancel()
         d.scheduleJob = scope.launch {
             d.schedule.value = Load.Loading
-            d.schedule.value = tago.subwaySchedule(s.id, d.dayType.value.code, d.upDown.value).toLoad()
+            // 토요일 칸이 양방향 모두 비고 휴일 칸은 있으면 "토요일·휴일" 하나로 (역 id 가 노선마다 달라 노선을 고를 때마다 봄)
+            val satEmpty = listOf("U", "D").all { ud -> (tago.subwaySchedule(s.id, DayType.Saturday.code, ud) as? TagoResult.Success)?.data?.isEmpty() == true }
+            val holiAny = satEmpty && listOf("U", "D").any { ud -> (tago.subwaySchedule(s.id, DayType.Sunday.code, ud) as? TagoResult.Success)?.data?.isNotEmpty() == true }
+            d.noSaturday.value = satEmpty && holiAny
+            val day = if (d.noSaturday.value && d.dayType.value == DayType.Saturday) DayType.Sunday else d.dayType.value
+            d.schedule.value = tago.subwaySchedule(s.id, day.code, d.upDown.value).toLoad()
         }
     }
 

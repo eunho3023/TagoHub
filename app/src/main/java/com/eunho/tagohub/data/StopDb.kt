@@ -18,13 +18,35 @@ import java.io.File
  */
 class StopDb private constructor(private val db: SQLiteDatabase) {
 
+    /** 정류장 정리 표가 있는 데이터인지 (pipeline/stop_spots.py: stop_hidden·stop_spot, 웹과 같은 규칙) */
+    private val cleaned: Boolean = runCatching {
+        db.rawQuery("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('stop_hidden', 'stop_spot')", null)
+            .use { it.moveToFirst() && it.getInt(0) == 2 }
+    }.getOrDefault(false)
+
+    /** 노선이 하나도 안 서는 정류장(폐지·미사용)은 지도·검색에서 뺌 */
+    private val notHidden: String get() = if (cleaned) " AND id NOT IN (SELECT id FROM stop_hidden)" else ""
+
+    /** 같은 방면에 시군마다 쪼개진 정류장을 한 점으로 미리 묶은 것: 정류장 id → 대표 id. 옛 데이터면 null */
+    val spots: Map<String, String>? by lazy {
+        if (!cleaned) null else HashMap<String, String>().also { m ->
+            runCatching { query("SELECT id, spot FROM stop_spot", emptyArray()) { m[TagoIds.current(it.getString(0))] = TagoIds.current(it.getString(1)) } }
+        }
+    }
+
+    private val knownIds = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+    /** 이 데이터에 있는 정류장인지 (TAGO 주변 정류장 등 데이터 밖 정류장 가리기) */
+    fun has(id: String): Boolean = knownIds.getOrPut(id) {
+        query("SELECT 1 FROM stops WHERE id = ? LIMIT 1", arrayOf(TagoIds.legacy(id))) { true }.isNotEmpty()
+    }
+
     /** 화면 범위 안의 정류장. 중심에서 가까운 순으로 최대 limit 개 */
     fun inBox(south: Double, west: Double, north: Double, east: Double, limit: Int = 800): List<BusStop> {
         val cLat = (south + north) / 2
         val cLng = (west + east) / 2
         return query(
             """SELECT id, name, lat, lng, no, city FROM stops
-               WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?
+               WHERE lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?$notHidden
                ORDER BY (lat - ?) * (lat - ?) + (lng - ?) * (lng - ?) LIMIT $limit""",
             arrayOf(south, north, west, east, cLat, cLat, cLng, cLng).map { it.toString() }.toTypedArray(),
         ) { it.toStop() }
@@ -36,7 +58,7 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         if (k.isEmpty()) return emptyList()
         return query(
             """SELECT id, name, lat, lng, no, city FROM stops
-               WHERE replace(name, ' ', '') LIKE ? OR no = ?
+               WHERE (replace(name, ' ', '') LIKE ? OR no = ?)$notHidden
                ORDER BY (replace(name, ' ', '') = ?) DESC, (no = ?) DESC, length(name), name
                LIMIT $limit""",
             arrayOf("%$k%", k, k, k),
@@ -60,7 +82,7 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         if (names.isEmpty()) return emptyList()
         return query(
             """SELECT id, name, lat, lng, no, city FROM stops
-               WHERE replace(name, ' ', '') IN (${names.joinToString(",") { "?" }})
+               WHERE replace(name, ' ', '') IN (${names.joinToString(",") { "?" }})$notHidden
                ORDER BY length(name), name LIMIT $limit""",
             names.toTypedArray(),
         ) { it.toStop() }
@@ -136,6 +158,18 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         ) { it.toRoute() }
     }
 
+    private val typeCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** 노선 종류 (routes.rtype: 간선·지선·순환·마을·일반버스 …). 없으면 null. 정류장 노선 목록이 자주 물어 기억해 둠 */
+    fun routeType(id: String): String? {
+        typeCache[id]?.let { return it.ifEmpty { null } }
+        val t = runCatching {
+            query("SELECT rtype FROM routes WHERE id = ?", arrayOf(TagoIds.legacy(id))) { if (it.isNull(0)) "" else it.getString(0) }.firstOrNull()
+        }.getOrNull().orEmpty().trim()
+        typeCache[id] = t
+        return t.ifEmpty { null }
+    }
+
     /** 노선 + 노선 정보(첫차·막차·배차 — 데이터 저장소가 채운 route_info) */
     fun routeById(id: String): BusRoute? = runCatching {
         query("""SELECT r.id, r.no, r.start_name, r.end_name, r.city, r.rtype, i.first, i.last, i.interval, i.int_sat, i.int_sun
@@ -173,14 +207,16 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
            FROM route_stops r LEFT JOIN stops s ON s.id = r.stop_id WHERE r.route_id = ? ORDER BY r.seq""",
         arrayOf(TagoIds.legacy(routeId)),
     ) {
+        // 지도에서 손으로 고친 정류장 위치가 있으면 그것 ([MapEdits])
+        val fix = if (it.isNull(0)) null else MapEdits.stop(it.getString(0))
         RouteStop(
             nodeId = if (it.isNull(0)) "x:" + routeId + ":" + it.getInt(2) else TagoIds.current(it.getString(0)),
             name = it.getString(1),
             nodeNo = if (it.isNull(6)) null else it.getString(6),
             ord = it.getInt(2),
             upDown = if (it.isNull(3)) null else it.getString(3),
-            lat = if (it.isNull(4)) null else it.getDouble(4),
-            lng = if (it.isNull(5)) null else it.getDouble(5),
+            lat = fix?.lat ?: if (it.isNull(4)) null else it.getDouble(4),
+            lng = fix?.lng ?: if (it.isNull(5)) null else it.getDouble(5),
         )
     }
 
@@ -188,11 +224,26 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
      * 정류장을 지나는 노선 (앱에 넣어둔 노선 중 실시간이 같은 ID 이거나 없는 것: 서울·인천).
      * 번호로 연결하는 노선(세종·원주·포항)은 실시간 도착 노선 ID 와 달라서 서버 목록을 쓴다.
      */
-    fun stopRoutes(stopId: String): List<BusRoute> = query(
-        """SELECT DISTINCT ro.id, ro.no, ro.start_name, ro.end_name, ro.city, ro.rtype FROM route_stops r
-           JOIN routes ro ON ro.id = r.route_id WHERE r.stop_id = ? AND ro.realtime IN ('tago', 'none')""",
-        arrayOf(TagoIds.legacy(stopId)),
-    ) { it.toRoute() }
+    fun stopRoutes(stopId: String): List<BusRoute> = runCatching {
+        // 첫차·막차·배차(route_info)도 같이: 도착 정보가 없을 때 운행종료·다음 출발을 보여 줌.
+        // 전주·제주(데이터 갱신이 그 지역 API 로 넣은 노선, realtime jeonju·jeju)도 (예전엔 빠져 늘 지역 API 로 다시 물었음)
+        query(
+            """SELECT DISTINCT ro.id, ro.no, ro.start_name, ro.end_name, ro.city, ro.rtype, i.first, i.last, i.interval, i.int_sat, i.int_sun FROM route_stops r
+               JOIN routes ro ON ro.id = r.route_id LEFT JOIN route_info i ON i.id = ro.id
+               WHERE r.stop_id = ? AND ro.realtime IN ('tago', 'none', 'jeonju', 'jeju')""",
+            arrayOf(TagoIds.legacy(stopId)),
+        ) { c ->
+            fun str(i: Int) = if (c.isNull(i)) null else c.getString(i)
+            fun int(i: Int) = if (c.isNull(i)) null else c.getInt(i)
+            c.toRoute().copy(firstTime = str(6), lastTime = str(7), interval = int(8), intervalSat = int(9), intervalSun = int(10))
+        }
+    }.getOrElse { // route_info 표가 없는 옛 자료
+        query(
+            """SELECT DISTINCT ro.id, ro.no, ro.start_name, ro.end_name, ro.city, ro.rtype FROM route_stops r
+               JOIN routes ro ON ro.id = r.route_id WHERE r.stop_id = ? AND ro.realtime IN ('tago', 'none', 'jeonju', 'jeju')""",
+            arrayOf(TagoIds.legacy(stopId)),
+        ) { it.toRoute() }
+    }
 
     /** 앱 안 경기 노선 번호 (경기도_BMS노선인가정보 5,260개 + 노선 정류장 순서의 첫·끝 정류장) */
     fun gyeonggiFileRoutes(): List<BusRoute> = query("SELECT id, no, start_name, end_name FROM gbis_routes", emptyArray()) {
@@ -284,7 +335,7 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
             query(
                 "SELECT id, lat, lng FROM stops WHERE id IN (${part.joinToString(",") { "?" }})",
                 asked.keys.toTypedArray(),
-            ) { it.getString(0) to LatLng(it.getDouble(1), it.getDouble(2)) }.forEach { (k, v) -> out[asked[k] ?: k] = v }
+            ) { it.getString(0) to (MapEdits.stop(it.getString(0)) ?: LatLng(it.getDouble(1), it.getDouble(2))) }.forEach { (k, v) -> out[asked[k] ?: k] = v }
         }
         return out
     }
@@ -292,17 +343,42 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
     fun byId(id: String): BusStop? =
         query("SELECT id, name, lat, lng, no, city FROM stops WHERE id = ?", arrayOf(TagoIds.legacy(id))) { it.toStop() }.firstOrNull()
 
+    /** TAGO 버스 도시 목록 (데이터 저장소가 매주 넣음, 옛 자료엔 표가 없어 빈 목록) */
+    fun tagoCities(): List<Pair<String, String>> = runCatching {
+        query("SELECT code, name FROM tago_cities ORDER BY name", emptyArray()) { it.getString(0) to it.getString(1) }
+    }.getOrDefault(emptyList())
+
+    /** 데이터 갱신이 넣은 앱 파일 (files 표, 30만 글자씩 나눠 있음 → 이어 붙임. 옛 자료엔 없음 → null) */
+    fun file(name: String): String? = runCatching {
+        query("SELECT body FROM files WHERE name = ? ORDER BY part", arrayOf(name)) { it.getString(0) }
+            .takeIf { it.isNotEmpty() }?.joinToString("")
+    }.getOrNull()
+
+    fun hasFile(name: String): Boolean = runCatching {
+        query("SELECT 1 FROM files WHERE name = ?", arrayOf(name)) { true }.isNotEmpty()
+    }.getOrDefault(false)
+
     fun cityNames(): Map<String, String> =
         query("SELECT code, name FROM cities", emptyArray()) { it.getString(0) to it.getString(1) }.toMap()
 
-    private fun Cursor.toStop() = BusStop(
-        cityCode = getString(5),
-        nodeId = TagoIds.current(getString(0)),
-        name = getString(1),
-        nodeNo = if (isNull(4)) null else getString(4),
-        lat = getDouble(2),
-        lng = getDouble(3),
-    )
+    private fun Cursor.toStop(): BusStop {
+        // 지도에서 손으로 고친 정류장 위치가 있으면 그것 ([MapEdits])
+        val fix = MapEdits.stop(getString(0))
+        return BusStop(
+            cityCode = getString(5),
+            nodeId = TagoIds.current(getString(0)),
+            name = getString(1),
+            nodeNo = if (isNull(4)) null else getString(4),
+            lat = fix?.lat ?: getDouble(2),
+            lng = fix?.lng ?: getDouble(3),
+        )
+    }
+
+    /** 같은 자리 묶기([StopMerge])가 이 데이터의 미리 묶은 점을 쓰게 */
+    private fun useForMerge() {
+        StopMerge.spots = spots
+        StopMerge.known = if (spots != null) ({ id: String -> has(id) }) else null
+    }
 
     /** 새 데이터로 바뀌어 이 DB 가 이미 닫혔으면(옛 참조를 들고 있던 곳) 지금 열린 DB 로 다시 물음 */
     private fun <T> query(sql: String, args: Array<String>, map: (Cursor) -> T): List<T> = try {
@@ -328,7 +404,7 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
             instance?.let { return it }
             return withContext(Dispatchers.IO) {
                 synchronized(this@Companion) {
-                    instance ?: open(ctx.applicationContext)?.also { instance = it }
+                    instance ?: open(ctx.applicationContext)?.also { instance = it; it.useForMerge() }
                 }
             }
         }
@@ -350,6 +426,7 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
                 old = instance
                 instance = open(ctx.applicationContext)
             }
+            instance?.useForMerge()
             if (old != null && old !== instance) {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ runCatching { old.db.close() } }, 60_000)
             }

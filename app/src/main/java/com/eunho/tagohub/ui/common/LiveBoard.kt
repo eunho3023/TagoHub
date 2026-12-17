@@ -43,10 +43,10 @@ fun LiveBoard(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(12.dp),
         color = BoardColor.Surface,
         border = BorderStroke(1.dp, BoardColor.Line),
-        shadowElevation = 8.dp,
+        shadowElevation = 2.dp,
     ) {
         Column {
             Row(
@@ -100,7 +100,7 @@ fun BoardUpdated(text: String, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(6.dp).background(BoardColor.Live, CircleShape))
         Spacer(Modifier.width(6.dp))
-        Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = BoardColor.Muted)
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = BoardColor.Muted)   // 안드로이드 디자인 가이드: 글자 12sp 이상
     }
 }
 

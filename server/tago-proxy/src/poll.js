@@ -7,6 +7,7 @@ import { upstreamUrl, webRequest, cacheable } from "./proxy.js";
 import { hitsFromBusLc, prevStore } from "./log.js";
 import { recordGps } from "./gps.js";
 import { bucket } from "./shape.js";
+import { noteUse, pruneUse } from "./usage.js";
 
 const PER_DAY = 3000, PER_RUN = 3, ACTIVE = 6, GAP_MS = 2 * 60000, KEEP_MS = 7 * 86400000;
 const ID = /^[A-Za-z0-9_-]{1,32}$/;
@@ -16,6 +17,8 @@ async function ensure(db) {
   if (ready) return;
   await db.prepare("CREATE TABLE IF NOT EXISTS route_interest (route_id TEXT PRIMARY KEY, city TEXT, score REAL NOT NULL DEFAULT 0, at INTEGER NOT NULL, polled INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID").run();
   await db.prepare("CREATE TABLE IF NOT EXISTS poll_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID").run();
+  // 관심도 높은 순으로 몇 개만 볼 때 표 전체(1,800줄)를 훑지 않게. 예전엔 매분 이 질의 하나가 하루 D1 읽기 190만 줄 (2026-12-02, 한도 500만)
+  await db.prepare("CREATE INDEX IF NOT EXISTS route_interest_score ON route_interest (score DESC)").run();
   ready = true;
 }
 
@@ -44,6 +47,28 @@ async function ordMap(env, routeId) {
   } catch (_) { return null; }
 }
 
+/** 실패 까닭 이름 (/w/poll/status 의 why): 무엇 때문에 실패가 많은지 보려고 (2026-11-23 실패가 성공보다 많았음) */
+export function badWhy(status, body) {
+  const b = String(body || "").slice(0, 4000);
+  if (/LIMITED_NUMBER_OF_SERVICE_REQUESTS_PER_SECOND/.test(b)) return "persec";
+  if (/LIMITED_NUMBER_OF_SERVICE/.test(b)) return "quota";
+  if (/SERVICE_KEY_IS_NOT|SERVICE_ACCESS_DENIED/.test(b)) return "key";
+  if (/<resultCode>99<\/resultCode>|"resultCode"\s*:\s*"?99\b/.test(b)) return "busy99";
+  if (status !== 200) return "http" + status;
+  // 공공데이터포털이 200 안에 적어 보낸 오류 이름 (HTTP_ERROR·SERVICETIMEOUT_ERROR·APPLICATION_ERROR 등). 예전엔 모두 "other" 라 원인을 몰랐음
+  const err = (/<errMsg>\s*([A-Za-z_ ]{2,40}?)\s*<\/errMsg>/.exec(b) || /"errMsg"\s*:\s*"([A-Za-z_ ]{2,40})"/.exec(b) || [])[1];
+  if (err) return err.trim().replace(/\s+/g, "_").toLowerCase();
+  const code = (/<resultCode>\s*(\w{1,6})\s*<\/resultCode>/.exec(b) || /"resultCode"\s*:\s*"?(\w{1,6})/.exec(b) || [])[1];
+  if (code && code !== "00" && code !== "0") return "code" + code;
+  return "other";
+}
+
+/** 날짜별 숫자(day·ok·hits·bad·err·why)는 7일만 남김: 하루에 몇 줄씩 끝없이 쌓였음 (2026-11-23) */
+export async function pruneMeta(db, nowMs = Date.now()) {
+  const cut = kst(nowMs - 7 * 86400000).day;
+  return db.prepare("DELETE FROM poll_meta WHERE k <> 'cron:last' AND substr(k, instr(k, ':') + 1, 10) GLOB '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND substr(k, instr(k, ':') + 1, 10) < ?").bind(cut).run();
+}
+
 /** 상태 숫자 (set 이면 바꿈, 아니면 더함) */
 async function bump(db, k, v, set = false) {
   await db.prepare(`INSERT INTO poll_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = ${set ? "excluded.v" : "v + excluded.v"}`).bind(k, v).run();
@@ -55,10 +80,11 @@ export async function pollStatus(env, nowMs = Date.now()) {
   if (!db) return { db: false };
   await ensure(db);
   const { day } = kst(nowMs);
-  const meta = Object.fromEntries(((await db.prepare("SELECT k, v FROM poll_meta WHERE k IN (?, ?, ?, ?, ?)").bind("cron:last", "day:" + day, "hits:" + day, "bad:" + day, "err:" + day).all()).results || []).map((r) => [r.k.split(":")[0], r.v]));
+  const meta = Object.fromEntries(((await db.prepare("SELECT k, v FROM poll_meta WHERE k IN (?, ?, ?, ?, ?, ?)").bind("cron:last", "day:" + day, "ok:" + day, "hits:" + day, "bad:" + day, "err:" + day).all()).results || []).map((r) => [r.k.split(":")[0], r.v]));
   const top = ((await db.prepare("SELECT route_id, city, score, polled FROM route_interest ORDER BY score DESC LIMIT ?").bind(ACTIVE).all()).results || [])
     .map((r) => ({ route: r.route_id, city: r.city, score: Math.round(r.score * 10) / 10, polledAgoS: r.polled ? Math.round((nowMs - r.polled) / 1000) : null }));
-  return { db: true, key: !!env.DATA_GO_KR_KEY, cronAgoS: meta.cron ? Math.round((nowMs - meta.cron) / 1000) : null, today: { polled: meta.day || 0, hits: meta.hits || 0, bad: meta.bad || 0, err: meta.err || 0 }, top };
+  const why = Object.fromEntries(((await db.prepare("SELECT k, v FROM poll_meta WHERE k LIKE ?").bind(`why:${day}:%`).all()).results || []).map((r) => [r.k.split(":")[2], r.v]));
+  return { db: true, key: !!env.DATA_GO_KR_KEY, why, cronAgoS: meta.cron ? Math.round((nowMs - meta.cron) / 1000) : null, today: { polled: meta.day || 0, ok: meta.ok || 0, hits: meta.hits || 0, bad: meta.bad || 0, err: meta.err || 0 }, top };
 }
 
 /** 예약 작업 (1분마다): 관심 노선 중 2분 넘게 안 물은 것 3개까지 물어 기록. {polled, left} 또는 쉬는 까닭 */
@@ -69,7 +95,13 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
   await ensure(db);
   await bump(db, "cron:last", nowMs, true);
   // 관심도는 하루에 한 번(새벽 4시) 반으로 줄여 요즘 보는 노선을 앞으로
-  if (hour === 4 && minute === 0) await db.prepare("UPDATE route_interest SET score = score / 2").run();
+  if (hour === 4 && minute === 0) {
+    await db.prepare("UPDATE route_interest SET score = score / 2").run();
+    // 7일 넘게 아무도 안 본 노선은 지움 (어차피 고르지 않음, 표가 커지면 읽기가 늘어남)
+    await db.prepare("DELETE FROM route_interest WHERE at <= ?").bind(nowMs - KEEP_MS).run();
+    await pruneMeta(db, nowMs);
+    await pruneUse(db, nowMs).catch(() => null);
+  }
   if (hour < 5) return { skip: "night" };
   const limit = +env.POLL_PER_DAY > 0 ? +env.POLL_PER_DAY : PER_DAY;
   const used = (await db.prepare("SELECT v FROM poll_meta WHERE k = ?").bind("day:" + day).first())?.v || 0;
@@ -81,17 +113,20 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
     const w = webRequest("/w/dg/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList", `?cityCode=${r.city}&routeId=${encodeURIComponent(r.route_id)}`);
     if (!w) continue;
     n++;
+    // 묻기 전에 바로 셈: 예전엔 끝에 한꺼번에 세서, 요청이 매달려 작업이 끊기면 빠졌음 (실패 340 > 물은 수 186, 2026-11-23)
+    await bump(db, "day:" + day, 1);
+    await noteUse(db, w.path, "cron", nowMs, true).catch(() => false);
     try {
       const res = await fetcher(upstreamUrl(w.path, w.search, env.DATA_GO_KR_KEY), { headers: { Accept: "application/xml" } });
       const body = await res.text();
       if (cacheable(res.status, body)) {
         const got = await hitsFromBusLc(db, prevStore(db), r.route_id, body, nowMs, await ordMap(env, r.route_id));
+        await bump(db, "ok:" + day, 1);
         if (got) await bump(db, "hits:" + day, got);
         await recordGps(db, r.route_id, r.city, body).catch(() => 0);
-      } else await bump(db, "bad:" + day, 1);
+      } else { await bump(db, "bad:" + day, 1); await bump(db, `why:${day}:${badWhy(res.status, body)}`, 1); }
     } catch (_) { await bump(db, "err:" + day, 1); }
     await db.prepare("UPDATE route_interest SET polled = ? WHERE route_id = ?").bind(nowMs, r.route_id).run();
   }
-  if (n) await db.prepare("INSERT INTO poll_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v").bind("day:" + day, n).run();
   return { polled: n, used: used + n };
 }

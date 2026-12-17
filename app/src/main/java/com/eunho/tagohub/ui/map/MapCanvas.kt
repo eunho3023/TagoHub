@@ -8,9 +8,10 @@ enum class BaseMap(val label: String) {
     Satellite("위성지도"),
 }
 
-/** ViewModel → 지도. 구현은 KakaoCanvas (카카오맵 SDK v2). 색은 ARGB Int. */
+/** ViewModel → 지도. 구현은 VWorldCanvas (브이월드 지도, 2026-11-30부터. 예전 카카오맵 구현은 2026-12-01 지움). 색은 ARGB Int. */
 data class StopPin(val id: String, val name: String, val lat: Double, val lng: Double, val selected: Boolean)
-data class RoutePin(val id: String, val name: String, val lat: Double, val lng: Double, val focus: Boolean, val part: Int = 0)
+/** [fixed]: 지도 고치기로 손으로 옮긴 정류장 — 노선 선 위로 붙이지 않고 고친 자리 그대로 */
+data class RoutePin(val id: String, val name: String, val lat: Double, val lng: Double, val focus: Boolean, val part: Int = 0, val fixed: Boolean = false)
 data class StationPin(val id: String, val name: String, val lat: Double, val lng: Double, val colors: List<Int>)
 data class UticIncidentPin(val id: String, val title: String, val lat: Double, val lng: Double)
 data class UticRoadRiskPin(val id: String, val title: String, val lat: Double, val lng: Double)
@@ -33,6 +34,10 @@ data class VehiclePin(
     val color: Int,
     val label: String,
     val glyph: String,
+    /** 있으면 입체 버스 모양(MarkerBitmaps.bus3d) 안에 이 노선 번호 */
+    val routeNo: String? = null,
+    /** 입체 버스 아래 이름표 ("저상 · 12가3456") */
+    val caption: String? = null,
 )
 
 /** 길찾기 경로 한 구간 (걷기는 점선) */
@@ -40,7 +45,7 @@ data class TripSegment(val points: List<LatLng>, val color: Int, val dashed: Boo
 
 /** 길찾기 표시점 (출발·환승·도착) */
 /** 길찾기 표시점. [tag] 면 점 대신 노선 이름표(알약: 예 "146", "2호선")를 선 위에 그림 */
-data class TripMark(val lat: Double, val lng: Double, val label: String, val color: Int, val tag: Boolean = false)
+data class TripMark(val lat: Double, val lng: Double, val label: String, val color: Int, val tag: Boolean = false, val key: String? = null)
 
 interface MapCanvas {
     /** 지도 겹쳐 보기: 카카오 오버레이 id ("traffic_info" 교통정보, "bicycle_road" 자전거도로, "hill_shading" 지형도) */

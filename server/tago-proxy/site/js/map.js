@@ -1,12 +1,18 @@
-// 지도 하나 (화면 전체에서 같은 지도를 옮겨 씀). 카카오 지도(폰 앱과 같음), 키·도메인이 안 맞으면 OpenStreetMap(Leaflet).
-// 확대 단계는 웹 지도 기준 z (카카오 레벨 = 20 - z).
-// dots: [{id, lat, lng, color, ring, r, label}], lines: [{pts:[[위도,경도]...], color, width}]
+// 지도 하나 (화면 전체에서 같은 지도를 옮겨 씀). 그리는 도구는 Leaflet(타볼까가 직접 줌, site/vendor),
+// 지도 그림은 브이월드(국토교통부), 브이월드 키가 없거나 그림이 안 오면 OpenStreetMap.
+// 관리자가 "지도 고치기" 중일 때만 카카오 지도 (kakaoImpl). 확대 단계는 웹 지도 기준 z (카카오 레벨 = 20 - z).
+// dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
+// bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
+import { reconcile, dotKeys, lineKey } from "./mapdiff.js";
 
 const el = document.createElement("div");
 el.className = "map";
 let impl = null;           // { view, fit, lines, dots, bounds, zoom, relayout }
 let idleCbs = [], tapCb = null, dotCb = null;
+// 지도 오른쪽 클릭(PC)·꾹 누르기(폰·태블릿): 출발·도착·경유 고르기 (app.js 가 한 번 정함, 화면이 바뀌어도 그대로)
+let ctxCb = null, ctxAt = 0;
+const fireCtx = (ll) => { if (!ll || !ctxCb || Date.now() - ctxAt < 700) return; ctxAt = Date.now(); ctxCb(ll); };
 let pendingView = null;
 // 지난번 내 위치 (이 기기 브라우저에만 저장): 지도를 처음부터 그 자리로 열어 바로 보이게
 const LAST_KEY = "tagohub.lastPos";
@@ -25,27 +31,57 @@ function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
 }
 
+const esc3d = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
 function dotEl(d) {
+  // 노선 선 위 진행 방향 화살표 (d.chevron: 북쪽 0도, 시계 방향). 눌러지지 않음
+  if (d.chevron != null) {
+    const a = document.createElement("div");
+    a.className = "mline-arrow";
+    a.innerHTML = `<svg width="12" height="12" viewBox="0 0 10 10" style="transform:rotate(${Math.round(d.chevron)}deg)"><path d="M2 7 L5 3 L8 7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return a;
+  }
   const size = d.r * 2;
   const wrap = document.createElement("div");
   wrap.className = "mdot-wrap";
+  // 입체 버스 (d.bus3d = {no, caption}): 노선색 몸통 + 어두운 옆면 두께 + 창 줄 + 바퀴, 안에 노선 번호, 아래에 "저상 · 차량번호" (앱 MarkerBitmaps.bus3d 와 같은 모양)
+  if (d.bus3d) {
+    const b = document.createElement("div");
+    // 지하철 열차 (d.bus3d.train): 버스처럼 안에 노선 이름, 아래에 "OO행". 몸통은 앞뒤가 둥근 열차 모양, 바퀴 대신 바닥 줄
+    b.className = d.bus3d.train ? "mbus3d mtrain3d" : "mbus3d";
+    b.style.setProperty("--c", d.color);
+    // 진행 방향 (d.bus3d.dir: 북쪽 0도, 시계 방향): 몸통 오른쪽 위 작은 동그라미 화살표
+    const dir = d.bus3d.dir != null && Number.isFinite(d.bus3d.dir) ? `<i class="dir" style="transform:rotate(${Math.round(d.bus3d.dir)}deg)"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.5 L8.5 8 L5 6.3 L1.5 8 Z" fill="${esc3d(d.color)}"/></svg></i>` : "";
+    b.innerHTML = `<div class="body"><i class="win"></i><b>${esc3d(d.bus3d.no)}</b>${dir}</div>` + (d.bus3d.train ? `<i class="rail"></i>` : `<i class="wh l"></i><i class="wh r"></i>`) +
+      (d.bus3d.caption ? `<div class="cap">${esc3d(d.bus3d.caption)}</div>` : "");
+    wrap.appendChild(b);
+  } else {
   const dot = document.createElement("div");
   dot.className = "mdot";
   dot.style.cssText = `width:${size}px;height:${size}px;background:${d.color};border-color:${d.ring || "#fff"}`;
+  if (d.station) {
+    // 지하철역 (d.station): 동그라미 대신 노선색 둥근 네모 + 열차 그림 (버스 정류장의 버스 그림처럼)
+    dot.className = "mdot mstation";
+    dot.innerHTML = `<svg width="${Math.round(size * 0.74)}" height="${Math.round(size * 0.74)}" viewBox="0 0 24 24"><path fill="#fff" d="M12 2c-4 0-8 .5-8 4v9.5C4 17.43 5.57 19 7.5 19L6 20.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 19c1.93 0 3.5-1.57 3.5-3.5V6c0-3.5-3.58-4-8-4zM7.5 17c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm3.5-7H6V6h5v4zm2 0V6h5v4h-5zm3.5 7c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>`;
+  } else if (d.bus) {
+    dot.className = "mdot mbus";
+    dot.innerHTML = `<svg width="${Math.round(size * 0.78)}" height="${Math.round(size * 0.78)}" viewBox="0 0 24 24"><path fill="#fff" d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/></svg>`;
+  }
   // 진행 방향 화살표 (d.dir: 북쪽 0도, 시계 방향)
   if (d.dir != null && Number.isFinite(d.dir)) {
     dot.style.display = "flex"; dot.style.alignItems = "center"; dot.style.justifyContent = "center";
     dot.innerHTML = `<svg width="${size - 4}" height="${size - 4}" viewBox="0 0 10 10" style="transform:rotate(${Math.round(d.dir)}deg)"><path d="M2 7 L5 2.5 L8 7" fill="none" stroke="${d.arrow || "#fff"}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
   wrap.appendChild(dot);
+  }
   if (d.label) {
     const t = document.createElement("div");
-    t.className = "mdot-label";
+    t.className = d.labelUp ? "mdot-label up" : "mdot-label";
     t.textContent = d.label;
-    t.style.cssText = `left:${d.r + 6}px;background:${d.color}`;
+    t.style.cssText = d.labelUp ? `bottom:${d.r + 8}px;background:${d.labelColor || d.color}` : `left:${d.r + 6}px;background:${d.labelColor || d.color}`;
     wrap.appendChild(t);
   }
-  // 카카오 지도는 마우스 누름을 지도 끌기로 가져가서, 점을 누른 것은 직접 받음 (끌다가 놓은 것은 무시)
+  // 지도가 마우스 누름을 지도 끌기로 가져가지 않게, 점을 누른 것은 직접 받음 (끌다가 놓은 것은 무시)
   let down = null;
   wrap.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; e.stopPropagation(); });
   wrap.addEventListener("pointerup", (e) => {
@@ -53,10 +89,20 @@ function dotEl(d) {
     const moved = Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]);
     down = null;
     e.stopPropagation();
-    if (moved < 8 && dotCb) dotCb(d);
+    if (moved < 8 && dotCb) dotCb(wrap._d || d);   // 옮겨 쓴 점은 지금 내용 (_d)
   });
   wrap.addEventListener("click", (e) => e.stopPropagation());
   return wrap;
+}
+
+/** 옮겨 쓰는 점(mapdiff dotShapeKey)의 지금 내용: 누를 때 쓸 내용과 진행 방향 화살표 각도 */
+function turnDot(el, d) {
+  if (!el || typeof el !== "object") return;
+  el._d = d;
+  const deg = d.bus3d ? d.bus3d.dir : d.dir;
+  if (deg == null || !Number.isFinite(deg)) return;
+  const a = d.bus3d ? el.querySelector(".mbus3d .dir") : el.querySelector(".mdot > svg");
+  if (a) a.style.transform = `rotate(${Math.round(deg)}deg)`;
 }
 
 /** 내 위치 점 (파란 점 + 퍼지는 테두리) */
@@ -66,6 +112,8 @@ function meEl() {
   return d;
 }
 
+// 카카오 지도: 11월 22일까지 모두가 쓰던 것. 지금은 관리자가 "지도 고치기" 중일 때만 (브이월드 그림에는 버스 정류장 표시가 없어
+// 정류장 자리를 맞춰 볼 수 없음). 관리자 자신의 브라우저에서만 카카오로 지도 화면을 받음
 async function kakaoImpl() {
   const key = window.TAGOHUB_KAKAO_JS_KEY || "";
   if (!key) throw new Error("키 없음");
@@ -83,28 +131,33 @@ async function kakaoImpl() {
   });
   map.addControl(new K.ZoomControl(), K.ControlPosition.RIGHT);
   K.event.addListener(map, "idle", () => idleCbs.forEach((f) => f()));
-  K.event.addListener(map, "click", () => tapCb && tapCb());
-  let lineObjs = [], dotObjs = [], meObj = null, meRing = null;
+  K.event.addListener(map, "click", (e) => tapCb && tapCb(e && e.latLng ? [e.latLng.getLat(), e.latLng.getLng()] : null));
+  K.event.addListener(map, "rightclick", (e) => fireCtx(e && e.latLng ? [e.latLng.getLat(), e.latLng.getLng()] : null));
+  let lineObjs = new Map(), dotObjs = new Map(), meObj = null, meRing = null;
   const lv = (z) => Math.min(14, Math.max(1, 20 - z));
   return {
     view(lat, lng, z) { map.setLevel(lv(z)); map.setCenter(new K.LatLng(lat, lng)); },
     fit(pts) { if (!pts.length) return; const b = new K.LatLngBounds(); pts.forEach((p) => b.extend(new K.LatLng(p[0], p[1]))); map.setBounds(b, 40, 40, 40, 40); },
     lines(ls) {
-      lineObjs.forEach((o) => o.setMap(null)); lineObjs = [];
-      for (const l of ls) {
+      lineObjs = reconcile(lineObjs, ls, lineKey, (l) => {
         const path = l.pts.map((p) => new K.LatLng(p[0], p[1]));
-        lineObjs.push(new K.Polyline({ map, path, strokeWeight: l.width + 4, strokeColor: "#ffffff", strokeOpacity: 0.9 }));
-        lineObjs.push(new K.Polyline({ map, path, strokeWeight: l.width, strokeColor: l.color, strokeOpacity: 1, strokeStyle: l.dash ? "shortdash" : "solid" }));
-      }
+        // 흰 테두리는 l.casing === false 면 빼고 하나만 (서울 소통 선 수백 개: 그리는 수를 반으로)
+        return [...(l.casing === false ? [] : [new K.Polyline({ map, path, strokeWeight: l.width + 4, strokeColor: "#ffffff", strokeOpacity: 0.9 })]),
+          new K.Polyline({ map, path, strokeWeight: l.width, strokeColor: l.color, strokeOpacity: 1, strokeStyle: l.dash ? "shortdash" : "solid" })];
+      }, (o) => o.forEach((x) => x.setMap(null)));
     },
     dots(ds) {
-      dotObjs.forEach((o) => o.setMap(null));
-      dotObjs = ds.map((d) => new K.CustomOverlay({ map, position: new K.LatLng(d.lat, d.lng), content: dotEl(d), xAnchor: 0.5, yAnchor: 0.5, zIndex: d.label ? 3 : 2, clickable: true }));
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
+        (d) => new K.CustomOverlay({ map, position: new K.LatLng(d.lat, d.lng), content: dotEl(d), xAnchor: 0.5, yAnchor: 0.5, zIndex: d.chevron != null ? 1 : d.label ? 3 : 2, clickable: d.chevron == null }),
+        (o) => o.setMap(null),
+        (o, d) => { const p = o.getPosition(); if (p.getLat() !== d.lat || p.getLng() !== d.lng) o.setPosition(new K.LatLng(d.lat, d.lng)); turnDot(o.getContent(), d); });
     },
     bounds() { const b = map.getBounds(), sw = b.getSouthWest(), ne = b.getNorthEast(); return { s: sw.getLat(), w: sw.getLng(), n: ne.getLat(), e: ne.getLng() }; },
     zoom() { return 20 - map.getLevel(); },
     center() { const c = map.getCenter(); return [c.getLat(), c.getLng()]; },
     relayout() { map.relayout(); },
+    /** 지도 종류: normal 일반 · sky 위성(도로명·지명 함께) */
+    setType(t) { map.setMapTypeId(t === "sky" ? K.MapTypeId.HYBRID : K.MapTypeId.ROADMAP); },
     /** 내 위치 점 (null 이면 지움) + 정확도 원 */
     me(p) {
       if (!p) { meObj?.setMap(null); meRing?.setMap(null); meObj = meRing = null; return; }
@@ -117,36 +170,96 @@ async function kakaoImpl() {
   };
 }
 
+const LEAFLET = "vendor/leaflet-1.9.4/";
+const dark = () => document.documentElement.dataset.theme === "dark";
+
+/**
+ * OpenStreetMap 그림 (브이월드 키가 없거나 브이월드가 안 될 때). 위성 그림은 없음: 키 없이 쓰던 Esri 위성은
+ * 광고 수익이 있는 서비스에서 쓸 수 있는지 불분명해 뺌 (2026-12-09). 위성은 브이월드로만
+ */
+function osmSet(L) {
+  const day = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" });
+  return { vworld: false, day, night: day, sky: day };
+}
+
+/**
+ * 브이월드(국토교통부 공간정보 오픈플랫폼) WMTS 그림: 일반(Base)·야간(midnight)·위성(Satellite)+글자(Hybrid).
+ * 우리나라만 그려져 있어 6단계보다 멀리는 못 봄. 키는 웹 페이지에 들어가는 공개 키(config.js, deploy.ps1)
+ */
+function tileSet(L) {
+  const key = (window.TAGOHUB_VWORLD_KEY || "").replace(/[^A-Za-z0-9-]/g, "");
+  if (!key) return osmSet(L);
+  const url = (layer, ext) => `https://api.vworld.kr/req/wmts/1.0.0/${key}/${layer}/{z}/{y}/{x}.${ext}`;
+  const opt = { minZoom: 6, maxZoom: 19, attribution: "© 브이월드(국토교통부)" };
+  return {
+    vworld: true,
+    day: L.tileLayer(url("Base", "png"), opt),
+    night: L.tileLayer(url("midnight", "png"), opt),
+    sky: L.layerGroup([L.tileLayer(url("Satellite", "jpeg"), opt), L.tileLayer(url("Hybrid", "png"), opt)]),
+  };
+}
+
 async function leafletImpl() {
   const css = document.createElement("link");
-  css.rel = "stylesheet"; css.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+  css.rel = "stylesheet"; css.href = LEAFLET + "leaflet.css";
   document.head.appendChild(css);
-  await loadScript("https://unpkg.com/leaflet@1.9.4/dist/leaflet.js");
+  await loadScript(LEAFLET + "leaflet.js");
   const L = window.L;
-  const map = L.map(el, { zoomControl: true }).setView([START[0], START[1]], 16);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }).addTo(map);
+  // renderer padding 1: 선(노선·길찾기)을 화면 둘레 한 화면씩 더 그려 둠. 기본(0.1)은 지도를 끄는 동안 화면 밖에 있던 부분이 비어 있다가
+  // 손을 떼야 다시 그려져서, 노선 화면에서 지도를 누르고 움직이면 선이 사라졌다 나오는 것처럼 보였음 (2026-11-24)
+  // tapHold: 폰·태블릿에서 꾹 누르면 contextmenu (출발·도착·경유 고르기). 안드로이드 크롬은 브라우저도 contextmenu 를 내서 fireCtx 가 한 번만 받음
+  const map = L.map(el, { zoomControl: true, renderer: L.svg({ padding: 1 }), tapHold: true }).setView([START[0], START[1]], 16);
+  const tiles = tileSet(L);
+  let base = null, type = "normal";
+  /** 지금 지도 종류·밝기에 맞는 그림 층 (브이월드 그림이 안 오면 OpenStreetMap 으로 바꿈) */
+  const paint = () => {
+    const want = type === "sky" ? tiles.sky : dark() ? tiles.night : tiles.day;
+    if (want === base) return;
+    if (base) map.removeLayer(base);
+    base = want.addTo(map);
+  };
+  // 처음 8초 동안 브이월드 그림이 하나도 안 오고 실패만 있으면(키·서비스 주소 문제, 브이월드 고장) OpenStreetMap 으로.
+  // 바다·나라 밖 칸은 원래 그림이 없어 실패하므로 하나라도 오면 그대로 둠
+  if (tiles.vworld) {
+    let loaded = 0, failed = 0;
+    const watch = (layer) => (layer.eachLayer ? layer.eachLayer(watch) : layer.on({ tileload: () => { loaded++; }, tileerror: () => { failed++; } }));
+    [tiles.day, tiles.night, tiles.sky].forEach(watch);
+    setTimeout(() => {
+      if (loaded || !failed) return;
+      if (base) map.removeLayer(base);
+      base = null; Object.assign(tiles, osmSet(L)); paint();
+    }, 8000);
+  }
+  // 웹 설정에서 밝게·어둡게를 바꾸면 지도 그림도 (브이월드 야간 지도)
+  new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   map.on("moveend", () => idleCbs.forEach((f) => f()));
-  map.on("click", () => tapCb && tapCb());
+  map.on("click", (e) => tapCb && tapCb(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null));
+  map.on("contextmenu", (e) => fireCtx(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null));
   const lineLayer = L.layerGroup().addTo(map), dotLayer = L.layerGroup().addTo(map), meLayer = L.layerGroup().addTo(map);
-  let meMark = null, meCircle = null;
+  paint();
+  let meMark = null, meCircle = null, lineObjs = new Map(), dotObjs = new Map();
   return {
     view(lat, lng, z) { map.setView([lat, lng], z); },
     fit(pts) { if (pts.length) map.fitBounds(pts, { padding: [40, 40] }); },
     lines(ls) {
-      lineLayer.clearLayers();
-      for (const l of ls) {
-        L.polyline(l.pts, { color: "#fff", weight: l.width + 4, opacity: 0.9 }).addTo(lineLayer);
-        L.polyline(l.pts, { color: l.color, weight: l.width, dashArray: l.dash ? "6 6" : null }).addTo(lineLayer);
-      }
+      lineObjs = reconcile(lineObjs, ls, lineKey, (l) => [
+        ...(l.casing === false ? [] : [L.polyline(l.pts, { color: "#fff", weight: l.width + 4, opacity: 0.9 }).addTo(lineLayer)]),
+        L.polyline(l.pts, { color: l.color, weight: l.width, dashArray: l.dash ? "6 6" : null }).addTo(lineLayer),
+      ], (o) => o.forEach((x) => lineLayer.removeLayer(x)));
     },
     dots(ds) {
-      dotLayer.clearLayers();
-      for (const d of ds) L.marker([d.lat, d.lng], { icon: L.divIcon({ html: dotEl(d), className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : 0 }).addTo(dotLayer);
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
+        (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
+        (o) => dotLayer.removeLayer(o),
+        // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게)
+        (o, d) => { const p = o.getLatLng(); if (p.lat !== d.lat || p.lng !== d.lng) o.setLatLng([d.lat, d.lng]); turnDot(o._tagoEl, d); });
     },
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },
     zoom() { return map.getZoom(); },
     center() { const c = map.getCenter(); return [c.lat, c.lng]; },
     relayout() { map.invalidateSize(); },
+    /** 지도 종류: normal 일반(어두운 화면이면 야간) · sky 위성(도로명·지명 함께) */
+    setType(t) { type = t === "sky" ? "sky" : "normal"; paint(); },
     me(p) {
       if (!p) { meLayer.clearLayers(); meMark = meCircle = null; return; }
       if (!meMark) {
@@ -157,12 +270,39 @@ async function leafletImpl() {
   };
 }
 
+let pendLines = null, pendDots = null, paintAsked = false;
+function paintSoon() {
+  if (paintAsked) return;
+  paintAsked = true;
+  ready.then((m) => {
+    const run = () => {
+      paintAsked = false;
+      const ls = pendLines, ds = pendDots;
+      pendLines = pendDots = null;
+      if (ls) m.lines(ls);
+      if (ds) m.dots(ds);
+    };
+    // 화면이 숨겨져 있으면 requestAnimationFrame 이 멈춰서 바로 그림
+    if (document.hidden || typeof requestAnimationFrame !== "function") run(); else requestAnimationFrame(run);
+  });
+}
+
+// 지도 종류 (normal 일반 · sky 위성): 이 브라우저에 기억
+const MAPTYPE = "tagohub.mapType";
+let mapType = "normal";
+try { mapType = localStorage.getItem(MAPTYPE) === "sky" ? "sky" : "normal"; } catch (e) { /* 못 읽음 */ }
+
+/** 지도 고치기 중인지 (edits.js editing 과 같은 저장 칸, 관리자만 켤 수 있음). 켜고 끌 때 edits.js 가 페이지를 다시 읽어 지도를 바꿈 */
+const editingMap = () => { try { return sessionStorage.getItem("tagohub.editing") === "1"; } catch (e) { return false; } };
+
 const ready = (async () => {
   // 크기가 생긴 뒤에 지도를 만듦
   while (!el.isConnected || el.clientWidth === 0) await new Promise((r) => setTimeout(r, 100));
-  try { impl = await kakaoImpl(); } catch (e) { el.innerHTML = ""; impl = await leafletImpl(); }
+  if (!editingMap()) impl = await leafletImpl();
+  else try { impl = await kakaoImpl(); } catch (e) { el.innerHTML = ""; impl = await leafletImpl(); }
   new ResizeObserver(() => impl.relayout()).observe(el);
   el.appendChild(locBtn);
+  if (mapType !== "normal") impl.setType(mapType);
   if (myPos) impl.me(myPos);
   if (pendingView) { const v = pendingView; pendingView = null; v(); }
   return impl;
@@ -228,12 +368,30 @@ export const MapView = {
   mount(container) { if (el.parentElement !== container) { container.appendChild(el); impl?.relayout(); } },
   view(lat, lng, z) { if (impl) impl.view(lat, lng, z); else pendingView = () => impl.view(lat, lng, z); },
   fit(pts) { if (impl) impl.fit(pts); else pendingView = () => impl.fit(pts); },
-  lines(ls) { ready.then((m) => m.lines(ls)); },
-  dots(ds, onDot) { dotCb = onDot || null; ready.then((m) => m.dots(ds)); },
-  clear() { dotCb = null; tapCb = null; ready.then((m) => { m.lines([]); m.dots([]); }); },
+  // 그리기는 다음 화면 갱신 때 한 번만 (자료가 잇달아 오면 마지막 것만 그림: 정류장·소통 속도·자전거·주차장·편의시설이 따로 옴)
+  lines(ls) { pendLines = ls; paintSoon(); },
+  dots(ds, onDot) { dotCb = onDot || null; pendDots = ds; paintSoon(); },
+  clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; paintSoon(); },
   onTap(f) { tapCb = f; },
+  /** 오른쪽 클릭·꾹 누르기 [위도, 경도] (앱 전체에서 하나, clear 로 지워지지 않음) */
+  onContext(f) { ctxCb = f; },
   /** 지도를 옮기거나 확대할 때마다 (돌려준 함수로 그만 받기) */
   onIdle(f) { idleCbs.push(f); return () => { idleCbs = idleCbs.filter((x) => x !== f); }; },
+  /** 지도를 옮기지 않고 그림을 다시 (고친 정류장 위치를 바로 보이게) */
+  redraw() { idleCbs.forEach((f) => f()); },
   bounds() { return impl ? impl.bounds() : null; },
+  /** 지금 화면에서 1px 이 몇 m 인지 (모르면 null) */
+  metersPerPx() {
+    const b = impl ? impl.bounds() : null;
+    if (!b || !el.clientWidth) return null;
+    return ((b.e - b.w) * 111000 * Math.cos((((b.s + b.n) / 2) * Math.PI) / 180)) / el.clientWidth;
+  },
   zoom() { return impl ? impl.zoom() : 0; },
+  /** 지도 종류 normal · sky */
+  mapType() { return mapType; },
+  setMapType(t) {
+    mapType = t === "sky" ? "sky" : "normal";
+    try { localStorage.setItem(MAPTYPE, mapType); } catch (e) { /* 못 씀 */ }
+    if (impl) impl.setType(mapType);
+  },
 };

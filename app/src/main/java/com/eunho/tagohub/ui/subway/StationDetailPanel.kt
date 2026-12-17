@@ -122,11 +122,13 @@ fun StationDetailPanel(
     /** ★ 자주 가는 곳에 넣기 */
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
+    /** 있으면 머리에 새로고침 단추 (지도 화면: 도착 정보와 지도 열차 위치를 바로 다시 받음) */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val base = MaterialTheme.typography
     val smaller = remember(base) { base.scaled(0.92f) }
     MaterialTheme(colorScheme = MaterialTheme.colorScheme, shapes = MaterialTheme.shapes, typography = smaller) {
-        StationDetailBody(d, c, onClose, refreshKey, onArrivalClick, onUseStation, railStationName, onRailJump, onStationName, neighborResolver, favorite, onFavorite)
+        StationDetailBody(d, c, onClose, refreshKey, onArrivalClick, onUseStation, railStationName, onRailJump, onStationName, neighborResolver, favorite, onFavorite, onRefresh)
     }
 }
 
@@ -164,6 +166,8 @@ private fun StationDetailBody(
     neighborResolver: ((String, List<KricRouteStation>, String?) -> StationIndex.Around?)? = null,
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
+    /** 있으면 머리에 새로고침 단추 (지도 화면: 도착 정보와 지도 열차 위치를 바로 다시 받음) */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val tab by d.tab.collectAsStateWithLifecycle()
     val infoTab by d.infoTab.collectAsStateWithLifecycle()
@@ -210,6 +214,7 @@ private fun StationDetailBody(
                 }
             }
             Spacer(Modifier.width(10.dp))
+            onRefresh?.let { com.eunho.tagohub.ui.map.RefreshButton(it) }
             if (onFavorite != null) {
                 androidx.compose.material3.IconButton(onClick = onFavorite) {
                     Icon(
@@ -364,13 +369,68 @@ private fun stationOperatorLabel(operator: String): String = when {
 @Composable
 private fun FacilitiesTab(d: StationDetail) {
     val facilities by d.facilities.collectAsStateWithLifecycle()
-    if (facilities.isEmpty()) {
+    // 서울교통공사 역이면 승강기 실시간 가동 현황 (멈춘 것만 위에 따로)
+    val lifts by androidx.compose.runtime.produceState(emptyList<com.eunho.tagohub.data.SeoulTopis.Lift>(), d.group.name) {
+        value = runCatching { com.eunho.tagohub.data.SeoulTopis.liftsAt(d.group.name) }.getOrDefault(emptyList())
+    }
+    val fastExit by androidx.compose.runtime.produceState(emptyList<com.eunho.tagohub.data.FastExit.Group>(), d.group.name) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.eunho.tagohub.data.FastExit.at(d.group.name) }.getOrDefault(emptyList()) }
+    }
+    if (facilities.isEmpty() && lifts.isEmpty() && fastExit.isEmpty()) {
         MessageBox("등록된 역 편의정보가 없어요.")
         return
     }
     Column(Modifier.fillMaxSize()) {
         StationInfoCard(d)
         LazyColumn(Modifier.weight(1f)) {
+            if (lifts.isNotEmpty()) {
+                val stopped = lifts.filter { !it.ok }
+                item(key = "lift-head") {
+                    Text(
+                        "승강기 실시간",
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = subwayLineColor(d.group.displayLines.first()),
+                    )
+                }
+                item(key = "lift-sum") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            if (stopped.isEmpty()) "${lifts.size}대 모두 운행 중" else "${lifts.size}대 중 ${stopped.size}대 보수 중",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (stopped.isEmpty()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                        )
+                        Text("서울교통공사 · 5분마다 갱신", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                items(stopped, key = { "lift-" + it.kind + it.place + it.section }) { l ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text("${l.kindName} · 보수 중", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
+                        Text(listOf(l.place, l.section).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+            if (fastExit.isNotEmpty()) {
+                item(key = "fast-head") {
+                    Text(
+                        "빠른 하차",
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = subwayLineColor(d.group.displayLines.first()),
+                    )
+                }
+                items(fastExit, key = { "fast-" + it.title }) { g ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(g.title, style = MaterialTheme.typography.labelMedium)
+                        Text(g.text, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
             facilities.groupBy { it.category }.forEach { (category, records) ->
                 item(key = "facility-$category") {
                     Text(
@@ -628,7 +688,7 @@ private fun TrainTrack(rows: List<SubwayArrival>, now: LocalDateTime, here: Stri
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.width(76.dp)) {
                         Text(a.current ?: "위치 확인 중", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(a.dest?.let { "${it}행" } ?: a.lineText, fontSize = 11.sp, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(a.dest?.let { "${it}행" } ?: a.lineText, fontSize = 12.sp, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box(Modifier.size(12.dp).background(color, androidx.compose.foundation.shape.CircleShape))
                     Box(Modifier.weight(1f).height(4.dp).background(color.copy(alpha = 0.45f)))
@@ -739,6 +799,7 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
         val schedule by d.schedule.collectAsStateWithLifecycle()
         val kricSchedule by d.kricTimetable.collectAsStateWithLifecycle()
         val kricStops by d.kricStops.collectAsStateWithLifecycle()
+        val noSaturday by d.noSaturday.collectAsStateWithLifecycle()
         val lineColor = subwayLineColor(line.routeName)
         Column(Modifier.fillMaxSize()) {
             SingleChoiceSegmentedButtonRow(
@@ -756,8 +817,15 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                     }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(DayType.entries) { t ->
-                    FilterChip(selected = t == day, onClick = { c.setDay(d, t) }, label = { Text(t.label) })
+                // 토요일 시간표가 따로 없는 역(서울 등): "평일 / 토요일·휴일" 둘 (열차별 시간표는 그대로 셋)
+                val shown = if (noSaturday && source == SubwayTimetableSource.Tago) listOf(DayType.Weekday, DayType.Sunday) else DayType.entries
+                items(shown) { t ->
+                    val merged = noSaturday && source == SubwayTimetableSource.Tago && t == DayType.Sunday
+                    FilterChip(
+                        selected = t == day || (merged && day == DayType.Saturday),
+                        onClick = { c.setDay(d, t) },
+                        label = { Text(if (merged) "토요일·휴일" else t.label) },
+                    )
                 }
             }
             if (source == SubwayTimetableSource.Tago) {
@@ -781,7 +849,12 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                     onRetry = { c.loadSchedule(d) },
                     isEmpty = { it.isEmpty() },
                     emptyText = "이 조건의 시간표가 없어요. 종착역이면 반대 방향을 확인하세요.",
-                ) { list -> TimetableBoard(list, lineColor, live = day == DayType.today()) }
+                ) { list ->
+                    // 토요일·휴일을 하나로 보이는 역이면 토요일에 "토요일·휴일"을 골라도 오늘 시간표
+                    val weekend = setOf(DayType.Saturday, DayType.Sunday)
+                    val today = DayType.today()
+                    TimetableBoard(list, lineColor, live = day == today || (noSaturday && day in weekend && today in weekend))
+                }
             } else {
                 LoadView(
                     kricSchedule,

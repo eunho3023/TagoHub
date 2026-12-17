@@ -68,6 +68,7 @@ object SegmentTimes {
     }
 
     fun init(root: File) {
+        // 저장 위치가 바뀌면 이전 위치에서 읽은 표본·차량 기록과 아직 안 쓴 줄은 버린다
         synchronized(lock) {
             dir = File(root, "seg_times").apply { mkdirs() }
             pending.clear()

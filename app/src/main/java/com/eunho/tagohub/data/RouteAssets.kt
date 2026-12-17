@@ -2,7 +2,7 @@ package com.eunho.tagohub.data
 
 import android.content.Context
 
-/** 앱 안 서울 노선 모양 (assets/bus_route_shapes.tsv, 서울시 TBIS 경유노드). 서울 API 를 부르지 않고 바로 그린다 */
+/** 앱 안 서울·인천 노선 모양 (assets/bus_route_shapes.tsv 서울시 TBIS 경유노드, bus_route_shapes_ic.tsv 인천). 지역 API 를 부르지 않고 바로 그린다 */
 object RouteShapes {
     private const val FILE = "bus_route_shapes.tsv"
     @Volatile private var cache: Map<String, List<LatLng>>? = null
@@ -37,6 +37,25 @@ object RouteShapes {
             cache ?: runCatching { parse(context.assets.open(FILE).bufferedReader().readText()) }.getOrDefault(emptyMap()).also { cache = it }
         }
         return all[routeId.removePrefix("SEB")]
+    }
+
+    /**
+     * 공공 자료로 만든 지역 노선 모양 (2026-12-01). 줄 첫 칸이 앱 id:
+     * 인천 assets/bus_route_shapes_ic.tsv (인천 BIS 링크 + 국가교통정보센터 표준노드링크 도로 모양),
+     * 대구 assets/bus_route_shapes_dg.tsv (대구 버스 도로를 먼저 고른 표준노드링크 도로로 정류장 사이를 이음)
+     */
+    private val REGION_FILES = mapOf("ICB" to "bus_route_shapes_ic.tsv", "DGB" to "bus_route_shapes_dg.tsv")
+    private val regionCache = java.util.concurrent.ConcurrentHashMap<String, Map<String, List<LatLng>>>()
+
+    /** 공공 자료 노선 모양이 있는 지역의 노선 (인천·대구) */
+    fun isRegionFile(routeId: String) = REGION_FILES.keys.any { routeId.startsWith(it) }
+
+    fun regionFile(context: Context, routeId: String): List<LatLng>? {
+        val (prefix, file) = REGION_FILES.entries.firstOrNull { routeId.startsWith(it.key) } ?: return null
+        val all = regionCache.getOrPut(prefix) {
+            runCatching { parse(context.assets.open(file).bufferedReader().readText()) }.getOrDefault(emptyMap())
+        }
+        return all[routeId]
     }
 }
 

@@ -1,0 +1,59 @@
+// 지도 그림 맞추기 (화면 없음: map.js 가 쓰고, 테스트도 불러옴)
+// ── 그린 것 저장해 두고 다시 쓰기 ──
+// 예전엔 지도를 옮기거나 자료가 올 때마다 점(정류장 최대 400개·자전거·주차장·편의시설)과 선(서울 소통 최대 180개 × 2겹)을
+// 전부 지우고 새로 만들어서, 그동안 카카오 지도 그림(타일)이 늦게 뜨고 서울처럼 점이 많은 곳에서 버벅였음.
+// 이제 모양이 같은 것은 그대로 두고, 새로 생긴 것만 만들고 없어진 것만 지움
+/** 점 열쇠: 모양을 정하는 값 (같으면 그대로 둠) */
+// 입체 버스는 번호·이름표·진행 방향(15도 단위)까지: 빠져 있어 자리가 그대로인 버스는 이름표가 바뀌어도 예전 그림이 남았음
+// (줌 15 아래에서 이름표 없이 그린 버스가 확대해도 이름표 없이 남다가, 버스가 움직이면 생겼다 없어졌다 함, 2026-11-25)
+const bus3dKey = (b) => (b ? [b.no, b.caption || "", b.dir != null && Number.isFinite(b.dir) ? Math.round(b.dir / 15) : ""].join("/") : "");
+export const dotKey = (d) => [d.id, d.lat, d.lng, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, d.dir, d.arrow, d.chevron, bus3dKey(d.bus3d)].join("|");
+/**
+ * 움직이는 점 열쇠: 위치를 뺀 모양만. id 가 있는 점은 자리가 바뀌어도 같은 그림을 옮겨 씀 ([reconcile] 의 move).
+ * 예전엔 달리는 열차·버스가 2초마다 지워지고 새로 만들어져, 누르는 사이 바뀌면 눌러도 아무 반응이 없었음 (2026-12-08)
+ */
+// 진행 방향은 있는지만 (각도가 바뀌면 옮길 때 화살표만 돌림: map.js turnDot)
+const hasDir = (v) => (v != null && Number.isFinite(v) ? 1 : 0);
+export const dotShapeKey = (d) => [d.id, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, hasDir(d.dir), d.arrow, d.chevron,
+  d.bus3d ? [d.bus3d.no, d.bus3d.caption || "", d.bus3d.train ? 1 : 0, hasDir(d.bus3d.dir)].join("/") : ""].join("|");
+/** 이번 그리기의 점 열쇠 함수: id 가 처음 나온 점은 위치 뺀 열쇠, id 가 없거나 겹치면 위치까지 (서로 다른 점이 하나로 합쳐지지 않게) */
+export function dotKeys() {
+  const seen = new Set();
+  return (d) => (d.id != null && d.id !== "" && !seen.has(d.id) && seen.add(d.id) ? "m|" + dotShapeKey(d) : dotKey(d));
+}
+/** 선 열쇠: 색·굵기·점선·모든 꼭짓점 */
+export const lineKey = (l) => [l.color, l.width, l.dash ? 1 : 0, l.casing === false ? 0 : 1, l.pts.map((p) => p[0].toFixed(6) + "," + p[1].toFixed(6)).join(";")].join("|");
+/**
+ * 지난번 [prev] (열쇠 → 그린 것) 와 이번 [items] 를 맞춤: 같은 열쇠는 다시 쓰고, 새것만 [make], 남은 것은 [remove]. 이번 것을 돌려줌.
+ * [move]: 다시 쓰는 것에 이번 내용(자리 등)을 알려 줌 (위치 뺀 열쇠로 맞춘 점)
+ */
+export function reconcile(prev, items, keyOf, make, remove, move = null) {
+  const next = new Map();
+  for (const it of items) {
+    const k = keyOf(it);
+    if (next.has(k)) continue;
+    const old = prev.get(k);
+    if (old !== undefined) { next.set(k, old); prev.delete(k); if (move) move(old, it); } else next.set(k, make(it));
+  }
+  for (const o of prev.values()) remove(o);
+  return next;
+}
+
+/** 점이 이보다 많으면 솎음 (서울 줌 15: 정류장 400·공영자전거 151·편의시설 146 = 697개에 확대·축소 뒤 0.68초 멈춤) */
+export const THIN_OVER = 300;
+/**
+ * 빽빽한 점 솎기: [ds] 가 [over] 개보다 많으면 화면 [cellPx]px 칸마다 처음 점 하나만 (앞에 있는 점이 먼저).
+ * 고른 점(위에 이름이 뜨는 labelUp: 고른 정류장)은 늘 남김. [mpp]: 1px 이 몇 m
+ */
+export function thinDots(ds, mpp, cellPx = 22, over = THIN_OVER) {
+  if (!mpp || ds.length <= over) return ds;
+  const cell = mpp * cellPx, seen = new Set(), out = [];
+  for (const d of ds) {
+    if (d.labelUp) { out.push(d); continue; }
+    const k = Math.floor((d.lat * 110540) / cell) + ":" + Math.floor((d.lng * 111320 * Math.cos((d.lat * Math.PI) / 180)) / cell);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(d);
+  }
+  return out;
+}

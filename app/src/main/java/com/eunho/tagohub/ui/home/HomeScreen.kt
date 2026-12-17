@@ -44,6 +44,14 @@ import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Traffic
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material.icons.outlined.Work
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.Umbrella
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.WbCloudy
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,9 +65,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,39 +94,43 @@ import com.eunho.tagohub.ui.theme.busRouteColor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 아래 탭: 홈·대중교통(버스·지하철·기차·고속시외·항공)·지도·내비게이션·설정 */
+/** 아래 탭: 홈(지도)·대중교통(버스·지하철·기차·고속시외·항공)·내비게이션·설정 */
 enum class AppTab(val label: String, val icon: ImageVector) {
     Home("홈", Icons.Outlined.Home),
     Transit("대중교통", Icons.Outlined.DirectionsTransit),
-    Map("지도", Icons.Outlined.Map),
     Navi("길찾기", Icons.Outlined.Directions),
     Settings("설정", Icons.Outlined.Settings),
 }
 
+/** 아래 메뉴 높이 (광고 배너 최대 높이도 같음) */
+const val NAV_HEIGHT_DP = 70
+
 @Composable
 fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
         Column {
-            Row(Modifier.fillMaxWidth().height(70.dp)) {
+            // 광고: 메뉴와 같은 너비, 높이는 메뉴 높이(70dp)까지. 메뉴를 가리지 않고 그 위 칸에 (메뉴는 그대로 눌림)
+            com.eunho.tagohub.ui.common.AdBanner(maxHeightDp = NAV_HEIGHT_DP)
+            Row(Modifier.fillMaxWidth().height(NAV_HEIGHT_DP.dp)) {
                 AppTab.entries.forEach { tab ->
                     val on = tab == active
-                    val tint = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     Column(
                         Modifier.weight(1f).fillMaxSize().clickable(role = Role.Tab) { onSelect(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        // 고른 탭은 아이콘 뒤에 잉크색 알약 (다크에서는 밝은 알약)
+                        // 고른 탭은 아이콘 뒤에 옅은 파란 알약
                         Box(
                             Modifier
                                 .size(width = 54.dp, height = 30.dp)
-                                .background(if (on) MaterialTheme.colorScheme.onSurface else Color.Transparent, RoundedCornerShape(15.dp)),
+                                .background(Color.Transparent, RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 tab.icon,
                                 contentDescription = null,
-                                tint = if (on) MaterialTheme.colorScheme.surface else tint,
+                                tint = tint,
                                 modifier = Modifier.size(21.dp),
                             )
                         }
@@ -136,179 +153,281 @@ fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier 
 
 private class Tile(val label: String, val icon: ImageVector, val light: Color, val dark: Color, val onClick: () -> Unit)
 
+/** 홈 위쪽 카드: 검색 (누르면 전체 화면 검색). 지도 위에 떠 있음. 앱 이름은 설정으로, 날씨는 지도 버튼 아래 [WeatherPill] 로 옮김 */
+@Composable
+fun HomeTopCard(modifier: Modifier = Modifier) {
+    Surface(
+        modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = com.eunho.tagohub.ui.theme.glassColor(),
+        shadowElevation = 2.dp,
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Box(Modifier.riseIn(0)) { SearchBarButton() }
+        }
+    }
+}
+
 /**
- * 첫 화면: "어디로 가시나요?" 검색(결과도 이 화면 안에), 교통수단 타일(대중교통 · 자동차), 집·회사, 자주 가는 곳(즐겨찾기 정류장의 실시간 도착).
- * 검색어를 쓰면 타일 대신 결과를 보여 주고, 결과를 눌러야 지도가 열린다.
+ * 홈 지도 버튼(레이어) 아래: 내 위치의 지금 날씨 아이콘·기온과 미세먼지 등급 색 (기상청 초단기실황·초단기예보·에어코리아, data/HomeWeather.kt).
+ * 폭은 지도 버튼과 같고 세로로 길게. 누르면 현 위치 날씨 자세히. 위치 권한이 없거나 못 받으면 안 보임
  */
 @Composable
-fun HomeScreen(
+fun WeatherPill(modifier: Modifier = Modifier) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val now by androidx.compose.runtime.produceState<com.eunho.tagohub.data.HomeWeather.Now?>(null) {
+        while (true) {
+            if (com.eunho.tagohub.ui.bus.hasLocationPermission(context)) {
+                val loc = com.eunho.tagohub.ui.bus.lastKnownLocation(context) ?: com.eunho.tagohub.ui.bus.currentLocation(context)
+                if (loc != null) value = runCatching { com.eunho.tagohub.data.HomeWeather.now(loc.latitude, loc.longitude) }.getOrNull() ?: value
+            }
+            kotlinx.coroutines.delay(10 * 60_000L)
+        }
+    }
+    val n = now ?: return
+    var open by rememberSaveable { mutableStateOf(false) }
+    val night = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Seoul")).hour.let { it < 6 || it >= 19 }
+    val (icon, tint) = weatherIcon(n.rain, n.detail?.sky, night)
+    val temp = n.temp?.let { "${Math.round(it)}°" } ?: "–"
+    val desc = listOfNotNull("현 위치 날씨", n.detail?.sky ?: n.rain, n.temp?.let { "기온 ${Math.round(it)}도" }, n.air?.let { "미세먼지 $it" }).joinToString(", ")
+    Surface(
+        onClick = { open = true },
+        modifier = modifier.width(40.dp).semantics { contentDescription = desc },
+        shape = RoundedCornerShape(20.dp),
+        color = androidx.compose.material3.FloatingActionButtonDefaults.containerColor,
+        contentColor = androidx.compose.material3.contentColorFor(androidx.compose.material3.FloatingActionButtonDefaults.containerColor),
+        shadowElevation = 3.dp,
+    ) {
+        Column(Modifier.padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            Text(temp, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+            if (n.air != null) {
+                Box(Modifier.width(32.dp).background(airColor(n.air), RoundedCornerShape(8.dp)).padding(vertical = 2.dp), contentAlignment = Alignment.Center) {
+                    Text("미세", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+    }
+    if (open) WeatherDialog(n, night) { open = false }
+}
+
+/** 미세먼지 등급 색 (좋음 파랑 · 보통 초록 · 나쁨 주황 · 매우 나쁨 빨강) */
+internal fun airColor(grade: String?): Color = when (grade) {
+    "좋음" -> Color(0xFF2F7FE0)
+    "보통" -> Color(0xFF2E9B57)
+    "나쁨" -> Color(0xFFE8812A)
+    "매우 나쁨" -> Color(0xFFD7262E)
+    else -> Color(0xFF8A94A6)
+}
+
+/** 강수 형태·하늘 상태·밤낮 → 아이콘과 색 */
+internal fun weatherIcon(rain: String?, sky: String?, night: Boolean): Pair<ImageVector, Color> = when {
+    rain != null && "눈" in rain -> androidx.compose.material.icons.Icons.Filled.AcUnit to Color(0xFF5B9BD5)
+    rain != null -> androidx.compose.material.icons.Icons.Filled.Umbrella to Color(0xFF3D6FD8)
+    sky == "맑음" && night -> androidx.compose.material.icons.Icons.Filled.NightsStay to Color(0xFF6B6FC8)
+    sky == "맑음" -> androidx.compose.material.icons.Icons.Filled.WbSunny to Color(0xFFF2A516)
+    sky == "구름많음" -> androidx.compose.material.icons.Icons.Filled.WbCloudy to Color(0xFF9AA6B8)
+    sky == "흐림" -> androidx.compose.material.icons.Icons.Filled.Cloud to Color(0xFF8592A6)
+    else -> androidx.compose.material.icons.Icons.Filled.Thermostat to Color(0xFF8592A6)
+}
+
+/** 현 위치 날씨 자세히: 하늘·기온·체감·습도·강수량·바람, 미세먼지·초미세먼지 값과 등급, 기준 시각·출처 */
+@Composable
+private fun WeatherDialog(n: com.eunho.tagohub.data.HomeWeather.Now, night: Boolean, onClose: () -> Unit) {
+    val w = com.eunho.tagohub.data.HomeWeather
+    val d = n.detail
+    val o = d?.obs
+    val a = d?.air
+    val (icon, tint) = weatherIcon(n.rain, d?.sky, night)
+    fun num(v: Double) = if (v % 1.0 == 0.0) v.toInt().toString() else "%.1f".format(v)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("닫기") } },
+        title = { Text("현 위치 날씨") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(n.temp?.let { "${num(Math.round(it * 10) / 10.0)}°" } ?: "–", fontSize = 28.sp, fontWeight = FontWeight.Black)
+                        listOfNotNull(d?.sky, n.rain).joinToString(" · ").ifBlank { null }?.let { Text(it, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    }
+                }
+                val rows = buildList {
+                    w.feelsLike(o?.temp, o?.wind)?.let { add("체감 온도" to "${num(Math.round(it * 10) / 10.0)}°") }
+                    o?.humidity?.let { add("습도" to "$it%") }
+                    o?.rain1h?.let { add("1시간 강수량" to "${num(it)}mm") }
+                    o?.wind?.let { add("바람" to listOfNotNull(w.windName(o.windDeg), "${num(it)}m/s").joinToString(" ")) }
+                }
+                rows.forEach { (k, v) -> WeatherRow(k, v) }
+                if (a != null) {
+                    androidx.compose.material3.HorizontalDivider()
+                    WeatherRow("미세먼지", listOfNotNull(a.pm10?.let { "${num(it)}㎍/㎥" }, a.pm10Grade ?: a.grade.takeIf { a.pm10 == null && a.pm25 == null }).joinToString(" · "), airColor(a.pm10Grade ?: a.grade))
+                    if (a.pm25 != null) WeatherRow("초미세먼지", "${num(a.pm25)}㎍/㎥ · ${a.pm25Grade}", airColor(a.pm25Grade))
+                    a.station?.let { WeatherRow("측정소", listOfNotNull(it, a.time).joinToString(" · ")) }
+                }
+                Text(
+                    listOfNotNull(d?.baseTime?.let { "$it 기준" }, "기상청 초단기실황·예보, 에어코리아").joinToString(" · "),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun WeatherRow(label: String, value: String, valueColor: Color? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = valueColor ?: MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/**
+ * 홈 아래 시트: 지도 위에 떠 있고 손으로 끌어 올리고 내린다.
+ * 끝까지 내리면 손잡이와 제목만 남아 지도가 거의 다 보이고, 올리면 실시간 도착·바로가기·즐겨찾기·최근이 펼쳐진다.
+ * 목록을 맨 위에서 더 내리면 시트가 내려가고, 위로 밀면 시트가 먼저 올라간 뒤 목록이 움직인다.
+ */
+@Composable
+fun HomeSheet(
     vm: MapViewModel,
     search: SearchActions,
     onOpenMap: (MapMode) -> Unit,
     onOpenTab: (AppTab) -> Unit,
-    onOpenTransit: (TransitMode) -> Unit,
-    onOpenPage: (ModeJump.Kind) -> Unit,
     onGoTo: (SavedPlace) -> Unit,
     onFavorite: (Favorite) -> Unit,
-    modifier: Modifier = Modifier,
+    maxHeight: androidx.compose.ui.unit.Dp,
 ) {
-    val dark = LocalDarkTheme.current
-    val unusedTiles = listOf(
-        Tile("버스", Icons.Outlined.DirectionsBus, Color(0xFF1F7A4A), Color(0xFF1F7A4A)) { onOpenTransit(TransitMode.Bus) },
-        Tile("지하철", Icons.Outlined.DirectionsSubway, Color(0xFF4B5563), Color(0xFF556070)) { onOpenTransit(TransitMode.Subway) },
-        Tile("기차", Icons.Outlined.Train, Color(0xFF1B3E8A), Color(0xFF2F55B5)) { onOpenTransit(TransitMode.Train) },
-        Tile("고속·시외", Icons.Outlined.AirportShuttle, Color(0xFF0A7E8C), Color(0xFF0A7E8C)) { onOpenTransit(TransitMode.Coach) },
-        Tile("항공", Icons.Outlined.Flight, Color(0xFFA85F0E), Color(0xFFA85F0E)) { onOpenTransit(TransitMode.Air) },
-    )
-    val road = listOf(
-        Tile("길찾기", Icons.Outlined.Directions, Color(0xFF294653), Color(0xFF3A6073)) { onOpenTab(AppTab.Navi) },
-        Tile(ModeJump.Kind.Road.label, Icons.Outlined.Traffic, Color(0xFF8A4B1F), Color(0xFF8A4B1F)) { onOpenPage(ModeJump.Kind.Road) },
-        Tile("지도", Icons.Outlined.Map, Color(0xFF294653), Color(0xFF3A6073)) { onOpenTab(AppTab.Map) },
-    )
-    // 검색은 전체 화면 검색에서 하므로 홈 카드는 늘 접힌 모양
-    val blank = true
-    // 시트 안에서 「즐겨찾기」「최근」 칸을 누르면 그 구역으로 내려감
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    // 시트 높이(dp): 접힘 · 중간 · 펼침
+    val peek = 96f
+    val full = (maxHeight.value * 0.86f).coerceAtLeast(peek + 160f)
+    val mid = (maxHeight.value * 0.5f).coerceIn(peek + 80f, full)
+    val snaps = listOf(peek, mid, full)
+    var h by rememberSaveable { androidx.compose.runtime.mutableFloatStateOf(-1f) }
+    if (h < 0f) h = mid
+    h = h.coerceIn(peek, full)
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val sheetScroll = rememberScrollState()
-    val sheetScope = androidx.compose.runtime.rememberCoroutineScope()
     var recentY by remember { mutableStateOf(0) }
     var favY by remember { mutableStateOf(0) }
-    var sheetExpanded by rememberSaveable { mutableStateOf(false) }
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            // 위 카드: 앱 이름 + 검색 (검색어를 쓰면 결과가 이 안에 나오고 카드가 화면을 채움)
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = if (blank) RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp) else androidx.compose.ui.graphics.RectangleShape,
-                shadowElevation = if (blank) 6.dp else 0.dp,
-                modifier = Modifier.fillMaxWidth().then(if (blank) Modifier else Modifier.weight(1f)),
+
+    fun settle(velocity: Float) {
+        val target = when {
+            velocity > 900f -> snaps.lastOrNull { it < h - 1f } ?: peek      // 아래로 휙 → 한 단계 내림
+            velocity < -900f -> snaps.firstOrNull { it > h + 1f } ?: full    // 위로 휙 → 한 단계 올림
+            else -> snaps.minBy { kotlin.math.abs(it - h) }
+        }
+        scope.launch { androidx.compose.animation.core.animate(h, target) { v, _ -> h = v } }
+    }
+    fun expandThen(scrollTo: () -> Int) {
+        scope.launch {
+            androidx.compose.animation.core.animate(h, full) { v, _ -> h = v }
+            sheetScroll.animateScrollTo(scrollTo())
+        }
+    }
+    // 목록 스크롤과 시트 끌기를 이어 줌
+    val nested = remember(peek, full) {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y >= 0f || h >= full) return androidx.compose.ui.geometry.Offset.Zero
+                val next = (h - available.y / density).coerceAtMost(full)
+                val used = next - h
+                h = next
+                return androidx.compose.ui.geometry.Offset(0f, -used * density)
+            }
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                if (available.y <= 0f || h <= peek) return androidx.compose.ui.geometry.Offset.Zero
+                val next = (h - available.y / density).coerceAtLeast(peek)
+                val used = h - next
+                h = next
+                return androidx.compose.ui.geometry.Offset(0f, used * density)
+            }
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                if (snaps.any { kotlin.math.abs(it - h) < 1f }) return androidx.compose.ui.unit.Velocity.Zero
+                settle(available.y)
+                return available
+            }
+        }
+    }
+    val drag = androidx.compose.foundation.gestures.rememberDraggableState { delta -> h = (h - delta / density).coerceIn(peek, full) }
+
+    Surface(
+        Modifier.fillMaxWidth().height(h.dp),
+        color = com.eunho.tagohub.ui.theme.glassColor(),
+        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
+        shadowElevation = 2.dp,
+    ) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            // 손잡이 + 제목: 끌어서 올리고 내림, 누르면 접기 ↔ 중간
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .draggable(drag, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> settle(v) })
+                    .clickable(role = Role.Button) {
+                        val target = if (h > peek + 1f) peek else mid
+                        scope.launch { androidx.compose.animation.core.animate(h, target) { v, _ -> h = v } }
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Column(
-                    Modifier.fillMaxWidth().then(if (blank) Modifier else Modifier.verticalScroll(rememberScrollState())),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp, bottom = if (blank) 14.dp else 16.dp)) {
-                        if (blank) {
-                            BrandHeader(Modifier.riseIn(0))
-                            Spacer(Modifier.height(12.dp))
-                        }
-                        // 누르면 전체 화면 검색 (분류·집/회사·최근 기록, 결과도 그 화면에서)
-                        Box(Modifier.riseIn(2)) { SearchBarButton() }
+                Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("지금 오는 버스", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("내 주변 정류장 · 즐겨찾기 · 최근 목적지", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            if (blank) {
-                // 가운데: 내 위치 주변 지도 (누르면 지도 탭). 위치를 모르면 빈 배경
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    HomeMapPreview({ onOpenTab(AppTab.Map) }, Modifier, fill = true)
-                    // 지도 위에 떠 있는 전환 단추: 시트를 접으면 지도가 넓어지고, 펼치면 다시 좁아진다
-                    Surface(
-                        onClick = { sheetExpanded = !sheetExpanded },
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 14.dp, bottom = 14.dp),
-                    ) {
-                        Row(
-                            Modifier.heightIn(min = 40.dp).padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Outlined.Map, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (sheetExpanded) "지도 크게" else "지도 접기",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                }
-                // 아래 시트: 빠른 이동은 기본 노출, 주변·즐겨찾기·최근은 필요할 때 펼쳐 봄
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-                    shadowElevation = 14.dp,
-                    modifier = Modifier.fillMaxWidth().heightIn(
-                        max = if (sheetExpanded) this@BoxWithConstraints.maxHeight * 0.74f
-                        else (this@BoxWithConstraints.maxHeight * 0.58f).coerceAtLeast(268.dp),
-                    ),
-                ) {
-                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.padding(top = 10.dp, bottom = 12.dp).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
-                        Row(
-                            Modifier.fillMaxWidth().clickable(role = Role.Button) { sheetExpanded = !sheetExpanded }
-                                .padding(horizontal = 20.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text("지금 오는 버스", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-                                Text(
-                                    if (sheetExpanded) "내 주변 정류장 · 즐겨찾기 · 최근 목적지" else "내 주변 정류장의 실시간 도착",
-                                    fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(if (sheetExpanded) "접기" else "더 보기", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        }
-                        Column(
-                            Modifier.widthIn(max = 720.dp).fillMaxWidth().verticalScroll(sheetScroll)
-                                .padding(horizontal = 16.dp).padding(bottom = 16.dp),
-                        ) {
-                            // 시트를 열면 가장 먼저 보이는 정보: 가까운 정류장에 지금 오는 버스
-                            LiveArrivalsCard(
-                                onStop = search.onStop,
-                                onShowMap = { onOpenMap(MapMode.Bus) },
-                                modifier = Modifier.padding(top = 4.dp),
-                            )
-                            ShortcutTiles(
-                                vm, onGoTo, onOpenTab,
-                                onFavorites = {
-                                    sheetExpanded = true
-                                    sheetScope.launch { delay(100); sheetScroll.animateScrollTo(favY) }
-                                },
-                                onRecent = {
-                                    sheetExpanded = true
-                                    sheetScope.launch { delay(100); sheetScroll.animateScrollTo(recentY) }
-                                },
-                                modifier = Modifier.padding(top = 12.dp),
-                            )
-                            if (sheetExpanded) {
-                                Spacer(Modifier.height(14.dp))
-                                Column(Modifier.onGloballyPositioned { recentY = it.positionInParent().y.toInt() }) { RecentChips(onGoTo, Modifier) }
-                                Spacer(Modifier.height(10.dp))
-                                Column(Modifier.onGloballyPositioned { favY = it.positionInParent().y.toInt() }) { Favorites(vm, onFavorite) }
-                                Spacer(Modifier.height(16.dp))
-                                NearbyStops(search.onStop, onShowMap = { onOpenMap(MapMode.Bus) })
-                            }
-                        }
-                    }
-                }
+            Column(
+                Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f)
+                    .nestedScroll(nested)
+                    .verticalScroll(sheetScroll)
+                    .padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            ) {
+                // 시트를 올리면 가장 먼저 보이는 정보: 가까운 정류장에 지금 오는 버스
+                LiveArrivalsCard(
+                    onStop = search.onStop,
+                    onShowMap = { onOpenMap(MapMode.Bus) },
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+                ShortcutTiles(
+                    vm, onGoTo, onOpenTab,
+                    onFavorites = { expandThen { favY } },
+                    onRecent = { expandThen { recentY } },
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Column(Modifier.onGloballyPositioned { recentY = it.positionInParent().y.toInt() }) { RecentChips(onGoTo, Modifier) }
+                Spacer(Modifier.height(10.dp))
+                Column(Modifier.onGloballyPositioned { favY = it.positionInParent().y.toInt() }) { Favorites(vm, onFavorite) }
+                Spacer(Modifier.height(16.dp))
+                NearbyStops(search.onStop, onShowMap = { onOpenMap(MapMode.Bus) })
             }
         }
     }
 }
 
-/** 위쪽 로고: 환승 경로 마크 + 앱 이름 */
+/** 위쪽 로고: 앱 아이콘(접힌 지도 + 위치 핀) + 앱 이름 */
 @Composable
-internal fun BrandHeader(modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}) {
-    val accent = MaterialTheme.colorScheme.primary
+internal fun BrandHeader(modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}, trailing: (@Composable () -> Unit)? = null) {
     Row(modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        androidx.compose.foundation.Canvas(Modifier.size(34.dp)) {
-            val u = size.width / 48f
-            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 6f * u, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round)
-            val path = androidx.compose.ui.graphics.Path().apply {
-                moveTo(10f * u, 11f * u); lineTo(24f * u, 11f * u); lineTo(24f * u, 25f * u); lineTo(39f * u, 25f * u)
-                moveTo(24f * u, 25f * u); lineTo(24f * u, 38f * u)
-            }
-            drawPath(path, accent, style = stroke)
-            drawCircle(Color(0xFF13887E), 4.5f * u, androidx.compose.ui.geometry.Offset(10f * u, 11f * u))
-            drawCircle(Color(0xFFF0A33A), 4.5f * u, androidx.compose.ui.geometry.Offset(39f * u, 25f * u))
-            drawCircle(accent, 4.5f * u, androidx.compose.ui.geometry.Offset(24f * u, 38f * u))
+        // 아이콘 그림은 둘레에 여백이 있어 조금 크게 그리고 잘라 냄
+        Box(Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(com.eunho.tagohub.R.drawable.ic_launcher),
+                contentDescription = null,
+                modifier = Modifier.requiredSize(42.dp),
+            )
         }
         Spacer(Modifier.width(10.dp))
         Column {
-            Text("TagoHub", fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.3).sp, color = MaterialTheme.colorScheme.onSurface)
-            Text("한 번에 연결되는 교통 정보", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("타볼까", fontSize = 18.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.3).sp, color = MaterialTheme.colorScheme.onSurface)
+            Text("원하는 곳 어디든지! 모두가 함께 만들어가는 지도!", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (trailing != null && action == null) {
+            Spacer(Modifier.weight(1f))
+            trailing()
         }
         if (action != null) {
             Spacer(Modifier.weight(1f))
@@ -396,28 +515,29 @@ com.eunho.tagohub.ui.common.FitText(
     }
 }
 
-/** 바로가기 네 칸: 집 · 회사(저장해 둔 곳으로 바로 길찾기), 즐겨찾기 · 최근(아래 목록으로 내려감) */
+/** 바로가기 다섯 칸: 집 · 회사 · 학교(저장해 둔 곳으로 바로 길찾기), 즐겨찾기 · 최근(아래 목록으로 내려감) */
 @Composable
 private fun ShortcutTiles(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit, onOpenTab: (AppTab) -> Unit, onFavorites: () -> Unit, onRecent: () -> Unit, modifier: Modifier = Modifier) {
     val saved by vm.trip.homeWork.state.collectAsStateWithLifecycle()
     val items: List<Triple<String, ImageVector, () -> Unit>> = listOf(
         Triple(SavedKind.Home.label, Icons.Outlined.Home, saved.home?.let { p -> { onGoTo(p) } } ?: { onOpenTab(AppTab.Navi) }),
         Triple(SavedKind.Work.label, Icons.Outlined.Work, saved.work?.let { p -> { onGoTo(p) } } ?: { onOpenTab(AppTab.Navi) }),
+        Triple(SavedKind.School.label, Icons.Outlined.School, saved.school?.let { p -> { onGoTo(p) } } ?: { onOpenTab(AppTab.Navi) }),
         Triple("즐겨찾기", Icons.Outlined.StarBorder, onFavorites),
         Triple("최근", Icons.Outlined.History, onRecent),
     )
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items.forEach { (label, icon, click) ->
+        items.forEachIndexed { i, (label, icon, click) ->
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                // 칸마다 다른 파스텔 바탕 + 같은 계열 아이콘
                 Surface(
                     onClick = click,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shape = RoundedCornerShape(18.dp),
+                    color = com.eunho.tagohub.ui.theme.Pastel.bg(i),
                     modifier = Modifier.fillMaxWidth().height(56.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(26.dp))
+                        Icon(icon, contentDescription = label, tint = com.eunho.tagohub.ui.theme.Pastel.icon(i), modifier = Modifier.size(26.dp))
                     }
                 }
                 com.eunho.tagohub.ui.common.FitText(label, Modifier.padding(top = 6.dp), maxSizeSp = 12f, minSizeSp = 9f, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -430,9 +550,9 @@ private fun ShortcutTiles(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit, onOpen
 @Composable
 private fun SavedPlaces(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit) {
     val saved by vm.trip.homeWork.state.collectAsStateWithLifecycle()
-    if (saved.home == null && saved.work == null) return
+    if (saved.home == null && saved.work == null && saved.school == null) return
     val first = remember { com.eunho.tagohub.data.HomeWork.suggested(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) }
-    val order = listOf(first, SavedKind.entries.first { it != first })
+    val order = listOf(first) + SavedKind.entries.filter { it != first }
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         order.forEach { kind ->
             val place = saved[kind] ?: return@forEach
@@ -442,7 +562,7 @@ private fun SavedPlaces(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit) {
                 color = MaterialTheme.colorScheme.surfaceVariant,
             ) {
                 Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (kind == SavedKind.Home) Icons.Outlined.Home else Icons.Outlined.Work, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                    Icon(com.eunho.tagohub.ui.map.savedKindIcon(kind, filled = false), contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("${kind.label}으로", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                 }
@@ -470,23 +590,27 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
     }
     val etas by produceState(emptyMap<String, List<RouteEta>>(), shown) {
         val stops = shown.filter { it.kind == Favorite.Kind.Stop }
+        var fails = 0
         while (true) {
             // 앱이 내려가 있으면 기다림. 즐겨찾기마다 동시에 받고(공공 API 동시 요청은 앱이 4개로 제한), 오는 대로 화면에 채움.
             // 전에는 하나씩 차례로 받아서 즐겨찾기가 늘수록 오래 걸리고, 다 받은 뒤에야 한꺼번에 보였음
             com.eunho.tagohub.core.AppState.awaitForeground()
             val got = LinkedHashMap<String, List<RouteEta>>(value)
+            var failed = false
             kotlinx.coroutines.coroutineScope {
                 stops.forEach { f ->
                     launch {
                         got[f.id] = when (val r = runCatching { arrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
                             is TagoResult.Success -> HomeText.routeEtas(r.data)
-                            else -> got[f.id] ?: emptyList()   // 이번에 못 받으면 지난 값을 그대로 둠
+                            else -> { failed = true; got[f.id] ?: emptyList() }   // 이번에 못 받으면 지난 값을 그대로 둠
                         }
                         value = LinkedHashMap(got)
                     }
                 }
             }
-            delay(45_000L)
+            // 못 받은 곳이 있으면 2·4·6초 뒤 다시, 다른 앱에 갔다 오면 바로
+            fails = if (failed) fails + 1 else 0
+            com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(fails, 15_000L))   // 정류장 화면과 같은 15초 (예전엔 45초)
         }
     }
     // 하나의 흰 카드 안에 줄로 나눠서, 도착 시간은 빨간 글씨

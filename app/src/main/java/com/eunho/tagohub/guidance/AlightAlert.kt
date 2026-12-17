@@ -10,8 +10,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * 서비스가 GPS 로 내릴 곳까지의 거리를 재서 여기에 올리고, 화면은 보기만 한다.
  */
 object AlightAlert {
-    /** 내릴 곳: [name] 정류장/역 이름, [routeNo] 타고 있는 노선(모르면 null) */
-    data class Target(val name: String, val lat: Double, val lng: Double, val subway: Boolean, val routeNo: String? = null) {
+    /**
+     * 내릴 곳: [name] 정류장/역 이름, [routeNo] 타고 있는 노선(모르면 null),
+     * [stops] 노선 차례대로 내릴 곳까지의 정류장 좌표 (있으면 남은 정거장·진행 막대, 없으면 거리만)
+     */
+    data class Target(
+        val name: String, val lat: Double, val lng: Double, val subway: Boolean, val routeNo: String? = null,
+        val stops: List<com.eunho.tagohub.data.LatLng> = emptyList(),
+    ) {
         /** 같은 곳인지 (이름과 좌표가 거의 같으면) */
         fun same(o: Target?): Boolean =
             o != null && name == o.name && kotlin.math.abs(lat - o.lat) < 1e-4 && kotlin.math.abs(lng - o.lng) < 1e-4
@@ -23,6 +29,9 @@ object AlightAlert {
     /** 내릴 곳까지 직선거리(m). 위치를 아직 못 받았으면 null */
     val distance = MutableStateFlow<Double?>(null)
 
+    /** 내릴 곳까지 남은 정거장 (정류장 목록을 모르거나 아직 위치를 못 받았으면 null) */
+    val stopsLeft = MutableStateFlow<Int?>(null)
+
     /** 사용자에게 보여줄 안내 문구 (예: 위치 권한 없음, GPS 꺼짐) */
     val note = MutableStateFlow<String?>(null)
 
@@ -33,6 +42,7 @@ object AlightAlert {
     fun start(context: Context, t: Target) {
         target.value = t
         distance.value = null
+        stopsLeft.value = null
         note.value = null
         ContextCompat.startForegroundService(
             context,
@@ -44,5 +54,6 @@ object AlightAlert {
         context.stopService(Intent(context, AlightService::class.java))
         target.value = null
         distance.value = null
+        stopsLeft.value = null
     }
 }

@@ -145,4 +145,18 @@ class JeonjuTest {
             assertTrue(com.eunho.tagohub.data.PassedByPosition.passed(passedStop, buses))
         }
     }
+
+    /** 전주시 자료는 2번(평화동종점→평화동종점) 같은 도는 노선도 brtClass 0 으로 줌: 기점과 종점이 같으면 순환 */
+    @Test
+    fun loopRouteIsCircular() {
+        assertEquals("순환", JeonjuMappers.routeType("0", "2", "평화동종점", "평화동종점"))
+        assertEquals("일반", JeonjuMappers.routeType("0", "104", "평화동종점", "송천동종점"))
+        assertEquals("일반", JeonjuMappers.routeType("1", "7"))   // brtClass 1 은 가지 번호(7-1)지 순환이 아님
+        assertEquals("간선", JeonjuMappers.routeType("0", "6001", "비전대학교", "비전대학교"))   // 간선이 먼저
+        assertEquals("간선", JeonjuMappers.routeType("0", "4000"))
+        assertEquals("3-1", JeonjuMappers.routeNo("3", "1"))   // 가지 번호 붙임 (전주시 누리집 BRT_NO)
+        assertEquals("3-2", JeonjuMappers.routeNo(" 3 ", "2"))
+        assertEquals("2", JeonjuMappers.routeNo("2", "0"))
+        assertEquals("104", JeonjuMappers.routeNo("104", null))
+    }
 }

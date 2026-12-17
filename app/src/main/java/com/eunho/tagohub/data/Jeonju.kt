@@ -21,8 +21,8 @@ object JeonjuMappers {
     /** 정류장 도착 예정 (RTime = 초, RStop = 남은 정류장 수, viaStopname = 버스가 지금 있는 정류장) */
     fun arrival(r: Row) = BusArrival(
         routeId = Jeonju.tago(r.text("brtStdid")),
-        routeNo = r.text("brtId"),
-        routeType = routeType(r.str("brtClass"), r.text("brtId")),
+        routeNo = routeNo(r.text("brtId"), r.str("brtClass")),
+        routeType = routeType(r.str("brtClass"), r.text("brtId"), r.str("brtVianame")?.substringBefore("->"), r.str("brtVianame")?.substringAfter("->", "")),
         vehicleType = if (r.str("busLow") == "1") "저상버스" else null,
         prevStops = r.int("RStop"),
         arrSeconds = r.int("RTime"),
@@ -34,17 +34,33 @@ object JeonjuMappers {
      * 정류장 경유노선 (busstop/general_busstop_common). 같은 번호라도 기점·종점이 다른 노선이 따로 온다
      * (예: 110 비전대→대성동종점 / 110 혁신전기안전공사→대성동종점).
      */
-    /** 전주 노선 종류: 순환(brtClass 1) / 간선(4자리 번호, 예: 4000·6002) / 일반 */
-    fun routeType(brtClass: String?, routeNo: String): String = when {
-        brtClass == "1" -> "순환"
+    /**
+     * 전주 노선 종류: 간선(4자리 번호, 예: 4000·6001·6002) / 순환(기점과 종점이 같은 노선, 예: 2번 평화동종점→평화동종점) / 일반.
+     * 간선을 먼저 봄: 6001·6002 는 비전대학교→비전대학교로 오가는 간선이라 기점·종점이 같아도 순환이 아님.
+     * brtClass 는 종류가 아니라 번호 뒤 가지 번호(1 → 3-1, 2 → 3-2, 5 → 5-5, 전주시 누리집 BRT_NO)라 쓰지 않음.
+     */
+    /** 화면에 보일 번호: brtId 에 가지 번호를 붙임 (3 + brtClass 1 → 3-1, 0·빈 값은 그대로, 전주시 누리집 BRT_NO 와 같음) */
+    fun routeNo(brtId: String, brtClass: String?): String {
+        val no = brtId.trim()
+        val cls = brtClass?.trim().orEmpty()
+        return if (no.isEmpty() || cls.isEmpty() || cls == "0" || "-" in no) no else "$no-$cls"
+    }
+
+    /** TAGO 도착의 노선 종류를 전주시 기준으로: 4자리 번호는 간선 (TAGO 는 "일반버스"로 줌) */
+    fun normalizeType(a: BusArrival): BusArrival =
+        if (Regex("^\\d{4}").containsMatchIn(a.routeNo.trim()) && a.routeType != "간선") a.copy(routeType = "간선") else a
+
+    @Suppress("UNUSED_PARAMETER")
+    fun routeType(brtClass: String?, routeNo: String, start: String? = null, end: String? = null): String = when {
         Regex("^\\d{4}").containsMatchIn(routeNo.trim()) -> "간선"
+        !start.isNullOrBlank() && start.trim() == end?.trim() -> "순환"
         else -> "일반"
     }
 
     fun stopRoute(r: Row) = BusRoute(
         routeId = Jeonju.tago(r.text("brtStdId").ifEmpty { r.text("brtStdid") }),
-        routeNo = r.text("brtId"),
-        routeType = routeType(r.str("brtClass"), r.text("brtId")),
+        routeNo = routeNo(r.text("brtId"), r.str("brtClass")),
+        routeType = routeType(r.str("brtClass"), r.text("brtId"), r.str("brtSname"), r.str("brtEname")),
         startName = r.str("brtSname"),
         endName = r.str("brtEname"),
         firstTime = TagoTime.clockText(r.str("brtFirstTime", "brtFirsttime")),
@@ -58,8 +74,8 @@ object JeonjuMappers {
     /** 노선 정보 (nosun/bus_location_busstop_info_common). 기점·종점은 "A->B" 형태라 앞뒤를 나눈다 */
     fun routeInfo(r: Row) = BusRoute(
         routeId = Jeonju.tago(r.text("brtStdid").ifEmpty { r.text("brtStdId") }),
-        routeNo = r.text("brtId"),
-        routeType = routeType(r.str("brtClass"), r.text("brtId")),
+        routeNo = routeNo(r.text("brtId"), r.str("brtClass")),
+        routeType = routeType(r.str("brtClass"), r.text("brtId"), r.str("brtSname")?.substringBefore("->"), r.str("brtEname")?.substringAfter("->")),
         startName = r.str("brtSname")?.substringBefore("->")?.trim(),
         endName = r.str("brtEname")?.substringAfter("->")?.trim(),
         firstTime = TagoTime.clockText(r.str("brtFirstTime")),
@@ -197,9 +213,29 @@ object TripPlanner {
         if (line != null) {
             val i = line.stops.indexOfFirst { it.ord == fromOrd }
             val j = line.stops.indexOfFirst { it.ord == toOrd }
-            if (i >= 0 && j >= i) return line.dist(i, j) / BUS_M_PER_MIN + (j - i) * DWELL_MIN_PER_STOP
+            if (i >= 0 && j >= i) {
+                var min = 0.0
+                for (k in i until j) min += segmentDriveMinutes(line.dist(k, k + 1)) + DWELL_MIN_PER_STOP
+                return min
+            }
         }
         return (toOrd - fromOrd).coerceAtLeast(0) * MIN_PER_STOP
+    }
+
+    /** 정류장 사이가 이만큼(m) 이하면 시내 속도([BUS_M_PER_MIN]) */
+    const val CITY_GAP_M = 500.0
+    /** 정류장 사이가 이만큼(m) 이상이면 외곽 속도([OPEN_ROAD_M_PER_MIN]) */
+    const val OPEN_GAP_M = 2000.0
+    /** 정류장 사이가 먼 외곽 구간의 직선거리 기준 속도 (33km/h. 도로는 직선보다 길어 실제로는 그보다 빠름) */
+    const val OPEN_ROAD_M_PER_MIN = 550.0
+
+    /**
+     * 이웃 정류장 사이 직선거리 [m] 를 달리는 데 걸리는 분. 시내처럼 정류장이 촘촘하면 18km/h,
+     * 정류장 사이가 먼 외곽 구간일수록 빠르게 본다 (사용자 신고 2026-12-04: 전주 530 고산 쪽에서 실제보다 길게 나옴).
+     */
+    fun segmentDriveMinutes(m: Double): Double {
+        val t = ((m - CITY_GAP_M) / (OPEN_GAP_M - CITY_GAP_M)).coerceIn(0.0, 1.0)
+        return m / (BUS_M_PER_MIN + (OPEN_ROAD_M_PER_MIN - BUS_M_PER_MIN) * t)
     }
 
     fun meters(a: BusStop, b: BusStop): Double {

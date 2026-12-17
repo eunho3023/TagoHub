@@ -27,20 +27,47 @@ fun apiKey(name: String, fallback: String? = null): String {
     return if (proxyOn && v.isNotEmpty()) "TAGOHUB_$name" else v
 }
 
+/**
+ * 폰으로 바로 보낼 가벼운 앱: ./gradlew :app:assembleFast -Pslim
+ * 정류장 자료(bus_stops.db, 압축 약 20MB)를 빼고 처음 열 때 데이터 저장소(DATA_MANIFEST_URL)에서 받음,
+ * 지도 라이브러리(.so)는 압축해서 넣음. 일반 앱(약 60MB)은 파일 공유 한도(30MB)를 넘어 폰으로 못 보냈음
+ */
+val slim = project.hasProperty("slim")
+
+/**
+ * 출시용 앱에는 자동차 길안내(내비게이션: 안내 시작·자유주행·안내 음성)를 넣지 않음. 위치기반서비스 신고 전이라 경로 찾기만.
+ * release 는 늘 뺌, 개발용(debug·fast)은 넣음. 개발용에서 출시판 모습을 보려면 -Pstore (예: ./gradlew :app:assembleFast -Pstore)
+ */
+val store = project.hasProperty("store")
+
+/**
+ * 광고(AdMob): local.properties 에 ADMOB_APP_ID·ADMOB_BANNER_ID 가 둘 다 있을 때만 켬. 없으면 광고 없는 앱
+ * (배너·광고 준비를 하지 않고, 광고 ID 권한도 뺌: src/noads/AndroidManifest.xml). 2026-12-09 광고 없이 출시
+ */
+val admobAppId = localProps.getProperty("ADMOB_APP_ID", "").trim()
+val admobBannerId = localProps.getProperty("ADMOB_BANNER_ID", "").trim()
+val adsOn = admobAppId.isNotEmpty() && admobBannerId.isNotEmpty()
+
 android {
     namespace = "com.eunho.tagohub"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.eunho.tagohub"
+        // 스토어(Play Console) 패키지 이름. 코드 이름(namespace)은 com.eunho.tagohub 그대로
+        applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = 11
         versionName = "1.0"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
         manifestPlaceholders["analyticsEnabled"] = "false"
+        // 광고(AdMob, adsOn 일 때만): 개발 중에는 Google 시험 광고 ID (실제 광고를 누르면 무효 트래픽), release 는 실제 ID.
+        // 광고 라이브러리는 앱 ID 가 없으면 시작할 때 멈추므로 광고가 꺼져 있어도 시험 앱 ID 를 넣어 둠 (광고는 요청하지 않음)
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/9214589741\"")
+        buildConfigField("boolean", "ADS_ON", adsOn.toString())
         buildConfigField("String", "TAGO_SERVICE_KEY", "\"${apiKey("TAGO_SERVICE_KEY")}\"")
         buildConfigField("String", "KLID_BUS_KEY", "\"${apiKey("KLID_BUS_KEY", "TAGO_SERVICE_KEY")}\"")
         // 한국공항공사 항공 스케줄 API (공공데이터포털 flight-schedule). 비우면 TAGO_SERVICE_KEY 를 대신 씀
@@ -52,6 +79,10 @@ android {
         buildConfigField("String", "SEOUL_SIGNAL_KEY", "\"${apiKey("SEOUL_SIGNAL_KEY")}\"")
         // 한국도로공사 고속도로 공공데이터(data.ex.co.kr) 인증키
         buildConfigField("String", "EX_API_KEY", "\"${apiKey("EX_API_KEY")}\"")
+        // 기상청 API허브 인증키 (해양 관측: 여객선 출항지 근처 파고·바람)
+        buildConfigField("String", "KMA_HUB_KEY", "\"${apiKey("KMA_HUB_KEY")}\"")
+        // 한국전력 전력데이터 개방포털 인증키 (전기차 충전소 위치·상태)
+        buildConfigField("String", "KEPCO_API_KEY", "\"${apiKey("KEPCO_API_KEY")}\"")
         // 기상청 CCTV 기반 도로날씨 인증키 (공공데이터포털 RoadWthrInfoService)
         buildConfigField("String", "KMA_ROAD_KEY", "\"${localProps.getProperty("KMA_ROAD_KEY", "")}\"")
         // 국가교통정보센터는 9443 포트라 Cloudflare 가 못 불러서 중계 서버를 써도 앱에 둠
@@ -64,9 +95,9 @@ android {
         buildConfigField("String", "CCTV_PROXY_KEY", "\"${localProps.getProperty("CCTV_PROXY_KEY", "")}\"")
         // 서울 열린데이터광장 실시간 지하철 인증키 (swopenapi)
         buildConfigField("String", "SEOUL_SUBWAY_KEY", "\"${apiKey("SEOUL_SUBWAY_KEY")}\"")
-        // 카카오맵 네이티브 앱 키 (카카오 개발자 사이트 → 내 애플리케이션 → 앱 키)
-        buildConfigField("String", "KAKAO_NATIVE_KEY", "\"${localProps.getProperty("KAKAO_NATIVE_KEY", "")}\"")
-        // 카카오 로컬 API (길찾기 장소 이름 검색) — 같은 카카오 앱의 REST API 키
+        // 브이월드 지도 키 (웹과 같은 키, 타볼까 웹 주소로 등록: 지도 그림을 받을 때 Referer 로 그 주소를 보냄)
+        buildConfigField("String", "VWORLD_KEY", "\"${localProps.getProperty("VWORLD_KEY", "")}\"")
+        // 카카오 REST API 키: 대중교통·도보·자전거·자동차 길찾기, 주변 은행 찾기 (장소·주소 검색은 2026-12-01부터 공공기관만)
         buildConfigField("String", "KAKAO_REST_KEY", "\"${apiKey("KAKAO_REST_KEY")}\"")
         // 정류장·노선 데이터 저장소 안내 파일 (GitHub Release data-latest 의 manifest.json, pipeline/README.md). local.properties 로 바꿀 수 있음
         buildConfigField("String", "DATA_MANIFEST_URL", "\"${localProps.getProperty("DATA_MANIFEST_URL", "https://github.com/eunho3023/TagoHub/releases/download/data-latest/manifest.json")}\"")
@@ -93,6 +124,11 @@ android {
             isShrinkResources = true
             manifestPlaceholders["crashlyticsEnabled"] = "true"
             manifestPlaceholders["analyticsEnabled"] = "true"
+            if (adsOn) {
+                manifestPlaceholders["admobAppId"] = admobAppId
+                buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+            }
+            buildConfigField("boolean", "NAVI", "false")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
         }
@@ -103,11 +139,15 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
             isDebuggable = false
+            buildConfigField("boolean", "NAVI", (!store).toString())
             // 내 폰에 깔아 볼 APK 라 64비트 ARM(요즘 폰 전부)만: 카카오 지도 32비트 라이브러리(약 17MB)를 뺌.
             // 스토어용 release 는 그대로 두 가지 모두 (AAB 로 올리면 플레이가 폰에 맞는 것만 내려줌)
             ndk { abiFilters += "arm64-v8a" }
         }
     }
+
+    // 광고가 꺼져 있으면 광고 ID·광고 측정 권한을 뺌 (Analytics·광고 라이브러리가 넣는 것). 빌드 종류마다 덧씌우는 매니페스트
+    if (!adsOn) listOf("debug", "release", "fast").forEach { sourceSets.getByName(it).manifest.srcFile("src/noads/AndroidManifest.xml") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -115,6 +155,15 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    defaultConfig {
+        // 가벼운 앱: 정류장 자료가 앱 안에 없음 → 처음 열 때 데이터 요금 제한 없이 받음 (DataUpdater)
+        buildConfigField("boolean", "SLIM", slim.toString())
+        buildConfigField("boolean", "NAVI", (!store).toString())
+    }
+    if (slim) {
+        androidResources { ignoreAssetsPatterns += "!bus_stops.db" }
+        packaging { jniLibs { useLegacyPackaging = true } }
     }
 }
 
@@ -143,8 +192,13 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
-    // 카카오맵 SDK v2
-    implementation("com.kakao.maps.open:android:2.15.2")
+    // 브이월드 지도 그리기 (2026-11-30, 카카오맵 대신)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
+
+    // 광고: 아래 메뉴(내비게이션 바) 바로 위 배너 (2026-12-09)
+    implementation("com.google.android.gms:play-services-ads:25.5.0")
+    // 광고 라이브러리가 끌고 오는 WorkManager 2.7.0(Room 2.2.5)은 코드 줄이기(R8) 뒤 시작할 때 WorkDatabase 를 못 만들어 앱이 바로 꺼졌음 (2026-12-09)
+    implementation("androidx.work:work-runtime:2.10.0")
 
     // Firebase: 익명 로그인 + Firestore 로 즐겨찾기·설정 동기화
     implementation(platform("com.google.firebase:firebase-bom:34.12.0"))

@@ -24,9 +24,20 @@ class TrackingTest {
         val s = GpsTracker.next(null, at(300.0, offN = 25.0), 1, geom, 0)
         assertEquals(35.80, s.track.to.lat, 1e-7)
         assertTrue(abs(s.track.progress!! - 300.0) < 10)
-        // 이동 경로의 모든 점이 선 위
+        // 다음 점도 선 위
         val s2 = GpsTracker.next(s, at(420.0, offN = -18.0), 1, geom, 10_000)
-        assertTrue(GpsTracker.path(s2.track, geom.line).all { abs(it.lat - 35.80) < 1e-7 })
+        assertEquals(35.80, s2.track.to.lat, 1e-7)
+    }
+
+    @Test
+    fun keepsRawGpsForDrawingOnMapRoads() {
+        // 지도는 노선 선이 아니라 실제 좌표(직전 → 지금)를 도로 위에 붙여 그림
+        val a = at(300.0, offN = 25.0)
+        val b = at(420.0, offN = -18.0)
+        val s = GpsTracker.next(GpsTracker.next(null, a, 1, geom, 0), b, 1, geom, 10_000)
+        assertEquals(a, s.track.fromRaw)
+        assertEquals(b, s.track.raw)
+        assertEquals(null, GpsTracker.next(null, a, 1, geom, 0).track.fromRaw)
     }
 
     @Test
@@ -100,7 +111,8 @@ class TrackingTest {
     @Test
     fun farFromStop_isLiveImmediately() {
         assertEquals(true, GpsTracker.next(null, at(450.0), 1, geom, 0).live)   // 정류장 S0(0m)에서 450m
-        assertEquals(false, GpsTracker.next(null, at(5.0), 1, geom, 0).live)    // 정류장 위 = 아직 모름
+        assertEquals(false, GpsTracker.next(null, at(0.0), 1, geom, 0).live)    // 정류장 점과 똑같음 = 정류장 좌표를 주는 API, 아직 모름
+        assertEquals(true, GpsTracker.next(null, at(5.0), 1, geom, 0).live)     // 정류장에서 5m 어긋남 = 정차 중인 실제 GPS
     }
 
     /** 정류장 순번이 줄어든 옛 응답은 직전 위치 유지, 3번 연속이면 받아들임 */

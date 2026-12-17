@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Work
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,7 +100,7 @@ private val CATEGORIES = listOf(
     Category("약국", "PM9", Icons.Filled.LocalPharmacy),
     Category("병원", "HP8", Icons.Filled.LocalHospital),
     Category("은행", "BK9", Icons.Filled.AccountBalance),
-)
+).filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.code) }
 
 /** 최근 기록 탭 */
 private enum class RecentTab(val label: String) { All("최근"), Place("장소"), Transit("대중교통"), Trip("길찾기") }
@@ -238,10 +239,16 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
                 )
             }
             else -> items(l, key = { it.name + it.lat + it.lng }) { p ->
+                // 같은 건물 가게 (상가정보 건물관리번호, 서버 /w/pub/building): 화면에 보이는 줄만 물음
+                val same by produceState<String?>(null, p.bldg) {
+                    val others = p.bldg?.let { com.eunho.tagohub.data.PublicGeo.building(it) }.orEmpty().filter { it.name != p.name }
+                    value = if (others.isEmpty()) null else
+                        "같은 건물${p.building?.let { " $it" } ?: ""} 가게 ${others.size}곳: " + others.take(8).joinToString(" · ") { it.label } + if (others.size > 8) " 외" else ""
+                }
                 RecentLine(
                     Icons.Filled.Place, Color(0xFFE53935), p.name,
                     listOfNotNull(p.distance?.let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" }, p.category, p.address).joinToString(" · "),
-                    null, onClick = { onPlace(p) }, onDelete = null,
+                    null, onClick = { onPlace(p) }, onDelete = null, extra = same,
                 )
             }
         }
@@ -252,7 +259,7 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
 private fun HomeWorkRow(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit, onEdit: () -> Unit) {
     val saved by vm.trip.homeWork.state.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf(Triple("집", Icons.Filled.Home, saved.home), Triple("회사", Icons.Filled.Work, saved.work)).forEach { (label, icon, place) ->
+        listOf(Triple("집", Icons.Filled.Home, saved.home), Triple("회사", Icons.Filled.Work, saved.work), Triple("학교", Icons.Filled.School, saved.school)).forEach { (label, icon, place) ->
             Row(
                 Modifier.clickable { if (place != null) onGoTo(place) else onEdit() }.heightIn(min = 44.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -342,7 +349,7 @@ private fun RecentList(tab: RecentTab, onTab: (RecentTab) -> Unit, onOpen: (Rece
 }
 
 @Composable
-private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: String?, date: String?, onClick: () -> Unit, onDelete: (() -> Unit)?) {
+private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: String?, date: String?, onClick: () -> Unit, onDelete: (() -> Unit)?, extra: String? = null) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
@@ -351,6 +358,7 @@ private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: Strin
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!sub.isNullOrBlank()) Text(sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!extra.isNullOrBlank()) Text(extra, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (!date.isNullOrBlank()) Text(date, Modifier.padding(horizontal = 6.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Filled.Close, contentDescription = "$title 지우기", modifier = Modifier.size(18.dp)) }
@@ -363,7 +371,7 @@ private fun RecentLine(icon: ImageVector, tint: Color, title: String, sub: Strin
 fun SearchBarButton(modifier: Modifier = Modifier, placeholder: String = "장소·주소·버스·지하철 검색") {
     Surface(
         onClick = { SearchPageState.open.value = true },
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth(),

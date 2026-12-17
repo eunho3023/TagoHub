@@ -1,14 +1,17 @@
 // 대중교통 탭(수단 칩), 길찾기 탭, 설정, 공지사항.
-import { BASE, getText, esc } from "./core.js";
+import { BASE, getText, getJson, esc } from "./core.js";
 import { act, header, chips, note, sectionHead } from "./ui.js";
 import { go } from "./nav.js";
 import { Theme } from "./store.js";
 import { busSearch } from "./bus.js";
+import * as Edits from "./edits.js";
+import * as Account from "./account.js";
+import { trainsNow } from "./trips.js";
 import { directionsScreen } from "./places.js";
 
-// ── 대중교통 탭: 버스·지하철·기차·고속시외·항공·도로 ──
+// ── 대중교통 탭: 버스·지하철·기차·고속시외·항공·여객선·도로 ──
 export const MODES = [
-  ["bus", "버스"], ["subway", "지하철"], ["train", "기차"], ["coach", "고속·시외"], ["air", "항공"], ["road", "도로"],
+  ["bus", "버스"], ["subway", "지하철"], ["train", "기차"], ["coach", "고속·시외"], ["air", "항공"], ["ferry", "여객선"], ["road", "도로"],
 ];
 /** 다른 모듈이 수단 화면을 넣음 (subway 등) */
 export const modeScreens = {};
@@ -20,7 +23,7 @@ export function transit(root, p, ctx) {
   if (mode === "bus") return busSearch(root, chipsHtml);
   const fn = modeScreens[mode];
   if (fn) return fn(root, chipsHtml, ctx);
-  root.innerHTML = header("TagoHub", MODES.find(([k]) => k === mode)[1]) + chipsHtml + note("준비 중이에요");
+  root.innerHTML = header("타볼까", MODES.find(([k]) => k === mode)[1]) + chipsHtml + note("준비 중이에요");
   return null;
 }
 
@@ -28,19 +31,61 @@ export function navi(root, p, ctx) { return directionsScreen(root, p, ctx); }
 
 // ── 설정 ──
 const ISSUES = "https://github.com/eunho3023/TagoHub/issues/new?title=" + encodeURIComponent("[웹 제보] ");
+/** 몇 분 전 / 몇 시간 전 */
+function ago(ms) {
+  const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  return m < 1 ? "방금" : m < 60 ? m + "분 전" : m < 1440 ? Math.round(m / 60) + "시간 전" : Math.round(m / 1440) + "일 전";
+}
 export function settings(root) {
+  let adminMsg = "";
+  // 자료 연결 상태: 서버가 30분마다 각 제공처(TAGO·서울·경기·전주·제주·카카오)에 작은 요청을 보내 본 결과 (서버 src/health.js)
+  let health = null, healthFail = false;
+  if (Edits.isAdmin()) getJson("w/health").then((v) => { health = v; draw(); }).catch(() => { healthFail = true; draw(); });
+  const healthHtml = () => {
+    if (healthFail) return sectionHead("자료 연결 상태") + note("상태를 받지 못했어요");
+    if (!health) return sectionHead("자료 연결 상태") + note("확인 중...");
+    const list = (health.checks || []).filter((c) => c.ok !== null);
+    if (!list.length) return sectionHead("자료 연결 상태") + note("아직 확인한 기록이 없어요 (30분마다 확인해요)");
+    // 준비 중(아직 쓰지 않는 곳)은 잘 안 되는 곳 수에 넣지 않음
+    const bad = list.filter((c) => !c.ok && !c.optional).length;
+    return sectionHead("자료 연결 상태") + `<div class="list">${list.map((c) => `<div class="row"><span class="grow"><b>${c.ok ? "✅" : "⚠️"} ${esc(c.label)}</b><small>${c.ok ? "정상" : (c.optional ? "아직 쓰지 않음 · " : "") + esc(c.msg || "고장") + (c.failSince ? " · " + ago(c.failSince) + "부터" : "")}</small></span></div>`).join("")}</div>` +
+      note((bad ? `${bad}곳이 지금 잘 안 돼요. 그곳 정보는 늦거나 보이지 않을 수 있어요. ` : "모든 제공처와 잘 연결돼 있어요. ") + (health.at ? ago(health.at) + " 확인 · 30분마다 확인해요" : ""));
+  };
+  // 관리자 키: 맞는 키를 넣은 브라우저에서만 노선 모양·정류장 위치 고치기 단추가 보임 (키는 배포한 컴퓨터의 local.properties EDIT_ADMIN_KEY)
+  // 아이디 계정: 폰 앱과 같은 아이디. 개발자 아이디면 지도 고치기
+  const accountHtml = () => {
+    const a = Account.current();
+    return sectionHead("계정") + (a
+      ? `<div class="list"><div class="row"><span class="grow"><b>아이디: ${esc(a.username)}${a.dev ? " · 관리자" : ""}</b><small>폰 앱과 같은 아이디로 로그인했어요</small></span><button class="link" ${act(() => { Account.logout(); Edits.setEditing(false); draw(); })}>로그아웃</button></div></div>`
+      : `<div class="list"><button class="row" ${act(() => go("login"))}><span class="grow"><b>아이디로 로그인·회원가입</b><small>폰 앱과 같은 아이디를 써요</small></span></button></div>`);
+  };
+  // 관리자 칸: 관리자로 로그인했을 때만 (관리자 아이디 로그인이면 키 없이 고칠 수 있음. 예전에 넣은 관리자 키가 있으면 끄기)
+  // 지도 고치기는 여기서만 시작 (켜져 있는 동안 지도 점·정류장·노선 화면에 고치기 단추)
+  const adminHtml = () => (!Edits.isAdmin() ? "" : sectionHead("관리자") +
+    `<div class="list"><div class="row"><span class="grow"><b>지도 고치기${Edits.editing() ? " 중" : ""}</b><small>${Edits.editing() ? "지도에서 정류장·역·자전거·주차장·편의시설 점을 누르고 새 자리를 누르면 옮겨져요. 옮긴 것은 지도 위 저장하기로 한 번에 저장해요" : "시작하면 지도에서 점을 눌러 위치를 고칠 수 있어요"}</small></span>` +
+    (Edits.editing()
+      ? `<button class="link" ${act(() => go("map"))}>지도로 가기</button><button class="link" ${act(() => { Edits.setEditing(false); draw(); })}>끝내기</button>`
+      : `<button class="btn" ${act(() => { Edits.setEditing(true); go("map"); })}>지도 고치기 시작</button>`) +
+    `${Edits.hasAdminKey() ? `<button class="link" ${act(async () => { await Edits.setAdminKey(""); adminMsg = "관리자 키를 지웠어요"; draw(); })}>키 지우기</button>` : ""}</div>` +
+    `<button class="row" ${act(() => go("timefixes"))}><span class="grow"><b>시간표 고치기 제안</b><small>사람들이 보낸 버스·기차 시간 고침을 확인하고 승인해요</small></span></button></div>` +
+    (adminMsg ? note(adminMsg) : ""));
   const draw = () => {
     root.innerHTML = header("설정") + sectionHead("화면 모드") +
       `<div class="seg">${[["auto", "기기 설정"], ["light", "밝게"], ["dark", "어둡게"]].map(([m, l]) => `<button class="${Theme.mode === m ? "on" : ""}" ${act(() => { Theme.set(m); draw(); })}>${l}</button>`).join("")}</div>` +
       sectionHead("정보") +
       `<div class="list"><button class="row" ${act(() => go("notices"))}><b class="grow">공지사항</b></button>
        <button class="row" ${act(() => go("report"))}><span class="grow"><b>앱 제보</b><small>불편한 점이나 틀린 정보를 알려 주세요</small></span></button></div>` +
+      accountHtml() +
+      // 자료 연결 상태는 관리자만 (일반 사용자에게는 필요 없는 정보)
+      (Edits.isAdmin() ? healthHtml() : "") +
+      adminHtml() +
       sectionHead("약관 및 정책") +
       `<div class="list">${[["legal/terms.html", "이용약관"], ["legal/privacy.html", "개인정보 처리방침"], ["legal/sources.html", "정보 제공처", "교통 자료·지도를 제공하는 기관"], ["legal/licenses.html", "오픈소스 라이선스"]]
         .map(([h, t, s]) => `<a class="row" href="${h}"><span class="grow"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></a>`).join("")}</div>` +
       note("웹 버전 · 폰 앱과 같은 공공 자료를 씁니다. 즐겨찾기·집·회사·최근 기록은 이 기기(브라우저)에만 저장돼요. 교통 정보는 제공처 사정으로 늦거나 실제와 다를 수 있어요.");
   };
   draw();
+  return Account.onChange(draw);
 }
 
 // ── 앱 제보: 폰 앱과 같은 곳(Firebase, 서버 /w/report)으로. 못 보내면 깃허브 이슈로 ──
@@ -74,20 +119,151 @@ export function reportScreen(root) {
   draw();
 }
 
-// ── 공지사항 (저장소 notices.json, 폰 앱과 같은 파일) ──
+// ── 공지사항: 서버 /w/notices (관리자가 이 화면에서 쓴 공지 + 저장소 notices.json, 폰 앱과 같음). 서버가 안 되면 저장소 파일 ──
 let notices = null;
-const noticesP = getText("https://raw.githubusercontent.com/eunho3023/TagoHub/main/notices.json")
-  .then((t) => { notices = (JSON.parse(t) || []).filter((n) => n && n.title).sort((a, b) => (b.date || "").localeCompare(a.date || "")); return notices; })
+const sortNotices = (l) => (Array.isArray(l) ? l : []).filter((n) => n && n.title).sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+const noticesP = getJson("w/notices").then((l) => { if (!Array.isArray(l)) throw new Error("형식"); return l; })
+  .catch(() => getText("https://raw.githubusercontent.com/eunho3023/TagoHub/main/notices.json").then((t) => JSON.parse(t)))
+  .then((l) => (notices = sortNotices(l)))
   .catch(() => (notices = []));
 export const latestNotice = () => (notices && notices[0]) || null;
+/** 오늘 날짜 (한국 시간) */
+const todayKst = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+
+/** 공지 후보 "무시": 열쇠("철도|파업") → 누른 때. 사흘 지나면 다시 보임 (같은 일이 다시 생길 수 있어서) */
+const DISMISS = "tagohub.noticeDismiss", DISMISS_MS = 3 * 86400000;
+const dismissed = () => { try { return JSON.parse(localStorage.getItem(DISMISS) || "{}") || {}; } catch (e) { return {}; } };
 
 export function noticesScreen(root) {
+  // 관리자 쓰기: form = {id?, key?, date, title, body} (null 이면 목록만)
+  let form = null, saving = false, err = null;
+  // 공지 후보 (서버 src/newsalert.js, 관리자만): null 받는 중, [] 없음, false 못 받음
+  let cands = null, candsAsked = false, alerts = null;
+  const admin = () => Edits.isAdmin();
+  const loadCands = async () => {
+    if (candsAsked || !admin()) return;
+    candsAsked = true;
+    try {
+      const r = await fetch(BASE + "w/notices/candidates", { headers: await Edits.authHeaders() });
+      if (!r.ok) throw new Error(String(r.status));
+      const j = await r.json();
+      cands = j.groups || []; alerts = j.alerts || null;
+    } catch (e) { cands = false; }
+    draw();
+  };
+  /** 최근 사흘 안에 같은 일(수단·종류 낱말이 제목에 다 나옴)로 쓴 공지가 있는지 */
+  const posted = (g) => {
+    const parts = g.key.split("|"), since = new Date(Date.now() - DISMISS_MS + 9 * 3600000).toISOString().slice(0, 10);
+    return (notices || []).some((n) => (n.date || "") >= since && parts.every((p) => (n.title || "").replace(/\s/g, "").includes(p.replace(/\s/g, ""))));
+  };
+  /** 새 후보 텔레그램 알림 상태 (서버 비밀 값 TELEGRAM_BOT_TOKEN·TELEGRAM_CHAT_ID) */
+  const alertLine = () => !alerts ? "" : `<small>${alerts.telegram ? "새 후보는 텔레그램으로 알려 드려요" : "텔레그램 알림 꺼짐 (서버 설정 필요)"}${alerts.last ? " · 마지막 확인 " + ago(alerts.last) : ""}</small>`;
+  const candsHtml = () => {
+    if (!admin() || form) return "";
+    if (cands === false) return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>뉴스를 받지 못했어요. 잠시 뒤 다시 열어 주세요</small></div></div>`;
+    if (cands == null) return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>최근 뉴스를 찾는 중...</small></div></div>`;
+    const off = dismissed(), list = cands.filter((g) => !(Date.now() - (off[g.key] || 0) < DISMISS_MS));
+    return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>파업·결항·운행 중단(3일), 요금·노선·개통·막차·우회(7일) 기사 · 관리자만 보여요 · 확인하고 공지로 써 주세요</small>${alertLine()}</div>` +
+      (!list.length ? `<div class="row col"><small>지금은 후보가 없어요</small></div>` : list.map((g) => {
+        const i = cands.indexOf(g);
+        const tagHtml = g.kind ? `<span class="${g.urgent ? "red" : "blue"}">[${g.urgent ? "긴급" : "안내"} · ${esc(g.kind)}]</span> ` : "";
+        return `<div class="row col"><b>${tagHtml}${esc(g.title)}</b>
+          <small>${esc(g.sources.join(", "))} 등 ${g.count}건${g.latest ? " · " + ago(g.latest) : ""}${posted(g) ? " · <span class=\"blue\">최근 공지 있음</span>" : ""}</small>
+          ${g.items.map((x) => x.link ? `<small><a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}${x.source ? " (" + esc(x.source) + ")" : ""}</a></small>` : "").join("")}
+          <div class="flexrow"><button class="mini" ${act(() => dismiss(i))}>무시</button><span class="grow"></span><button class="mini" ${act(() => writeFrom(i))}>공지로 쓰기</button></div></div>`;
+      }).join("")) + `</div>`;
+  };
+  function dismiss(i) {
+    const g = cands && cands[i];
+    if (!g) return;
+    const off = dismissed();
+    off[g.key] = Date.now();
+    try { localStorage.setItem(DISMISS, JSON.stringify(off)); } catch (e) { /* 못 씀 */ }
+    draw();
+  }
+  function writeFrom(i) {
+    const g = cands && cands[i];
+    if (!g) return;
+    // 기사 제목을 그대로 공지하지 않게: 제목만 채우고, 본문에는 참고 기사를 적어 둠 (관리자가 고쳐 씀)
+    form = { date: todayKst(), title: g.title.slice(0, 80), body: `(참고 기사: ${g.sources.join(", ")} 등 ${g.count}건)\n` + g.items.map((x) => "- " + x.title).join("\n") };
+    draw();
+    root.scrollTop = 0;
+  }
+  const formHtml = () => `<div class="searchbox notice-form">
+      <input id="nd" type="date" value="${esc(form.date)}" aria-label="날짜">
+      <input id="nt" maxlength="80" placeholder="제목" value="${esc(form.title)}">
+      <textarea id="nb" rows="8" maxlength="4000" placeholder="내용">${esc(form.body)}</textarea>
+      <div class="flexrow">${form.id != null || form.key ? `<button class="mini" ${saving ? "disabled" : ""} ${act(remove)}>지우기</button>` : ""}<span class="grow"></span>
+        <button class="mini" ${act(() => { form = null; err = null; draw(); })}>취소</button>
+        <button class="btn" ${saving ? "disabled" : ""} ${act(save)}>${saving ? "저장하는 중..." : form.id != null || form.key ? "고쳐 올리기" : "올리기"}</button></div>
+      ${err ? `<p class="note">${esc(err)}</p>` : ""}</div>`;
   const draw = () => {
     root.innerHTML = header("공지사항", null, { back: true, action: { label: "제보하기", run: () => go("report") } }) +
+      (admin() && !form ? `<div class="list"><button class="row" ${act(() => { form = { date: todayKst(), title: "", body: "" }; draw(); })}><b class="blue grow">+ 공지 쓰기</b><small>관리자</small></button></div>` : "") +
+      (form ? formHtml() : "") + candsHtml() +
       (notices == null ? note("공지사항을 불러오는 중...") : !notices.length ? note("공지사항이 없어요") :
-        `<div class="list">${notices.map((n) => `<div class="row col"><b>${esc(n.title)}</b>${n.date ? `<small>${esc(n.date)}</small>` : ""}${n.body ? `<p>${esc(n.body)}</p>` : ""}</div>`).join("")}</div>`);
+        `<div class="list">${notices.map((n, i) => `<div class="row col"><b>${esc(n.title)}</b>${n.date ? `<small>${esc(n.date)}</small>` : ""}${n.body ? `<p class="notice-body">${esc(n.body)}</p>` : ""}${admin() && !form && (n.id != null || n.key) ? `<button class="mini" ${act(() => { const x = notices[i]; form = { id: x.id ?? null, key: x.id == null ? x.key : null, date: x.date || todayKst(), title: x.title, body: x.body || "" }; draw(); root.scrollTop = 0; })}>고치기</button>` : ""}</div>`).join("")}</div>`);
+    if (form) {
+      const bind = (sel, k) => { const el = root.querySelector(sel); if (el) el.oninput = () => { form[k] = el.value; }; };
+      bind("#nd", "date"); bind("#nt", "title"); bind("#nb", "body");
+    }
   };
+  async function send(body) {
+    saving = true; err = null; draw();
+    try {
+      const r = await fetch(BASE + "w/notices", { method: "POST", headers: { "Content-Type": "application/json", ...(await Edits.authHeaders()) }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(r.status === 403 ? "관리자만 쓸 수 있어요. 설정에서 관리자 키나 개발자 로그인을 확인해 주세요" : r.status === 429 ? "잠시 뒤에 다시 해 주세요" : r.status === 400 ? "날짜와 제목을 확인해 주세요 (제목 80자, 내용 4000자까지)" : "저장하지 못했어요 (" + r.status + ")");
+      notices = sortNotices(j.notices);
+      form = null;
+    } catch (e) { err = e.message; }
+    saving = false; draw();
+  }
+  function save() {
+    if (saving || !form) return;
+    if (!form.title.trim()) { err = "제목을 써 주세요"; draw(); return; }
+    send({ ...(form.id != null ? { id: form.id } : form.key ? { key: form.key } : {}), date: form.date, title: form.title, body: form.body });
+  }
+  function remove() {
+    if (saving || !form || !confirm("이 공지를 지울까요? 앱과 웹에서 모두 사라져요.")) return;
+    send(form.id != null ? { id: form.id, delete: true } : { key: form.key, delete: true });
+  }
   draw();
   noticesP.then(draw);
+  loadCands();
 }
 export { noticesScreen as notices };
+
+// ── 시간표 고치기 제안 확인 (관리자, 서버 /w/timefix): 승인하면 모두에게 반영 ──
+const mm = (m) => (m == null ? "-" : String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"));
+export function timefixScreen(root) {
+  let alive = true, items = null, err = "", cur = new Map();
+  const load = async () => {
+    try { items = await Edits.pendingTimes(); err = ""; } catch (e) { items = []; err = e.message; }
+    try { const all = await trainsNow(); cur = new Map(all.map((x) => [x.no, x])); } catch (e) { /* 지금 시간표 없이 */ }
+    draw();
+  };
+  const body = (it) => {
+    if (it.kind === "train") {
+      const now = cur.get(it.id), was = new Map((now ? now.stops : []).map(([n, d, a]) => [n, [a, d]]));
+      return `<small>${it.data.map(([n, a, d]) => { const w = was.get(n), ch = !w || w[0] !== (a ?? w[0]) || w[1] !== (d ?? w[1]); return `${ch ? "<b>" : ""}${esc(n)} ${a != null ? mm(a) : ""}${a != null && d != null ? "–" : ""}${d != null ? mm(d) : ""}${ch && w ? ` (지금 ${mm(w[0])}${w[1] !== w[0] ? "–" + mm(w[1]) : ""})` : ""}${ch ? "</b>" : ""}`; }).join(" · ")}</small>`;
+    }
+    const names = { weekday: "평일", sat: "토", holi: "일·공휴일" };
+    return Object.entries(names).filter(([k]) => it.data[k]).map(([k, l]) => `<small><b>${l} 기점 출발 ${it.data[k].length}회</b> ${it.data[k].map(mm).join(" ")}</small>`).join("");
+  };
+  const decide = async (it, ok) => { try { await Edits.reviewTime(it.seq, ok); items = items.filter((x) => x !== it); } catch (e) { err = e.message; } draw(); };
+  const draw = () => {
+    if (!alive) return;
+    let h = header("시간표 고치기 제안", "관리자", { back: true });
+    if (!items) { root.innerHTML = h + note("불러오는 중..."); return; }
+    if (err) h += note(err);
+    if (!items.length) { root.innerHTML = h + note("기다리는 제안이 없어요."); return; }
+    h += note("굵은 글씨가 지금 시간표와 다른 곳이에요. 승인하면 모두의 시간표·지도에 바로 반영되고, 고친 기록이 남아 되돌릴 수 있어요.");
+    h += `<div class="list">${items.map((it) => `<div class="row col"><b>${it.kind === "train" ? `기차 ${esc(it.id)}` : `버스 노선 ${esc(it.id)}`} · ${new Date(it.at * 1000).toLocaleString("ko-KR")}</b>` +
+      body(it) + (it.note ? `<small>까닭: ${esc(it.note)}</small>` : "") +
+      `<div class="flexrow"><button class="btn" ${act(() => decide(it, true))}>승인</button><button class="link" ${act(() => decide(it, false))}>거절</button>${it.kind === "train" ? `<button class="link" ${act(() => go("traintrip", it.id))}>지금 시간표</button>` : ""}</div></div>`).join("")}</div>`;
+    root.innerHTML = h;
+  };
+  draw(); load();
+  return () => { alive = false; };
+}

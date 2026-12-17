@@ -112,10 +112,10 @@ private fun PageTitleHeader(title: String, modifier: Modifier = Modifier) {
         Text(
             title,
             Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-            fontSize = 26.sp,
-            lineHeight = 34.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = (-0.7).sp,
+            fontSize = 24.sp,
+            lineHeight = 32.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.4).sp,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
@@ -131,12 +131,11 @@ internal val LEGAL_PAGES = listOf(
     "오픈소스 라이선스" to "licenses.html",
 )
 
-/** 약관 문서 주소: 앱이 쓰는 서버(TAGO_PROXY_URL), 없으면 공개 서버 */
-internal fun legalUrl(page: String): String {
-    val base = com.eunho.tagohub.BuildConfig.TAGO_PROXY_URL.trim().trimEnd('/').takeIf { it.startsWith("https://") }
-        ?: "https://tagohub-proxy.eunho3023.workers.dev"
-    return "$base/legal/$page"
-}
+/** 사용자용 웹 주소 (Cloudflare Pages). 서버 주소(workers.dev)는 관리자용 */
+const val USER_WEB = "https://tabolkka.pages.dev"
+
+/** 약관 문서 주소: 사용자용 웹 주소 */
+internal fun legalUrl(page: String): String = "$USER_WEB/legal/$page"
 
 /** 설정: 화면 모드, 길안내(안내 음성·크기·알릴 항목), 계정, 정보(공지사항·앱 제보·최근 오류), 약관 및 정책 */
 @Composable
@@ -145,6 +144,8 @@ fun MorePage(
     onNotices: () -> Unit,
     onReport: () -> Unit,
     onHistory: () -> Unit = {},
+    /** 설정 → 관리자 → 지도 고치기 열기 (지도에서 정류장 위치를 한꺼번에) */
+    onMapFix: (() -> Unit)? = null,
     onTab: (AppTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -156,18 +157,23 @@ fun MorePage(
         ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp)) {
                 val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                // 앱 로고·부제목 (홈 위 카드에서 옮겨 옴, 사용자 요청 2026-12-08)
+                BrandHeader(Modifier.padding(top = 4.dp, bottom = 12.dp))
 
                 // 화면: 보이는 것부터 (테마·야간 모드·내 위치 아이콘)
                 com.eunho.tagohub.ui.common.SettingsGroup("화면", "테마와 지도 표시") {
                     com.eunho.tagohub.ui.common.SettingsField("화면 모드") { ThemeModePicker() }
                     com.eunho.tagohub.ui.common.SettingsDivider()
-                    com.eunho.tagohub.ui.common.SettingsField("야간 주행 모드") { NightModePicker() }
-                    com.eunho.tagohub.ui.common.SettingsDivider()
+                    val developer by com.eunho.tagohub.data.IdAccount.developer.collectAsStateWithLifecycle()
+                    if (developer) {
+                        com.eunho.tagohub.ui.common.SettingsField("야간 주행 모드") { NightModePicker() }
+                        com.eunho.tagohub.ui.common.SettingsDivider()
+                    }
                     com.eunho.tagohub.ui.common.SettingsField("내 위치 아이콘") { VehiclePicker() }
                 }
 
-                // 길안내: 바로 켜고 끄는 것 → 음성 크기 → 알릴 항목
-                com.eunho.tagohub.ui.common.SettingsGroup("길안내", "안내 음성과 알릴 항목") {
+                // 길안내: 바로 켜고 끄는 것 → 음성 크기 → 알릴 항목 (길안내는 개발자만: 일반 사용자는 숨김)
+                if (com.eunho.tagohub.data.IdAccount.developer.collectAsStateWithLifecycle().value) com.eunho.tagohub.ui.common.SettingsGroup("길안내", "안내 음성과 알릴 항목") {
                     QuickToggles()
                     com.eunho.tagohub.ui.common.SettingsDivider()
                     GuidanceSettings()
@@ -182,6 +188,12 @@ fun MorePage(
                         com.eunho.tagohub.ui.common.SettingsDivider()
                         com.eunho.tagohub.ui.common.SettingsRow("최근 오류", onClick = { showCrash = true })
                     }
+                }
+
+                // 관리자 칸: 관리자로 로그인했을 때만 (로그인 창의 "관리자로 로그인", 관리자 아이디면 키 없이 고칠 수 있음)
+                val adminOn by com.eunho.tagohub.data.MapEdits.admin.collectAsStateWithLifecycle()
+                if (adminOn) com.eunho.tagohub.ui.common.SettingsGroup("관리자", "지도 고치기") {
+                    com.eunho.tagohub.ui.map.AdminKeyRow(onMapFix)
                 }
 
                 // 정보·계정: 계정 연결, 공지, 제보, 약관
@@ -220,6 +232,13 @@ fun MorePage(
                     )
                 }
 
+                // 자료 출처: 이용 조건이 출처 표시를 요구하는 자료 (OpenStreetMap ODbL, 지형 높이 등, 2026-12-09)
+                Text(
+                    DATA_SOURCES,
+                    fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                )
+
                 // 버전을 7번 누르면 개발자 모드(키 설정 안내·모의주행 같은 개발자용 표시)가 켜지고 꺼짐
                 val devContext = LocalContext.current
                 var taps by remember { mutableStateOf(0) }
@@ -240,6 +259,12 @@ fun MorePage(
         AppBottomNav(AppTab.Settings, onTab)
     }
 }
+
+/** 설정 화면 아래 자료 출처 (출처 표시가 이용 조건인 자료) */
+internal const val DATA_SOURCES =
+    "자료 출처: 공공데이터포털·국토교통부(TAGO)·각 지자체 버스정보시스템 · 지도 브이월드(국토교통부) · " +
+        "철도 선로·지하철 선 © OpenStreetMap contributors (ODbL)·국토지리정보원 · 노선 도로 모양 국가교통정보센터 표준노드링크·국토지리정보원 · " +
+        "지형 높이 Mapzen Terrain Tiles (SRTM, NASA) · 날씨 기상청 · 고속도로 한국도로공사"
 
 /** 자주 바꾸는 켜기/끄기: 안내 음성 · 단속 안내 · 보호구역 안내 */
 @Composable
@@ -299,7 +324,12 @@ private fun AccountRow() {
         c as? android.app.Activity
     }
     val email = account.email ?: account.phone
+    val me by com.eunho.tagohub.data.IdAccount.me.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        me.username?.let {
+            Text("아이디: $it" + if (me.dev) " · 관리자" else "", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+        }
         Text(
             if (email != null) "$email 연결됨 · 즐겨찾기와 설정이 계정에 저장돼요" else "구글 계정을 연결하면 앱을 지우거나 폰을 바꿔도 즐겨찾기와 설정이 이어져요",
             fontSize = 13.sp,
@@ -341,6 +371,12 @@ private fun AccountRow() {
                     add = true,
                 )
             }
+        }
+        // 아이디 로그인·회원가입 (아이디 찾기·비밀번호 찾기 포함)
+        if (email == null) {
+            var showId by remember { mutableStateOf(false) }
+            androidx.compose.material3.TextButton(onClick = { showId = true }) { Text("아이디로 로그인·회원가입") }
+            if (showId) com.eunho.tagohub.ui.common.IdAuthDialog(onDismiss = { showId = false })
         }
         // 이메일 회원가입·로그인 (가입하면 지금 저장된 즐겨찾기·설정이 그대로 이어짐)
         if (email == null) {

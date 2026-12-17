@@ -216,6 +216,8 @@ class TagoRepository(private val api: TagoApi) {
     // 역 ID·시간표·출구는 잘 안 바뀌어서 한 번 받으면 휴대폰에 계속 저장 (앱 업데이트 때 새로 받음)
 
     suspend fun subwayStations(q: String): TagoResult<List<SubwayStation>> {
+        // 앱 안 파일(subway_schedule.tsv) 먼저 → 휴대폰 저장 → API
+        withContext(Dispatchers.IO) { SubwayScheduleFile.stations(q) }?.let { return TagoResult.Success(it) }
         withContext(Dispatchers.IO) { StaticCache.subwayStations(q) }?.let { return TagoResult.Success(it) }
         val r = run {
             all(listOf(100), 2) { p, n -> api.subwayStations(q, p, n) }
@@ -226,6 +228,8 @@ class TagoRepository(private val api: TagoApi) {
     }
 
     suspend fun subwaySchedule(stationId: String, dailyType: String, upDown: String): TagoResult<List<SubwayDeparture>> {
+        // 앱 안 파일(전국 시간표) 먼저 → 휴대폰 저장 → API
+        withContext(Dispatchers.IO) { SubwayScheduleFile.schedule(stationId, dailyType, upDown) }?.let { return TagoResult.Success(it) }
         withContext(Dispatchers.IO) { StaticCache.schedule(stationId, dailyType, upDown) }?.let { return TagoResult.Success(it) }
         val r = run { Mappers.cleanSchedule(all(maxPages = 10) { p, n -> api.subwaySchedule(stationId, dailyType, upDown, p, n) }) }
         if (r is TagoResult.Success) withContext(Dispatchers.IO) { StaticCache.putSchedule(stationId, dailyType, upDown, r.data) }
@@ -341,8 +345,20 @@ class TagoRepository(private val api: TagoApi) {
         val hubs = (names ?: TrainTransfers.HUBS).mapNotNull { n ->
             stations.firstOrNull { TrainTimetable.norm(it.name) == TrainTimetable.norm(n) && it.id != dep && it.id != arr }
         }
+        // 같은 도시의 다른 역으로 옮겨 타기 (서울역에 내려 용산역에서 타기 등): 시간표로 이어지는 짝만, 많아야 6짝
+        val moves = if (depName == null || arrName == null) emptyList() else TrainTransfers.CITY_STATIONS.flatMap { city ->
+            city.flatMap { a -> city.filter { it != a }.map { b -> a to b } }
+        }.filter { (a, b) ->
+            TrainTimetable.norm(a) != TrainTimetable.norm(depName) && TrainTimetable.norm(b) != TrainTimetable.norm(arrName) &&
+                TrainTimetable.connects(depName, a) && TrainTimetable.connects(b, arrName)
+        }.mapNotNull { (a, b) ->
+            val sa = stations.firstOrNull { TrainTimetable.norm(it.name) == TrainTimetable.norm(a) }
+            val sb = stations.firstOrNull { TrainTimetable.norm(it.name) == TrainTimetable.norm(b) }
+            if (sa == null || sb == null || sa.id == dep || sb.id == arr) null else sa to sb
+        }.take(6)
         val results = coroutineScope {
-            hubs.map { h -> async { attempt { TrainTransfers.combine(trainLeg(dep, h.id, date), trainLeg(h.id, arr, date), h.name, minWait) } } }.awaitAll()
+            (hubs.map { h -> async { attempt { TrainTransfers.combine(trainLeg(dep, h.id, date), trainLeg(h.id, arr, date), h.name, minWait) } } } +
+                moves.map { (a, b) -> async { attempt { TrainTransfers.combine(trainLeg(dep, a.id, date), trainLeg(b.id, arr, date), a.name, maxOf(minWait, TrainTransfers.MOVE_MIN), b.name) } } }).awaitAll()
         }
         if (results.isNotEmpty() && results.all { it.isFailure }) throw results.first().exceptionOrNull()!!
         TrainTransfers.select(results.mapNotNull { it.getOrNull() }.flatten())
@@ -404,9 +420,21 @@ class TagoRepository(private val api: TagoApi) {
         cached("expGrades") { all(listOf(100)) { p, n -> api.expGrades(p, n) }.map(Mappers::grade) }
     }
 
-    suspend fun expTrips(dep: String, arr: String, date: LocalDate, grade: String?) = run {
-        all(listOf(300, 100), 5) { p, n -> api.expTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
-            .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
+    suspend fun expTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = "") =
+        weekdayIfEmpty(run {
+            all(listOf(300, 100), 5) { p, n -> api.expTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
+                .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
+        }, dep, arr, date, grade, depName, arrName)
+
+    /**
+     * 국토교통부 고속·시외 시간표가 0편(또는 실패)이면 국가교통DB 평일 기준 시간표 (CoachWeekday).
+     * 시외는 당일만·고속은 3일만 주고, 전주시외 출발편처럼 아예 빠진 터미널도 있음 (2026-12-08 확인). 등급을 고른 때는 쓰지 않음
+     */
+    private suspend fun weekdayIfEmpty(r: TagoResult<List<Trip>>, dep: String, arr: String, date: LocalDate, grade: String?, depName: String, arrName: String): TagoResult<List<Trip>> {
+        if (grade != null || (r is TagoResult.Success && r.data.isNotEmpty())) return r
+        val db = withContext(Dispatchers.IO) { runCatching { CoachWeekday.db() }.getOrNull() } ?: return r
+        val wk = CoachWeekday.trips(db, dep, arr, depName, arrName, date)
+        return if (wk.isEmpty()) r else TagoResult.Success(wk)
     }
 
     // ───────────────────────── 시외버스 ─────────────────────────
@@ -424,10 +452,11 @@ class TagoRepository(private val api: TagoApi) {
         cached("suburbGrades") { all(listOf(100)) { p, n -> api.suburbGrades(p, n) }.map(Mappers::grade) }
     }
 
-    suspend fun suburbTrips(dep: String, arr: String, date: LocalDate, grade: String?) = run {
-        all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
-            .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
-    }
+    suspend fun suburbTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = "") =
+        weekdayIfEmpty(run {
+            all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
+                .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
+        }, dep, arr, date, grade, depName, arrName)
 
     // ───────────────────────── 고속버스 실시간 도착 ─────────────────────────
 

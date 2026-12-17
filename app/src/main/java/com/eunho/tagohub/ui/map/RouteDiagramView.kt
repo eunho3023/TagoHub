@@ -52,12 +52,14 @@ fun RouteDiagramView(
     focusedNodeId: String?,
     onStop: (RouteStop) -> Unit,
     modifier: Modifier = Modifier,
+    /** k 번째 → k+1 번째 정류장 사이 걸리는 초: 고른 정류장으로 오는 버스 옆에 "몇 정류장 전 · 몇 분" (null 이면 안 씀) */
+    segSec: ((Int) -> Double)? = null,
 ) {
     val context = LocalContext.current
     val cells = remember(routeId, stops) {
         RouteDiagram.layout(routeId, stops.map { it.nodeId }, RouteDiagram.official(context), PER_ROW)
     }
-    DiagramCanvas(stops, cells, color, busMotions, focusedNodeId, onStop, modifier)
+    DiagramCanvas(stops, cells, color, busMotions, focusedNodeId, onStop, modifier, segSec)
 }
 
 private const val PER_ROW = 4
@@ -84,9 +86,11 @@ private fun DiagramCanvas(
     focusedNodeId: String?,
     onStop: (RouteStop) -> Unit,
     modifier: Modifier,
+    segSec: ((Int) -> Double)?,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val focusIdx = stops.indexOfFirst { it.nodeId == focusedNodeId }
     val line = MaterialTheme.colorScheme.outlineVariant
     val ink = MaterialTheme.colorScheme.onSurface
     val rows = ((cells.maxOfOrNull { it.y } ?: 0f).toInt() + 1)
@@ -97,12 +101,14 @@ private fun DiagramCanvas(
     val now = remember { mutableLongStateOf(System.currentTimeMillis()) }
     val scrollState = rememberScrollState()
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(animated, lifecycleOwner) {
-        if (!animated) return@LaunchedEffect
+    LaunchedEffect(busMotions, focusIdx, lifecycleOwner) {
+        if (!animated && (focusIdx < 0 || segSec == null)) return@LaunchedEffect
         // 화면이 보일 때만 돈다: 백그라운드에서 30fps 로 그리지 않는다
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // 움직이는 버스가 있으면 30fps, 없어도 고른 정류장이 있으면 남은 분이 줄어들게 1초마다
+            val step = if (animated) FRAME_MS else 1000L
             while (true) {
-                delay(FRAME_MS)
+                delay(step)
                 now.longValue = System.currentTimeMillis()
             }
         }
@@ -193,6 +199,27 @@ private fun DiagramCanvas(
                     val p = if (kotlin.math.abs(from.y - to.y) > 1f) from else Offset(from.x + (to.x - from.x) * t, from.y)
                     drawCircle(Color.White, radius = 9.dp.toPx(), center = p)
                     drawCircle(Color(0xFFFFB300), radius = 7.dp.toPx(), center = p)
+                    // 고른 정류장으로 오는 버스: 위에 "3정류장 전 · 5분"
+                    if (focusIdx >= 0 && segSec != null) {
+                        RouteLive.approachAt(m, at, focusIdx, segSec)?.let { a ->
+                            val t = measurer.measure(
+                                RouteLive.approachText(a, short = true),
+                                TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                            )
+                            val pad = 3.dp.toPx()
+                            val tl = Offset(
+                                (p.x - t.size.width / 2f).coerceIn(0f, (size.width - t.size.width).coerceAtLeast(0f)),
+                                p.y - 12.dp.toPx() - t.size.height - pad,
+                            )
+                            drawRoundRect(
+                                Color(0xFF263238),
+                                topLeft = Offset(tl.x - pad, tl.y - pad / 2),
+                                size = androidx.compose.ui.geometry.Size(t.size.width + pad * 2, t.size.height + pad),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()),
+                            )
+                            drawText(t, topLeft = tl)
+                        }
+                    }
                 }
             }
         }

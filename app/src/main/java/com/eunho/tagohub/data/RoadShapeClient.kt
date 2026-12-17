@@ -14,6 +14,20 @@ import java.util.concurrent.TimeUnit
  * 공개 데모 서버라 대량 사용에는 맞지 않는다 → 배포 시 자체 OSRM 이나 상용 길찾기 API 로 교체.
  */
 object RoadShapeClient {
+    /**
+     * 카카오 길찾기(대중교통·자동차)로 노선 모양 만들기: 끔 (2026-12-08). 카카오 운영정책은 길찾기 결과를 저장·공유하지 못하게 하고
+     * 하루 한도도 있음. 노선 모양은 서버 자료 조각의 공공 자료 길(표준노드링크 + 국토지리정보원 도로중심선, 노선의 94%)을 먼저 쓰고,
+     * 없으면 지역 공식 모양 → OSRM
+     */
+    const val KAKAO_SHAPES = false
+
+    /**
+     * OSRM 공개 시험 서버(router.project-osrm.org)로 노선 모양 만들기: 끔 (2026-12-09). 이용 정책상 서비스(광고 앱)용이 아니고 언제든 끊길 수 있음.
+     * 노선 모양은 서버 자료 조각의 공공 자료 길·지역 공식 모양을 쓰고, 둘 다 없는 구간은 정류장 직선 (웹 서버 shape.js noOsrm 과 같음)
+     */
+    const val OSRM_SHAPES = false
+    private val useKakao: Boolean get() = KAKAO_SHAPES && KakaoExtra.available
+
     private val client = Http.builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -35,9 +49,9 @@ object RoadShapeClient {
         synchronized(cache) { cache[routeId]?.let { return it } }
         // 지역 공식 모양은 정류장과 맞을 때만 그대로 씀 (노선이 바뀌었거나 모양이 어긋나 있으면 아래에서 새로 만듦)
         val officialFits = fallback != null && Shapes.fitsStops(fallback, stops, FIT_M, FIT_RATIO)
-        if (fallback != null && officialFits && (routeNo == null || !KakaoExtra.available)) return fallback
+        if (fallback != null && officialFits && (routeNo == null || !useKakao)) return fallback
         val usable = fallback?.takeIf { officialFits }
-        val first = build(stops, routeNo, usable, KakaoExtra.available)
+        val first = build(stops, routeNo, usable, useKakao)
         // 만든 선이 정류장들과 어긋나면(카카오가 다른 길을 줬거나 OSRM 이 엉뚱하게 돌았을 때) 도로 탐색만으로 다시 만들어 더 잘 맞는 쪽을 씀
         var best = first
         if (first == null || !Shapes.fitsStops(first, stops, FIT_M, FIT_RATIO)) {
@@ -59,7 +73,7 @@ object RoadShapeClient {
         val kakao = routeNo != null && kakaoAvailable
         val chunks = if (kakao) Osrm.chunks(stops, KAKAO_CHUNK) else Osrm.chunks(stops)
         for ((i, part) in chunks.withIndex()) {
-            if (i > 0) delay(if (kakao) 120 else 250) // 서버 예의상 간격
+            if (i > 0 && (kakao || OSRM_SHAPES)) delay(if (kakao) 120 else 250) // 서버 예의상 간격
             var piece: List<LatLng>? = null
             if (kakao) {
                 val r = KakaoExtra.transit(part.first(), part.last())
@@ -83,7 +97,9 @@ object RoadShapeClient {
             }
             if (piece == null) {
                 // OSRM 이 블록을 한 바퀴 도는 구간도 실제 도로일 수 있어 직선으로 바꾸지 않는다
-                piece = fetch(part)?.takeIf { Shapes.length(it) <= Shapes.length(part) * 3 + 300 }
+                // 정류장에서 직진만 허락하면 항구·종점에서 되돌아 나오는 노선이 수십 km 를 돌아감 → U턴을 허락해 한 번 더 (여수 365-5 초도 대동항)
+                val ok = { p: List<LatLng>? -> p?.takeIf { Shapes.length(it) <= Shapes.length(part) * 3 + 300 } }
+                if (OSRM_SHAPES) piece = ok(fetch(part)) ?: ok(fetch(part, straight = false))
             }
             if (piece != null) anyRoad = true
             val seg = piece ?: part
@@ -95,9 +111,9 @@ object RoadShapeClient {
     /** 카카오 경로는 정류장 6개(5구간)씩 — 너무 길면 카카오가 다른 노선·환승을 먼저 제안함 */
     private const val KAKAO_CHUNK = 6
 
-    private suspend fun fetch(points: List<LatLng>): List<LatLng>? = withContext(Dispatchers.IO) {
+    private suspend fun fetch(points: List<LatLng>, straight: Boolean = true): List<LatLng>? = withContext(Dispatchers.IO) {
         runCatching {
-            val req = Request.Builder().url(Osrm.url(points)).header("User-Agent", "TagoHub-Android").build()
+            val req = Request.Builder().url(Osrm.url(points, straight)).header("User-Agent", "TagoHub-Android").build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) null else Osrm.parseGeometry(res.body?.string())
             }

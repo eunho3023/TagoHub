@@ -13,17 +13,61 @@ object ArrivalText {
         else -> "${sec / 60}분"
     }
 
+    /** 한 정류장에 이 초보다 덜 걸린다는 도착 시간은 믿지 않음 (가장 빠른 도심 구간도 정류장 사이 30초 넘음) */
+    const val MIN_SEC_PER_STOP = 20
+
+    /**
+     * 남은 정류장 수에 비해 말이 안 되게 짧은 도착 시간: 금산 940 "31정류장 전 · 43초", "20정류장 전 · 곧 도착"
+     * (TAGO 가 지난 예측을 그대로 줌, 2026-12-08). 이러면 시간은 버리고 정류장 수만 씀 (웹 busdata.js implausibleTime 과 같음)
+     */
+    fun implausible(a: BusArrival): Boolean {
+        val sec = a.arrSeconds ?: return false
+        val n = a.prevStops ?: return false
+        return !a.waiting && !a.departing && n >= 3 && sec < n * MIN_SEC_PER_STOP
+    }
+
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
+        if (implausible(a)) return line(a.copy(arrSeconds = null), elapsedSec).replace("정보없음 · ", "")
         val sec = a.arrSeconds?.minus(elapsedSec)?.coerceAtLeast(0)
+        if (a.waiting) return listOfNotNull("출발 대기", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+        if (a.departing) {
+            // 출발 시각을 알면 "12분 후 출발", 모르면 "기점 출발 전" (2026-12-01 사용자: 기점 출발 시간 보고 몇 분 후 출발이라고)
+            val head = a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "기점 출발 전"
+            return listOfNotNull(head, a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+        }
         // 이번 정류장이면(0정류장 전) 이미 와 있는 것: "곧 도착 · 이번 정류장" 대신 한 마디로
         if (a.prevStops == 0 && (sec == null || sec <= 30)) {
-            return listOfNotNull("정류장 도착", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }).joinToString(" · ")
+            return listOfNotNull("정류장 도착", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
         }
+        // 예상 시간이 다 줄었는데 아직 두 정류장 넘게 남음(전주 "곧 도착 (2개 전)", 2026-12-01 영상): "곧 도착" 대신 "잠시 후"
+        val late = sec != null && sec <= 30 && (a.prevStops ?: 0) >= 2
         return listOfNotNull(
-            if (a.estimated && sec != null && sec > 30) "약 ${((sec + 30) / 60).coerceAtLeast(1)}분" else time(sec),
+            if (late) "잠시 후" else if (a.estimated && sec != null && sec > 30) "약 ${((sec + 30) / 60).coerceAtLeast(1)}분" else time(sec),
             a.prevStops?.let { if (it <= 0) "이번 정류장" else "${it}정류장 전" } ?: if (a.scheduled) (if (a.fromLog) "지난 기록 기준" else "배차 기준") else null,
             a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" },
+            a.crowd,
         ).joinToString(" · ")
+    }
+}
+
+/**
+ * 차 안 혼잡·빈자리 한 마디. 정보가 없으면 null (그러면 아무것도 안 보임).
+ * 웹 busdata.js crowdSeoul·crowdGyeonggi 와 같은 규칙.
+ */
+object Crowd {
+    /** 서울 getStationByUid: congestion 0 정보없음 3 여유 4 보통 5 혼잡 6 매우혼잡, isFullFlag 1 만차 */
+    fun seoul(congestion: String?, full: String?): String? = when {
+        full?.trim() == "1" -> "만차"
+        else -> when (congestion?.trim()) { "3" -> "여유"; "4" -> "보통"; "5" -> "혼잡"; "6" -> "매우혼잡"; else -> null }
+    }
+
+    /**
+     * 경기 getBusArrivalListv2: remainSeatCnt 빈자리(-1 정보없음, 좌석 없는 시내버스는 0), crowded 1 여유 2 보통 3 혼잡 4 매우혼잡.
+     * 빈자리 수가 있으면(1 이상) 그쪽이 더 쓸모 있어 그것만 보임
+     */
+    fun gyeonggi(crowded: Int?, seats: Int?): String? = when {
+        seats != null && seats > 0 -> "빈자리 $seats"
+        else -> when (crowded) { 1 -> "여유"; 2 -> "보통"; 3 -> "혼잡"; 4 -> "매우혼잡"; else -> null }
     }
 }
 
@@ -37,6 +81,7 @@ object PassedBus {
      * 멀리 있던 버스(정류장 수가 많음)는 예측이 틀렸을 수 있어서 서버가 다시 알려줄 때까지 둔다.
      */
     fun passed(a: BusArrival, elapsedSec: Int): Boolean {
+        if (a.waiting || a.departing) return false   // 기점에서 출발을 기다리는 버스는 시간이 지나도 그대로 있음
         val sec = a.arrSeconds ?: return false
         return sec - elapsedSec < -GRACE_SEC && (a.prevStops == null || a.prevStops!! <= 1)
     }
@@ -53,11 +98,58 @@ object ArrivedHold {
     /** [since] 는 노선 → "도착"이 처음 보인 시각(ms). 정류장 화면이 들고 있음 */
     fun filter(routeId: String, arrivals: List<BusArrival>, since: MutableMap<String, Long>, nowMs: Long): List<BusArrival> {
         val first = arrivals.firstOrNull()
-        if (first == null || first.prevStops != 0) {
+        if (first == null || first.prevStops != 0 || first.waiting) {
             since.remove(routeId)
             return arrivals
         }
         val at = since.getOrPut(routeId) { nowMs }
         return if (nowMs - at > HOLD_SEC * 1000L) arrivals.drop(1) else arrivals
+    }
+}
+
+/**
+ * 기점에서 출발을 기다리는 버스. 도착정보 API 는 기점에 서 있는 버스를 "0정류장 전 · 곧 도착"으로 줘서,
+ * 기점 정류장 화면에 출발도 안 한 버스가 "정류장 도착"으로 보였다. 정류장 이름이 노선 기점과 같으면 "출발 대기"로 표시.
+ * 기점과 종점 이름이 같은 노선(회차)은 그 정류장에 닿는 버스일 수도 있어 그대로 둔다. 웹 busdata.js atOrigin 과 같은 규칙.
+ */
+object OriginWait {
+    private val bracket = Regex("""\[[^\]]*]|\([^)]*\)""")
+    private val space = Regex("""[\s.·]""")
+    private val tail = Regex("(종점|기점|정류장|정류소|가상)$")
+
+    /** 괄호 안·띄어쓰기·끝의 종점/기점 표시를 뺀 이름 */
+    fun norm(s: String?): String = (s ?: "").replace(bracket, "").replace(space, "").replace(tail, "")
+
+    fun atOrigin(stopName: String?, startName: String?, endName: String?): Boolean {
+        val s = norm(stopName)
+        val a = norm(startName)
+        return s.isNotEmpty() && s == a && a != norm(endName)
+    }
+
+    fun mark(stopName: String?, startName: String?, endName: String?, arrivals: List<BusArrival>): List<BusArrival> =
+        markDeparting(startName, if (!atOrigin(stopName, startName, endName)) arrivals
+        else arrivals.map { if (it.prevStops == 0 && !it.estimated && !it.scheduled) it.copy(waiting = true) else it })
+
+    /**
+     * 버스가 지금 있는 정류장([BusArrival.atStop], 전주시 API)이 노선 기점이고 이 정류장보다 앞이면 아직 출발 전.
+     * 전주시 API 는 기점에 서 있는 버스도 "5정류장 전 · 312초"처럼 바로 출발할 것처럼 줘서, 출발 전인데 몇 분 뒤 온다고 보였음 (2026-12-01 3001·2001)
+     */
+    /** 남은 초 → "곧 출발" / "12분 후 출발" / "1시간 5분 후 출발" */
+    fun departText(sec: Int): String {
+        if (sec <= 30) return "곧 출발"
+        val m = (sec + 59) / 60
+        return if (m < 60) "${m}분 후 출발" else "${m / 60}시간${if (m % 60 > 0) " ${m % 60}분" else ""} 후 출발"
+    }
+
+    /** 출발 시각(하루 중 분) 목록에서 지금([nowSec], 하루 중 초) 다음 출발까지 남은 초. 2분 안에 지난 출발은 지금 출발하는 것(0). 없으면 null */
+    fun nextDeparture(startMinutes: List<Int>, nowSec: Int): Int? =
+        startMinutes.sorted().firstOrNull { it * 60 >= nowSec - 120 }?.let { (it * 60 - nowSec).coerceAtLeast(0) }
+
+    fun markDeparting(startName: String?, arrivals: List<BusArrival>): List<BusArrival> {
+        val a = norm(startName)
+        if (a.isEmpty()) return arrivals
+        return arrivals.map { x ->
+            if (!x.waiting && !x.estimated && !x.scheduled && (x.prevStops ?: 0) > 0 && norm(x.atStop) == a) x.copy(departing = true) else x
+        }
     }
 }

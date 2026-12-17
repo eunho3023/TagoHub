@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PLACE_KINDS, placeTilesIn, placeList, placeDots } from "../site/js/amenity.js";
+import { KINDS, placeRow, placeTile, span } from "../../../pipeline/build_amenities.mjs";
+
+test("편의시설 칸: 0.2도, 가운데 칸부터", () => {
+  assert.equal(placeTile(37.5336, 126.9727), "187_634");
+  assert.deepEqual(placeTilesIn({ s: 37.39, n: 37.41, w: 126.99, e: 127.01 }).sort(), ["186_634", "186_635", "187_634", "187_635"]);
+  assert.equal(placeTilesIn({ s: 37.0, n: 37.79, w: 126.6, e: 127.39 })[0], "186_634");
+});
+
+test("편의시설 점·카드: 종류마다 글자·색, 화면 안 것만", () => {
+  const list = placeList("toilet", "187_634", [["삼각지역", 37.5345, 126.9731, "공중화장실 · 24시간", ""], ["밖", 37.7, 126.97, "", ""]]);
+  assert.deepEqual(list[0].lines, ["공중화장실 · 24시간"]);
+  const dots = placeDots(list, { s: 37.5, n: 37.55, w: 126.95, e: 127.0 });
+  assert.deepEqual(dots.map((d) => [d.id, d.label, d.color]), [["pl:toilet:187_634:0", "화", PLACE_KINDS.toilet.color]]);
+  for (const k of Object.keys(KINDS)) assert.ok(PLACE_KINDS[k], k);
+});
+
+test("표준데이터 한 줄 → 카드 두 줄", () => {
+  assert.equal(span("0000", "2359"), "24시간");
+  assert.equal(span("00:00", "00:00"), "");
+  assert.equal(span("9:00", "18:00"), "09:00~18:00");
+  assert.deepEqual(placeRow("toilet", { TOILET_NM: "서문로119안전센터", LATITUDE: "35.87157637", LONGITUDE: "128.58998480", TOILET_TYPE: "개방화장실", OPEN_TIME: "00:00~24:00", UNISEX_TOILET_YN: "Y", MEN_HANDICAP_TOILET_BOWL_NUMBER: "1" }),
+    ["서문로119안전센터", 35.871576, 128.589985, "개방화장실 · 24시간 · 남녀공용", "장애인용 있음"]);
+  assert.deepEqual(placeRow("drowsy", { SHLTR_NM: "태인", LATITUDE: "35.66350643", LONGITUDE: "126.9322504", ROAD_ROUTE_NM: "호남선", ROAD_ROUTE_DRC: "순천기점 + 천안종점", PRKPLCE_CO: "14", TOILET_YN: "Y", PHONE_NUMBER: "063-714-6000" }),
+    ["태인 졸음쉼터", 35.663506, 126.93225, "호남선 순천기점 + 천안종점 · 14면 · 화장실", "063-714-6000"]);
+  const m = placeRow("mobility", { TFCWKER_MVMN_CNTER_NM: "군산시 센터", LATITUDE: "35.97", LONGITUDE: "126.68", RCEPT_PHONE_NUMBER: "063-227-0002", WEEKDAY_RCEPT_OPEN_HHMM: "00:00", WEEKDAY_RCEPT_COLSE_HHMM: "23:59", USE_CHARGE: "기본 700원", CAR_HOLD_CO: "33" });
+  assert.deepEqual(m.slice(3), ["예약 063-227-0002 · 접수 24시간", "기본 700원 · 차량 33대"]);
+  assert.equal(placeRow("transfer", { TRNSITLC_CNTER_NM: "x", LATITUDE: "36.8", LONGITUDE: "126.9", OPER_YN: "N" }), null);
+  assert.equal(placeRow("wheel", { FCLTY_NM: "x", LATITUDE: "0", LONGITUDE: "0" }), null);
+});
+
+test("정비소(영업 중만)·버스전용차로(시작점·운영시간)", async () => {
+  const { laneHours } = await import("../../../pipeline/build_amenities.mjs");
+  assert.equal(laneHours("출근시각 07:00 + 퇴근시각 17:00", "출근시각 09:00 + 퇴근시각 19:00"), "07:00~09:00, 17:00~19:00");
+  assert.equal(laneHours("00:00", "00:00"), "종일");
+  assert.deepEqual(placeRow("repair", { INSPOFC_NM: "연암카클리닉", BSN_STTUS: "1", RDNMADR: "충청남도 아산시 음봉면 연암율금로 399", LATITUDE: "36.87435033", LONGITUDE: "127.06587709", PHONE_NUMBER: "041-000-0000" }),
+    ["연암카클리닉", 36.87435, 127.065877, "충청남도 아산시 음봉면 연암율금로 399", "041-000-0000"]);
+  assert.equal(placeRow("repair", { INSPOFC_NM: "x", BSN_STTUS: "3", LATITUDE: "36.8", LONGITUDE: "127" }), null);
+  assert.equal(placeRow("repair", { INSPOFC_NM: "x", BSN_STTUS: "01", CLSBIZ_DATE: "2024-01-01", LATITUDE: "36.8", LONGITUDE: "127" }), null);
+  assert.deepEqual(placeRow("buslane", { ROAD_ROUTE_NM: "금곡대로", ROAD_BEGIN_NM: "덕천역", ROAD_END_NM: "율리역", ROAD_BEGIN_LATITUDE: "35.210546", ROAD_BEGIN_LONGITUDE: "129.005204", TOT_ET: "4.35", APPN_RELIS_YN: "Y",
+    WEEKDAY_OPER_OPEN_HHMM: "출근시각 07:00 + 퇴근시각 17:00", WEEKDAY_OPER_COLSE_HHMM: "출근시각 09:00 + 퇴근시각 19:00", PHONE_NUMBER: "051-888-4031" }),
+    ["금곡대로 버스전용차로", 35.210546, 129.005204, "덕천역 → 율리역 · 4.35km", "평일 07:00~09:00, 17:00~19:00 · 051-888-4031"]);
+});
+
+test("일방통행(시작점·방향)·횡단보도(신호등 등)", async () => {
+  const { heading } = await import("../../../pipeline/build_amenities.mjs");
+  assert.equal(heading(37.534116, 126.995378, 37.534002, 126.994221), "서쪽");
+  assert.equal(heading(37, 127, 37, 127), "");
+  assert.deepEqual(placeRow("oneway", { ROAD_NM: "보광로60길", START_LATITUDE: "37.534116", START_LONGITUDE: "126.995378", END_LATITUDE: "37.534002", END_LONGITUDE: "126.994221", ROAD_ET: "128", ROAD_BT: "6", CARTRK_CO: "1", PHONE_NUMBER: "02-2199-7755" }),
+    ["보광로60길 일방통행", 37.534116, 126.995378, "서쪽으로 한 방향 · 길이 128m · 폭 6m · 1차로", "02-2199-7755"]);
+  assert.deepEqual(placeRow("crosswalk", { ROAD_NM: "발안로", LATITUDE: "37.146235", LONGITUDE: "127.052512", TFCLGHT_YN: "Y", SOND_SGNGNR_YN: "Y", CARTRK_CO: "2", ET: "7", GREEN_SGNGNR_TIME: "30" }),
+    ["발안로 횡단보도", 37.146235, 127.052512, "보행자 신호등 · 음향신호기", "2차로 · 길이 7m · 녹색 30초"]);
+});

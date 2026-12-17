@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pollCron } from "../src/poll.js";
+import { pollCron, badWhy, pruneMeta } from "../src/poll.js";
 import { hitsFromBusLc } from "../src/log.js";
 
 const xml = (ord, node) => `<response><header><resultCode>00</resultCode></header><body><items><item><vehicleno>70자1234</vehicleno><nodeord>${ord}</nodeord><nodeid>${node}</nodeid><gpslati>35.87</gpslati><gpslong>128.6</gpslong></item></items></body></response>`;
@@ -48,4 +48,28 @@ test("예약 작업: 관심 노선을 2분 간격으로, 하루 한도 안에서
   assert.equal((await pollCron(env, fetcher, noon + 60000)).polled, 0);   // 2분 안 됨
   assert.equal((await pollCron(env, fetcher, noon + 120000)).polled, 1);
   assert.equal((await pollCron(env, fetcher, noon + 240000)).skip, "daily limit");   // 하루 2번 한도
+});
+
+test("실패 까닭 이름: 한도·키·잠시 바쁨(99)·HTTP 상태", () => {
+  assert.equal(badWhy(200, "<returnAuthMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</returnAuthMsg>"), "quota");
+  assert.equal(badWhy(200, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"), "key");
+  assert.equal(badWhy(200, "<resultCode>99</resultCode>"), "busy99");
+  assert.equal(badWhy(200, '{"response":{"header":{"resultCode":99}}}'), "busy99");
+  assert.equal(badWhy(522, "error code: 522"), "http522");
+  assert.equal(badWhy(200, "<resultCode>995</resultCode>"), "code995");
+  // 200 안에 적어 보낸 오류 이름을 그대로 (예전엔 모두 other)
+  assert.equal(badWhy(200, '<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>HTTP_ERROR</errMsg><returnAuthMsg>HTTP 에러</returnAuthMsg></cmmMsgHeader></OpenAPI_ServiceResponse>'), "http_error");
+  assert.equal(badWhy(200, '{"OpenAPI_ServiceResponse":{"cmmMsgHeader":{"errMsg":"SERVICETIMEOUT_ERROR"}}}'), "servicetimeout_error");
+  assert.equal(badWhy(200, "<html>bad gateway</html>"), "other");
+});
+
+test("날짜별 숫자는 7일 지난 것만 지움 (cron:last 는 그대로)", async () => {
+  const { DatabaseSync } = await import("node:sqlite").catch(() => ({}));
+  if (!DatabaseSync) return;   // node:sqlite 가 없는 Node 에서는 건너뜀
+  const mem = new DatabaseSync(":memory:");
+  mem.exec("CREATE TABLE poll_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+  for (const k of ["cron:last", "day:2026-11-10", "why:2026-11-10:http522", "ok:2026-11-16", "bad:2026-11-17", "day:2026-11-23"]) mem.prepare("INSERT INTO poll_meta VALUES (?, 1)").run(k);
+  const db = { prepare: (sql) => ({ bind: (...a) => ({ run: async () => mem.prepare(sql).run(...a) }) }) };
+  await pruneMeta(db, Date.UTC(2026, 10, 23, 3));   // 한국 11/23 12시 → 11/16 이전 지움
+  assert.deepEqual(mem.prepare("SELECT k FROM poll_meta ORDER BY k").all().map((r) => r.k), ["bad:2026-11-17", "cron:last", "day:2026-11-23", "ok:2026-11-16"]);
 });

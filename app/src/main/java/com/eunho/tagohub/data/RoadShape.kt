@@ -46,21 +46,34 @@ object Osrm {
     /** 한 번에 보내는 경유지 수 (공개 서버 부담을 줄이려고 나눠서 요청) */
     const val CHUNK = 25
 
-    fun url(points: List<LatLng>): String =
+    /** straight=false: 경유지(정류장)에서 U턴을 허락 (항구·종점처럼 들어갔다 되돌아 나오는 정류장, 웹 서버 shape.js osrmPath 와 같음) */
+    fun url(points: List<LatLng>, straight: Boolean = true): String =
         BASE + points.joinToString(";") { String.format(Locale.ROOT, "%.6f,%.6f", it.lng, it.lat) } +
-            "?overview=full&geometries=polyline6&continue_straight=true"
+            "?overview=full&geometries=polyline6&continue_straight=$straight"
 
     /** 앞 구간 끝 정류소를 다음 구간 시작으로 겹쳐서 나눈다 */
+    /**
+     * k 번째 정류장에서 회차함: 앞뒤 정류장이 거의 같은 자리 (예: 입석 → 용운입구 → 입석).
+     * 길찾기는 경유지에서 U턴을 하지 않아, 회차 정류장을 가운데 두고 한 번에 물으면 멀리 돌아오고 그 뒤 정류장이 모두 직선이 됨
+     */
+    fun turnsAt(stops: List<LatLng>, k: Int): Boolean {
+        if (k <= 0 || k >= stops.size - 1) return false
+        val m = { a: LatLng, b: LatLng -> Geo.meters(a.lat, a.lng, b.lat, b.lng) }
+        val ab = m(stops[k - 1], stops[k]); val bc = m(stops[k], stops[k + 1])
+        return ab >= 150 && bc >= 150 && m(stops[k - 1], stops[k + 1]) <= 0.3 * minOf(ab, bc)
+    }
+
+    /** 앞 구간 끝 정류장을 다음 구간 시작으로 겹쳐서 나눔. 회차 정류장에서는 끊어 가는 길·돌아오는 길을 따로 물음 (서버 shape.js chunks 와 같음) */
     fun chunks(stops: List<LatLng>, size: Int = CHUNK): List<List<LatLng>> {
-        if (stops.size <= size) return listOf(stops)
         val out = ArrayList<List<LatLng>>()
         var start = 0
         while (start < stops.size - 1) {
-            val end = minOf(start + size, stops.size)
+            var end = minOf(start + size, stops.size)
+            for (k in start + 1 until end - 1) if (turnsAt(stops, k)) { end = k + 1; break }
             out += stops.subList(start, end)
             start = end - 1
         }
-        return out
+        return if (out.isEmpty()) listOf(stops) else out
     }
 
     private val geometry = Regex("\"geometry\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
@@ -99,8 +112,352 @@ object Osrm {
     }
 }
 
+/**
+ * 정류장 사이 길 고치기: 이어지는 두 정류장 사이의 실제 길 (노선 자료·길찾기가 모르는 회차 길 등).
+ * 그 두 정류장을 차례로 지나는 모든 노선에 씀 (웹 site/js/roadline.js SEG_FIXES 와 같은 표)
+ */
+object SegFixes {
+    /** cut: 정류장에 가장 가까운 점(골목으로 빠지는 첫 점 등)도 버리고 고친 길로 바로 이음 (노선 자료가 정류장 뒤 블록을 돌아 나오는 곳) */
+    data class Fix(val from: String, val to: String, val path: List<LatLng>, val cut: Boolean = false)
+
+    val all: List<Fix> = listOf(
+        // 대전 211 이마트 → 갤러리아타임월드 (대덕대로 남쪽): 노선 자료가 이마트 뒤 블록을 돌아 나와 선이 인도 쪽으로 비껴 내려갔음 → 대덕대로 그대로
+        Fix(
+            "DJB8002468", "DJB8001078",
+            listOf(LatLng(36.35495, 127.37942), LatLng(36.35359, 127.37941), LatLng(36.3532, 127.37939), LatLng(36.35292, 127.37933)),
+            cut = true,
+        ),
+        // 대전 211 대전산업정보고 → 래미안아파트2단지 (도산로 남서쪽): 학교 앞 블록을 돌아 나와 길 가운데 작은 혹이 남았음 → 도산로 그대로
+        Fix("DJB8001951", "DJB8001240", listOf(LatLng(36.33456, 127.38839)), cut = true),
+        // 전주 기린대로 병무청(3050104 → 길 건너 3050070): 임실·진안 버스는 기린대로로 올라가 이름 없는 큰 블록(전주고 서쪽)을 돌아 회차
+        Fix(
+            "TSB305000104", "TSB305000070",
+            listOf(
+                LatLng(35.821319, 127.152197),
+                LatLng(35.821797, 127.151635),
+                LatLng(35.822193, 127.15113),
+                LatLng(35.82233, 127.150958),
+                LatLng(35.822449, 127.15083),
+                LatLng(35.822529, 127.150739),
+                LatLng(35.82257, 127.150693),
+                LatLng(35.822663, 127.150589),
+                LatLng(35.822737, 127.150495),
+                LatLng(35.822784, 127.150436),
+                LatLng(35.822841, 127.150374),
+                LatLng(35.822958, 127.150242),
+                LatLng(35.82316, 127.150012),
+                LatLng(35.823265, 127.149886),
+                LatLng(35.823849, 127.149296),
+                LatLng(35.823902, 127.149279),
+                LatLng(35.823918, 127.149278),
+                LatLng(35.823943, 127.149275),
+                LatLng(35.823964, 127.149275),
+                LatLng(35.824004, 127.149282),
+                LatLng(35.824197, 127.149542),
+                LatLng(35.824247, 127.14961),
+                LatLng(35.824377, 127.149785),
+                LatLng(35.824438, 127.149867),
+                LatLng(35.824494, 127.14992),
+                LatLng(35.82462, 127.150039),
+                LatLng(35.82471, 127.150124),
+                LatLng(35.824744, 127.150599),
+                LatLng(35.823897, 127.150686),
+                LatLng(35.823803, 127.150695),
+                LatLng(35.823739, 127.150601),
+                LatLng(35.823496, 127.150843),
+                LatLng(35.82332, 127.151035),
+                LatLng(35.823286, 127.151072),
+                LatLng(35.823208, 127.151174),
+                LatLng(35.823109, 127.151089),
+                LatLng(35.823083, 127.151059),
+                LatLng(35.822837, 127.150775),
+                LatLng(35.822806, 127.150746),
+                LatLng(35.82277, 127.150713),
+                LatLng(35.822729, 127.150675),
+                LatLng(35.822663, 127.150589),
+                LatLng(35.822493, 127.150585),
+                LatLng(35.822267, 127.150861),
+                LatLng(35.822091, 127.151058),
+                LatLng(35.82139, 127.151889),
+                LatLng(35.821092, 127.152248),
+                LatLng(35.821012, 127.152345),
+            ),
+        ),
+    )
+
+    private fun m(a: LatLng, b: LatLng) = Geo.meters(a.lat, a.lng, b.lat, b.lng)
+
+    /** line 에서 점 p 에 가장 가까운 꼭짓점 (from 부터 길 maxM 안) → (번호, 거리) */
+    private fun nearest(line: List<LatLng>, p: LatLng, from: Int, maxM: Double): Pair<Int, Double>? {
+        var best: Pair<Int, Double>? = null
+        var walked = 0.0
+        for (i in from until line.size) {
+            if (i > from) walked += m(line[i - 1], line[i])
+            if (walked > maxM) break
+            val d = m(line[i], p)
+            if (best == null || d < best.second) best = i to d
+        }
+        return best
+    }
+
+    /** 고친 길을 노선 선에 끼움. [stops] 는 노선 차례대로 (id, 좌표) */
+    fun apply(line: List<LatLng>, stops: List<Pair<String, LatLng>>, fixes: List<Fix> = all): List<LatLng> {
+        if (line.size < 2 || stops.size < 2) return line
+        var out = line
+        var cursor = 0
+        for (k in 0 until stops.size - 1) {
+            val a = stops[k]; val b = stops[k + 1]
+            val fix = fixes.firstOrNull { it.from == TagoIds.legacy(a.first) && it.to == TagoIds.legacy(b.first) } ?: continue
+            val ha = nearest(out, a.second, cursor, 1e9) ?: continue
+            if (ha.second > 150) continue
+            val hb = nearest(out, b.second, ha.first, 3000.0) ?: continue
+            if (hb.second > 150) continue
+            val c = if (fix.cut) 1 else 0
+            out = out.subList(0, ha.first + 1 - c) + fix.path + out.subList(minOf(hb.first + c, out.size), out.size)
+            cursor = ha.first - c + fix.path.size
+        }
+        return out
+    }
+}
+
 /** 노선 선형 계산: 정류소 ↔ 도로 선형 대응, 구간 자르기, 경로 위 위치 */
 object Shapes {
+    private fun bearing(a: LatLng, b: LatLng): Double =
+        Math.atan2((b.lng - a.lng) * Math.cos(Math.toRadians(a.lat)), b.lat - a.lat)
+
+    private fun turnAt(a: LatLng, b: LatLng, c: LatLng): Double = angleBetween(bearing(a, b), bearing(b, c))
+
+    private fun angleBetween(x: Double, y: Double): Double {
+        val t = Math.abs(x - y) % (2 * Math.PI)
+        return if (t > Math.PI) 2 * Math.PI - t else t
+    }
+
+    private fun m(a: LatLng, b: LatLng): Double = Geo.meters(a.lat, a.lng, b.lat, b.lng)
+
+    /** path[i] 에서 길을 따라 [dist] m 앞(step 1)·뒤(step -1) 점 (모자라면 끝점) */
+    private fun pointAlong(path: List<LatLng>, i: Int, dist: Double, step: Int): LatLng {
+        var walked = 0.0
+        var k = i
+        while (k + step in path.indices) {
+            walked += m(path[k], path[k + step])
+            if (walked >= dist) return path[k + step]
+            k += step
+        }
+        return if (step > 0) path.last() else path.first()
+    }
+
+    /** 점 p 에서 선분 a-b 까지 거리(m) */
+    private fun toSeg(p: LatLng, a: LatLng, b: LatLng): Double {
+        val kx = 111_320.0 * Math.cos(Math.toRadians(p.lat)); val ky = 110_540.0
+        val ax = (a.lng - p.lng) * kx; val ay = (a.lat - p.lat) * ky; val bx = (b.lng - p.lng) * kx; val by = (b.lat - p.lat) * ky
+        val dx = bx - ax; val dy = by - ay; val l = dx * dx + dy * dy
+        val t = if (l > 0) (-(ax * dx + ay * dy) / l).coerceIn(0.0, 1.0) else 0.0
+        return Math.hypot(ax + t * dx, ay + t * dy)
+    }
+
+    /** i~j 안에 교차로처럼 한 꼭짓점에서 70도 넘게 꺾이는 곳이 있음 (산길 굽이·회전교차로는 여러 꼭짓점에 걸쳐 완만하게 돎) */
+    private fun hasSharpTurn(p: List<LatLng>, i: Int, j: Int): Boolean {
+        for (k in maxOf(1, i)..minOf(j, p.size - 2)) {
+            if (m(p[k - 1], p[k]) < 3 || m(p[k], p[k + 1]) < 3) continue
+            if (turnAt(p[k - 1], p[k], p[k + 1]) >= Math.toRadians(70.0)) return true
+        }
+        return false
+    }
+
+    /** i~j 에 회전교차로를 도는 길이 있음: 같은 쪽으로 꼭짓점마다 60도 안씩 이어서 돌아 모두 180도 넘게 돎 (들어가고 나오는 곳은 크게 꺾여도 됨) */
+    private fun roundabout(p: List<LatLng>, i: Int, j: Int, minTurn: Double = Math.PI): Boolean {
+        var run = 0.0
+        var prev: Double? = null
+        for (k in i until j) {
+            if (m(p[k], p[k + 1]) < 1) continue
+            val b = bearing(p[k], p[k + 1])
+            if (prev != null) {
+                var t = b - prev
+                while (t > Math.PI) t -= 2 * Math.PI
+                while (t < -Math.PI) t += 2 * Math.PI
+                run = if (Math.abs(t) > Math.PI / 3) 0.0
+                    else if (run != 0.0 && Math.signum(t) != Math.signum(run) && Math.abs(t) > 0.05) t
+                    else run + t
+                if (Math.abs(run) >= minTurn) return true
+            }
+            prev = b
+        }
+        return false
+    }
+
+    /** i~j 우회가 큰길 옆에 찍힌 정류장 때문에 생김: 그 길 30m 곁에, 곧게 편 큰길에서 70m 안인 정류장이 있음 */
+    private fun strayStop(p: List<LatLng>, i: Int, j: Int, stops: List<Pair<LatLng, String?>>): Boolean =
+        stops.any { (s, _) -> toSeg(s, p[i], p[j]) <= 70 && (i until j).any { k -> toSeg(s, p[k], p[k + 1]) <= 30 } }
+
+    /**
+     * 노선 정류장 차례로 보면 i~j 에서 회차함: 길 30m 곁에 바로 이어지는 두 정류장이 80m 안에 마주 보거나(길 건너 같은 정류장),
+     * 앞뒤 정류장이 거의 같은 자리인 회차 정류장이 있음 (웹 roadline.js turnStop 과 같음)
+     */
+    private fun turnStop(p: List<LatLng>, i: Int, j: Int, stops: List<Pair<LatLng, String?>>): Boolean {
+        val near = { s: LatLng -> (i until j).any { k -> toSeg(s, p[k], p[k + 1]) <= 30 } }
+        for (k in stops.indices) {
+            val s = stops[k].first
+            val n = stops.getOrNull(k + 1)?.first
+            if (n != null && m(s, n) <= 80 && near(s) && near(n)) return true
+            val pr = stops.getOrNull(k - 1)?.first
+            if (pr != null && n != null) {
+                val ab = m(pr, s); val bc = m(s, n)
+                if (ab >= 150 && bc >= 150 && m(pr, n) <= 0.3 * minOf(ab, bc) && near(s)) return true
+            }
+        }
+        return false
+    }
+
+    /** 버스가 실제로 큰길에서 들어가 들르는 정류장 이름 (터미널·차고지·종점·회차지) */
+    private val VISIT_RE = Regex("터미널|터미날|차고|종점|회차")
+
+    /** i~j 길 30m 곁에 실제로 들르는 정류장(터미널 등)이 있음 → 곧게 펴지 않음 */
+    private fun servesStop(p: List<LatLng>, i: Int, j: Int, stops: List<Pair<LatLng, String?>>): Boolean =
+        stops.any { (s, name) -> name != null && VISIT_RE.containsMatchIn(name) && (i until j).any { k -> toSeg(s, p[k], p[k + 1]) <= 30 } }
+
+    /**
+     * 골목 들르기만 없애기, 회차·회전교차로·실제로 들르는 곳은 남김 (웹 site/js/roadline.js despike 와 같은 규칙).
+     * 노선 모양을 정류장 몇 개씩 끊어 받아 이어 붙인 곳에서, 큰길 옆에 찍힌 정류장 때문에 선이 옆 골목으로 빠짐:
+     *  - 들렀다 같은 자리(25m 안, 반대 차로 포함)로 돌아오는 가시·고리 (길 300m 안)
+     *  - 곧은 큰길에서 옆으로 빠졌다(80m 안) 같은 큰길로 같은 방향으로 다시 들어오는 짧은 우회
+     *    (길 400m 안, 교차로처럼 꺾이는 곳이 있고, 큰길 70m 안에 찍힌 정류장 곁을 지남)
+     * 를 곧게. 남기는 것: 회차(들어온·나가는 방향 135도 넘게 반대, 그 안도 그대로), 회전교차로(한쪽으로 고르게 180도 넘게),
+     * 이름에 터미널·차고지·종점·회차가 든 정류장 곁을 지나는 길, 노선 처음·끝이라 방향을 모르는 곳.
+     * [stops]: 노선 정류장 (좌표, 이름)
+     */
+    fun despike(path: List<LatLng>, stops: List<Pair<LatLng, String?>> = emptyList()): List<LatLng> {
+        if (path.size < 3) return path
+        val pts = dropJitter(path)
+        val out = ArrayList<LatLng>(pts.size)
+        var i = 0
+        var keepTo = -1
+        while (i < pts.size) {
+            if (out.isEmpty() || m(out.last(), pts[i]) >= 0.5) out += pts[i]
+            if (i <= keepTo || i == 0) { i++; continue }
+            val before = pointAlong(pts, i, 30.0, -1)
+            if (m(before, pts[i]) < 5) { i++; continue }
+            val hin = bearing(before, pts[i])
+            var walked = 0.0
+            var far = 0.0
+            var cut = -1
+            var turn = -1
+            for (j in i + 1 until pts.size) {
+                walked += m(pts[j - 1], pts[j])
+                if (walked > 400.0) break
+                val d = m(pts[i], pts[j])
+                far = maxOf(far, d)
+                val after = pointAlong(pts, j, 30.0, 1)
+                if (m(pts[j], after) < 5) break   // 노선 끝
+                val hout = bearing(pts[j], after)
+                if (d <= 25 && far >= d + 10 && walked >= d * 2.5 + 20 && walked <= 300) {
+                    if (angleBetween(hin, hout) >= Math.toRadians(135.0) || roundabout(pts, i, j) || turnStop(pts, i, j, stops)) turn = j
+                    else if (!servesStop(pts, i, j, stops)) cut = j
+                } else if (d >= 40 && walked >= d * 1.3 + 30) {
+                    val ch = bearing(pts[i], pts[j])
+                    if (angleBetween(hin, ch) > 0.44 || angleBetween(hout, ch) > 0.44) continue
+                    var dev = 0.0
+                    for (k in i..j) { dev = maxOf(dev, toSeg(pts[k], pts[i], pts[j])); if (dev > 80) break }
+                    if (dev <= 80 && hasSharpTurn(pts, i, j) && !roundabout(pts, i, j) && strayStop(pts, i, j, stops) && !servesStop(pts, i, j, stops)) cut = j
+                }
+            }
+            if (turn >= 0 && turn >= cut) { keepTo = turn; i++; continue }   // 회차는 통째로 남김
+            i = if (cut >= 0) cut else i + 1
+        }
+        return out
+    }
+
+    /** 곧은 길 펴기 기준 (웹 site/js/roadline.js STRAIGHT 와 같음) */
+    private object Straight {
+        const val MAX_DEG = 8.0; const val MAX_DEV_M = 16.0; const val JITTER_M = 3.0; const val BUMP_RATIO = 8.0; const val MAX_BUMP_M = 150.0
+        const val MAX_GAP_M = 60.0; const val TWIST_DEG_PER_M = 6.0; const val ROUND_DEG = 100.0
+        const val BIG_M = 8.0; const val SHARP_DEG = 25.0; const val BIG_FRAC = 0.6; const val MIN_M = 30.0; const val MAX_M = 300.0; const val MAX_STRETCH = 1.15
+    }
+
+    /**
+     * i~j 사이 점이 i–j 선분에서 떨림(3m) 안이거나, 그보다 벗어난 곳이 짧고 들쭉날쭉한 혹: 16m 안으로 벗어나고,
+     * 벗어난 구간(i→j 방향으로 잰 길이)이 가장 많이 벗어난 거리의 8배·150m 안, 꼭짓점 사이가 모두 60m 안(촘촘한 도시 길),
+     * 꼭짓점마다 꺾인 각을 모두 더한 것이 벗어난 거리 1m 에 6도 넘음. 산길·시골길의 진짜 굽이는 완만해서(1m 에 3~6도) 펴지 않음.
+     * 8m 넘게 벗어나면 더: 한 꼭짓점에서 25도 넘게 확 꺾이고(차로 바꾸기·교차로), 벗어난 구간이 i–j 의 60% 안 (천변길·산길 굽이는 그대로)
+     */
+    private fun bumpOnly(p: List<LatLng>, i: Int, j: Int): Boolean {
+        val a = p[i]; val b = p[j]
+        val kx = 111_320.0 * Math.cos(Math.toRadians(a.lat)); val ky = 110_540.0
+        val ux = (b.lng - a.lng) * kx; val uy = (b.lat - a.lat) * ky; val len = Math.hypot(ux, uy).takeIf { it > 0 } ?: 1.0
+        var gap = 0.0; var twist = 0.0; var sharp = 0.0; var prev = bearing(a, b); var first = true
+        for (k in i until j) {
+            val d = m(p[k], p[k + 1])
+            gap = maxOf(gap, d)
+            if (d < 2) continue
+            val h = bearing(p[k], p[k + 1]); val t = angleBetween(prev, h)
+            twist += t; if (!first) sharp = maxOf(sharp, t)
+            prev = h; first = false
+        }
+        var dev = 0.0; var lo = Double.POSITIVE_INFINITY; var hi = Double.NEGATIVE_INFINITY
+        for (k in i + 1 until j) {
+            val d = toSeg(p[k], a, b)
+            if (d > Straight.MAX_DEV_M) return false
+            dev = maxOf(dev, d)
+            if (d > Straight.JITTER_M) {
+                val t = ((p[k].lng - a.lng) * kx * ux + (p[k].lat - a.lat) * ky * uy) / len
+                lo = minOf(lo, t); hi = maxOf(hi, t)
+            }
+        }
+        if (dev <= Straight.JITTER_M) return true
+        if (gap > Straight.MAX_GAP_M || hi - lo > minOf(Straight.MAX_BUMP_M, dev * Straight.BUMP_RATIO) || Math.toDegrees(twist) < dev * Straight.TWIST_DEG_PER_M) return false
+        return dev <= Straight.BIG_M || (Math.toDegrees(sharp) >= Straight.SHARP_DEG && hi - lo <= len * Straight.BIG_FRAC)
+    }
+
+    /**
+     * 곧은 길 펴기 (웹 roadline.js straighten 과 같은 규칙): 곧은 큰길에서 옆으로 잠깐 빠졌다 같은 방향으로 돌아오는 꺾임·떨림을 곧게
+     * (카카오 길이 큰길 옆 정류장·차로 바꾸기 때문에 3~16m 틀어졌다 돌아오는 것, 전주 104 거마평로 등).
+     * i → j: 들어온 방향(30m 앞)·나가는 방향(30m 뒤)·i→j 방향이 모두 8도 안, 곧은 거리 30~300m, 길을 따라 잰 거리가 1.15배 안, [bumpOnly].
+     * 그대로: 굽은 길·교차로, 회전교차로(같은 쪽으로 이어서 100도 넘게), 터미널·차고지·종점·회차 정류장 곁, 노선 처음·끝
+     */
+    fun straighten(path: List<LatLng>, stops: List<Pair<LatLng, String?>> = emptyList()): List<LatLng> {
+        if (path.size < 3) return path
+        val maxA = Math.toRadians(Straight.MAX_DEG)
+        val out = ArrayList<LatLng>(path.size)
+        out += path[0]
+        var i = 0
+        while (i < path.size - 1) {
+            var best = -1
+            val before = pointAlong(path, i, 30.0, -1)
+            if (i > 0 && m(before, path[i]) >= 20) {
+                val hin = bearing(before, path[i])
+                var walked = 0.0
+                for (j in i + 1 until path.size) {
+                    walked += m(path[j - 1], path[j])
+                    if (walked > Straight.MAX_M * Straight.MAX_STRETCH) break
+                    val d = m(path[i], path[j])
+                    if (j < i + 2 || d < Straight.MIN_M || d > Straight.MAX_M || walked > d * Straight.MAX_STRETCH) continue
+                    val after = pointAlong(path, j, 30.0, 1)
+                    if (m(path[j], after) < 20) break   // 노선 끝
+                    val ch = bearing(path[i], path[j])
+                    if (angleBetween(hin, ch) > maxA || angleBetween(bearing(path[j], after), ch) > maxA) continue
+                    if (bumpOnly(path, i, j) && !roundabout(path, i, j, Math.toRadians(Straight.ROUND_DEG)) && !servesStop(path, i, j, stops)) best = j
+                }
+            }
+            if (best > 0) { out += path[best]; i = best } else { i++; out += path[i] }
+        }
+        return out
+    }
+
+    /** 같은 점(0.5m 안) 겹침과, 5m 안에서 앞뒤로 떨리는 점(150도 넘게 되돌아감)을 뺌 (한 번만) */
+    private fun dropJitter(path: List<LatLng>): List<LatLng> {
+        val pts = ArrayList<LatLng>(path.size)
+        for (q in path) if (pts.isEmpty() || m(pts.last(), q) >= 0.5) pts += q
+        if (pts.size < 3) return pts
+        val out = ArrayList<LatLng>(pts.size)
+        out += pts.first()
+        for (i in 1 until pts.size - 1) {
+            val a = out.last(); val b = pts[i]; val c = pts[i + 1]
+            if (turnAt(a, b, c) > Math.toRadians(150.0) && minOf(m(a, b), m(b, c)) <= 5.0) continue
+            out += b
+        }
+        out += pts.last()
+        return out
+    }
+
     fun length(path: List<LatLng>): Double {
         var d = 0.0
         for (i in 1 until path.size) d += Geo.meters(path[i - 1].lat, path[i - 1].lng, path[i].lat, path[i].lng)

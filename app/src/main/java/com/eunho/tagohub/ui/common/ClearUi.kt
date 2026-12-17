@@ -96,9 +96,9 @@ fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit, modifier: M
         modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(if (selected) cs.primaryContainer else Color.Transparent)
-            .border(1.5.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(26.dp))
+            .border(1.5.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,

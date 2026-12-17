@@ -60,7 +60,7 @@ internal fun CongestionTab(d: StationDetail) {
         MessageBox("이 역의 혼잡도 자료가 없어요. (서울교통공사 1~8호선 역만 제공돼요)")
         return
     }
-    var day by remember { mutableStateOf(SubwayCongestion.Day.of(LocalDate.now().dayOfWeek)) }
+    var day by remember { mutableStateOf(SubwayCongestion.Day.of(com.eunho.tagohub.data.Holidays.scheduleDay(LocalDate.now()))) }
     val selectedName = selected?.routeName
     var lineChoice by remember(available) {
         mutableStateOf(available.firstOrNull { l -> selectedName != null && StationName.sameLine(selectedName, l) } ?: available.first())
@@ -109,7 +109,7 @@ internal fun CongestionTab(d: StationDetail) {
                 CongestionBars(s.values, if (isToday) nowSlot else -1)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     listOf("06", "09", "12", "15", "18", "21", "24").forEach {
-                        Text(it, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

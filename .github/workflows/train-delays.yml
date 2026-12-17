@@ -1,0 +1,42 @@
+# 기차 최근 2주 평균 지연(열차·역마다)을 매일 새벽 계산해 Release(data-latest)의 train_delays.json.gz 로 올린다.
+# 웹 지도는 서버 /w/ov/train/delays 로 읽어 시간표 열차 자리를 그만큼 미루고 카드에 "최근 2주 평균 N분 늦음" 을 보여 줌.
+# 한국철도공사 운행정보는 어제 것까지만 있어서 하루 한 번이면 충분. 날짜별 실적은 러너 홈(~/tagohub-cache/train_runs)에
+# 두어 다음 날에는 하루치(11쪽 남짓)만 받음 (작업 폴더는 checkout 때 지워짐).
+# 실행 위치: 집 노트북(Ubuntu) 러너. 필요한 비밀값: TAGO_SERVICE_KEY
+name: 기차 평균 지연 갱신
+
+on:
+  schedule:
+    - cron: "30 20 * * *"   # 매일 05:30 (한국 시간)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: train-delays
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: [self-hosted, Linux]
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 만드는 프로그램 시험 (인터넷 없이)
+        run: python3 pipeline/test_build_train_delays.py
+
+      - name: 최근 2주 평균 지연 계산
+        env:
+          TAGO_SERVICE_KEY: ${{ secrets.TAGO_SERVICE_KEY }}
+        run: |
+          export TRAIN_RUNS_CACHE="$HOME/tagohub-cache/train_runs"
+          python3 pipeline/build_train_delays.py
+
+      - name: Release(data-latest)에 올리기
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload data-latest pipeline/out_delays/train_delays.json.gz --clobber

@@ -29,6 +29,15 @@ object SeoulBus {
         else -> null
     }
 
+    /** 버스 위치 자료 시각 "20261116201530" (한국 시각) → epoch ms. 형식이 다르면 null */
+    fun dataTimeMs(s: String?): Long? {
+        val t = s?.trim()?.takeIf { it.length == 14 && it.all(Char::isDigit) } ?: return null
+        return runCatching {
+            java.time.LocalDateTime.parse(t, java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
+                .atZone(java.time.ZoneId.of("Asia/Seoul")).toInstant().toEpochMilli()
+        }.getOrNull()
+    }
+
     /**
      * 도착 메시지 → (남은 초, 남은 정류장 수).
      * "8분2초후[4번째 전]", "12분후[5번째 전]", "곧 도착", "운행종료", "출발대기"
@@ -116,6 +125,7 @@ object SeoulMappers2 {
             arrSeconds = sec,
             atStop = r.str("stationNm$n"),
             towards = r.str("adirection"),
+            crowd = Crowd.seoul(r.str("congestion$n"), r.str("isFullFlag$n")),
         )
     }
 
@@ -129,7 +139,11 @@ object SeoulMappers2 {
             vehicleNo = r.str("plainNo") ?: r.str("vehId") ?: return@mapNotNull null,
             lat = r.double("gpsY", "tmY"),
             lng = r.double("gpsX", "tmX"),
-            lowFloor = r.str("busType")?.let { it == "1" },
+            // 0 일반, 1 저상 (2 굴절은 저상인지 모름)
+            lowFloor = when (r.str("busType")) { "0" -> false; "1" -> true; else -> null },
+            dataAtMs = SeoulBus.dataTimeMs(r.str("dataTm")),
+            // 위치 API 는 congetion(철자 그대로) 3 여유 4 보통 5 혼잡 6 매우혼잡, isFullFlag 1 만차
+            crowd = Crowd.seoul(r.str("congetion") ?: r.str("congestion"), r.str("isFullFlag")),
         )
     }
 

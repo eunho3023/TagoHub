@@ -12,11 +12,63 @@ document.addEventListener("click", (e) => {
   if (f) { e.preventDefault(); e.stopPropagation(); f(e, t); }
 });
 
+// ── 가로로 넘기는 줄 (.chips: 대중교통 버스·지하철·…·항공·도로) ──
+// 휴대폰은 손가락으로 밀고, PC 는 마우스로 끌거나 휠을 굴려 옆으로 넘김 (스크롤 막대는 숨김).
+// 가려진 쪽이 있으면 그쪽 끝을 흐리게 해서 더 있다는 걸 보여 주고, 고른 칩은 보이게 옮김
+let drag = null, dragged = false;
+document.addEventListener("pointerdown", (e) => {
+  dragged = false;
+  if (e.pointerType !== "mouse" || e.button !== 0) return;
+  const row = e.target.closest(".chips");
+  if (row && row.scrollWidth > row.clientWidth + 1) drag = { row, x: e.clientX, left: row.scrollLeft, moved: false };
+});
+document.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x;
+  if (!drag.moved && Math.abs(dx) < 5) return;
+  drag.moved = true;
+  drag.row.classList.add("dragging");
+  drag.row.scrollLeft = drag.left - dx;
+});
+document.addEventListener("pointerup", () => {
+  if (!drag) return;
+  dragged = drag.moved;
+  drag.row.classList.remove("dragging");
+  drag = null;
+});
+// 끌다가 놓은 것은 칩 누르기가 아님 (아래 누를 곳 처리보다 먼저 받음)
+document.addEventListener("click", (e) => {
+  if (dragged && e.target.closest(".chips")) { e.preventDefault(); e.stopPropagation(); }
+  dragged = false;
+}, true);
+document.addEventListener("wheel", (e) => {
+  const row = e.target.closest?.(".chips");
+  if (!row || row.scrollWidth <= row.clientWidth + 1 || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+  row.scrollLeft += e.deltaY;
+  e.preventDefault();
+}, { passive: false });
+const edgeFade = (row) => {
+  const more = row.scrollWidth > row.clientWidth + 1;
+  row.classList.toggle("fade-l", more && row.scrollLeft > 2);
+  row.classList.toggle("fade-r", more && row.scrollLeft + row.clientWidth < row.scrollWidth - 2);
+};
+const fit = new ResizeObserver((es) => es.forEach((x) => edgeFade(x.target)));
+new MutationObserver(() => {
+  for (const row of document.querySelectorAll(".chips:not([data-hscroll])")) {
+    row.dataset.hscroll = "1";
+    row.addEventListener("scroll", () => edgeFade(row), { passive: true });
+    fit.observe(row);
+    row.querySelector(".chip.on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+    edgeFade(row);
+  }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 export { esc };
 
 const ICONS = {
   home: '<path d="M3 11 12 3.5 21 11"/><path d="M5.5 9.5V20h13V9.5"/><path d="M10 20v-6h4v6"/>',
   work: '<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V4.5h6V7M3 12.5h18"/>',
+  school: '<path d="M2 9.5 12 5l10 4.5-10 4.5z"/><path d="M6 11.5V16c3 2.5 9 2.5 12 0v-4.5M22 9.5V14"/>',
   star: '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
   bus: '<rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 11h14M7.5 18v3M16.5 18v3"/><circle cx="8.5" cy="14.5" r="1"/><circle cx="15.5" cy="14.5" r="1"/>',
@@ -31,7 +83,7 @@ export function icon(name, size = 22) {
   return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
 }
 
-/** 위쪽 남색 머리띠 */
+/** 위쪽 머리띠 (흰 바탕, 아래 가는 선) */
 export function header(title, sub, { back = false, action = null, star = null } = {}) {
   return `<header class="bar">
     ${back ? `<button class="bar-back" ${act(() => history.back())} aria-label="뒤로">${icon("back", 24)}</button>` : ""}
@@ -41,7 +93,7 @@ export function header(title, sub, { back = false, action = null, star = null } 
   </header>`;
 }
 
-/** 알약 모양 칩 줄 [{label, on, run}] */
+/** 칩 줄 [{label, on, run}] */
 export function chips(list) {
   return `<div class="chips">${list.map((c) => `<button class="chip ${c.on ? "on" : ""}" ${act(c.run)}>${esc(c.label)}</button>`).join("")}</div>`;
 }

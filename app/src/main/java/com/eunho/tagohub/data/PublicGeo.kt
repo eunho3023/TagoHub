@@ -1,0 +1,192 @@
+package com.eunho.tagohub.data
+
+import android.util.Log
+import com.eunho.tagohub.core.MiniJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+import kotlin.math.cos
+import kotlin.math.hypot
+
+/**
+ * 공공기관 위치 자료 (타볼까 서버 /w/pub/..., server/tago-proxy/src/pubgeo.js): 카카오 대신
+ * - 장소 이름 검색: 브이월드(국토교통부), 못 찾으면 서버가 카카오로 한 번 더
+ * - 주소 → 좌표, 좌표 → 주소·법정동: 브이월드
+ * - 주변 주유소: 오피넷(한국석유공사), 주변 주차장: 앱 주차장 자료(공공데이터)
+ * - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 (2026-11-24부터, [STORE_CODES]. 은행은 상가정보에 없어 카카오)
+ * 검색어·좌표를 받는 곳이 바뀌어 개인정보 처리방침을 고쳐 [FROM_MS](2026-11-23 0시, 한국 시간)부터 씀 (처음 11-30 에서 앞당김).
+ * 서버 주소가 없거나 실패하면 null → 부르는 쪽이 예전처럼 카카오로.
+ */
+object PublicGeo {
+    /** 2026-11-23T00:00:00+09:00 (웹 site/js/core.js PUB_FROM 과 같은 때) */
+    const val FROM_MS = 1_795_359_600_000L
+
+    fun on(now: Long = System.currentTimeMillis()): Boolean = now >= FROM_MS && DataProxy.current != null
+
+    private val client by lazy { Http.builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
+
+    /** 꾹 누른 곳 이름·법정동 (좌표 → 주소) */
+    data class Where(val name: String?, val legal: String?)
+
+    private suspend fun get(path: String, vararg q: Pair<String, String?>): Map<*, *>? = withContext(Dispatchers.IO) {
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext null
+        val url = "$base/w/pub/$path".toHttpUrl().newBuilder().apply { q.forEach { (k, v) -> if (v != null) addQueryParameter(k, v) } }.build()
+        runCatching {
+            client.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) { Log.w("TagoMap", "공공 위치 자료 $path ${r.code}"); null }
+                else MiniJson.parse(r.body?.string().orEmpty()) as? Map<*, *>
+            }
+        }.onFailure { Log.w("TagoMap", "공공 위치 자료 $path 실패: ${it.message}") }.getOrNull()
+    }
+
+    private fun Any?.str(): String? = this?.toString()?.trim()?.takeIf { it.isNotEmpty() && it != "null" }
+    private fun Any?.dbl(): Double? = this?.toString()?.toDoubleOrNull()
+
+    /** 서버 장소 목록 → [Place2] */
+    fun parsePlaces(root: Map<*, *>?, key: String = "places"): List<Place2> =
+        (root?.get(key) as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { m ->
+            val name = m["name"].str() ?: return@mapNotNull null
+            val lat = m["lat"].dbl() ?: return@mapNotNull null
+            val lng = m["lng"].dbl() ?: return@mapNotNull null
+            Place2(name, m["address"].str(), lat, lng, category = m["category"].str(), distance = m["dist"].dbl()?.toInt(),
+                bldg = m["bldg"].str()?.takeIf { b -> b.length in 10..30 && b.all(Char::isDigit) }, building = m["building"].str())
+        }
+
+    /** 정류장 주변 상권 (상가정보 주요상권, 서버 /w/pub/zone): inside=false 면 200m 안 가까운 상권 */
+    data class Zone(val name: String, val inside: Boolean) {
+        val label: String get() = name + if (inside) " 상권" else " 상권 근처"
+    }
+
+    /** 같은 건물 가게 한 곳 */
+    data class Shop(val name: String, val category: String?, val floor: String?) {
+        val label: String get() = (floor?.let { "${it}층 " } ?: "") + name + (category?.let { " ($it)" } ?: "")
+    }
+
+    fun parseZone(root: Map<*, *>?): Zone? = root?.get("name").str()?.let { Zone(it, root?.get("inside") == true || root?.get("inside")?.toString() == "true") }
+
+    fun parseShops(root: Map<*, *>?): List<Shop> =
+        (root?.get("places") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { m ->
+            Shop(m["name"].str() ?: return@mapNotNull null, m["category"].str(), m["floor"].str())
+        }
+
+    private val zoneMemo = java.util.concurrent.ConcurrentHashMap<String, Zone>()
+    private val noZone = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+    private val shopMemo = java.util.concurrent.ConcurrentHashMap<String, List<Shop>>()
+
+    /** 정류장 주변 상권 (없거나 못 물으면 null). 정류장마다 한 번만 물음 */
+    suspend fun zone(lat: Double, lng: Double): Zone? {
+        if (!on()) return null
+        val k = "%.4f,%.4f".format(java.util.Locale.ROOT, lat, lng)
+        zoneMemo[k]?.let { return it }
+        if (k in noZone) return null
+        val root = get("zone", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng)) ?: return null
+        if (zoneMemo.size > 300) { zoneMemo.clear(); noZone.clear() }
+        return parseZone(root)?.also { zoneMemo[k] = it } ?: run { noZone += k; null }
+    }
+
+    /** 같은 건물 가게 (층 낮은 순). 건물마다 한 번만 물음 */
+    suspend fun building(key: String): List<Shop> {
+        if (!on()) return emptyList()
+        shopMemo[key]?.let { return it }
+        val root = get("building", "key" to key) ?: return emptyList()
+        if (shopMemo.size > 200) shopMemo.clear()
+        return parseShops(root).also { shopMemo[key] = it }
+    }
+
+    /** 누른 자리의 건물 (건물관리번호·이름·도로명)과 그 안 가게 */
+    data class Here(val key: String, val building: String?, val address: String?, val shops: List<Shop>)
+
+    fun parseHere(root: Map<*, *>?): Here? {
+        if (root == null || root["none"] == true || root["none"]?.toString() == "true") return null
+        val key = root["key"].str()?.takeIf { it.length in 10..30 && it.all(Char::isDigit) } ?: return null
+        return Here(key, root["building"].str(), root["address"].str(), parseShops(root))
+    }
+
+    private val hereMemo = java.util.concurrent.ConcurrentHashMap<String, Here>()
+    private val noHere = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
+
+    /**
+     * 누른 자리의 건물과 그 안 가게 (서버 /w/pub/here: 브이월드 도로명주소 건물 → 상가정보 건물 목록, 2026-12-16).
+     * 건물 밖이거나 못 물으면 null
+     */
+    suspend fun here(lat: Double, lng: Double): Here? {
+        if (!on()) return null
+        val la = "%.5f".format(java.util.Locale.ROOT, lat)
+        val lo = "%.5f".format(java.util.Locale.ROOT, lng)
+        val k = "$la,$lo"
+        hereMemo[k]?.let { return it }
+        if (k in noHere) return null
+        val root = get("here", "lat" to la, "lng" to lo) ?: return null
+        if (hereMemo.size > 100) { hereMemo.clear(); noHere.clear() }
+        return parseHere(root)?.also { hereMemo[k] = it; shopMemo[it.key] = it.shops } ?: run { noHere += k; null }
+    }
+
+    /** 지도 "건물 가게" 층의 건물 하나 (가게 수 · 이름 셋) */
+    data class Bldg(val key: String, val name: String?, val address: String?, val lat: Double, val lng: Double, val count: Int, val top: List<String>)
+
+    fun parseBldgs(root: Map<*, *>?): List<Bldg> =
+        (root?.get("places") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { m ->
+            val key = m["bldg"].str()?.takeIf { it.length in 10..30 && it.all(Char::isDigit) } ?: return@mapNotNull null
+            Bldg(key, m["name"].str(), m["address"].str(), m["lat"].dbl() ?: return@mapNotNull null, m["lng"].dbl() ?: return@mapNotNull null,
+                m["count"].dbl()?.toInt() ?: 0, (m["top"] as? List<*>).orEmpty().mapNotNull { it.str() })
+        }
+
+    private val bldgsMemo = java.util.concurrent.ConcurrentHashMap<String, List<Bldg>>()
+
+    /** 0.002도 칸 하나의 건물들 (서버 /w/pub/bldgs, 칸 가운데에서 160m). 못 물으면 빈 목록, 칸마다 한 번 */
+    suspend fun buildings(cellLat: Double, cellLng: Double): List<Bldg> {
+        if (!on()) return emptyList()
+        val la = "%.3f".format(java.util.Locale.ROOT, cellLat)
+        val lo = "%.3f".format(java.util.Locale.ROOT, cellLng)
+        bldgsMemo["$la,$lo"]?.let { return it }
+        val root = get("bldgs", "lat" to la, "lng" to lo) ?: return emptyList()
+        if (bldgsMemo.size > 200) bldgsMemo.clear()
+        return parseBldgs(root).also { bldgsMemo["$la,$lo"] = it }
+    }
+
+    /** 상가정보로 찾는 분류 단추 (카카오 분류 코드): 편의점·카페·음식점·약국·병원 */
+    val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8")
+
+    /** 주변 상가 1.5km 안 가까운 15곳 (null: 서버에 못 물음) */
+    suspend fun stores(code: String, lat: Double, lng: Double): List<Place2>? =
+        get("store", "cat" to code, "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng))
+            ?.let { parsePlaces(it) }
+
+    /** 주유소 목록 → [Place2] (분류 칸에 상표·휘발유 값) */
+    fun parseGas(root: Map<*, *>?): List<Place2> =
+        (root?.get("stations") as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }.mapNotNull { m ->
+            val name = m["name"].str() ?: return@mapNotNull null
+            val lat = m["lat"].dbl() ?: return@mapNotNull null
+            val lng = m["lng"].dbl() ?: return@mapNotNull null
+            val price = m["price"].dbl()?.toInt()?.let { "휘발유 %,d원".format(java.util.Locale.ROOT, it) }
+            Place2(name, null, lat, lng, category = listOfNotNull(m["brand"].str(), price).joinToString(" · ").ifEmpty { null },
+                distance = m["dist"].dbl()?.toInt())
+        }
+
+    /** 장소 이름 검색 (null: 서버에 못 물음) */
+    suspend fun places(q: String, near: LatLng?): List<Place2>? =
+        get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString())?.let { parsePlaces(it) }
+
+    /** 주소 → 좌표 (null: 서버에 못 물음) */
+    suspend fun addresses(q: String): List<Place2>? = get("address", "q" to q)?.let { parsePlaces(it) }
+
+    /** 좌표 → 이름·법정동 (null: 서버에 못 물음) */
+    suspend fun where(lat: Double, lng: Double): Where? = get("where", "lat" to "%.6f".format(java.util.Locale.ROOT, lat), "lng" to "%.6f".format(java.util.Locale.ROOT, lng))
+        ?.let { Where(it["name"].str(), it["legal"].str()?.takeIf { c -> c.length == 10 && c.all(Char::isDigit) }) }
+
+    /** 주변 주유소 1.5km 가까운 순 (null: 서버에 못 물음) */
+    suspend fun gas(lat: Double, lng: Double): List<Place2>? =
+        get("gas", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng), "r" to "1500")?.let(::parseGas)
+
+    /** 주변 주차장 1.5km (앱 주차장 자료: 공공데이터 표준데이터·한국교통안전공단), 가까운 순 */
+    suspend fun parking(lat: Double, lng: Double): List<Place2> {
+        val dLat = 1500 / 111_000.0
+        val dLng = 1500 / (111_000.0 * cos(Math.toRadians(lat)))
+        return Parking.features(lat - dLat, lng - dLng, lat + dLat, lng + dLng).map { f ->
+            val d = hypot((f.lat - lat) * 111_000, (f.lng - lng) * 111_000 * cos(Math.toRadians(lat))).toInt()
+            Place2(f.title, null, f.lat, f.lng, category = f.details.ifBlank { null }, distance = d)
+        }.filter { (it.distance ?: 0) <= 1500 }.sortedBy { it.distance }
+    }
+}

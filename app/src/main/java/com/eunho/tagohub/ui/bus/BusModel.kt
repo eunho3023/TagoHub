@@ -4,7 +4,6 @@ import com.eunho.tagohub.core.Load
 import com.eunho.tagohub.core.TagoResult
 import com.eunho.tagohub.core.naturalOrder
 import com.eunho.tagohub.core.toLoad
-import com.eunho.tagohub.data.PassedByPosition
 import com.eunho.tagohub.data.BusArrival
 import com.eunho.tagohub.data.BusLocation
 import com.eunho.tagohub.data.BusRoute
@@ -60,15 +59,18 @@ data class StopRouteRow(
     /** 첫차·막차 (기점 출발 시각). 같은 번호의 변형 노선이 버스 위치를 공유할 때 지금 달리는 노선인지 가리는 데 씀 */
     val firstTime: String? = null,
     val lastTime: String? = null,
+    /** 오늘 배차 간격(분, 모르면 null) — 도착이 없을 때 다음 출발 어림 ([com.eunho.tagohub.data.NoLiveText]) */
+    val interval: Int? = null,
 )
 
 /**
  * 같은 번호의 변형 노선이 여러 줄로 나올 때, 실시간 도착이 있는 줄이 하나라도 있으면
- * 실시간이 없는 줄(도착 정보 없음·시간표/위치 추정뿐)은 숨겨 한 노선이 두 줄로 보이지 않게 한다.
+ * 시간표/위치로 어림한 값뿐인 줄은 숨겨 같은 버스가 두 줄로 보이지 않게 한다.
+ * 도착 정보가 아예 없는 줄(정보없음·운행종료)은 남긴다: 처음엔 모든 노선이 보이다가 도착이 오면 몇 줄이 사라져 보였음.
  */
 internal fun hideDuplicateNumbers(rows: List<StopRouteRow>): List<StopRouteRow> {
     val liveNumbers = rows.filter { r -> r.arrivals.any { !it.estimated } }.map { it.routeNo }.toSet()
-    return rows.filter { r -> r.routeNo !in liveNumbers || r.arrivals.any { !it.estimated } }
+    return rows.filter { r -> r.routeNo !in liveNumbers || r.arrivals.isEmpty() || r.arrivals.any { !it.estimated } }
 }
 
 /** 지금(분)이 첫차~막차 시간 밖인지. 막차가 자정을 넘기면(첫차보다 이르면) 다음 날로 본다 */
@@ -108,6 +110,8 @@ sealed class BusDest {
         /** 경유노선은 바뀌지 않으니 한 번만 받는다 (새로고침이 빨라짐) */
         internal var lastRoutes: List<BusRoute>? = null
         internal var emptyStreak = 0
+        /** 실시간 도착을 한 번이라도 보여 줬는지 (새로고침해도 안 비움) — 그 뒤로는 지역 도착을 끝까지 기다림 */
+        internal var shownLive = false
 
         /** 서버가 마지막으로 준 도착 목록 (새로고침해도 안 비움: 직전과 같은 정보인지 알아보는 데 씀) */
         internal var lastServer: List<BusArrival>? = null
@@ -189,29 +193,57 @@ sealed class BusDest {
  * 정류장 도착정보: 지역별 자체 API (전주시·제주 BIS·경기 GBIS), 그 외 지역만 TAGO.
  * 자체 API 가 있는 지역은 TAGO 로 대체하지 않는다 (정보가 섞이지 않게).
  */
-internal /**
- * 버스 도착정보: TAGO 버스도착정보(정류소별 도착예정정보) 하나로 — 제주·경기·전주 포함.
- * 서울은 TAGO 에 없어서(도시코드 목록에 서울 없음) 서울시 API (정류장 번호로).
+/** 처음 열 때 지역 도착(전주시 등)을 이만큼 기다리고, 안 오면 TAGO 를 먼저 */
+internal const val QUICK_LOCAL_MS = 3_000L
+
+/**
+ * 버스 도착정보: 지역(시·도) API 가 있으면 그것을 먼저, 못 받거나 비었을 때만 TAGO (2026-12-07 사용자: "각 지역 api 있으면 그걸로").
+ * - 서울: 서울시 API (TAGO 에 없음, 정류장 번호로)
+ * - 경기 GBIS·전주시·제주 BIS·부산 BIMS·울산·광주·대전 BIS·여수: 지역 API 먼저 ([ArrivalMerge.preferLocal]).
+ *   같은 정류장·같은 순간에 비교하면 지역 자료가 TAGO 보다 1~2분 새롭고 버스도 더 많았음 (2026-11-16·17 실측).
+ *   부산·광주·여수는 예전엔 TAGO 시간에 지역 API 의 방면만 붙였는데(지역 자료가 분 단위라서) 이제 지역 자료를 그대로 씀
+ * - 그 밖(인천·대구·창원 등 지역 API 를 쓸 수 없는 곳): TAGO
+ * - [quickMs] 를 주면(화면을 처음 열 때) 지역 도착이 그 안에 안 오면 TAGO 를 먼저 씀
+ *   (전주시 서버가 가끔 6~7초 걸려 첫 화면이 비어 있었음). 다음 새로고침부터는 지역 도착을 끝까지 기다림
  */
-suspend fun arrivalsFor(repo: TagoRepository, s: BusStop): TagoResult<List<BusArrival>> = when {
-    SeoulBus.isSeoul(s.nodeId) -> s.nodeNo?.let { Graph.seoulBus.arrivals(it) } ?: TagoResult.Success(emptyList())
-    else -> kotlinx.coroutines.coroutineScope {
-        // TAGO(시간·남은 정류장·저상) + 지역 API(방면·현재 정류장)를 동시에 받아 합침
-        val tago = async { repo.stopArrivals(tagoCity(repo, s), s.nodeId) }
-        val local = async {
-            runCatching {
-                val regional = com.eunho.tagohub.data.RegionalBus.of(s)
-                when {
-                    // 부산·울산·광주·여수 (울산은 TAGO ID 가 경기와 같은 GGB 접두사라 경기보다 먼저 확인)
-                    regional != null -> Graph.regionalBus.arrivals(regional)
-                    Gyeonggi.isGyeonggi(s.nodeId) -> Graph.gyeonggi.arrivals(s.nodeId)
-                    Jeju.isJeju(s.nodeId) -> Graph.jeju.arrivals(s.nodeId)
-                    Jeonju.isJeonju(s.nodeId) -> Graph.jeonju.arrivals(s.nodeId)
-                    else -> null
-                }
-            }.getOrNull()
+/** 대전 노선 ID 접두사 (TAGO 와 같은 번호): 버스 위치를 대전 BIS 에서 먼저 받음 */
+private const val DAEJEON_ROUTE = "DJB"
+
+/** 이 정류장의 지역 API 도착 (지역 API 가 없는 곳이면 null) */
+private fun localArrivals(s: BusStop): (suspend () -> TagoResult<List<BusArrival>>)? {
+    // 부산·울산·광주·여수·대전 (울산은 TAGO ID 가 경기와 같은 GGB 접두사였던 적이 있어 경기보다 먼저 확인)
+    val regional = com.eunho.tagohub.data.RegionalBus.of(s)
+    return when {
+        regional != null -> { { Graph.regionalBus.arrivals(regional) } }
+        Jeonju.isJeonju(s.nodeId) -> { { Graph.jeonju.arrivals(s.nodeId) } }
+        Jeju.isJeju(s.nodeId) -> { { Graph.jeju.arrivals(s.nodeId) } }
+        Gyeonggi.isGyeonggi(s.nodeId) -> { { Graph.gyeonggi.arrivals(s.nodeId) } }
+        else -> null
+    }
+}
+
+internal suspend fun arrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null): TagoResult<List<BusArrival>> {
+    val r = arrivalsRaw(repo, s, quickMs)
+    // 전주: TAGO 가 먼저 오면 간선(4000·6001 등 4자리)도 "일반버스"라 홈 카드 색이 정류장 화면(전주시 API, 간선 파랑)과 달랐음
+    return if (Jeonju.isJeonju(s.nodeId) && r is TagoResult.Success) TagoResult.Success(r.data.map(JeonjuMappers::normalizeType)) else r
+}
+
+private suspend fun arrivalsRaw(repo: TagoRepository, s: BusStop, quickMs: Long?): TagoResult<List<BusArrival>> {
+    if (SeoulBus.isSeoul(s.nodeId)) return s.nodeNo?.let { Graph.seoulBus.arrivals(it) } ?: TagoResult.Success(emptyList())
+    val fetchLocal = localArrivals(s) ?: return repo.stopArrivals(tagoCity(repo, s), s.nodeId)
+    return kotlinx.coroutines.coroutineScope {
+        val localJob = async { runCatching { fetchLocal() }.getOrNull() }
+        if (quickMs != null) kotlinx.coroutines.withTimeoutOrNull(quickMs) { localJob.join() }
+        if (!localJob.isCompleted) {
+            val tago = repo.stopArrivals(tagoCity(repo, s), s.nodeId)
+            if ((tago as? TagoResult.Success)?.data?.isNotEmpty() == true) {
+                localJob.cancel()
+                return@coroutineScope tago
+            }
         }
-        com.eunho.tagohub.data.ArrivalMerge.merge(tago.await(), local.await())
+        val local = localJob.await()
+        if ((local as? TagoResult.Success)?.data?.isNotEmpty() == true) com.eunho.tagohub.data.ArrivalMerge.preferLocal(local, TagoResult.Success(emptyList()))
+        else com.eunho.tagohub.data.ArrivalMerge.preferLocal(local, repo.stopArrivals(tagoCity(repo, s), s.nodeId))
     }
 }
 
@@ -239,9 +271,14 @@ internal suspend fun tagoCity(repo: TagoRepository, s: BusStop): String {
 
 /** 정류장 경유노선: 지역별 자체 API, 그 외 지역만 TAGO */
 internal suspend fun stopRoutesFor(repo: TagoRepository, s: BusStop): TagoResult<List<BusRoute>> = when {
-    Jeju.isJeju(s.nodeId) -> cachedRoutes(s.nodeId) { Graph.jeju.stopRoutes(s.nodeId) }
+    // 제주·전주: 앱 안 노선 자료(데이터 저장소가 그 지역 API 로 모아 넣음)가 있으면 그것, 없으면(옛 자료) 그 지역 API
+    Jeju.isJeju(s.nodeId) -> (StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { db.stopRoutes(s.nodeId) } }?.takeIf { it.isNotEmpty() }
+        ?.let { TagoResult.Success(it) })
+        ?: cachedRoutes(s.nodeId) { Graph.jeju.stopRoutes(s.nodeId) }
     Gyeonggi.isGyeonggi(s.nodeId) -> gyeonggiStopRoutes(s)
-    Jeonju.isJeonju(s.nodeId) -> cachedRoutes(s.nodeId) { Graph.jeonju.stopRoutes(s.nodeId) }
+    Jeonju.isJeonju(s.nodeId) -> (StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { db.stopRoutes(s.nodeId) } }?.takeIf { it.isNotEmpty() }
+        ?.let { TagoResult.Success(it) })
+        ?: cachedRoutes(s.nodeId) { Graph.jeonju.stopRoutes(s.nodeId) }
     SeoulBus.isSeoul(s.nodeId) -> TagoResult.Success( // 서울: 앱 안 노선 데이터 (서울 노선 파일)
         StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { db.stopRoutes(s.nodeId) } }.orEmpty())
     else -> (StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { db.stopRoutes(s.nodeId) } }?.takeIf { it.isNotEmpty() }
@@ -251,7 +288,10 @@ internal suspend fun stopRoutesFor(repo: TagoRepository, s: BusStop): TagoResult
         val db = StopDb.peek()
         if (r is TagoResult.Success && db != null) {
             TagoResult.Success(withContext(Dispatchers.IO) {
-                r.data.map { route -> db.routeById(route.routeId)?.let { k -> route.copy(startName = k.startName ?: route.startName, endName = k.endName ?: route.endName) } ?: route }
+                // 첫차·막차·배차도 앱 안 자료로 채움 (TAGO 정류장 경유노선 응답엔 없음 → 도착이 없을 때 운행종료·다음 출발)
+                r.data.map { route -> db.routeById(route.routeId)?.let { k -> route.copy(startName = k.startName ?: route.startName, endName = k.endName ?: route.endName,
+                    firstTime = route.firstTime ?: k.firstTime, lastTime = route.lastTime ?: k.lastTime, interval = route.interval ?: k.interval,
+                    intervalSat = route.intervalSat ?: k.intervalSat, intervalSun = route.intervalSun ?: k.intervalSun) } ?: route }
             })
         } else r
     }
@@ -281,7 +321,11 @@ internal suspend fun cachedInfo(routeId: String, fetch: suspend () -> BusRoute?)
 }
 
 /** 노선 정보(첫차·막차·배차간격): 지역별 자체 API, 그 외 TAGO. 교통안전공단 노선은 시간 정보가 TAGO 에만 있어 TAGO */
-internal suspend fun routeInfoFor(repo: TagoRepository, routeId: String, cityCode: String): BusRoute? = cachedInfo(routeId) { routeInfoFetch(repo, routeId, cityCode) }
+internal suspend fun routeInfoFor(repo: TagoRepository, routeId: String, cityCode: String): BusRoute? =
+    // 앱 안 노선 자료(route_info)에 첫차·막차·배차가 있으면 서버에 묻지 않음 (데이터 저장소가 매주 같은 API 로 채움)
+    StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { runCatching { db.routeById(routeId) }.getOrNull() } }
+        ?.takeIf { it.firstTime != null || it.interval != null }
+        ?: cachedInfo(routeId) { routeInfoFetch(repo, routeId, cityCode) }
 
 private suspend fun routeInfoFetch(repo: TagoRepository, routeId: String, cityCode: String): BusRoute? = when {
     Jeju.isJeju(routeId) -> Graph.jeju.routeInfo(routeId)
@@ -295,6 +339,8 @@ private suspend fun routeInfoFetch(repo: TagoRepository, routeId: String, cityCo
 internal suspend fun routeStopsFor(repo: TagoRepository, routeId: String, cityCode: String): List<RouteStop> =
     StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { db.routeStops(routeId) } }?.takeIf { it.isNotEmpty() }
         ?: cachedStops(routeId) { routeStopsFetch(repo, routeId, cityCode) }.orEmpty()
+            // 지도에서 손으로 고친 정류장 위치 ([com.eunho.tagohub.data.MapEdits]; 앱 안 DB 것은 StopDb 가 이미 반영)
+            .map { s -> com.eunho.tagohub.data.MapEdits.stop(s.nodeId)?.let { f -> s.copy(lat = f.lat, lng = f.lng) } ?: s }
 
 private suspend fun routeStopsFetch(repo: TagoRepository, routeId: String, cityCode: String): List<RouteStop>? = when {
     Jeju.isJeju(routeId) -> (Graph.jeju.routeStops(routeId) as? TagoResult.Success)?.data
@@ -402,46 +448,53 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
     if (d.rows.value is Load.Loading && d.lastRoutes == null) {
         (stopRoutesFor(repo, d.stop) as? TagoResult.Success)?.data?.takeIf { it.isNotEmpty() }?.let { quick ->
             d.lastRoutes = quick
-            if (d.rows.value is Load.Loading) d.rows.value = Load.Ok(mergeStopRows(emptyList(), quick).map { it.copy(cityCode = d.stop.cityCode) })
+            if (d.rows.value is Load.Loading) d.rows.value = Load.Ok(mergeStopRows(emptyList(), quick, stopName = d.stop.name).map { it.copy(cityCode = d.stop.cityCode) })
         }
     }
     val (arr, routes) = coroutineScope {
-        val a = async { arrivalsFor(repo, d.stop) }
+        // 처음 열 때만 지역 도착이 3초 넘게 걸리면 TAGO 를 먼저 (지도 화면이 곧 다시 받아 지역 도착으로 바꿈).
+        // 새로고침(이미 도착을 보여 줌)은 끝까지 기다림: 전엔 새로고침마다 전주시 서버가 늦으면 TAGO 로 바뀌어 버스·방면이 달라 보였음
+        val a = async { arrivalsFor(repo, d.stop, quickMs = if (!d.shownLive) QUICK_LOCAL_MS else null) }
         val r = if (d.lastRoutes == null) async { stopRoutesFor(repo, d.stop) } else null
         a.await() to r?.await()
     }
     (routes as? TagoResult.Success)?.let { d.lastRoutes = it.data }
     val db = StopDb.peek()
 
-    // 지나간 버스 확인(노선마다 버스 위치 조회)·같은 자리 다른 정류장 조회는 몇 초 걸려서,
-    // 처음 열 때는 받은 도착 정보를 먼저 보여주고 다 끝나면 고친 목록으로 바꿈
-    // 갱신할 때마다 API 도착 정보를 먼저 그린다. 버스 위치 확인(dropPassedByPosition)은 몇 초 걸려서
-    // 그것을 기다리면 화면이 늦게 바뀐다 (웹과 같이 받은 값을 바로 보여 주고, 아래에서 한 번 더 고침).
+    // 갱신할 때마다 받은 도착 정보를 바로 그린다 (같은 자리 다른 정류장 조회는 몇 초 걸려서 아래에서 따로)
     if (arr is TagoResult.Success) {
+        if (arr.data.isNotEmpty()) d.shownLive = true
         d.rows.value = Load.Ok(
-            mergeStopRows(arr.data, d.lastRoutes.orEmpty())
+            mergeStopRows(arr.data, d.lastRoutes.orEmpty(), stopName = d.stop.name)
                 .map { it.copy(cityCode = d.stop.cityCode, region = regionLabel(db, d.stop.cityCode)) }
                 .sortedWith(stopRowOrder)
         )
     }
-    // 위치 확인은 아래 다른 정류장 조회와 함께 돌림
-    val fixedJob = (arr as? TagoResult.Success)?.let { s -> CoroutineScope(currentCoroutineContext()).async { runCatching { dropPassedByPosition(repo, d, s.data) }.getOrDefault(s.data) } }
+    // 버스 위치로 도착 정보를 고치거나 빼지 않음 (옛 TAGO 교통 앱처럼 받은 그대로). 예전엔 위치로 "지나간 버스"를 빼고
+    // 남은 정류장을 줄였는데, 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠졌음 (2026-12-07 사용자).
+    // 전주 기점에 서 있는 버스의 다음 출발 시각만 붙임 (2026-12-01 사용자 요청)
+    val fixedJob = (arr as? TagoResult.Success)?.let { s -> CoroutineScope(currentCoroutineContext()).async {
+        runCatching { jeonjuDepartures(d, s.data) }.getOrDefault(s.data)
+    } }
 
     var applyFixed: (suspend () -> Unit)? = null
     when (arr) {
         is TagoResult.Success -> {
             // 서버가 직전과 똑같은 정보를 주면(버스 위치는 30~60초마다 바뀜) 그렇다고 알림
             val unchanged = d.lastServer != null && arr.data == d.lastServer
+            val prevServer = d.lastServer
             d.lastServer = arr.data
             d.checked.value = LocalTime.now()
             d.note.value = if (unchanged && arr.data.isNotEmpty()) "정보가 직전과 같아요 · 버스 위치는 30~60초마다 바뀌어요" else null
             if (arr.data.isNotEmpty() || d.emptyStreak >= 1 || d.lastArrivals.isNullOrEmpty()) {
-                // 새로고침해도 남은 시간이 거꾸로 늘지 않게 (화면에서 이미 줄어든 값을 유지)
+                // 받은 남은 시간·정류장 수를 그대로 (옛 TAGO 교통 앱처럼). 예전엔 늘어난 값을 3분까지 무시하고 줄어든 값을 유지했는데,
+                // 버스가 신호·정체로 늦어져도 화면은 계속 줄어 실제보다 빨리 온다고 나왔음 (2026-12-07 사용자: 옛 앱이 더 정확).
+                // 서버가 직전과 똑같은 값을 다시 준 버스만 화면에서 줄어든 값을 이어 셈 ([ArrivalSmoothing.bus])
                 applyFixed = {
                     val elapsed = d.updated.value?.let { java.time.Duration.between(it, LocalTime.now()).seconds.toInt().coerceIn(0, 600) } ?: 0
-                    d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(d.lastArrivals, elapsed, fixedJob?.await() ?: arr.data)
-                    // 서버 정보가 그대로면 "받은 시각"을 그대로 둠: 새로고침할 때마다 시각을 지금으로 바꾸면 남은 초가 도로 늘어나 보임
-                    if (!unchanged || d.updated.value == null) d.updated.value = LocalTime.now()
+                    val got = fixedJob?.await() ?: arr.data
+                    d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(prevServer, d.lastArrivals, elapsed, got)
+                    d.updated.value = LocalTime.now()
                 }
             }
             d.emptyStreak = if (arr.data.isEmpty()) d.emptyStreak + 1 else 0
@@ -494,12 +547,12 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
     applyFixed?.invoke()
 
     // 웹과 같게: 도착 정보는 API 가 준 값만 쓴다 (버스 위치로 채우거나 보정하지 않음)
-    val main = mergeStopRows(d.lastArrivals.orEmpty(), d.lastRoutes.orEmpty())
+    val main = mergeStopRows(d.lastArrivals.orEmpty(), d.lastRoutes.orEmpty(), stopName = d.stop.name)
         .map { it.copy(cityCode = d.stop.cityCode, region = regionLabel(db, d.stop.cityCode)) }
     val mainNos = main.map { it.routeNo }.toSet()
     // 같은 자리의 다른 시군 정류장 노선도 버스 위치·배차로 둘째 버스를 채움 (전에는 이 정류장 노선만)
     val others = entries.flatMap { c ->
-        val rows = mergeStopRows(d.compArrivals[entryKey(c)].orEmpty(), d.compRoutes[entryKey(c)].orEmpty())
+        val rows = mergeStopRows(d.compArrivals[entryKey(c)].orEmpty(), d.compRoutes[entryKey(c)].orEmpty(), stopName = d.stop.name)
             .map { it.copy(region = regionLabel(db, c.cityCode), cityCode = c.cityCode) }
             .filter { it.routeNo !in mainNos } // 이미 이 정류장 정보에 있는 노선은 두 번 안 보이게
         rows
@@ -513,7 +566,7 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
  */
 internal suspend fun loadDirection(repo: TagoRepository, d: BusDest.Stop) {
     if (d.direction.value != null) return
-    val routes = d.lastRoutes.orEmpty().take(4)
+    val routes = d.lastRoutes.orEmpty()   // 모든 노선 (예전엔 4개까지만)
     if (routes.isEmpty()) return
     val names = coroutineScope {
         routes.map { r -> async { nextStopName(repo, d.stop, r) } }.awaitAll()
@@ -522,13 +575,8 @@ internal suspend fun loadDirection(repo: TagoRepository, d: BusDest.Stop) {
 }
 
 private suspend fun nextStopName(repo: TagoRepository, stop: BusStop, r: BusRoute): String? {
-    val list: List<RouteStop> = when {
-        Jeju.isJeju(r.routeId) -> (Graph.jeju.routeStops(r.routeId) as? TagoResult.Success)?.data
-        Gyeonggi.isGyeonggi(r.routeId) -> (Graph.gyeonggi.routeStops(r.routeId) as? TagoResult.Success)?.data
-        Jeonju.isJeonju(r.routeId) -> (Graph.jeonju.routeStopRows(r.routeId) as? TagoResult.Success)?.data
-            ?.let { rows -> JeonjuMappers.routeStops(rows) { null } }
-        else -> (repo.routeStops(stop.cityCode, r.routeId) as? TagoResult.Success)?.data
-    } ?: return null
+    // 앱 안 노선 자료 먼저, 없으면 지역별 API (한 번 받으면 저장) — 노선 화면과 같은 길
+    val list: List<RouteStop> = routeStopsFor(repo, r.routeId, r.cityCode ?: stop.cityCode).takeIf { it.isNotEmpty() } ?: return null
     val i = list.indexOfFirst { it.nodeId == stop.nodeId }
     return if (i >= 0) list.getOrNull(i + 1)?.name else null
 }
@@ -543,21 +591,28 @@ internal fun mergeStopRows(
     arrivals: List<BusArrival>,
     routes: List<BusRoute>,
     nowMin: Int = LocalTime.now().let { it.hour * 60 + it.minute },
+    /** 이 정류장 이름: 노선 기점이면 서 있는 버스를 "출발 대기"로 ([com.eunho.tagohub.data.OriginWait]) */
+    stopName: String? = null,
+    /** 노선 id → 앱 안 노선 자료의 종류 (도착 자료에 종류가 없을 때) */
+    typeOf: (String) -> String? = { id -> StopDb.peek()?.routeType(id) },
 ): List<StopRouteRow> {
     val byRoute = arrivals.groupBy { it.routeId }
     val known = routes.map { r ->
-        val a = byRoute[r.routeId].orEmpty().take(2)
+        val a = com.eunho.tagohub.data.OriginWait.mark(stopName, r.startName, r.endName, byRoute[r.routeId].orEmpty().take(2))
         // 도착 정보에는 항상 지금 노선 번호가 와서 그걸 먼저 (앱 안 노선 자료가 예전 번호일 수 있음: 경기 707-1 → 1200)
         val live = a.firstOrNull()
         StopRouteRow(r.routeId, live?.routeNo?.takeIf { it.isNotBlank() } ?: r.routeNo, r.routeType ?: live?.routeType, r.startName, r.endName, a,
-            ended = a.isEmpty() && outsideService(r.firstTime, r.lastTime, nowMin), firstTime = r.firstTime, lastTime = r.lastTime)
+            ended = a.isEmpty() && outsideService(r.firstTime, r.lastTime, nowMin), firstTime = r.firstTime, lastTime = r.lastTime,
+            // 제주 노선 정보의 intervalSun 칸은 최대 배차간격이라 요일 구분에 쓰지 않음 (PositionArrival 과 같음)
+            interval = com.eunho.tagohub.data.JeonjuTimetable.intervalFor(com.eunho.tagohub.data.DayKind.today(), r.interval, r.intervalSat, if (Jeju.isJeju(r.routeId)) null else r.intervalSun))
     }
     val ids = routes.map { it.routeId }.toSet()
     // 경유노선 목록에 없지만 도착정보에는 있는 노선도 놓치지 않게
     val extra = byRoute.filterKeys { it !in ids }.map { (id, list) ->
         StopRouteRow(id, list.first().routeNo, list.first().routeType, null, null, list.take(2))
     }
-    return (known + extra).sortedWith(
+    // 도착·경유노선 자료에 노선 종류가 비어 있으면 앱 안 노선 자료의 종류로 (간선·지선·순환·마을 …)
+    return (known + extra).map { r -> if (r.routeType.isNullOrBlank()) typeOf(r.routeId)?.let { r.copy(routeType = it) } ?: r else r }.sortedWith(
         compareBy<StopRouteRow>(
             { it.arrivals.isEmpty() },
             { it.arrivals.firstOrNull()?.arrSeconds ?: Int.MAX_VALUE },
@@ -580,7 +635,7 @@ private fun BusDest.Route.publishStops(load: Load<List<RouteStop>>) {
 
 internal suspend fun loadRouteData(repo: TagoRepository, d: BusDest.Route) {
     if (Jeju.isJeju(d.routeId)) {
-        val st = cachedStops(d.routeId) { (Graph.jeju.routeStops(d.routeId) as? TagoResult.Success)?.data }
+        val st = routeStopsFor(repo, d.routeId, Jeju.CITY).takeIf { it.isNotEmpty() }   // 앱 안 노선 자료 먼저
         d.publishStops(if (st != null) Load.Ok(st) else Load.Fail("제주 노선 정류장을 받지 못했어요."))
         d.info.value = Load.Ok(cachedInfo(d.routeId) { Graph.jeju.routeInfo(d.routeId) })
         return
@@ -727,7 +782,11 @@ private suspend fun fetchBusData(repo: TagoRepository, d: BusDest.Route) {
             ja.await() to ta.await()
         }
         val jb = (j as? TagoResult.Success)?.data?.let { JeonjuMappers.buses(it) { null } }
-        val buses = jeonjuWithGps((t as? TagoResult.Success)?.data, jb) ?: return
+        var buses = jeonjuWithGps((t as? TagoResult.Success)?.data, jb) ?: return
+        // 운행 시간 밖의 갈래 노선(하루 1번 06:07 다니는 3-2 동부시장→전주대 등)에는 다른 갈래 버스가 붙어 옴 → 다니는 버스 없음 (TagoTime.mayRun)
+        val info = d.info.value.valueOrNull()
+        val now = LocalTime.now().let { it.hour * 60 + it.minute }
+        if (info != null && !com.eunho.tagohub.core.TagoTime.mayRun(info.firstTime, info.lastTime, d.stops.value.valueOrNull()?.size ?: 0, now)) buses = emptyList()
         d.buses.value = mergeWithGrace(d, guard(d, buses))
         updateGps(d)
         d.updated.value = LocalTime.now()
@@ -741,6 +800,16 @@ private suspend fun fetchBusData(repo: TagoRepository, d: BusDest.Route) {
             d.updated.value = LocalTime.now()
         }
         return
+    }
+    if (d.routeId.startsWith(DAEJEON_ROUTE)) {
+        // 대전 BIS 버스 위치: TAGO 와 같은 정류장 좌표지만 한 정류장쯤 새로움 (2026-11-17 같은 순간 6대 중 4대). 못 받거나 비면 아래 TAGO
+        val dj = Graph.regionalBus.daejeonBuses(d.routeId, d.stops.value.valueOrNull().orEmpty())
+        if (dj is TagoResult.Success && dj.data.isNotEmpty()) {
+            d.buses.value = mergeWithGrace(d, guard(d, dj.data))
+            updateGps(d)
+            d.updated.value = LocalTime.now()
+            return
+        }
     }
     // 앱에 넣어둔 노선: 실시간 연결 방식에 따라
     val db = StopDb.peek()
@@ -760,11 +829,37 @@ private suspend fun fetchBusData(repo: TagoRepository, d: BusDest.Route) {
     }
     // 자체 API 가 없는 지역은 TAGO
     val tago = repo.busLocations(d.cityCode, d.routeId)
+    // 교통안전공단 노선(TSB)에서 TAGO 가 비거나 못 받으면 교통안전공단 버스정보시스템 (홍천·봉화·합천, 2026-12-08)
+    if (com.eunho.tagohub.data.Tsbis.isTsbis(d.routeId) && (tago as? TagoResult.Success)?.data.isNullOrEmpty()) {
+        val t = Graph.tsbis.buses(d.routeId, d.stops.value.valueOrNull().orEmpty())
+        if (t is TagoResult.Success && t.data.isNotEmpty()) {
+            d.buses.value = mergeWithGrace(d, guard(d, t.data))
+            updateGps(d)
+            d.updated.value = LocalTime.now()
+            return
+        }
+    }
     if (tago is TagoResult.Success) {
         d.buses.value = mergeWithGrace(d, guard(d, tago.data))
         updateGps(d)
         d.updated.value = LocalTime.now()
     }
+}
+
+/**
+ * 버스 이름표 (노선 띠 알약·지도): 차량번호 전체 + 저상/일반 (위치 자료가 알려 주는 서울·경기·전주·제주만, 모르면 번호만).
+ * 번호가 없는 버스(#로 시작하는 임시 이름)는 null
+ */
+/** 지도 입체 버스 아래 이름표: "저상 · 12가3456" / "일반 · 12가3456" / 모르면 차량번호만, 번호가 없으면 저상 여부만 */
+internal fun busCaption(b: BusLocation): String? {
+    val no = b.vehicleNo?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("#") }
+    val kind = when (b.lowFloor) { true -> "저상"; false -> "일반"; null -> null }
+    return listOfNotNull(kind, no).joinToString(" · ").ifEmpty { null }
+}
+
+internal fun busTag(b: BusLocation): String? {
+    val no = b.vehicleNo?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("#") } ?: return null
+    return when (b.lowFloor) { true -> "$no · 저상"; false -> "$no · 일반"; null -> no }
 }
 
 /**
@@ -799,15 +894,19 @@ private fun updateGps(d: BusDest.Route) {
         // 좌표가 없는 지역(경기 GBIS·전주시 API 등)은 버스가 있는 정류장 자리로 — 지도는 정류장 순번으로 시간에 따라 움직이는 추정으로 그림
         val p = if (b.lat != null && b.lng != null) LatLng(b.lat!!, b.lng!!) else stopPosition(b, stops) ?: return@forEach
         seen += id
-        d.gps[id] = GpsTracker.next(d.gps[id], p, b.ord, geom, now)
+        d.gps[id] = GpsTracker.next(d.gps[id], p, b.ord, geom, now, b.dataAtMs)
     }
     d.gps.keys.retainAll(seen)
 }
 
+/** 번호 비교용: 끝의 '번'은 빼고 (원주 앱 안 파일은 '52-1번', TAGO 는 '52-1') */
+internal fun plainRouteNo(no: String): String = no.trim().removeSuffix("번").trim()
+
 /** 번호로 TAGO 노선 찾기: 같은 번호 중 기점·종점 이름이 맞는 것, 없으면 첫 번째 */
 private suspend fun resolveTagoRoute(repo: TagoRepository, d: BusDest.Route, db: StopDb): String? {
     val local = withContext(Dispatchers.IO) { db.routeById(d.routeId) } ?: return null
-    val cands = (repo.routesByNo(d.cityCode, local.routeNo) as? TagoResult.Success)?.data.orEmpty().filter { it.routeNo == local.routeNo }
+    val no = plainRouteNo(local.routeNo)
+    val cands = (repo.routesByNo(d.cityCode, no) as? TagoResult.Success)?.data.orEmpty().filter { plainRouteNo(it.routeNo) == no }
     fun same(a: String?, b: String?) = !a.isNullOrBlank() && !b.isNullOrBlank() && (a.contains(b) || b.contains(a))
     return (cands.firstOrNull { same(it.startName, local.startName) && same(it.endName, local.endName) }
         ?: cands.firstOrNull { same(it.startName, local.startName) || same(it.endName, local.endName) }
@@ -851,77 +950,28 @@ private fun mergeWithGrace(d: BusDest.Route, freshRaw: List<BusLocation>): List<
     return fresh + kept
 }
 
-private val busPosCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Int>>>()
-private const val BUS_POS_TTL_MS = 14_000L   // 정류장 화면은 15초마다 새로고침: 매번 새 위치로
-private const val BUS_POS_MAX_ROUTES = 5
-
-/** 승차 알림용: 이 정류장의 도착 정보에서 지나간 버스를 빼고 위치로 바로잡은 목록. 못 받으면 null */
-internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<BusArrival>? {
-    val r = arrivalsFor(repo, stop) as? TagoResult.Success ?: return null
-    return runCatching { dropPassedByPosition(repo, BusDest.Stop(stop), r.data) }.getOrDefault(r.data)
-}
+/** 승차 알림용: 이 정류장의 도착 정보 (받은 그대로). 못 받으면 null */
+internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<BusArrival>? =
+    (arrivalsFor(repo, stop) as? TagoResult.Success)?.data
 /**
- * 전국: 가까이(6정류장 전 이내) 뜬 노선별 첫 버스를 실시간 위치와 맞춰 본다. 앞쪽에 오는 버스가 없는데
- * 이미 정류장을 지나갔거나(도착 정보는 아직 "N정류장 전"인데) 정류장에 서 있으면 서울처럼 목록에서 뺀다
- * (도착 예측이 늦게 갱신돼 지나간 버스가 "3정류장 전 · 3분" 으로 남는 경우).
- * 위치로는 도착 정보보다 더 가까이 와 있으면 남은 정류장 수와 시간을 위치에 맞춘다 ([PassedByPosition.closer]).
- * 버스 위치는 지역마다 받는 곳이 달라서([busOrdsOnRoute]) 노선 정류장 목록의 정류장 ID 로 순번을 맞춘다.
- * 노선당 위치 조회가 한 번 늘어나므로, 해당하는 노선만 최대 [BUS_POS_MAX_ROUTES] 개, 14초 동안 결과를 재사용한다
- * (버스 위치는 30~60초마다 바뀜). 위치를 못 받거나 정류장이 노선에 여러 번 나오면 판단하지 않고 그대로 둔다.
+ * 전주: 노선 기점에 아직 서 있는 버스([com.eunho.tagohub.data.OriginWait.markDeparting])에 다음 기점 출발까지 남은 초를 붙임
+ * (전주시 노선 운행별 출발 시각, 주말은 주말 시각표). 도착 예정은 출발 시각 + 전주시가 준 소요 시간으로 (목록 순서도 그대로 맞음).
+ * 2026-12-01 사용자: "기점에서 출발하는 버스는 기점 출발 시간 보고 몇 분 후 출발이라고 띄워"
  */
-private suspend fun dropPassedByPosition(repo: TagoRepository, d: BusDest.Stop, list: List<BusArrival>): List<BusArrival> {
-    val firsts = list.filter { !it.scheduled && (it.prevStops ?: Int.MAX_VALUE) <= PassedByPosition.APPROACH_STOPS }
-        .groupBy { it.routeId }.values.map { g -> g.minBy { it.arrSeconds ?: Int.MAX_VALUE } }
-        .sortedBy { it.arrSeconds ?: Int.MAX_VALUE }.take(BUS_POS_MAX_ROUTES)
-    if (firsts.isEmpty()) return list
-    val city = runCatching { tagoCity(repo, d.stop) }.getOrDefault(d.stop.cityCode)
-    val verdicts = coroutineScope {
-        firsts.map { a ->
-            async {
-                runCatching {
-                    val stops = routeStopsFor(repo, a.routeId, city)
-                    val stopOrds = stops.filter { it.nodeId == d.stop.nodeId }.map { it.ord }
-                    if (stopOrds.size != 1) return@runCatching null
-                    val now = System.currentTimeMillis()
-                    val busOrds = busPosCache[a.routeId]?.takeIf { now - it.first < BUS_POS_TTL_MS }?.second
-                        ?: busOrdsOnRoute(repo, a.routeId, city, stops)?.also { busPosCache[a.routeId] = now to it }
-                        ?: return@runCatching null
-                    // 서울처럼: 지나간 버스, 도착 정보는 "3정류장 전"인데 이미 정류장에 서 있는 버스는 뺌 (null)
-                    if (PassedByPosition.verdict(stopOrds, busOrds, a.prevStops) != PassedByPosition.Verdict.KEEP) return@runCatching a to null
-                    // 위치로는 더 가까이 와 있으면 남은 정류장·시간을 위치에 맞춤 (도착 예측이 늦게 갱신될 때)
-                    PassedByPosition.closer(stopOrds, busOrds, a.prevStops, a.arrSeconds)
-                        ?.let { (k, sec) -> a to a.copy(prevStops = k, arrSeconds = sec ?: a.arrSeconds, atStop = null) }
-                }.getOrNull()
-            }
-        }.awaitAll().filterNotNull()
-    }
-    if (verdicts.isEmpty()) return list
-    return list.mapNotNull { x ->
-        val hit = verdicts.firstOrNull { it.first === x } ?: return@mapNotNull x
-        hit.second
-    }
-}
-
-/**
- * 노선에서 운행 중인 버스들이 있는 정류장 순번 ([stops] 기준). 버스의 정류장 ID 가 목록에 있으면 그 순번을 쓰고
- * (지역 API 와 앱 안 노선 데이터의 순번 체계가 다를 수 있어서), 없으면 받은 순번 그대로. 못 받으면 null.
- */
-private suspend fun busOrdsOnRoute(repo: TagoRepository, routeId: String, cityCode: String, stops: List<RouteStop>): List<Int>? {
-    val buses: List<BusLocation> = when {
-        Gyeonggi.isGyeonggi(routeId) -> (Graph.gyeonggi.buses(routeId) as? TagoResult.Success)?.data
-        Jeju.isJeju(routeId) -> (Graph.jeju.buses(routeId, stops) as? TagoResult.Success)?.data
-        Jeonju.isJeonju(routeId) -> (Graph.jeonju.positions(routeId) as? TagoResult.Success)?.data?.let { JeonjuMappers.buses(it) { null } }
-        SeoulBus.isSeoul(routeId) -> (Graph.seoulBus.buses(routeId) as? TagoResult.Success)?.data
-        else -> {
-            // 앱에 넣어둔 노선 중 실시간이 없거나 번호로 따로 찾아야 하는 노선(세종·원주·포항)은 판단하지 않음
-            val mode = StopDb.peek()?.let { db -> withContext(Dispatchers.IO) { db.routeRealtime(routeId) } }
-            if (mode == "none" || mode == "resolve") null else (repo.busLocations(cityCode, routeId) as? TagoResult.Success)?.data
-        }
-    } ?: return null
-    val ordOf = stops.groupBy { it.nodeId }.mapValues { e -> e.value.map { it.ord } }
-    return buses.mapNotNull { b ->
-        val cands = b.nodeId?.let { ordOf[it] }
-        if (cands.isNullOrEmpty()) b.ord else cands.minBy { kotlin.math.abs(it - (b.ord ?: it)) }
+private suspend fun jeonjuDepartures(d: BusDest.Stop, list: List<BusArrival>): List<BusArrival> {
+    if (list.none { com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) && it.atStop != null }) return list
+    val starts = d.lastRoutes.orEmpty().associate { it.routeId to it.startName }
+    val nowSec = LocalTime.now().toSecondOfDay()
+    val day = com.eunho.tagohub.data.DayKind.today()
+    return list.map { a ->
+        if (!com.eunho.tagohub.data.Jeonju.isJeonju(a.routeId)) return@map a
+        val m = com.eunho.tagohub.data.OriginWait.markDeparting(starts[a.routeId], listOf(a)).first()
+        if (!m.departing) return@map a
+        val courses = (Graph.jeonju.courses(a.routeId) as? TagoResult.Success)?.data.orEmpty()
+        val schedule = if (day != com.eunho.tagohub.data.DayKind.Weekday) (Graph.jeonju.schedule(a.routeId) as? TagoResult.Success)?.data else null
+        val mins = com.eunho.tagohub.data.JeonjuTimetable.startsFor(day, courses, schedule).map { it.minute }
+        val wait = com.eunho.tagohub.data.OriginWait.nextDeparture(mins, nowSec) ?: return@map m
+        m.copy(departInSec = wait, arrSeconds = wait + (a.arrSeconds ?: 0))
     }
 }
 

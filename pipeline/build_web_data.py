@@ -1,15 +1,17 @@
 """정류장·노선 DB 를 서버(Cloudflare Workers 정적 파일)에 올릴 작은 JSON 조각으로 나누기.
 
 웹·PC 버전이 120MB DB 를 통째로 받지 않고 필요한 조각만 받게 한다 (무료 요금제: 파일 하나 25MB, 2만 개까지).
-  tiles/{위도*10}_{경도*10}.json : 그 0.1도 칸의 정류장 [id, 이름, 위도, 경도, 번호, 시군, [지나는 노선 id...]]
+  tiles/{위도*10}_{경도*10}.json : 그 0.1도 칸의 정류장 [id, 이름, 위도, 경도, 번호, 시군, [지나는 노선 id...], 한 점 대표 id|null]
+                                  숨길 정류장(노선이 하나도 안 서는 폐지·미사용, pipeline/stop_spots.py)은 뺌. 같은 방면에 쪼개진 정류장은 대표 id 가 같음
   names/{첫 글자 코드}.json      : 이름의 낱말(점·공백으로 나눔)이 그 글자로 시작하는 정류장 (검색용, 칸 파일과 같은 모양).
-                                  노선 자료가 있는 지역에서 노선이 하나도 안 서는 정류장(폐지·미사용)은 뺌 (칸 파일에는 남김)
+                                  칸 파일과 같이 숨길 정류장만 뺌
+  nos/{번호 앞 세 자리}.json      : 정류장 번호(숫자)가 그 세 자리로 시작하는 정류장 (번호 검색용, 칸 파일과 같은 모양)
   routesum/{0~1023}.json        : 노선 요약 {노선 id: [번호, 기점, 종점, 종류, 첫차, 막차, 배차, 토, 일]} (정류장 화면 첫 표시용, 작음)
   routes/{0~1023}.json          : 노선 묶음 {노선 id: {no, start, end, city, region, rtype, realtime, info, stops}}
                                   묶음 번호 = FNV-1a 32비트(노선 id, UTF-8) % 1024 (앱 공용 코드 WebData.bucket 과 같게)
   cities.json                   : names {시군 코드: 이름}, alias {TS… 시군: TAGO 도시코드}
   shapes/{0~1023}.json          : 노선 실제 경로 {노선 id: polyline(정밀도 5)} (경기 GBIS 경로이력, 서울 TBIS 경유노드 — 앱과 같은 자료)
-  routes_by_no.json             : {시군 코드: {노선 번호: [노선 id...]}}
+  routes_by_no.json             : {시군 코드: {노선 번호: [노선 id...]}} (경기 GBIS 노선은 "GG" 아래, 노선 번호 검색용)
   files/*                       : 앱 assets 의 다른 자료 파일 (열차 시간표, 지하철역 등) 그대로
   manifest.json                 : 만든 때, DB 버전, 파일 수
 
@@ -19,9 +21,14 @@
 import argparse, gzip, json, pathlib, re, shutil, sqlite3, sys, tempfile, time, urllib.request
 from collections import defaultdict
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import stop_spots  # noqa: E402
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "app/src/main/assets"
 RELEASE_DB = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/bus_stops.db.gz"
+# 전국 노선 길 (pipeline/build_national_shapes.py 가 표준노드링크로 만들어 자료 새로고침 때 올림, 2026-12-01)
+RELEASE_KR_SHAPES = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/bus_route_shapes_kr.tsv.gz"
 BUCKETS = 1024
 # 파일 하나가 25MB 를 넘으면 올라가지 않으므로 큰 DB 는 빼고, 나머지 자료 파일만
 SKIP_FILES = {"bus_stops.db"}
@@ -47,27 +54,26 @@ def words(name: str):
     return out
 
 
-# 정류장 id 앞 영문자(지역)마다 노선 정류장 자료가 이만큼 넘게 있으면, 노선이 하나도 안 서는 정류장은 폐지·미사용으로 보고 검색에서 뺌.
-# (교통안전공단 TSB·제주 JEB·전주 JUB 처럼 노선 정류장 자료가 거의 없는 지역은 그대로 둠 — 폰 앱은 그 지역 API 로 확인)
-COVERAGE_MIN = 0.5
+CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 
 
-def region(sid: str) -> str:
-    """정류장 id 앞의 영문자 (지역): DJB8001793 → DJB"""
-    return re.match(r"[A-Za-z]*", sid).group(0)
+def cho_index(ch: str):
+    """한글 글자의 초성 번호 (0~18), 초성 낱자(ㄱ)면 그 번호, 아니면 None"""
+    if ch in CHO:
+        return CHO.index(ch)
+    n = ord(ch) - 0xAC00
+    return n // 588 if 0 <= n < 11172 else None
 
 
-def route_coverage(stops, stop_routes) -> set:
-    total, served = defaultdict(int), defaultdict(int)
-    for sid, *_ in stops:
-        total[region(sid)] += 1
-        if stop_routes.get(sid):
-            served[region(sid)] += 1
-    return {p for p, n in total.items() if served[p] / n > COVERAGE_MIN}
-
-
-def closed(sid, stop_routes, covered) -> bool:
-    return region(sid) in covered and not stop_routes.get(sid)
+def cho_keys(name: str):
+    """초성 검색 파일 이름들: 낱말 앞 두 글자의 초성 ("강남역" → "0_2"). 웹 busdata.js choFile 과 같음"""
+    out = set()
+    for w in name.replace(".", " ").replace("(", " ").replace(")", " ").split():
+        if len(w) >= 2:
+            a, b = cho_index(w[0]), cho_index(w[1])
+            if a is not None and b is not None:
+                out.add(f"{a}_{b}")
+    return out
 
 
 def dump(path: pathlib.Path, obj):
@@ -75,17 +81,48 @@ def dump(path: pathlib.Path, obj):
     path.write_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
 
 
-def fetch_release_db(tmp: pathlib.Path):
+RELEASE_TRIES = (0, 10, 30, 60)   # 받기 시도 사이 쉬는 초
+
+
+def fetch_release_db(tmp: pathlib.Path, opener=None, sleep=time.sleep, tries=RELEASE_TRIES):
+    """
+    최신 DB(Release data-latest, 약 30MB) 받기. 못 받으면 쉬었다가 다시 (모두 네 번), 그래도 못 받으면 None.
+    예전엔 한 번(120초) 실패하면 앱 안 옛 DB(2026-10-24)로 웹 자료를 만들어 배포해서, 웹 정류장·노선·첫차막차가 10월로 돌아갔음 (2026-11-25)
+    """
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=300))
+    last = None
+    for k, wait in enumerate(tries):
+        if wait:
+            sleep(wait)
+        try:
+            req = urllib.request.Request(RELEASE_DB, headers={"User-Agent": "TagoHub-build"})
+            with opener(req) as r:
+                gz = r.read()
+            db = tmp / "bus_stops.db"
+            db.write_bytes(gzip.decompress(gz))
+            return db
+        except Exception as e:
+            last = e
+            print(f"최신 DB 받기 {k + 1}/{len(tries)}번째 실패: {e}", flush=True)
+    print(f"최신 DB 를 받지 못했어요: {last}", flush=True)
+    return None
+
+
+def fetch_release_kr_shapes(tmp: pathlib.Path, opener=None) -> dict:
+    """전국 노선 길 TSV(Release data-latest) → {앱 노선 id: [(위도, 경도)...]}. 못 받으면 {} (그 노선은 서버가 카카오로)"""
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=300))
     try:
-        req = urllib.request.Request(RELEASE_DB, headers={"User-Agent": "TagoHub-build"})
-        with urllib.request.urlopen(req, timeout=120) as r:
+        req = urllib.request.Request(RELEASE_KR_SHAPES, headers={"User-Agent": "TagoHub-build"})
+        with opener(req) as r:
             gz = r.read()
-        db = tmp / "bus_stops.db"
-        db.write_bytes(gzip.decompress(gz))
-        return db
-    except Exception as e:  # 못 받으면 앱 안 DB
-        print(f"최신 DB 를 받지 못해 앱 안 DB 를 씀: {e}", flush=True)
-        return None
+        path = tmp / "bus_route_shapes_kr.tsv"
+        path.write_bytes(gzip.decompress(gz))
+        got = seoul_shapes(path, prefix="")
+        print(f"전국 노선 길: {len(got)}개", flush=True)
+        return got
+    except Exception as e:
+        print(f"전국 노선 길을 받지 못했어요 (서버가 카카오로 만듦): {e}", flush=True)
+        return {}
 
 
 def encode_polyline(pts, precision: int = 5) -> str:
@@ -104,8 +141,22 @@ def encode_polyline(pts, precision: int = 5) -> str:
     return "".join(out)
 
 
-def seoul_shapes(path: pathlib.Path) -> dict:
-    """서울 노선 모양 TSV (노선ID \\t 첫 점 \\t 1e-5도 변화량들, 앱 RouteShapes.parse 와 같음) → {SEB+노선ID: [(위도, 경도)...]}"""
+def clean_no(no):
+    """화면에 보일 노선 번호: 포항 TAGO "206(기본)" → "206", "206(기본-자명경유)" → "206(자명경유)" (build_data.clean_no 와 같음,
+    이미 만든 DB 에 남은 것도 웹 자료에서 바로 떼려고)"""
+    return str(no or "").replace("(기본)", "").replace("(기본-", "(").strip()
+
+
+def no_key(no):
+    """정류장 번호 검색 조각 이름: 숫자 번호의 앞 세 자리 ("23288" → "232"). 세 자리가 안 되거나 숫자가 아니면 None"""
+    s = re.sub(r"\s", "", str(no or ""))
+    return s[:3] if len(s) >= 3 and s.isdigit() and s.strip("0") else None   # "00000" 같은 빈 번호는 뺌
+
+
+def seoul_shapes(path: pathlib.Path, prefix: str = "SEB") -> dict:
+    """서울 노선 모양 TSV (노선ID \\t 첫 점 \\t 1e-5도 변화량들, 앱 RouteShapes.parse 와 같음) → {SEB+노선ID: [(위도, 경도)...]}.
+    인천(bus_route_shapes_ic.tsv)은 노선ID 자리에 앱 id(ICB…)가 그대로라 prefix=""
+    """
     out = {}
     if not path.exists():
         return out
@@ -124,11 +175,11 @@ def seoul_shapes(path: pathlib.Path) -> dict:
             ln += d[i + 1]
             pts.append((la / 1e5, ln / 1e5))
         if len(pts) >= 2:
-            out["SEB" + c[0]] = pts
+            out[prefix + c[0]] = pts
     return out
 
 
-def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSETS) -> dict:
+def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSETS, kr_shapes: dict = None) -> dict:
     if out.exists():
         shutil.rmtree(out)
     db = sqlite3.connect(db_path)
@@ -137,22 +188,39 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     for rid, sid in db.execute("SELECT DISTINCT route_id, stop_id FROM route_stops WHERE stop_id IS NOT NULL"):
         stop_routes[sid].append(rid)
 
-    tiles, names = defaultdict(list), defaultdict(list)
+    tiles, names, chos, nos = defaultdict(list), defaultdict(list), defaultdict(list), defaultdict(list)
     stops = db.execute("SELECT id, name, lat, lng, no, city FROM stops").fetchall()
-    covered = route_coverage(stops, stop_routes)
+    # 정류장 정리 (노선 없는 정류장·한 점으로 묶기): DB 에 표가 있으면 그것, 없으면(옛 DB) 여기서 계산
+    if {"stop_hidden", "stop_spot"} <= tables:
+        gone = {r[0] for r in db.execute("SELECT id FROM stop_hidden")}
+        spot = dict(db.execute("SELECT id, spot FROM stop_spot").fetchall())
+    else:
+        gone, spot = stop_spots.compute(db)
     hidden = 0
     for sid, name, lat, lng, no, city in stops:
-        row = [sid, name, round(lat, 6), round(lng, 6), no, city, sorted(stop_routes.get(sid, []))]
-        tiles[tile(lat, lng)].append(row)
-        if closed(sid, stop_routes, covered):
+        if sid in gone:
             hidden += 1
             continue
+        row = [sid, name, round(lat, 6), round(lng, 6), no, city, sorted(stop_routes.get(sid, [])), spot.get(sid)]
+        tiles[tile(lat, lng)].append(row)
+        # 검색도 지도와 같게: 숨긴 정류장만 빼고 (예전 closed() 는 노선 자료가 덜 찬 경기 정류장까지 뺐음)
         for ch in words(name):
             names[f"{ord(ch):x}"].append(row)
+        # 초성 검색 ("ㄱㄴㅇ" → 강남역, 2026-12-02): 낱말 앞 두 글자 초성마다
+        for k in cho_keys(name):
+            chos[k].append(row)
+        # 정류장 번호 검색 (사용자 요청 2026-12-07): 번호 앞 세 자리마다
+        key = no_key(no)
+        if key:
+            nos[key].append(row)
     for k, rows in tiles.items():
         dump(out / "tiles" / f"{k}.json", rows)
     for k, rows in names.items():
         dump(out / "names" / f"{k}.json", rows)
+    for k, rows in nos.items():
+        dump(out / "nos" / f"{k}.json", rows)
+    for k, rows in chos.items():
+        dump(out / "names" / "cho" / f"{k}.json", rows)
 
     info = {}
     if "route_info" in tables:
@@ -166,14 +234,29 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     groups, by_no = defaultdict(dict), defaultdict(lambda: defaultdict(list))
     for rid, no, start, end, city, region, rtype, rt in db.execute(
             "SELECT id, no, start_name, end_name, city, region, rtype, realtime FROM routes"):
+        no = clean_no(no)
         groups[bucket(rid)][rid] = {"no": no, "start": start, "end": end, "city": city, "region": region, "rtype": rtype,
                                     "realtime": rt, "info": info.get(rid), "stops": stops_of.get(rid, [])}
         by_no[city][no].append(rid)
+    sums = defaultdict(dict)
     for b, g in groups.items():
         dump(out / "routes" / f"{b}.json", g)
         # 정류장을 누르자마자 보여 줄 노선 요약 (정류장 목록 없이 작게): [번호, 기점, 종점, 종류, 첫차, 막차, 배차, 토, 일]
-        dump(out / "routesum" / f"{b}.json", {rid: [r["no"], r["start"], r["end"], r["rtype"], *(r["info"] or [None] * 5)] for rid, r in g.items()})
+        sums[b].update({rid: [r["no"], r["start"], r["end"], r["rtype"], *(r["info"] or [None] * 5)] for rid, r in g.items()})
+    # 경기 노선(GBIS)은 routes 표가 아니라 gbis_routes 표에 번호·기점·종점만 있음 → 요약에만 넣음 (정류장 목록은 웹이 서버에 물음).
+    # 예전엔 빠져서 경기 노선 5,549개는 정류장 검색에 번호가 안 나왔음 (2026-11-23)
+    if "gbis_routes" in tables:
+        for rid, no, start, end in db.execute("SELECT id, no, start_name, end_name FROM gbis_routes"):
+            b = bucket(rid)
+            if no and rid not in sums[b]:
+                sums[b][rid] = [no, start, end, None, None, None, None, None, None]
+                # 노선 번호 검색에도 (시군을 몰라 "GG" 아래에)
+                by_no["GG"][clean_no(no)].append(rid)
+    for b, g in sums.items():
+        dump(out / "routesum" / f"{b}.json", g)
     # 노선 실제 경로 (앱과 같은 자료): 경기 GBIS 경로이력(gbis_shapes) + 서울 TBIS 경유노드(assets/bus_route_shapes.tsv)
+    # + 인천 BIS 링크·표준노드링크 도로 모양(assets/bus_route_shapes_ic.tsv, pipeline/build_incheon_shapes.py, 2026-12-01)
+    # + 대구 버스 도로·표준노드링크(assets/bus_route_shapes_dg.tsv, pipeline/build_daegu_shapes.py)
     # shapes/{0~1023}.json : {노선 id: polyline(정밀도 5)}. 웹 노선 지도가 OSRM 추정 대신 이것을 먼저 씀
     shapes = defaultdict(dict)
     if "gbis_shapes" in tables:
@@ -182,6 +265,12 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 shapes[bucket(rid)][rid] = poly
     for rid, pts in seoul_shapes(assets / "bus_route_shapes.tsv").items():
         shapes[bucket(rid)][rid] = encode_polyline(pts)
+    for name in ("bus_route_shapes_ic.tsv", "bus_route_shapes_dg.tsv"):   # 인천·대구 (앱 id 그대로)
+        for rid, pts in seoul_shapes(assets / name, prefix="").items():
+            shapes[bucket(rid)][rid] = encode_polyline(pts)
+    # + 그 밖의 전국 노선: 표준노드링크로 정류장 사이를 이은 길 (위 공식·지역 자료가 있는 노선은 그대로)
+    for rid, pts in (kr_shapes or {}).items():
+        shapes[bucket(rid)].setdefault(rid, encode_polyline(pts))
     for b, g in shapes.items():
         dump(out / "shapes" / f"{b}.json", g)
     cities = {c: n for c, n in db.execute("SELECT code, name FROM cities")}
@@ -198,10 +287,24 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 (out / "files").mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(f, out / "files" / f.name)
                 copied += 1
-    version = dict(db.execute("SELECT k, v FROM meta").fetchall()).get("version") if "meta" in tables else None
+    # 고속도로 소통 선 모양 (이웃 검지기 사이를 고속도로 위로, pipeline/ex_flow_paths.py): 웹 '고속도로 소통' 레이어
+    if (assets / "road_links.bin").exists() and (assets / "ex_vds.json").exists():
+        import ex_flow_paths
+        (out / "files").mkdir(parents=True, exist_ok=True)
+        dump(out / "files" / "ex_flow_paths.json", ex_flow_paths.build(assets / "road_links.bin", assets / "ex_vds.json", encode_polyline))
+        copied += 1
+    meta = dict(db.execute("SELECT k, v FROM meta").fetchall()) if "meta" in tables else {}
+    version = meta.get("version")
+    try:
+        changes = json.loads(meta.get("route_changes") or "{}")
+    except ValueError:
+        changes = {}
     db.close()
     manifest = {"built": int(time.time()), "dbVersion": version, "tiles": len(tiles), "names": len(names), "hiddenStops": hidden,
-                "routeBuckets": len(groups), "files": copied, "buckets": BUCKETS}
+                "spots": len(set(spot.values())),
+                "routeBuckets": len(groups), "files": copied, "buckets": BUCKETS,
+                # 지난주 DB 와 견준 지역별 노선 바뀜 (build_data.route_changes) → 서버 /w/health
+                "routeChanges": changes}
     dump(out / "manifest.json", manifest)
     total = sum(1 for _ in out.rglob("*") if _.is_file())
     if total > 19000:
@@ -213,10 +316,18 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--db")
     ap.add_argument("--out", default=str(ROOT / "server/tago-proxy/public/data"))
+    ap.add_argument("--kr-shapes", help="전국 노선 길 TSV (없으면 Release data-latest 에서 받음)")
+    ap.add_argument("--allow-app-db", action="store_true", help="최신 DB 를 못 받으면 앱 안 옛 DB 로라도 만듦 (배포에는 쓰지 말 것)")
     a = ap.parse_args(argv)
     with tempfile.TemporaryDirectory() as tmp:
-        db = pathlib.Path(a.db) if a.db else (fetch_release_db(pathlib.Path(tmp)) or ASSETS / "bus_stops.db")
-        m = build(db, pathlib.Path(a.out))
+        db = pathlib.Path(a.db) if a.db else fetch_release_db(pathlib.Path(tmp))
+        if db is None:
+            if not a.allow_app_db:
+                print("웹 자료를 만들지 않았어요: 옛 DB 로 만들면 웹 정류장·노선이 예전으로 돌아가요. 잠시 뒤 다시 실행해 주세요.", flush=True)
+                return 2
+            db = ASSETS / "bus_stops.db"
+        kr = seoul_shapes(pathlib.Path(a.kr_shapes), prefix="") if a.kr_shapes else fetch_release_kr_shapes(pathlib.Path(tmp))
+        m = build(db, pathlib.Path(a.out), kr_shapes=kr)
     print(f"웹 자료 만듦: 칸 {m['tiles']}개, 이름 {m['names']}개, 노선 묶음 {m['routeBuckets']}개, 자료 파일 {m['files']}개 → {a.out}", flush=True)
     return 0
 

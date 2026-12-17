@@ -1,7 +1,9 @@
 // 도로: 한국도로공사 돌발·정체·휴게소 주유 가격(서버 /w/ex/), 실시간 신호등(서울·울산, /w/signal/).
-import { getText, esc } from "./core.js";
+import { getText, esc, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note, bindInput } from "./ui.js";
 import { MapView } from "./map.js";
+import { trafficLayer } from "./topis.js";
+import { isWide } from "./nav.js";
 
 const JAM = "#F08C00", RED = "#D7262E";
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -34,7 +36,7 @@ async function incidents() {
 }
 let vdsP = null;
 async function jams() {
-  if (!vdsP) vdsP = getText("data/files/ex_vds.json").then(JSON.parse).catch(() => ({}));
+  if (!vdsP) vdsP = cachedText("data/files/ex_vds.json").then(JSON.parse).catch(() => ({}));
   const [rows, vds] = await Promise.all([allRows("odtraffic/trafficAmountByCongest"), vdsP]);
   const groups = new Map();
   for (const r of rows) { const k = (r.conzoneId || r.vdsId) + ":" + (r.updownTypeCode || ""); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
@@ -46,7 +48,7 @@ async function jams() {
       lat: pos ? +pos[0] : null, lng: pos ? +pos[1] : null };
   }).sort((a, b) => (a.speed ?? 1e9) - (b.speed ?? 1e9));
 }
-async function gas() {
+export async function gasPrices() {
   const w = (v) => { const n = parseInt((v || "").replace(/\D/g, ""), 10); return n > 0 ? n : null; };
   const seen = new Set();
   return (await allRows("business/curStateStation")).filter((r) => r.serviceAreaName).map((r) => ({
@@ -70,7 +72,7 @@ function ulsanItems(j) { const b = j.body || j.response?.body; const it = b?.ite
 let spotsP = null;
 function spots() {
   if (!spotsP) spotsP = Promise.all([
-    getText("data/files/seoul_signals.tsv").then((t) => t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 4 && f[0].trim() && Number.isFinite(+f[2]))
+    cachedText("data/files/seoul_signals.tsv").then((t) => t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 4 && f[0].trim() && Number.isFinite(+f[2]))
       .map((f) => ({ id: "seoul:" + f[0].trim(), name: f[1].trim() || "교차로", lat: +f[2], lng: +f[3] }))).catch(() => []),
     getText("w/signal/ulsan/map").then((t) => ulsanItems(JSON.parse(t)).filter((m) => m.crsrdId && Number.isFinite(+m.mapCtptIntLat))
       .map((m) => ({ id: "ulsan:" + m.crsrdId, name: m.crsrdNm || "교차로", lat: +m.mapCtptIntLat, lng: +m.mapCtptIntLot }))).catch(() => []),
@@ -104,10 +106,42 @@ async function signalNow(spot) {
 
 // ── 화면 (대중교통 → 도로) ──
 const road = { tab: 0, picked: null, q: "", incidents: null, jams: null, gas: null, failed: new Set(), sig: null, fitted: false };
+// 도로 화면 지도 레이어: 지도 탭과 따로 저장하고, 고른 적이 없으면 교통·CCTV·휴게소를 켬 (사용자 요청 2026-12-07: 도로에서 레이어가 안 나옴)
+const ROAD_LAYERS = { store: "tagohub.layers.road", defaults: ["traffic", "cctv", "rest"] };
+const LAYER_ID = /^(acc|ev|rk|sg|dam|rv|fy|wr|bike|park|pl|cctv|rest|gas|st|bd|tr):/;
 export function roadScreen(root, chipsHtml, ctx) {
   let alive = true, offIdle = null, sigTimer = null, tickTimer = null;
+  // 레이어 점(CCTV·휴게소·돌발 등)은 지도 아래 카드로 (bus.js 노선 화면과 같음). 레이어가 바뀌면 지금 탭의 지도만 다시
+  let repaint = () => {}, layerCard = null, cardSeq = 0;
+  const traffic = trafficLayer(() => { if (alive) repaint(); }, ROAD_LAYERS);
+  const hideCard = () => { cardSeq++; if (layerCard) layerCard.style.display = "none"; };
+  const layerTap = (d) => {
+    if (!LAYER_ID.test(d.id) || !layerCard) return false;
+    // 열차는 대중교통 › 기차 탭에서 크게 (사용자 요청 2026-12-08)
+    if (d.id.startsWith("tr:") && traffic.openTrain(d.id)) return true;
+    const asked = ++cardSeq;
+    const show = (h) => {
+      if (!h || asked !== cardSeq || !layerCard) return;
+      layerCard.innerHTML = h + `<button class="link">닫기</button>`;
+      layerCard.style.display = "flex";
+      layerCard.querySelector("button.link:last-child").onclick = hideCard;
+    };
+    show(traffic.card(d.id, show));
+    return true;
+  };
+  /** 지도 자리를 쓰고 레이어 카드를 붙임 */
+  const useMap = () => {
+    const slot = root.querySelector(".map-slot");
+    ctx.useMap(slot);
+    layerCard?.remove();
+    layerCard = document.createElement("div");
+    layerCard.className = "side-card";
+    layerCard.style.display = "none";
+    // 넓은 화면은 지도가 오른쪽(#side)에 있어 카드도 그쪽에 (지도 자리는 숨겨짐)
+    (isWide() ? document.getElementById("side") : slot)?.appendChild(layerCard);
+  };
   const load = (i) => {
-    const [fn, key] = [[incidents, "incidents"], [jams, "jams"], [gas, "gas"]][i];
+    const [fn, key] = [[incidents, "incidents"], [jams, "jams"], [gasPrices, "gas"]][i];
     road.failed.delete(i);
     fn().then((x) => { road[key] = x; }).catch(() => { road.failed.add(i); road[key] = []; }).finally(() => { if (alive && road.tab === i) draw(); });
   };
@@ -117,14 +151,22 @@ export function roadScreen(root, chipsHtml, ctx) {
     if (!alive) return;
     stopSig();
     offIdle?.(); offIdle = null;
-    const h = header("TagoHub", "고속도로 돌발·정체·주유 가격·신호등", { action: { label: "새로", run: () => { road.incidents = road.jams = road.gas = null; spotsP = null; [0, 1, 2].forEach(load); draw(); } } }) + chipsHtml +
+    const h = header("타볼까", "고속도로 돌발·정체·주유 가격·신호등", { action: { label: "새로", run: () => { road.incidents = road.jams = road.gas = null; spotsP = null; [0, 1, 2].forEach(load); draw(); } } }) + chipsHtml +
       `<div class="segs">${tabs.map((l, i) => `<button class="${road.tab === i ? "on" : ""}" ${act(() => { road.tab = i; road.picked = null; draw(); })}>${l}</button>`).join("")}</div>`;
+    repaint = () => {};
     if (road.tab === 2) {
-      MapView.clear();
+      // 주유 가격 탭도 지도에 레이어(휴게소·주유소 등)
+      const mapHtml = `<div class="map-slot"></div>`;
+      const layersOnly = () => {
+        MapView.lines(traffic.lines());
+        MapView.dots(traffic.dots(), (d) => { if (!layerTap(d)) hideCard(); });
+      };
       const list = road.gas;
-      if (road.failed.has(2)) { root.innerHTML = h + note("주유 가격을 받지 못했어요. 잠시 뒤 다시 시도해 주세요."); return; }
-      if (!list) { root.innerHTML = h + note("주유 가격을 불러오는 중..."); return; }
-      root.innerHTML = h + `<div class="searchbox"><input id="gq" type="search" placeholder="휴게소·노선 이름" value="${esc(road.q)}" autocomplete="off"></div><div id="gl"></div>`;
+      const withMap = (body) => { root.innerHTML = h + mapHtml + body; useMap(); MapView.onTap(hideCard); repaint = layersOnly; layersOnly(); };
+      if (!road.fitted) { MapView.view(36.4, 127.8, 7); road.fitted = true; }
+      if (road.failed.has(2)) { withMap(note("주유 가격을 받지 못했어요. " + tryLater())); return; }
+      if (!list) { withMap(note("주유 가격을 불러오는 중...")); return; }
+      withMap(`<div class="searchbox"><input id="gq" type="search" placeholder="휴게소·노선 이름" value="${esc(road.q)}" autocomplete="off"></div><div id="gl"></div>`);
       const drawGas = () => {
         const q = road.q.replace(/ /g, ""), shown = list.filter((g) => !q || g.name.replace(/ /g, "").includes(q) || (g.route || "").includes(q));
         const cheap = Math.min(...shown.map((g) => g.gasoline || 1e9));
@@ -136,18 +178,22 @@ export function roadScreen(root, chipsHtml, ctx) {
       return;
     }
     root.innerHTML = h + `<div class="map-slot"></div><div id="rl"></div>`;
-    ctx.useMap(root.querySelector(".map-slot"));
+    useMap();
     const list = root.querySelector("#rl");
     if (road.tab === 3) return drawSignals(list);
     const items = road.tab === 0 ? road.incidents : road.jams, color = road.tab === 0 ? RED : JAM;
     const pts = (items || []).filter((x) => x.lat != null);
-    MapView.lines([]);
-    MapView.dots([...pts.filter((x) => x.id !== road.picked), ...pts.filter((x) => x.id === road.picked)].map((x) => ({ id: x.id, lat: x.lat, lng: x.lng, color, ring: "#fff", r: x.id === road.picked ? 9 : 6 })),
-      (d) => { road.picked = d.id; draw(); });
-    MapView.onTap(() => { road.picked = null; draw(); });
+    repaint = () => {
+      MapView.lines(traffic.lines());
+      const mine = [...pts.filter((x) => x.id !== road.picked), ...pts.filter((x) => x.id === road.picked)].map((x) => ({ id: x.id, lat: x.lat, lng: x.lng, color, ring: "#fff", r: x.id === road.picked ? 9 : 6 }));
+      MapView.dots([...traffic.dots(), ...mine],
+        (d) => { if (layerTap(d)) return; hideCard(); road.picked = d.id; draw(); });
+    };
+    repaint();
+    MapView.onTap(() => { hideCard(); road.picked = null; draw(); });
     if (!road.fitted) { MapView.view(36.4, 127.8, 7); road.fitted = true; }
     const pick = (x) => { road.picked = x.id; if (x.lat != null) MapView.view(x.lat, x.lng, 13); draw(); };
-    if (road.failed.has(road.tab)) { list.innerHTML = note(road.tab === 0 ? "돌발 정보를 받지 못했어요. 잠시 뒤 다시 시도해 주세요." : "정체 정보를 받지 못했어요. 잠시 뒤 다시 시도해 주세요."); return; }
+    if (road.failed.has(road.tab)) { list.innerHTML = note(road.tab === 0 ? "돌발 정보를 받지 못했어요. " + tryLater() : "정체 정보를 받지 못했어요. " + tryLater()); return; }
     if (!items) { list.innerHTML = note(road.tab === 0 ? "돌발 정보를 불러오는 중..." : "정체 구간을 불러오는 중..."); return; }
     if (!items.length) { list.innerHTML = note(road.tab === 0 ? "지금 고속도로 돌발 정보가 없어요" : "지금 고속도로 정체 구간이 없어요"); return; }
     const sorted = [...items].sort((a, b) => (a.id === road.picked ? -1 : b.id === road.picked ? 1 : 0));
@@ -164,13 +210,14 @@ export function roadScreen(root, chipsHtml, ctx) {
       const b = MapView.bounds(), z = MapView.zoom();
       const shown = !all || !b || z < 14 ? [] : all.filter((s) => s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e).slice(0, 400);
       const p = road.picked && typeof road.picked === "object" ? road.picked : null;
-      MapView.lines([]);
-      MapView.dots([...shown.filter((s) => !p || s.id !== p.id), ...(p ? [p] : [])].map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, color: p && s.id === p.id ? RED : primary, ring: "#fff", r: p && s.id === p.id ? 8 : 5 })),
-        (d) => { road.picked = shown.find((s) => s.id === d.id) || p; showSpot(); paint(); });
+      MapView.lines(traffic.lines());
+      MapView.dots([...traffic.dots(), ...[...shown.filter((s) => !p || s.id !== p.id), ...(p ? [p] : [])].map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, color: p && s.id === p.id ? RED : primary, ring: "#fff", r: p && s.id === p.id ? 8 : 5 }))],
+        (d) => { if (layerTap(d)) return; hideCard(); road.picked = shown.find((s) => s.id === d.id) || p; showSpot(); paint(); });
       if (!p) list.innerHTML = note(!all ? "교차로 목록을 불러오는 중..." : z < 14 ? "지도를 확대하면 교차로가 보여요 (서울·울산)" : !shown.length ? "이 근처에는 실시간 신호 교차로가 없어요 (서울·울산만 있어요)" : `교차로 ${shown.length}곳 · 점을 누르면 지금 신호가 보여요`);
     };
-    MapView.onTap(() => { road.picked = null; stopSig(); paint(); });
+    MapView.onTap(() => { hideCard(); road.picked = null; stopSig(); paint(); });
     offIdle = MapView.onIdle(paint);
+    repaint = paint;
     function showSpot() {
       stopSig();
       const p = road.picked;
@@ -195,5 +242,7 @@ export function roadScreen(root, chipsHtml, ctx) {
   if (!road.jams) load(1);
   if (!road.gas) load(2);
   draw();
-  return () => { alive = false; stopSig(); offIdle?.(); };
+  // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
+  const offReturn = onReturn(() => { if (alive && road.failed.size) { [...road.failed].forEach(load); draw(); } });
+  return () => { alive = false; stopSig(); offIdle?.(); offReturn(); traffic.destroy(); layerCard?.remove(); MapView.lines([]); };
 }
