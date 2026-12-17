@@ -223,7 +223,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     // ───────── 카카오 지도: 겹쳐 보기, POI 누르기, 꾹 누르기 → 출발·도착 ─────────
 
-    /** 지도 겹쳐 보기 (교통정보·자전거도로·지형도) — 저장해 두고 다음에도 */
+    /** 지도 겹쳐 보기 (레이어 버튼에서 켠 것) — 저장해 두고 다음에도 */
     private val savedOverlays = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let { s ->
         // 예전의 「실시간 신호」·「신호 계획」 레이어는 「신호등」 하나로 합쳐짐: 켜 두었으면 신호등을 켬
         if (s.any { it in LEGACY_SIGNAL_OVERLAYS }) s + TRAFFIC_LIGHT_OVERLAY else s
@@ -237,6 +237,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         "its_ice_sections", "its_vms", "its_vsl", "ex_vms", "its_dangerous_cars",
         // 서울 교통량 지점 (쓰는 사람이 적어 뺐음)
         com.eunho.tagohub.data.SeoulTopis.REMOVED_VOL,
+        // 카카오 지도 시절 겹쳐 보기 (자전거도로·지형도): 브이월드 지도로 바꾼 뒤 그리지 못해 눌러도 아무것도 안 나왔음 (2026-12-17)
+        "bicycle_road", "hill_shading",
     ) + LEGACY_SIGNAL_OVERLAYS
     val overlays = MutableStateFlow(savedOverlays - removedOverlays)
 
