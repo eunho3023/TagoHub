@@ -63,6 +63,8 @@ data class RidePlan(
     val vias: List<LatLng> = emptyList(),
     /** 도보·자전거 경로 좌표 (고도 그래프용) */
     val path: List<LatLng> = emptyList(),
+    /** 도보·자전거: 공공 도로중심선(WalkRouter)으로만 찾은 길이면 true, 카카오가 섞였으면 false */
+    val publicData: Boolean = false,
 )
 
 /** 소통 상태 색: 1 정체(빨강) 2 지체(주황) 3 서행(노랑) 4 원활(초록), 사고(6)는 진한 빨강, 모르면 기본 파랑 */
@@ -215,7 +217,6 @@ class TripController(
      * 지도·결과 화면은 바꾸지 않음. 자동차는 받은 경로를 [driveAlts] 에 넣어 자동차 탭을 누르면 다시 받지 않게
      */
     private fun prefetchTimes(o: LatLng, d: PlanPoint) {
-        if (!com.eunho.tagohub.data.KakaoExtra.available) return
         val key = timesKey(o, d)
         val vias = allVias().map { LatLng(it.lat, it.lng) }
         val dl = LatLng(d.lat, d.lng)
@@ -224,7 +225,7 @@ class TripController(
             listOf(PlanMode.Car, PlanMode.Walk, PlanMode.Bicycle).filter { it in PlanMode.shown && it !in modeMinutes.value }.forEach { m ->
                 launch {
                     val min = when (m) {
-                        PlanMode.Car -> {
+                        PlanMode.Car -> if (!com.eunho.tagohub.data.KakaoExtra.available) null else {
                             val opt = com.eunho.tagohub.data.DriveOption.Recommend
                             val r = runCatching { com.eunho.tagohub.data.KakaoExtra.drive(o, dl, opt, vias).second }.getOrNull()
                             val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + vias.joinToString { "${it.lat},${it.lng}" }
@@ -242,11 +243,21 @@ class TripController(
         }
     }
 
-    /** 도보·자전거: 경유지가 있으면 구간마다 받아 이어 붙임 (경로, 거리 m, 시간 초) */
-    private suspend fun rideChain(o: LatLng, d: LatLng, vias: List<LatLng>, bicycle: Boolean): Triple<List<LatLng>, Int, Int>? {
+    /**
+     * 도보·자전거: 경유지가 있으면 구간마다 찾아 이어 붙임 (경로, 거리 m, 시간 초).
+     * 공공 도로중심선(WalkRouter, 2026-12-18)으로 먼저 찾고, 못 찾은 구간(섬·자료 밖)만 카카오
+     */
+    private class RideChain(val first: List<LatLng>, val second: Int, val third: Int, val pub: Boolean)
+
+    private suspend fun rideChain(o: LatLng, d: LatLng, vias: List<LatLng>, bicycle: Boolean): RideChain? {
         val pts = listOf(o) + vias + d
-        val legs = pts.zipWithNext().map { (a, b) -> com.eunho.tagohub.data.KakaoExtra.ride(a, b, bicycle) ?: return null }
-        return Triple(legs.flatMap { it.first }, legs.sumOf { it.second }, legs.sumOf { it.third })
+        var pub = true
+        val legs = pts.zipWithNext().map { (a, b) ->
+            com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle)?.let { Triple(it.points, it.meters, it.seconds) }
+                ?: run { pub = false; if (com.eunho.tagohub.data.KakaoExtra.available) com.eunho.tagohub.data.KakaoExtra.ride(a, b, bicycle) else null }
+                ?: return null
+        }
+        return RideChain(legs.flatMap { it.first }, legs.sumOf { it.second }, legs.sumOf { it.third }, pub)
     }
 
     /** 경로 전체가 보이게 지도를 맞춤 (아래 「전체경로」 버튼) */
@@ -383,35 +394,31 @@ class TripController(
         }
     }
 
-    /** 카카오 자전거(bicycle)·도보 경로 */
+    /** 자전거(bicycle)·도보 경로: 공공 도로중심선, 못 찾으면 카카오 */
     private fun ride(bicycle: Boolean) {
         val d = dest.value ?: return
         val o = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: center()
         rideJob?.cancel()
-        note.value = if (bicycle) "카카오 자전거 경로" else "카카오 도보 경로"
+        note.value = if (bicycle) "자전거 경로" else "도보 경로"
         rideJob = scope.launch {
             ridePlan.value = Load.Loading
             if (o == null) {
                 ridePlan.value = Load.Fail("출발 위치를 확인할 수 없어요. 출발지를 선택해주세요.")
                 return@launch
             }
-            if (!com.eunho.tagohub.data.KakaoExtra.available) {
-                ridePlan.value = Load.Fail("카카오 REST API 키가 설정되지 않았어요.")
-                return@launch
-            }
             val viaLatLngs = allVias().map { LatLng(it.lat, it.lng) }
             val r = tracked { rideChain(o, LatLng(d.lat, d.lng), viaLatLngs, bicycle) }
             if (r == null) {
-                ridePlan.value = Load.Fail("${if (bicycle) "자전거" else "도보"} 경로를 카카오에서 찾지 못했어요.")
+                ridePlan.value = Load.Fail("${if (bicycle) "자전거" else "도보"} 경로를 찾지 못했어요.")
                 return@launch
             }
-            val (path, m, sec) = r
+            val path = r.first; val m = r.second; val sec = r.third
             resetTimesIfRouteChanged(o, d)
             modeMinutes.value = modeMinutes.value + ((if (bicycle) PlanMode.Bicycle else PlanMode.Walk) to (sec + 59) / 60)
             canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) 0xFF2E7D32.toInt() else WALK, !bicycle)),
                 listOf(TripMark(o.lat, o.lng, "출", MARK_START)) + viaLatLngs.map { TripMark(it.lat, it.lng, "경", MARK_TRANSFER) } + TripMark(d.lat, d.lng, "도", MARK_END))
             canvas()?.fitTo(path)
-            ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path))
+            ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path, publicData = r.pub))
         }
     }
 
@@ -743,9 +750,11 @@ class TripController(
         return TripMark(mid.lat, mid.lng, leg.routeNo, LEG_COLORS[i % LEG_COLORS.size], tag = true)
     }
 
-    /** 걷는 길: 카카오 도보 경로 (키가 없거나 30m 안이면 직선) */
+    /** 걷는 길: 공공 도로중심선(WalkRouter), 못 찾으면 카카오 도보 경로 (30m 안이거나 둘 다 없으면 직선) */
     private suspend fun walkLine(a: LatLng, b: LatLng): List<LatLng> {
-        if (!com.eunho.tagohub.data.KakaoExtra.available || com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng) < 30) return listOf(a, b)
+        if (com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng) < 30) return listOf(a, b)
+        com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle = false)?.let { return it.points }
+        if (!com.eunho.tagohub.data.KakaoExtra.available) return listOf(a, b)
         return com.eunho.tagohub.data.KakaoExtra.walk(a, b) ?: listOf(a, b)
     }
 

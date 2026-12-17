@@ -2807,7 +2807,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 Text(distance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(
-                                if (result.mode == PlanMode.Walk) "카카오 도보 경로" else "카카오 자전거 경로",
+                                (if (result.publicData) "국토지리정보원 도로중심선(공공 자료) " else "카카오 ") + (if (result.mode == PlanMode.Walk) "도보 경로" else "자전거 경로"),
                                 Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,

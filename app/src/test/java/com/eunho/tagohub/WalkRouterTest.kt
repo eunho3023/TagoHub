@@ -1,0 +1,102 @@
+package com.eunho.tagohub
+
+import com.eunho.tagohub.data.LatLng
+import com.eunho.tagohub.data.WalkRouter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+/** 걷기·자전거 길찾기 (공공 도로중심선 조각, 웹 test/walkroute.test.js 와 같은 경우) */
+class WalkRouterTest {
+    private val ty = 730
+    private val tx = 2546
+
+    /** pipeline/build_walk_tiles.py encode_link 와 같은 방법으로 칸 파일 만들기 */
+    private fun tile(vararg links: Pair<Int, List<Pair<Double, Double>>>): ByteArray {
+        val o = ByteArrayOutputStream()
+        o.write("WK1".toByteArray())
+        val n = links.size
+        o.write(n and 255); o.write((n shr 8) and 255); o.write((n shr 16) and 255); o.write((n ushr 24) and 255)
+        fun uv(v0: Long) { var v = v0; while (v >= 0x80) { o.write(((v and 0x7f) or 0x80).toInt()); v = v shr 7 }; o.write(v.toInt()) }
+        fun zz(v: Long) = uv(if (v >= 0) v * 2 else -v * 2 - 1)
+        for ((flag, pts) in links) {
+            uv(pts.size.toLong()); o.write(flag)
+            var py = ty * 5000L; var px = tx * 5000L
+            for ((la, ln) in pts) {
+                val a = (la * 1e5).roundToLong(); val b = (ln * 1e5).roundToLong()
+                zz(a - py); zz(b - px); py = a; px = b
+            }
+        }
+        return o.toByteArray()
+    }
+
+    private val y0 = 36.5
+    private val y1 = 36.502
+    private val x = listOf(127.3, 127.302, 127.304)
+    private fun grid() = WalkRouter.decodeTile(
+        tile(
+            0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y0 to x[1], y0 to x[2]),
+            0 to listOf(y1 to x[0], y1 to x[1]), 0 to listOf(y1 to x[1], y1 to x[2]),
+            0 to listOf(y0 to x[0], y1 to x[0]), 0 to listOf(y0 to x[1], y1 to x[1]), 0 to listOf(y0 to x[2], y1 to x[2]),
+        ),
+        ty, tx,
+    )
+
+    @Test fun decodeTile_keepsCoordinatesAndFlag() {
+        val links = WalkRouter.decodeTile(tile(1 to listOf(36.50001 to 127.30002, 36.49999 to 127.31)), ty, tx)
+        assertEquals(1, links.size)
+        assertEquals(1, links[0].flag)
+        assertEquals(36.50001, links[0].lat[0], 1e-9)
+        assertEquals(127.31, links[0].lng[1], 1e-9)
+        assertTrue(WalkRouter.decodeTile("<html>".toByteArray(), 0, 0).isEmpty())
+    }
+
+    @Test fun route_turnsAtCrossings() {
+        val a = LatLng(y0 + 0.0001, x[0]); val b = LatLng(y1, x[2] - 0.0001)
+        val r = WalkRouter.route(grid(), a, b, bicycle = false)
+        assertNotNull(r)
+        assertTrue(r!!.meters.toString(), r.meters in 521..619)
+        assertEquals(a, r.points.first())
+        assertEquals(b, r.points.last())
+        assertEquals((r.meters / WalkRouter.WALK_MPS), r.seconds.toDouble(), 1.0)
+    }
+
+    @Test fun route_sameLinkGoesStraight() {
+        val r = WalkRouter.route(grid(), LatLng(y0, 127.3005), LatLng(y0, 127.3015), bicycle = false)!!
+        assertTrue(r.meters.toString(), r.meters in 86..91)
+        assertTrue(r.points.all { it.lat == y0 })
+    }
+
+    @Test fun bicycle_avoidsNarrowRoad() {
+        val w = x[1] + 0.0002
+        val links = WalkRouter.decodeTile(
+            tile(
+                0 to listOf(y0 to x[1], y0 to w), 0 to listOf(y1 to x[1], y1 to w),
+                1 to listOf(y0 to x[1], y1 to x[1]), 0 to listOf(y0 to w, y1 to w),
+            ),
+            ty, tx,
+        )
+        val a = LatLng(y0, x[1]); val b = LatLng(y1, x[1])
+        val walk = WalkRouter.route(links, a, b, bicycle = false)!!
+        val bike = WalkRouter.route(links, a, b, bicycle = true)!!
+        assertTrue(walk.points.none { abs(it.lng - w) < 1e-7 })
+        assertTrue(bike.points.any { abs(it.lng - w) < 1e-7 })
+        assertTrue(bike.meters > walk.meters)
+    }
+
+    @Test fun route_nullWhenDisconnectedOrFar() {
+        val links = WalkRouter.decodeTile(tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 to x[2], y1 to 127.306)), ty, tx)
+        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(y1, 127.305), bicycle = false))
+        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(36.6, 127.3), bicycle = false))
+    }
+
+    @Test fun tilesFor_coversCorridorOnly() {
+        assertTrue(WalkRouter.tilesFor(LatLng(36.5, 127.3), LatLng(36.5, 127.31)).contains(730 to 2546))
+        assertTrue(WalkRouter.tilesFor(LatLng(36.0, 127.0), LatLng(36.3, 127.3)).size < 60)
+    }
+}
