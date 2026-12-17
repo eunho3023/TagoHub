@@ -1,6 +1,6 @@
 // 지도 고치기: 사람이 손으로 고친 버스 노선 모양·정류장 위치·지하철역 위치·지하철 노선 모양 (웹·앱이 같이 씀).
 // 자동으로 만든 노선 모양(src/shape.js)이나 공공데이터 좌표가 틀어져 보일 때, 지도에서 고친 것을 D1 에 저장하고 모두에게 나눠 준다.
-// GET  /w/edits[?v=번호]   → (가진 번호 v 가 지금과 같으면 204 "바뀐 것 없음") {v, bus:{노선 id: 폴리라인}, rail:{노선 이름: 폴리라인}, stop:{정류장 id:[위도,경도]}, station:{역 id:[위도,경도]}, place:{점 id:[위도,경도]}}
+// GET  /w/edits[?v=번호]   → (가진 번호 v 가 지금과 같으면 204 "바뀐 것 없음") {v, bus:{노선 id: 폴리라인}, rail:{노선 이름: 폴리라인}, stop:{정류장 id:[위도,경도]}, station:{역 id:[위도,경도]}, place:{점 id:[위도,경도]}, layout:{노선 id:[[정류장 id,칸,줄],…]}}
 // POST /w/edits {kind, id, data} → 저장 (data 가 null 이면 고친 것을 지우고 원래대로). 관리자만: X-TagoHub-Admin 헤더 = 비밀 값 EDIT_ADMIN_KEY
 // GET  /w/edits/check (X-TagoHub-Admin) → 관리자 키가 맞으면 200, 아니면 403 (설정 화면에서 키 확인)
 // 고친 기록은 모두 edit_log 에 남김 (잘못 고친 것을 되돌릴 수 있게, 주소(IP)는 해시만)
@@ -10,11 +10,12 @@ import { isDevRequest } from "./auth.js";
 
 // group: 같은 자리 정류장 손으로 묶기. id 정류장과 data 의 정류장들을 한 점으로. data 가 [] 이면 그 정류장은 자동으로 묶지 않음(따로 떼기)
 // place: 그 밖의 지도 점(공영자전거 대여소 bike:…, 주차장 park:…, 편의시설 pl:…) 위치
+// layout: 노선 배치도(앱에서 정류장을 줄 세운 그림)에서 정류장마다 놓을 칸. [[정류장 id, 칸(가로 0~), 줄(세로 0~)], …] (앱 RouteDiagram)
 // train: 기차 시간표 고침 (열차 번호 → [[역, 도착분, 출발분], …] 정차역 전체), bustime: 버스 기점 출발 시각 고침 (노선 id → {weekday, sat, holi: [분]})
 //   둘 다 아무나 제안(src/timefix.js) → 관리자가 승인하면 여기 저장 (사용자 결정 2026-12-10)
-export const KINDS = ["bus", "rail", "stop", "station", "group", "place", "train", "bustime"];
+export const KINDS = ["bus", "rail", "stop", "station", "group", "place", "train", "bustime", "layout"];
 const TIME_KINDS = new Set(["train", "bustime"]);
-const EMPTY_BUNDLE = () => ({ v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {} });
+const EMPTY_BUNDLE = () => ({ v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {}, layout: {} });
 const MAX_MIN = 2879;
 const okMin = (m) => m === null || (Number.isInteger(m) && m >= 0 && m <= MAX_MIN);
 const STATION_RE = /^[0-9A-Za-z가-힣().·\- ]{1,20}$/;
@@ -53,6 +54,9 @@ export function cleanTime(kind, id, data) {
   return null;
 }
 const MAX_GROUP = 8;
+const MAX_LAYOUT = 600;     // 배치도 정류장 수
+const LAYOUT_COLS = 16;     // 칸 번호 상한 (앱은 4칸이지만 넉넉히)
+const LAYOUT_ROWS = 600;    // 줄 번호 상한
 const ID_RE = /^[0-9A-Za-z가-힣_().,·:\- ]{1,40}$/;
 const LINE_KINDS = new Set(["bus", "rail"]);
 const MAX_POINTS = 3000;
@@ -93,6 +97,20 @@ export function clean(kind, id, data) {
   if (kind === "group") {
     if (!Array.isArray(data) || data.length > MAX_GROUP || !data.every((x) => typeof x === "string" && ID_RE.test(x) && x !== id)) return null;
     return JSON.stringify([...new Set(data)]);
+  }
+  if (kind === "layout") {
+    if (!Array.isArray(data) || data.length < 2 || data.length > MAX_LAYOUT) return null;
+    const seen = new Set();
+    const out = [];
+    for (const c of data) {
+      if (!Array.isArray(c) || c.length !== 3) return null;
+      const [node, x, y] = c;
+      if (typeof node !== "string" || !ID_RE.test(node) || seen.has(node)) return null;
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x >= LAYOUT_COLS || y >= LAYOUT_ROWS) return null;
+      seen.add(node);
+      out.push([node, x, y]);
+    }
+    return JSON.stringify(out);
   }
   if (LINE_KINDS.has(kind)) {
     if (!Array.isArray(data) || data.length < 2 || data.length > MAX_POINTS) return null;

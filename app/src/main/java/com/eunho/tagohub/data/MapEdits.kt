@@ -18,10 +18,12 @@ import java.util.concurrent.TimeUnit
  * 앱을 열 때 한 번 받고(5분 기억) 노선 선·정류장 좌표·역 좌표를 그릴 때 고친 것이 있으면 그것을 씀.
  */
 object MapEdits {
-    enum class Kind(val key: String) { Bus("bus"), Rail("rail"), Stop("stop"), Station("station"), Group("group") }
+    enum class Kind(val key: String) { Bus("bus"), Rail("rail"), Stop("stop"), Station("station"), Group("group"), Layout("layout") }
 
     private val lines = ConcurrentHashMap<String, List<LatLng>>()   // "bus|id", "rail|노선"
     private val points = ConcurrentHashMap<String, LatLng>()        // "stop|id", "station|id"
+    /** 노선 배치도 고침: 노선 id → (정류장 id → 칸, 줄). 순서는 노선 차례 ([RouteDiagram]) */
+    private val layouts = ConcurrentHashMap<String, Map<String, Pair<Int, Int>>>()
     @Volatile private var loadedAt = 0L
     /** 서버 판 번호 (고친 기록 마지막 번호). 같으면 서버가 204 로 짧게 답함 */
     @Volatile private var serverV: Long = -1
@@ -90,7 +92,25 @@ object MapEdits {
     fun station(key: String): LatLng? = points["station|$key"]
     /** 역 고침 id: 역 코드는 권역마다 겹쳐서(0101 …) 노선 이름과 같이 */
     fun stationKey(s: MetroStation): String = "${s.line}:${s.code}:${s.name}".take(40)
-    fun has(kind: Kind, id: String): Boolean = if (kind == Kind.Bus || kind == Kind.Rail) lines.containsKey("${kind.key}|$id") else points.containsKey("${kind.key}|$id")
+    fun has(kind: Kind, id: String): Boolean = when (kind) {
+        Kind.Bus, Kind.Rail -> lines.containsKey("${kind.key}|$id")
+        Kind.Layout -> layouts.containsKey(id)
+        else -> points.containsKey("${kind.key}|$id")
+    }
+    /** 이 노선의 손으로 고친 배치도 (없으면 null) */
+    fun layout(routeId: String): Map<String, Pair<Int, Int>>? = layouts[routeId] ?: layouts[TagoIds.legacy(routeId)]
+
+    /** 받은 배치도 고침 [[정류장 id, 칸, 줄], …] → 정류장 id → (칸, 줄) */
+    fun parseLayout(a: JSONArray): Map<String, Pair<Int, Int>> {
+        val m = LinkedHashMap<String, Pair<Int, Int>>()
+        for (i in 0 until a.length()) {
+            val c = a.optJSONArray(i) ?: continue
+            if (c.length() != 3) continue
+            val id = c.optString(0).takeIf { it.isNotBlank() } ?: continue
+            m[id] = c.optInt(1) to c.optInt(2)
+        }
+        return m
+    }
 
     private fun base(): String? = DataProxy.current?.url?.trimEnd('/')
 
@@ -123,11 +143,17 @@ object MapEdits {
         o.optJSONObject(Kind.Group.key)?.let { m ->
             m.keys().forEach { id -> m.optJSONArray(id)?.let { a -> newGroups[id] = (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } } }
         }
+        // 노선 배치도 (노선 id → 정류장마다 칸·줄)
+        val newLayouts = HashMap<String, Map<String, Pair<Int, Int>>>()
+        o.optJSONObject(Kind.Layout.key)?.let { m ->
+            m.keys().forEach { id -> m.optJSONArray(id)?.let { a -> parseLayout(a).takeIf { it.size >= 2 }?.let { newLayouts[id] = it } } }
+        }
         val groupsChanged = newGroups != StopMerge.manual.joins
-        val changed = newLines != HashMap(lines) || newPoints != HashMap(points) || groupsChanged
+        val changed = newLines != HashMap(lines) || newPoints != HashMap(points) || newLayouts != HashMap(layouts) || groupsChanged
         if (groupsChanged) StopMerge.manual = StopMerge.Manual(newGroups)
         lines.keys.retainAll(newLines.keys); lines.putAll(newLines)
         points.keys.retainAll(newPoints.keys); points.putAll(newPoints)
+        layouts.keys.retainAll(newLayouts.keys); layouts.putAll(newLayouts)
         loadedAt = System.currentTimeMillis()
         if (changed) version.value = version.value + 1
     }
@@ -141,6 +167,16 @@ object MapEdits {
         val now = HashMap(StopMerge.manual.joins)
         if (others == null) now.remove(id) else now[id] = others.distinct()
         StopMerge.manual = StopMerge.Manual(now)
+        version.value = version.value + 1
+        return null
+    }
+
+    /** 노선 배치도 저장: 정류장마다 (칸, 줄), 노선 차례대로. null 이면 고친 것 지우고 원래대로. 실패하면 이유 글 */
+    suspend fun saveLayout(routeId: String, cells: List<Triple<String, Int, Int>>?): String? {
+        val data: Any = cells?.let { JSONArray(it.map { (id, x, y) -> JSONArray(listOf(id, x, y)) }) } ?: JSONObject.NULL
+        post(Kind.Layout, routeId, data)?.let { return it }
+        if (cells == null) layouts.remove(routeId)
+        else layouts[routeId] = cells.associateTo(LinkedHashMap()) { (id, x, y) -> id to (x to y) }
         version.value = version.value + 1
         return null
     }

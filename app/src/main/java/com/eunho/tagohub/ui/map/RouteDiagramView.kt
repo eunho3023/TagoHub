@@ -1,21 +1,37 @@
 package com.eunho.tagohub.ui.map
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.eunho.tagohub.data.MapEdits
+import kotlinx.coroutines.launch
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -56,10 +72,103 @@ fun RouteDiagramView(
     segSec: ((Int) -> Double)? = null,
 ) {
     val context = LocalContext.current
-    val cells = remember(routeId, stops) {
-        RouteDiagram.layout(routeId, stops.map { it.nodeId }, RouteDiagram.official(context), PER_ROW)
+    val editOn by MapEdits.editing.collectAsStateWithLifecycle()   // 설정에서 지도 고치기를 시작했을 때만
+    val editVer by MapEdits.version.collectAsStateWithLifecycle()
+    val cells = remember(routeId, stops, editVer) {
+        RouteDiagram.layout(routeId, stops.map { it.nodeId }, RouteDiagram.official(context), PER_ROW, MapEdits.layout(routeId))
     }
-    DiagramCanvas(stops, cells, color, busMotions, focusedNodeId, onStop, modifier, segSec)
+    // 고치는 중인 칸 (null 이면 고치지 않는 중), 옮기려고 고른 정류장 번호
+    var draft by remember(routeId, stops) { mutableStateOf<List<RouteDiagram.Cell>?>(null) }
+    var sel by remember(routeId, stops) { mutableStateOf<Int?>(null) }
+    var msg by remember(routeId) { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(editOn) { if (!editOn) { draft = null; sel = null } }
+    val save: (List<RouteDiagram.Cell>?) -> Unit = { next ->
+        busy = true
+        scope.launch {
+            val err = MapEdits.saveLayout(routeId, next?.let { RouteDiagram.toEdit(it) })
+            busy = false
+            if (err == null) { draft = null; sel = null; msg = if (next == null) "원래 배치도로 돌렸어요" else "배치도를 저장했어요" } else msg = err
+        }
+    }
+    Column(modifier) {
+        if (editOn) LayoutEditBar(
+            draft = draft,
+            selectedName = sel?.let { stops.getOrNull(it)?.name },
+            edited = MapEdits.layout(routeId) != null,
+            busy = busy,
+            msg = msg,
+            onStart = { draft = cells.map { RouteDiagram.Cell(it.nodeId, Math.round(it.x).toFloat(), Math.round(it.y).toFloat()) }; sel = null; msg = null },
+            onSnake = { draft = RouteDiagram.snake(stops.map { it.nodeId }, PER_ROW); sel = null },
+            onCancel = { draft = null; sel = null; msg = null },
+            onSave = { draft?.let(save) },
+            onReset = { save(null) },
+        )
+        DiagramCanvas(
+            stops, draft ?: cells, color, busMotions, focusedNodeId, onStop, Modifier.fillMaxWidth().weight(1f), segSec,
+            editing = draft != null,
+            selected = sel,
+            onEditTap = { hit, col, row ->
+                val d = draft ?: return@DiagramCanvas
+                val s = sel
+                when {
+                    s == null -> sel = hit                                    // 옮길 정류장 고르기
+                    hit == s -> sel = null                                    // 같은 정류장 다시 누르면 고르기 취소
+                    else -> {
+                        // 고른 정류장을 누른 칸으로. 그 칸에 다른 정류장이 있으면 서로 자리 바꿈
+                        val from = d[s]
+                        draft = d.mapIndexed { i, c ->
+                            when {
+                                i == s -> RouteDiagram.Cell(c.nodeId, col.toFloat(), row.toFloat())
+                                c.x == col.toFloat() && c.y == row.toFloat() -> RouteDiagram.Cell(c.nodeId, from.x, from.y)
+                                else -> c
+                            }
+                        }
+                        sel = null
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** 지도 고치기 중 배치도 위 막대: 고치기 시작 → 정류장 누르고 칸 누르기 → 저장 */
+@Composable
+private fun LayoutEditBar(
+    draft: List<RouteDiagram.Cell>?,
+    selectedName: String?,
+    edited: Boolean,
+    busy: Boolean,
+    msg: String?,
+    onStart: () -> Unit,
+    onSnake: () -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 12.dp, vertical = 6.dp),
+    ) {
+        val hint = when {
+            draft == null -> if (edited) "배치도 고치기 · 손으로 고친 배치예요" else "배치도 고치기"
+            selectedName == null -> "옮길 정류장을 누르세요"
+            else -> "$selectedName → 놓을 칸을 누르세요 (다른 정류장이 있으면 서로 바뀌어요)"
+        }
+        Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (draft == null) {
+                TextButton(onClick = onStart, enabled = !busy) { Text("고치기") }
+                if (edited) TextButton(onClick = onReset, enabled = !busy) { Text("원래대로") }
+            } else {
+                TextButton(onClick = onSnake, enabled = !busy) { Text("ㄹ자로") }
+                TextButton(onClick = onCancel, enabled = !busy) { Text("취소") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = onSave, enabled = !busy) { Text(if (busy) "저장 중…" else "저장") }
+            }
+        }
+        if (msg != null) Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    }
 }
 
 private const val PER_ROW = 4
@@ -87,13 +196,19 @@ private fun DiagramCanvas(
     onStop: (RouteStop) -> Unit,
     modifier: Modifier,
     segSec: ((Int) -> Double)?,
+    /** 배치도 고치는 중: 누르면 정류장 열기 대신 [onEditTap] (누른 정류장 번호 또는 null, 칸, 줄) */
+    editing: Boolean = false,
+    selected: Int? = null,
+    onEditTap: (Int?, Int, Int) -> Unit = { _, _, _ -> },
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val focusIdx = stops.indexOfFirst { it.nodeId == focusedNodeId }
     val line = MaterialTheme.colorScheme.outlineVariant
     val ink = MaterialTheme.colorScheme.onSurface
-    val rows = ((cells.maxOfOrNull { it.y } ?: 0f).toInt() + 1)
+    val pickColor = MaterialTheme.colorScheme.primary
+    // 고치는 중에는 아래로 한 줄 더 (정류장을 새 줄로 옮길 수 있게)
+    val rows = ((cells.maxOfOrNull { it.y } ?: 0f).toInt() + 1) + (if (editing) 1 else 0)
     val rowH = 92.dp
     val rhPx = with(density) { rowH.toPx() }
     val animated = busMotions.any { it.animated }
@@ -115,14 +230,19 @@ private fun DiagramCanvas(
     }
     BoxWithConstraints(
         // 탭은 스크롤·그림 바깥 상자에서 받는다 (그림 레이어는 입력을 받지 않는다)
-        modifier.pointerInput(cells, rhPx) {
+        modifier.pointerInput(cells, rhPx, editing, selected) {
             detectTapGestures { tap ->
                 // 그림은 스크롤 위치만큼 위로 올라가 있으므로 탭 좌표를 내용 좌표로 되돌린다
                 val at = Offset(tap.x, tap.y + scrollState.value)
-                val hit = cells.withIndex().minByOrNull { (_, c) -> (pos(size.width.toFloat(), c, rhPx) - at).getDistance() }
-                if (hit != null && (pos(size.width.toFloat(), hit.value, rhPx) - at).getDistance() < rhPx * 0.6f) {
-                    stops.getOrNull(hit.index)?.let(onStop)
-                }
+                val w = size.width.toFloat()
+                val near = cells.withIndex().minByOrNull { (_, c) -> (pos(w, c, rhPx) - at).getDistance() }
+                    ?.takeIf { (pos(w, it.value, rhPx) - at).getDistance() < rhPx * 0.45f }
+                if (editing) {
+                    val col = (at.x / (w / PER_ROW)).toInt().coerceIn(0, PER_ROW - 1)
+                    val row = (at.y / rhPx).toInt().coerceAtLeast(0)
+                    // 정류장을 고른 뒤에는 그 칸을 누른 것으로 (칸 가운데 정류장을 눌러도 자리 바꾸기)
+                    onEditTap(near?.index, col, row)
+                } else if (near != null) stops.getOrNull(near.index)?.let(onStop)
             }
         },
     ) {
@@ -151,6 +271,13 @@ private fun DiagramCanvas(
             val pts = geometry.points
             val range = visibleRows(scrollState.value, size.height, rhPx, rows)
             translate(top = -dy) {
+                // 고치는 중: 놓을 수 있는 칸 자리에 옅은 점 (보이는 줄만)
+                if (editing) {
+                    val colW = size.width / PER_ROW
+                    for (r in range) for (c in 0 until PER_ROW) {
+                        drawCircle(line, radius = 3.dp.toPx(), center = Offset(colW * (c + 0.5f), rhPx * (r + 0.5f)))
+                    }
+                }
                 geometry.routePath?.let { path ->
                     drawPath(path, line, style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round))
                     drawPath(path, color.copy(alpha = 0.55f), style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
@@ -159,8 +286,15 @@ private fun DiagramCanvas(
                     if (rowOf.getOrElse(i) { -1 } !in range) return@forEachIndexed
                     val s = stops.getOrNull(i) ?: return@forEachIndexed
                     val focused = s.nodeId == focusedNodeId
-                    drawCircle(Color.White, radius = if (focused) 11.dp.toPx() else 8.dp.toPx(), center = p)
-                    drawCircle(if (focused) Color(0xFFE53935) else color, radius = if (focused) 9.dp.toPx() else 6.dp.toPx(), center = p)
+                    if (editing && i == selected) {
+                        // 옮기려고 고른 정류장
+                        drawCircle(pickColor.copy(alpha = 0.25f), radius = 18.dp.toPx(), center = p)
+                        drawCircle(Color.White, radius = 11.dp.toPx(), center = p)
+                        drawCircle(pickColor, radius = 9.dp.toPx(), center = p)
+                    } else {
+                        drawCircle(Color.White, radius = if (focused) 11.dp.toPx() else 8.dp.toPx(), center = p)
+                        drawCircle(if (focused) Color(0xFFE53935) else color, radius = if (focused) 9.dp.toPx() else 6.dp.toPx(), center = p)
+                    }
                     val label = labelCache.getOrPut(i) {
                         measurer.measure(
                             s.name,
