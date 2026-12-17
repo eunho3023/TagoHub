@@ -561,3 +561,13 @@ test("OSRM_OFF=1 이면 OSRM 공개 서버에 묻지 않음 (다른 주소는 �
   assert.deepEqual(seen, ["https://example.test/x"]);
   assert.equal(noOsrm({}, f), f);
 });
+
+test("정류장을 이은 거리의 3배+3km 보다 긴 모양은 맞지 않는 것으로 (서울 마을버스 강서01: 8km 노선에 200km)", () => {
+  const stops = [[37.5, 127.0], [37.5, 127.01], [37.5, 127.02]]; // 약 1.8km
+  const ok = [[37.5, 127.0], [37.5, 127.02]];
+  assert.ok(fitsStops(ok, stops, 100, 0.9));
+  // 같은 길을 여러 번 겹쳐 놓은 모양 (약 18km)
+  const piled = [];
+  for (let k = 0; k < 5; k++) piled.push([37.5, 127.0], [37.5, 127.02]);
+  assert.ok(!fitsStops(piled, stops, 100, 0.9));
+});

@@ -522,8 +522,23 @@ object Shapes {
      */
     fun fitsStops(path: List<LatLng>, stops: List<LatLng>, maxM: Double = 100.0, ratio: Double = 0.9): Boolean {
         if (path.size < 2 || stops.isEmpty()) return false
+        // 정류장을 차례로 이은 거리의 3배+3km 보다 길면 잘못 이어 붙은 모양 (서울 마을버스 강서01: 8km 노선에 200km). 웹·서버와 같음
+        if (stops.size >= 2 && length(path) > length(stops) * 3 + 3000.0) return false
         val ok = stops.count { s -> project(path, s).second <= maxM }
         return ok >= stops.size * ratio
+    }
+
+    /**
+     * 노선 기종점 (첫, 끝 번호). 첫·끝 정류장이 같은 자리이고 이름에 기점·종점·미정차·가상이 들었는데 둘 다 바로 옆 정류장에서
+     * 10km 넘게 떨어져 있으면 자리가 잘못 찍힌 가상 정류장으로 보고 그 옆 정류장을 씀 (인천 901-1 "대산-기점" 24km).
+     * 울산역(종점)처럼 먼 길을 달려가는 진짜 종점은 첫·끝이 달라 그대로. 웹 roadline.js routeEnds 와 같음
+     */
+    fun routeEnds(pts: List<LatLng>, names: List<String?>): Pair<Int, Int> {
+        val n = pts.size
+        if (n < 4) return 0 to n - 1
+        fun m(a: LatLng, b: LatLng) = Math.hypot((a.lng - b.lng) * 111_320.0 * Math.cos(Math.toRadians(a.lat)), (a.lat - b.lat) * 110_540.0)
+        fun named(i: Int) = Regex("기점|종점|미정차|가상").containsMatchIn(names.getOrNull(i).orEmpty())
+        return if (m(pts[0], pts[n - 1]) <= 100.0 && named(0) && named(n - 1) && m(pts[0], pts[1]) > 10_000.0 && m(pts[n - 1], pts[n - 2]) > 10_000.0) 1 to n - 2 else 0 to n - 1
     }
 
     /**
@@ -543,6 +558,16 @@ object Shapes {
             val dx = bx - ax; val dy = by - ay; val l = dx * dx + dy * dy
             val t = if (l > 0) (-(ax * dx + ay * dy) / l).coerceIn(0.0, 1.0) else 0.0
             return Triple(LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t), Math.hypot(ax + t * dx, ay + t * dy), t)
+        }
+        fun gap(p: LatLng, q: LatLng) = Math.hypot((p.lng - q.lng) * 111_320.0 * Math.cos(Math.toRadians(p.lat)), (p.lat - q.lat) * 110_540.0)
+        // 순환 노선(첫·끝 정류장이 같은 자리)인데 선이 닫힌 고리(처음과 끝이 30m 안)이고 선 처음이 종점에서 멀면:
+        // 종점에서 시작해 종점에서 끝나게 고리를 돌림 (전주 49번, 웹과 같음)
+        if (gap(first, last) <= maxM && gap(line.first(), line.last()) <= 30.0 && gap(line.first(), first) > maxM) {
+            val k = (0 until line.lastIndex).minByOrNull { foot(it, first).second }
+            if (k != null && foot(k, first).second <= maxM) {
+                val f = foot(k, first).first
+                return listOf(f) + line.subList(k + 1, line.size) + line.subList(1, k + 1) + f
+            }
         }
         // 첫 정류장: 앞에서부터 처음 maxM 안에 드는 선분, 그 뒤로 더 가까워지면 거기까지 (끝 정류장은 뒤에서부터).
         // 한쪽 끝만 찾으면 그쪽만 자름 (웹 trimToStops 와 같음, 2026-12-17 전국 검사)

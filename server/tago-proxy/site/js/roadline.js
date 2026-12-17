@@ -366,7 +366,22 @@ export function applySegFixes(line, stops = [], fixes = SEG_FIXES) {
 export function tidyRoad(line, stops = []) {
   if (!line || line.length < 2) return line;
   const out = roundCorners(straighten(despike(applySegFixes(line, stops), stops), stops));
-  return stops.length >= 2 ? trimToStops(out, stops[0], stops[stops.length - 1], 100, stops) : out;
+  if (stops.length < 2) return out;
+  const [first, last] = routeEnds(stops);
+  return trimToStops(out, first, last, 100, stops);
+}
+
+/**
+ * 노선 기종점 [첫, 끝] 정류장. 첫·끝 정류장이 같은 자리이고 이름에 기점·종점·미정차·가상이 들었는데 둘 다 바로 옆 정류장에서
+ * 10km 넘게 떨어져 있으면, 자리가 잘못 찍힌 가상 정류장으로 보고 그 옆 정류장을 씀 (인천 901-1 "대산-기점"·"대산-종점": 24km 떨어진 곳).
+ * 울산역(종점)처럼 먼 길을 달려가는 진짜 종점은 첫·끝이 달라 그대로. 앱 Shapes.routeEnds 와 같음
+ */
+export function routeEnds(stops) {
+  const m = (a, b) => Math.hypot((a[1] - b[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180), (a[0] - b[0]) * 110540);
+  const n = stops.length, a = stops[0], z = stops[n - 1];
+  const named = (s) => /기점|종점|미정차|가상/.test(String(s[2] || ""));
+  if (n >= 4 && m(a, z) <= 100 && named(a) && named(z) && m(a, stops[1]) > 10000 && m(z, stops[n - 2]) > 10000) return [stops[1], stops[n - 2]];
+  return [a, z];
 }
 
 /**
@@ -389,6 +404,14 @@ export function trimToStops(line, first, last, maxM = 100, stops = null) {
     return { pt: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], d: Math.hypot(ax + t * dx, ay + t * dy), t };
   };
   const n = line.length - 1;
+  const gap = (p, q) => Math.hypot((p[1] - q[1]) * 111320 * Math.cos((p[0] * Math.PI) / 180), (p[0] - q[0]) * 110540);
+  // 순환 노선(첫·끝 정류장이 같은 자리)인데 선이 닫힌 고리(처음과 끝이 30m 안)이고 선 처음이 종점에서 멀면:
+  // 종점에서 시작해 종점에서 끝나게 고리를 돌림 (전주 49번: 종점 150m 옆에서 시작한 공식 그림)
+  if (gap(first, last) <= maxM && gap(line[0], line[n]) <= 30 && gap(line[0], first) > maxM) {
+    let k = -1, best = Infinity;
+    for (let i = 0; i < n; i++) { const d = foot(i, first).d; if (d < best) { best = d; k = i; } }
+    if (k >= 0 && best <= maxM) { const f = foot(k, first).pt; return [f, ...line.slice(k + 1), ...line.slice(1, k + 1), f]; }
+  }
   let a = -1;
   for (let i = 0; i < n; i++) if (foot(i, first).d <= maxM) { a = i; break; }
   let b = -1;

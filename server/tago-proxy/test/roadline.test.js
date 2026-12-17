@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { despike, roundCorners, tidyRoad, straighten, trimToStops } from "../site/js/roadline.js";
+import { despike, roundCorners, tidyRoad, straighten, trimToStops, routeEnds } from "../site/js/roadline.js";
 
 // 큰길: 서쪽에서 동쪽으로 (a → b → c)
 const a = [35.80, 127.10], b = [35.80, 127.1010], c = [35.80, 127.1020], e = [35.80, 127.1035];
@@ -146,10 +146,29 @@ test("노선 선은 첫 정류장 ~ 끝 정류장 사이만 (기종점을 지나
   const off = trimToStops(line, [35.8001, 127.1010], [35.8008, 127.1030]);
   assert.ok(Math.abs(off[off.length - 1][1] - 127.1030) < 1e-9);
   // 시작점이 고리 중간인 순환 노선: 첫·끝 정류장 사이만 남기면 정류장 대부분이 빠짐 → 그대로 (전주 49번)
-  // (고리 윗변에서 시작해 한 바퀴 도는 길에, 아랫변 가운데 종점으로 잠깐 들어갔다 나옴)
-  const ring = [[35.804, 127.104], [35.804, 127.100], [35.8, 127.100], [35.8, 127.102], [35.7995, 127.102], [35.8, 127.1021], [35.8, 127.104], [35.804, 127.104]];
+  // (고리 윗변에서 시작해 거의 한 바퀴(닫히지 않음) 도는 길에, 아랫변 가운데 종점으로 잠깐 들어갔다 나옴)
+  const ring = [[35.804, 127.104], [35.804, 127.100], [35.8, 127.100], [35.8, 127.102], [35.7995, 127.102], [35.8, 127.1021], [35.8, 127.104], [35.804, 127.104], [35.804, 127.1035]];
   const ringStops = [[35.7995, 127.102], [35.802, 127.104], [35.804, 127.102], [35.802, 127.100], [35.7995, 127.102]];
   assert.deepEqual(trimToStops(ring, ringStops[0], ringStops[4], 100, ringStops), ring);
   // 정류장 목록을 주지 않으면(예전 방식) 종점 둘레만 남음
   assert.ok(trimToStops(ring, ringStops[0], ringStops[4]).length < ring.length);
+});
+
+test("닫힌 고리인 순환 노선은 종점에서 시작해 종점에서 끝나게 돌림 (전주 49번)", () => {
+  // 사각 고리: 윗변 가운데(종점에서 200m)에서 시작해 한 바퀴 돌아 같은 자리로. 종점은 아랫변 가운데
+  const ring = [[35.804, 127.102], [35.804, 127.100], [35.8, 127.100], [35.8, 127.104], [35.804, 127.104], [35.804, 127.102]];
+  const t = [35.8, 127.102];
+  const out = trimToStops(ring, t, t);
+  assert.ok(Math.abs(out[0][0] - 35.8) < 1e-9 && Math.abs(out[0][1] - 127.102) < 1e-9);
+  assert.deepEqual(out[0], out[out.length - 1]);
+  assert.equal(out.length, ring.length + 1);
+});
+
+test("가상 기종점(같은 자리, 옆 정류장에서 10km 넘게)은 빼고 그 옆 정류장을 기종점으로 (인천 901-1)", () => {
+  const fake = [37.632, 126.711, "대산-기점"], a = [37.7725, 126.4944, "대산1리마을회관"], b = [37.7695, 126.4939, "대산1리삼거리"], c = [37.7651, 126.4878, "대산2리"];
+  const st = [fake, a, b, c, b, a, [37.632, 126.711, "대산-종점"]];
+  assert.deepEqual(routeEnds(st), [a, a]);
+  // 첫·끝이 다르면(울산역(종점)처럼 먼 길을 달려가는 진짜 종점) 그대로
+  const far = [35.55, 129.14, "울산역(종점)"];
+  assert.deepEqual(routeEnds([a, b, c, far]), [a, far]);
 });

@@ -216,9 +216,37 @@ class ShapeTest {
         // 정류장이 길에서 90m 떨어져 있어도 자름
         assertEquals(127.1030, Shapes.trimToStops(line, LatLng(35.8001, 127.1010), LatLng(35.8008, 127.1030)).last().lng, 1e-9)
         // 시작점이 고리 중간인 순환 노선: 정류장 대부분이 빠지면 그대로 (전주 49번)
-        val ring = listOf(LatLng(35.804, 127.104), LatLng(35.804, 127.100), LatLng(35.8, 127.100), LatLng(35.8, 127.102), LatLng(35.7995, 127.102), LatLng(35.8, 127.1021), LatLng(35.8, 127.104), LatLng(35.804, 127.104))
+        val ring = listOf(LatLng(35.804, 127.104), LatLng(35.804, 127.100), LatLng(35.8, 127.100), LatLng(35.8, 127.102), LatLng(35.7995, 127.102), LatLng(35.8, 127.1021), LatLng(35.8, 127.104), LatLng(35.804, 127.104), LatLng(35.804, 127.1035))
         val ringStops = listOf(LatLng(35.7995, 127.102), LatLng(35.802, 127.104), LatLng(35.804, 127.102), LatLng(35.802, 127.100), LatLng(35.7995, 127.102))
         assertEquals(ring, Shapes.trimToStops(ring, ringStops[0], ringStops[4], stops = ringStops))
         assertTrue(Shapes.trimToStops(ring, ringStops[0], ringStops[4]).size < ring.size)
+    }
+
+    /** 닫힌 고리인 순환 노선은 종점에서 시작해 종점에서 끝나게 돌림 (전주 49번, 웹과 같음) */
+    @Test
+    fun trimToStops_rotatesClosedLoop() {
+        val ring = listOf(LatLng(35.804, 127.102), LatLng(35.804, 127.100), LatLng(35.8, 127.100), LatLng(35.8, 127.104), LatLng(35.804, 127.104), LatLng(35.804, 127.102))
+        val t = LatLng(35.8, 127.102)
+        val out = Shapes.trimToStops(ring, t, t)
+        assertEquals(35.8, out.first().lat, 1e-9); assertEquals(127.102, out.first().lng, 1e-9)
+        assertEquals(out.first(), out.last())
+        assertEquals(ring.size + 1, out.size)
+    }
+
+    /** 가상 기종점(같은 자리, 옆 정류장에서 10km 넘게)은 빼고 그 옆 정류장 (인천 901-1). 먼 진짜 종점은 그대로 */
+    @Test
+    fun routeEnds_skipsFakeTerminals() {
+        val fake = LatLng(37.632, 126.711); val a = LatLng(37.7725, 126.4944); val b = LatLng(37.7695, 126.4939); val c = LatLng(37.7651, 126.4878)
+        assertEquals(1 to 5, Shapes.routeEnds(listOf(fake, a, b, c, b, a, fake), listOf("대산-기점", "대산1리", "삼거리", "대산2리", "삼거리", "대산1리", "대산-종점")))
+        assertEquals(0 to 3, Shapes.routeEnds(listOf(a, b, c, LatLng(35.55, 129.14)), listOf("대산1리", "삼거리", "대산2리", "울산역(종점)")))
+    }
+
+    /** 정류장을 이은 거리의 3배+3km 보다 긴 모양은 맞지 않음 (서울 마을버스 강서01) */
+    @Test
+    fun fitsStops_rejectsPiledShape() {
+        val stops = listOf(LatLng(37.5, 127.0), LatLng(37.5, 127.01), LatLng(37.5, 127.02))
+        assertTrue(Shapes.fitsStops(listOf(LatLng(37.5, 127.0), LatLng(37.5, 127.02)), stops))
+        val piled = (0 until 5).flatMap { listOf(LatLng(37.5, 127.0), LatLng(37.5, 127.02)) }
+        assertTrue(!Shapes.fitsStops(piled, stops))
     }
 }

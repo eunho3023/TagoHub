@@ -390,7 +390,21 @@ export async function buildKakao(stops, routeNo, key, fetcher, st = {}) {
 /** 정류장의 85% 가 선에서 100m 안 (앱 Shapes.fitsStops 와 같은 기준) */
 export function fitsStops(path, stops, maxM = 100, ratio = 0.85) {
   if (!path || path.length < 2) return false;
+  if (tooLong(path, stops)) return false;
   return stops.filter((s) => distToPath(s, path) <= maxM).length >= stops.length * ratio;
+}
+/**
+ * 모양이 정류장을 차례로 이은 거리의 3배+3km 보다 길면 잘못 이어 붙은 자료 (서울 마을버스 강서01: 정류장 8km 인데 모양 200km,
+ * 여러 번 운행한 경로를 겹쳐 놓은 것). 정상 모양은 99.9% 가 2.5배 안 (2026-12-17 전국 20,209개). 웹 busdata·앱 Shapes 와 같음
+ */
+export function tooLong(path, stops) {
+  const m = (a, b) => Math.hypot((a[1] - b[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180), (a[0] - b[0]) * 110540);
+  const pts = (stops || []).filter((s) => s && s[0] != null && s[1] != null);
+  if (pts.length < 2) return false;
+  let chain = 0, len = 0;
+  for (let i = 1; i < pts.length; i++) chain += m(pts[i - 1], pts[i]);
+  for (let i = 1; i < path.length; i++) len += m(path[i - 1], path[i]);
+  return len > chain * 3 + 3000;
 }
 
 /**
