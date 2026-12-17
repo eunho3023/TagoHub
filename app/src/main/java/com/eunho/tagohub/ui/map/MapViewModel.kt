@@ -239,6 +239,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         com.eunho.tagohub.data.SeoulTopis.REMOVED_VOL,
         // 카카오 지도 시절 겹쳐 보기 (자전거도로·지형도): 브이월드 지도로 바꾼 뒤 그리지 못해 눌러도 아무것도 안 나왔음 (2026-12-17)
         "bicycle_road", "hill_shading",
+        // 건물 가게 레이어 (위치를 누르면 나오는 「이 건물 가게」 목록과 겹쳐 뺌, 2026-12-17)
+        com.eunho.tagohub.data.BuildingShops.LAYER,
     ) + LEGACY_SIGNAL_OVERLAYS
     val overlays = MutableStateFlow(savedOverlays - removedOverlays)
 

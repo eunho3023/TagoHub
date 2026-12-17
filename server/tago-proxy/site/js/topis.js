@@ -37,8 +37,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
   // 주변 가게 (소상공인 상가정보): 많이 확대했을 때 지도 가운데 근처 15곳
   ...Object.entries(STORE_KINDS).map(([k, v]) => ["st:" + k, v.name, "상가정보 · 지도 가운데 근처"]),
-  // 건물마다 점 하나에 가게 수, 누르면 층별 가게 (상가정보, 2026-12-16)
-  ["bd", "건물 가게", "많이 확대했을 때 · 건물마다 가게 수 · 누르면 층별 목록"],
+  // 「건물 가게」 레이어(건물마다 가게 수 점)는 뺌 (2026-12-17 사용자): 위치를 누르면 나오는 「이 건물 가게」 목록과 겹치고 지도가 복잡해짐
   ...Object.keys(PLACE_KINDS).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
 /**
  * 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬).
@@ -191,7 +190,8 @@ function seoulLinks() {
 export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {}) {
   // 레이어마다 켜고 끄기 (지도 오른쪽 위 레이어 단추 → 고르기 창). 하나라도 켜져 있으면 on
   const layers = loadLayers(store, defaults);
-  const L = (k) => !!layers[k];
+  // "bd"(건물 가게)는 뺀 레이어: 예전에 켜 둔 저장값이 있어도 그리지 않음
+  const L = (k) => k !== "bd" && !!layers[k];
   let on = LAYER_LIST.some(([k]) => L(k));
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
