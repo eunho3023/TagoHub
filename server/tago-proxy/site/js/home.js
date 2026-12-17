@@ -66,8 +66,17 @@ export function render(root, _p, ctx) {
   };
   const offChip = ChipResults.on(() => { if (alive && !st.q.trim()) draw(); });
 
+  // 좁은 화면에서 찾는 중이면 지도를 접어 결과를 검색창 바로 밑에 (사용자 요청 2026-12-17: 결과가 지도 밑이라 키보드에 가려짐)
+  const foldMap = () => {
+    if (!mapSlot) return;
+    const hide = !!st.q.trim(), was = mapSlot.style.display === "none";
+    if (hide === was) return;
+    mapSlot.style.display = hide ? "none" : "";
+    if (!hide) setTimeout(() => window.dispatchEvent(new Event("resize")), 0);   // 다시 펼치면 지도 크기를 다시 맞춤
+  };
   const draw = async () => {
     if (!alive) return;
+    foldMap();
     if (!st.q.trim() && ChipResults.now) { drawChip(ChipResults.now); return; }
     if (st.q.trim()) {
       const my = ++seq;
@@ -98,8 +107,9 @@ export function render(root, _p, ctx) {
       searchPlaces(st.q, c ? { lat: c[0], lng: c[1] } : null).catch(() => []).then((ps) => {
         const box = body.querySelector("#homeplaces");
         if (my !== seq || !alive || !box) return;
-        if (!ps.length) { box.innerHTML = any ? "" : note("찾는 장소·정류장·노선이 없어요"); return; }
-        const top = ps.slice(0, 5);   // 다섯 곳만: "대전역"처럼 정류장을 찾을 때 정류장 목록이 너무 밀리지 않게
+        if (!ps.some((pl) => !/정류장|승강장/.test(pl.category || ""))) { box.innerHTML = any ? "" : note("찾는 장소·정류장·노선이 없어요"); return; }
+        // 버스 정류장·승강장은 아래 「정류장」에 있으니 뺌 ("교육청"을 찾으면 정읍·순창의 "교육청" 정류장이 장소를 채웠음)
+        const top = ps.filter((pl) => !/정류장|승강장/.test(pl.category || "")).slice(0, 5);   // 다섯 곳만: "대전역"처럼 정류장을 찾을 때 정류장 목록이 너무 밀리지 않게
         box.innerHTML = sectionHead("장소") + `<div class="list">${top.map((pl, i) => `<button class="row" data-pi="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>`;
         box.querySelectorAll("button[data-pi]").forEach((b) => b.addEventListener("click", () => { st.q = ""; startDirections(top[+b.dataset.pi]); }));
       });
