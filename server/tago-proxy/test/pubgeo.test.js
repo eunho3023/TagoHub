@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -156,7 +156,7 @@ test("상가정보: 가까운 순, 지점명 붙임, 같은 가게(GS25 = 지에
 test("상가정보 요청: 분류·좌표 검사, 50m 칸, 가까운 반경부터 넓혀 15곳 넘으면 멈춤", async () => {
   assert.equal(pubRequest("/w/pub/store", "?cat=BK9&lat=35.82&lng=127.14"), null);
   assert.equal(pubRequest("/w/pub/store", "?cat=CS2&lat=x&lng=127.14"), null);
-  assert.equal(pubRequest("/w/pub/store", "?cat=CS2&lat=35.82012&lng=127.14826").cacheKey, "store2?cat=CS2&lat=35.8200&lng=127.1485");
+  assert.equal(pubRequest("/w/pub/store", "?cat=CS2&lat=35.82012&lng=127.14826").cacheKey, "store3?cat=CS2&lat=35.8200&lng=127.1485");
   const seen = [];
   const many = (n) => ({ body: { items: Array.from({ length: n }, (_, i) => store("가게" + i, "", 35.82 + i * 1e-4, 127.148, "G20405", "편의점")) } });
   const fetcher = async (u) => { seen.push(u); const r = new URL(u).searchParams.get("radius"); return new Response(JSON.stringify(many(r === "300" ? 3 : 20))); };
@@ -198,7 +198,7 @@ test("상권·건물 요청 모양: 좌표·건물관리번호만, 잘못된 값
   assert.equal(pubRequest("/w/pub/zone", "?lat=37.49791&lng=127.02762").cacheKey, "zone?lat=37.4980&lng=127.0275");
   assert.equal(pubRequest("/w/pub/zone", "?lat=abc&lng=127"), null);
   assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg2?key=1165010800113180008019994");
-  assert.equal(pubRequest("/w/pub/here", "?lat=37.5671485&lng=126.9787201").cacheKey, "here?lat=37.56715&lng=126.97872");
+  assert.equal(pubRequest("/w/pub/here", "?lat=37.5671485&lng=126.9787201").cacheKey, "here2?lat=37.56715&lng=126.97872");
   assert.equal(pubRequest("/w/pub/here", "?lat=x&lng=1"), null);
   assert.equal(pubRequest("/w/pub/bldgs", "?lat=37.4979&lng=127.0276").cacheKey, "bldgs?lat=37.498&lng=127.028");
   assert.equal(pubRequest("/w/pub/building", "?key=../x"), null);
@@ -406,4 +406,23 @@ test("장소: 지도 가운데가 있으면 둘레 20km 도 같이 찾아 가까
   const j = await (await handlePub(new Request("https://x/"), new URL("https://x/w/pub/place?q=하이마트&x=127.385&y=36.351"), { VWORLD_KEY: "vk" }, ctx, { fetcher: f })).json();
   assert.equal(j.places[0].name, "롯데하이마트 둔산점");
   assert.equal(j.places.length, 3);
+});
+
+test("그 주소에 있는 곳: 같은 도로명주소의 브이월드 장소만, 대표 이름은 관공서 먼저 (도교육청)", () => {
+  const it = (title, category, road) => ({ title, category, address: { road } });
+  const r = addressPlaces([
+    it("전라북도교육청", "공공기관 > 시도교육청", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
+    it("전북특별자치도교육청어린이집", "교육 > 직장어린이집", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
+    it("민방위대피소", "민방위대피소", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
+    it("동암고교", "교육부", "전북특별자치도 전주시 완산구 효자동2가 소태정4길 1"),
+  ], "전북특별자치도 전주시 완산구 홍산로 111");
+  assert.equal(r.main, "전라북도교육청");
+  assert.deepEqual(r.list.map((x) => x.name), ["전라북도교육청", "전북특별자치도교육청어린이집"]);
+  assert.equal(roadKey("전북특별자치도 전주시 완산구 홍산로 111 (효자동2가)"), "홍산로 111");
+});
+
+test("음식점: 일반·무도 유흥 주점은 빼고 요리 주점·한식은 남김", () => {
+  const k = STORE_CATS.FD6.keep;
+  assert.ok(k.test("I20101") && k.test("I21104"));
+  assert.ok(!k.test("I21101") && !k.test("I21102") && !k.test("I21201"));
 });

@@ -22,7 +22,8 @@ export function storesAt(kind, b) {
   const lat = cell((b.s + b.n) / 2), lng = cell((b.w + b.e) / 2), k = kind + "|" + lat + "|" + lng;
   if (!memo.has(k)) {
     if (memo.size > 300) memo.clear();
-    memo.set(k, getJson("w/pub/store", { cat: kind, lat, lng })
+    // 45곳: 지도 위 분류 단추 목록 (카카오·네이버 지도처럼, 2026-12-17)
+    memo.set(k, getJson("w/pub/store", { cat: kind, lat, lng, n: 45 })
       .then((r) => (r.places || []).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng))
         .map((x) => ({ ...x, kind, id: kind + ":" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) })))
       .catch(() => { memo.delete(k); return []; }));

@@ -1,7 +1,7 @@
 // 서울 실시간 교통 (서울시 교통정보 TOPIS): 지도 위 도로 소통 색, 돌발(사고·공사), 공영자전거 대여소(빌릴 수 있는 대수, 서울 밖도: 대전 타슈·세종 어울링·창원 누비자 등),
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
-import { getJson, getText, esc, onReturn, cachedText } from "./core.js";
+import { getJson, getText, esc, onReturn, cachedText, meters } from "./core.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead, sideOf } from "./trainpos.js";
 import { clockKST, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix, trainFixes, ready as editsReady } from "./edits.js";
@@ -13,7 +13,7 @@ import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments } fro
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
-import { CHIP_KEYS, chipsHtml, chipZoom } from "./chips.js";
+import { CHIP_KEYS, chipsHtml, chipZoom, chipName, ChipResults, CHIP_LIST_MAX, CHIP_LABEL_MAX } from "./chips.js";
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
 import { intersections as sigAll, loadPlan, planLines, SIGNAL_REGIONS } from "./sigplan.js";
@@ -268,7 +268,32 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     if (chip && ctr && MapView.zoom() < z) MapView.view(ctr[0], ctr[1], z);
     refresh();
     onChange();
+    emitChip();
   });
+  // 목록의 「닫기」(home.js): 단추를 끔
+  if (chipsOn) ChipResults.close = () => { if (!chip) return; chip = null; drawChips(); on = anyOn(); btn.classList.toggle("on", on); refresh(); onChange(); emitChip(); };
+  /** 켠 단추의 지금 화면 안 결과 (지도 가운데에서 가까운 순) */
+  function chipItems() {
+    const b = MapView.bounds(), c = MapView.center();
+    if (!chip || !b || !c) return [];
+    let raw = [];
+    if (chip.startsWith("st:")) raw = (stores[chip.slice(3)] || []).map((x) => ({ id: "st:" + x.id, name: x.name, sub: [x.category, x.address].filter(Boolean).join(" · "), lat: x.lat, lng: x.lng }));
+    else if (chip === "gas") raw = gases.map((x) => ({ id: "gas:" + x.id, name: x.name, sub: [x.brand, x.price ? `휘발유 ${Number(x.price).toLocaleString("ko-KR")}원` : null].filter(Boolean).join(" · "), lat: x.lat, lng: x.lng }));
+    else if (chip === "park") raw = parks.map((x) => ({ id: "park:" + x.id, name: x.name, sub: parkingLines(x)[0] || "", lat: x.lat, lng: x.lng }));
+    else if (chip.startsWith("pl:")) raw = (places[chip.slice(3)] || []).map((x) => ({ id: "pl:" + x.id, name: x.name, sub: x.lines[0] || "", lat: x.lat, lng: x.lng }));
+    else if (chip === "rest") raw = rests.map((x) => ({ id: "rest:" + x.id, name: x.name, sub: x.route || "", lat: x.lat, lng: x.lng }));
+    return raw.filter((x) => x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e)
+      .map((x) => ({ ...x, dist: Math.round(meters(c[0], c[1], x.lat, x.lng)) })).sort((a, z) => a.dist - z.dist).slice(0, CHIP_LIST_MAX);
+  }
+  let chipSig = "";
+  function emitChip() {
+    if (!chipsOn) return;
+    const items = chip ? chipItems() : [], far = !!chip && MapView.zoom() < chipZoom(chip);
+    const sig = chip ? chip + "|" + far + "|" + items.map((x) => x.id).join(",") : "";
+    if (sig === chipSig) return;
+    chipSig = sig;
+    ChipResults.set(chip ? { key: chip, name: chipName(chip), items, far } : null);
+  }
   const closeChips = () => { if (chipOpen) { chipOpen = false; drawChips(); } };
   document.addEventListener("pointerdown", closeChips);
   if (chipsOn) drawChips();
@@ -599,6 +624,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       });
       if (L("bike") && MapView.zoom() >= BIKE_ZOOM) out.push(...bikeDots(bikes, b));
       if (L("train")) out.push(...trainDots(b));
+      // 분류 단추 결과: 가까운 곳부터 이름표 (카카오·네이버 지도처럼), 왼쪽 목록도 같이 (home.js)
+      if (chip) {
+        const top = new Map(chipItems().slice(0, CHIP_LABEL_MAX).map((x) => [x.id, x.name]));
+        for (let i = 0; i < out.length; i++) if (top.has(out[i].id)) out[i] = { ...out[i], label: top.get(out[i].id), r: 9 };
+        queueMicrotask(emitChip);
+      }
       // 관리자가 지도 고치기로 옮긴 점은 고친 자리에 (app.js 지도 고치기)
       return out.map((d) => { const f = placeFix(d.id); return f ? { ...d, lat: f[0], lng: f[1] } : d; });
     },
@@ -703,6 +734,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       }
       return null;
     },
-    destroy() { alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { if (chipsOn && chip) ChipResults.set(null); alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
   };
 }

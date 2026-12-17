@@ -252,6 +252,30 @@ export function whereLandmark(items, lat, lng, at = {}) {
   if ((!best || best.rank[0]) && at.parcelName) return at.parcelName;
   return best ? tidyName(best.name) : null;
 }
+/** 주소에서 "도로이름 건물번호" ("…효자동2가 홍산로 111", "…홍산로 111 (효자동2가)" → "홍산로 111"). 없으면 null */
+export function roadKey(s) {
+  const all = [...String(s || "").matchAll(/([가-힣A-Za-z0-9.]+(?:로|길))\s*(\d+(?:-\d+)?)/g)];
+  return all.length ? all[all.length - 1][1] + " " + all[all.length - 1][2] : null;
+}
+// 그 주소의 "곳"으로 치지 않는 브이월드 장소 (금연구역·대피소·배출시설 신고 같은 것)
+const NOT_AT = /(금연|대피소|배출시설|정류장|주차|화장실|수위실|경비실|자동화기기|ATM|충전소|입구|정문|후문|진출입)/;
+const MAIN_CAT = /(청$|교육청|관공서|행정|학교|대학|병원|역$|터미널|공항|우체국|경찰|소방|도서관|박물관|미술관|문화|체육|주민센터|법원|세무서|백화점|마트|공사|공단)/;
+/**
+ * 브이월드 장소 검색 "*"(누른 자리 둘레) 결과 중 그 도로명주소에 있는 곳 → { main 대표 이름(관공서·학교·병원 등 먼저, 없으면 null), list [{name, category}] }
+ * 상가정보에 없는 기관(교육청·어린이집·은행 지점)도 "그 주소에 있는 곳"으로 (2026-12-17 사용자: 도교육청을 눌렀는데 주소만 나옴)
+ */
+export function addressPlaces(items, address) {
+  const key = roadKey(address);
+  const list = [];
+  if (!key) return { main: null, list };
+  for (const it of items || []) {
+    const name = tidyName(String(it.title || "").trim()), cat = String(it.category || "").split(">").map((x) => x.trim()).filter(Boolean).pop() || "";
+    if (!name || NOT_AT.test(name) || NOT_AT.test(cat) || roadKey(it.address && it.address.road) !== key) continue;
+    if (!list.some((x) => x.name === name)) list.push({ name, category: cat || null });
+  }
+  const mains = list.filter((x) => MAIN_CAT.test(x.category || "") || MAIN_CAT.test(x.name)).sort((a, b) => a.name.length - b.name.length);
+  return { main: mains.length ? mains[0].name : null, list };
+}
 const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
 
 const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅크", SOL: "S-OIL", RTE: "알뜰주유소", RTX: "고속도로 알뜰", NHO: "농협 알뜰", ETC: "자가상표", E1G: "E1", SKG: "SK가스" };
@@ -460,18 +484,20 @@ export function pubRequest(pathname, search) {
     if (!cat || !lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
     // 약 50m 칸으로 맞춤. 상가정보는 석 달마다 새로 나와서 하루 저장
     const la = (Math.round(+lat * 2000) / 2000).toFixed(4), lo = (Math.round(+lng * 2000) / 2000).toFixed(4);
+    // n=45: 지도 위 분류 단추 검색 목록 (카카오·네이버 지도처럼 목록으로, 2026-12-17). 그 밖엔 15곳
+    const max = p.get("n") === "45" ? 45 : STORE_MAX;
     return {
       // store2: 업종이 잘못 적힌 가게를 거르기 전에 저장한 답을 쓰지 않게
-      cacheKey: `store2?cat=${p.get("cat")}&lat=${la}&lng=${lo}`, ttl: 86400,
+      cacheKey: `store3?cat=${p.get("cat")}&lat=${la}&lng=${lo}${max !== STORE_MAX ? "&n=" + max : ""}`, ttl: 86400,
       async run(env, get) {
         // 가까운 반경부터 넓혀 가며 15곳 넘게 나오면 멈춤 (도심 음식점은 300m 에도 수백 곳이라 한 번에 넓게 물으면 1,000개 안에 가까운 곳이 빠짐)
         let stores = [];
         for (const r of STORE_RADII) {
           const qs = new URLSearchParams({ radius: String(r), cx: lo, cy: la, type: "json", numOfRows: "1000", pageNo: "1", ...cat.q });
           stores = sdscStores(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), +la, +lo, cat.keep, cat.bad, cat.need);
-          if (stores.length >= STORE_MAX) break;
+          if (stores.length >= max) break;
         }
-        return { places: stores.slice(0, STORE_MAX) };
+        return { places: stores.slice(0, max) };
       },
     };
   }
@@ -504,7 +530,8 @@ export function pubRequest(pathname, search) {
     if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
     const la = (+lat).toFixed(5), lo = (+lng).toFixed(5);   // 약 1m: 이웃 건물과 섞이지 않게
     return {
-      cacheKey: `here?lat=${la}&lng=${lo}`, ttl: 86400,
+      // here2: 그 주소에 있는 기관(브이월드 장소)을 더하기 전 답을 쓰지 않게
+      cacheKey: `here2?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
         let b;
         try {
@@ -517,7 +544,13 @@ export function pubRequest(pathname, search) {
           if (b) b.short = true;
         }
         if (!b) return { none: true, places: [] };
-        return { ...b, places: await buildingShops(env, get, b.key) };
+        // 같은 도로명주소의 브이월드 장소 (누른 자리 둘레 약 80m, "*" 는 그 안 모든 장소). 못 받으면 상가정보만
+        const dy = 80 / 111000, dx = dy / Math.cos(+la * RAD);
+        const [shops, around] = await Promise.all([buildingShops(env, get, b.key),
+          b.address ? get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "100", page: "1", query: "*", type: "place",
+            bbox: [+lo - dx, +la - dy, +lo + dx, +la + dy].map((v) => v.toFixed(6)).join(",") }, env.VWORLD_KEY)).catch(() => null) : null]);
+        const at = addressPlaces(vwItems(around), b.address);
+        return { ...b, building: b.building || at.main, places: shops, at: at.list.filter((x) => x.name !== (b.building || at.main) && !shops.some((s) => s.name === x.name)) };
       },
     };
   }
@@ -643,7 +676,8 @@ const NOT_SHOP = /(파마|헤어|미용|뷰티|네일|피부|왁싱|부동산|�
 export const STORE_CATS = {
   CS2: { q: { indsSclsCd: "G20405" }, bad: NOT_SHOP },          // 편의점
   CE7: { q: { indsSclsCd: "I21201" }, bad: NOT_SHOP },          // 카페
-  FD6: { q: { indsLclsCd: "I2" }, keep: /^I2(?!12)/, bad: NOT_SHOP },  // 음식 (한식·중식·일식·서양식·간이·주점 등, 카페는 카페 단추로)
+  // 음식 (한식·중식·일식·서양식·간이·주점 등, 카페는 카페 단추로). 일반·무도 유흥 주점(I21101·I21102)은 음식점이 아니라 뺌 (2026-12-17: 음식점 목록이 음악홀로 가득)
+  FD6: { q: { indsLclsCd: "I2" }, keep: /^I2(?!12|1101|1102)/, bad: NOT_SHOP },
   PM9: { q: { indsSclsCd: "G21501" }, need: /약국|약방/ },       // 약국 (이름에 약국·약방이 있는 것만)
   HP8: { q: { indsLclsCd: "Q1" }, keep: /^Q10[12]/ },  // 병원·의원
 };

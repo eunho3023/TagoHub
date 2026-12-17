@@ -25,7 +25,9 @@ export function floorGroups(list) {
 /** 층별 가게 목록 HTML (펼침 상자). 가게가 많으면 층마다 30곳까지 */
 export function shopsHtml(list, title, open = false) {
   if (!list || !list.length) return "";
-  const body = floorGroups(list).map(([fl, v]) => `<div class="shopfl"><b>${esc(fl)}</b><span>${v.slice(0, 30).map((x) => esc(x.name) + (x.category ? ` <i>${esc(x.category)}</i>` : "")).join(" · ")}${v.length > 30 ? ` 외 ${v.length - 30}곳` : ""}</span></div>`).join("");
-  return `<details class="shops"${open ? " open" : ""}><summary>${esc(title)}</summary>${body}<small>소상공인시장진흥공단 상가정보</small></details>`;
+  // at: 상가정보에 없는 그 주소의 기관·시설 (브이월드 장소, 서버 /w/pub/here). 층을 몰라 맨 위에 따로
+  const at = list.filter((x) => x.at), shops = list.filter((x) => !x.at);
+  const row = (fl, v) => `<div class="shopfl"><b>${esc(fl)}</b><span>${v.slice(0, 30).map((x) => esc(x.name) + (x.category ? ` <i>${esc(x.category)}</i>` : "")).join(" · ")}${v.length > 30 ? ` 외 ${v.length - 30}곳` : ""}</span></div>`;
+  const src = [shops.length ? "소상공인시장진흥공단 상가정보" : null, at.length ? "브이월드" : null].filter(Boolean).join(" · ");
+  return `<details class="shops"${open ? " open" : ""}><summary>${esc(title)}</summary>${at.length ? row("기관·시설", at) : ""}${floorGroups(shops).map(([fl, v]) => row(fl, v)).join("")}<small>${src}</small></details>`;
 }
-
