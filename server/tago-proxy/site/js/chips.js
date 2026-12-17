@@ -1,0 +1,35 @@
+// 지도 위 분류 단추 (네이버·카카오 지도처럼): 음식점·카페·편의점·주유소·주차장 + 「⋯」 안에 약국·병원·공중화장실·휴게소 (2026-12-17 사용자).
+// 하나를 누르면 지금 보는 지도에 그 분류만 점으로, 다시 누르면 끔. 예전엔 지도 탭 레이어였음 → 레이어 목록에서 뺌.
+// 열쇠는 topis.js 레이어 열쇠와 같아서 불러오기·점·카드는 레이어 코드를 그대로 씀. core.js 를 부르지 않아 단위 시험에서 바로 읽힘
+
+/** [열쇠, 이름, 점 글자, 색, 필요한 확대] — 앞 [CHIP_MAIN] 개는 줄에 바로, 나머지는 「⋯」 안 */
+export const CHIPS = [
+  ["st:FD6", "음식점", "식", "#d84315", 16],
+  ["st:CE7", "카페", "카", "#6d4c41", 16],
+  ["st:CS2", "편의점", "편", "#7b1fa2", 16],
+  ["gas", "주유소", "주", "#E65100", 14],
+  ["park", "주차장", "P", "#1565c0", 16],
+  ["st:PM9", "약국", "약", "#2e7d32", 16],
+  ["st:HP8", "병원", "병", "#1565c0", 16],
+  ["pl:toilet", "공중화장실", "화", "#00838f", 16],
+  ["rest", "고속도로 휴게소", "휴", "#2E7D32", 9],
+];
+export const CHIP_MAIN = 5;
+/** 단추로 켜는 열쇠 (지도 탭 레이어 목록에서 뺌, 예전에 켜 둔 저장값도 무시) */
+export const CHIP_KEYS = new Set(CHIPS.map((c) => c[0]));
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const chipBtn = ([k, name, label, color], on) =>
+  `<button type="button" class="chip ${on ? "on" : ""}" data-chip="${k}"><i style="background:${color}">${esc(label)}</i>${esc(name)}</button>`;
+
+/** 단추 줄 HTML: 앞 몇 개 + 「⋯」, [open] 이면 나머지 칸. 「⋯」 안 것이 켜져 있으면 줄 맨 앞에 (좁은 지도에서도 보이게) */
+export function chipsHtml(active, open) {
+  const main = CHIPS.slice(0, CHIP_MAIN), more = CHIPS.slice(CHIP_MAIN);
+  const extra = more.find((c) => c[0] === active);
+  // 「⋯」는 줄 끝에 고정 (지도가 좁으면 앞 단추들만 옆으로 밀어 봄)
+  return `<div class="chiprow"><div class="chipscroll">${extra ? chipBtn(extra, true) : ""}${main.map((c) => chipBtn(c, c[0] === active)).join("")}</div>` +
+    `<button type="button" class="chip more ${open ? "on" : ""}" data-more="1" aria-label="분류 더 보기">⋯</button></div>` +
+    (open ? `<div class="chipmore">${more.map((c) => chipBtn(c, c[0] === active)).join("")}</div>` : "");
+}
+/** 열쇠 → 필요한 확대 (모르면 0) */
+export const chipZoom = (k) => (CHIPS.find((c) => c[0] === k) || [])[4] || 0;
