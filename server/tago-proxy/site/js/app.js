@@ -13,7 +13,7 @@ import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
-import { ChipResults } from "./chips.js";
+import { ChipResults, SearchPins } from "./chips.js";
 import { liveTracker, lineOf } from "./klidlive.js";
 import * as home from "./home.js";
 import * as bus from "./bus.js";
@@ -372,8 +372,11 @@ export function stopsMap(host, focus) {
       ...[...stops.filter((s) => !picked || s.id !== picked.id), ...(picked && picked.name ? [picked] : [])]
         // 고른 정류장은 앱처럼 아이콘 위에 이름
         .map((s) => { const on = picked && s.id === picked.id, at = movedAt("stop:" + s.id, s.lat, s.lng); return { id: s.id, lat: at[0], lng: at[1], color: on ? "#D7262E" : moves.has("stop:" + s.id) ? "#E08A00" : BUS_STOP_COLOR, ring: "#fff", r: on ? 11 : 8, bus: true, label: on ? s.name : null, labelUp: on }; }),
-      ...(traffic ? traffic.dots() : []).map((d) => { const m = moves.get("place:" + d.id); return m ? { ...d, lat: m.to[0], lng: m.to[1], ring: "#E08A00" } : d; })], MapView.metersPerPx()),
+      ...(traffic ? traffic.dots() : []).map((d) => { const m = moves.get("place:" + d.id); return m ? { ...d, lat: m.to[0], lng: m.to[1], ring: "#E08A00" } : d; }),
+      ...SearchPins.dots], MapView.metersPerPx()),
       dotHandler = (d) => {
+        // 검색 결과 핀 (home.js 검색 결과 탭)
+        if (d.id.startsWith("sp:")) { SearchPins.pick(d); return; }
         // 지도 버스: 그 노선 화면 (정류장에서 노선 번호를 누른 것처럼)
         if (d.go) {
           // 초정밀 버스 노선 id 가 우리 id 와 다른 지역(구미·양산)은 노선 번호로 찾음
@@ -452,6 +455,7 @@ export function stopsMap(host, focus) {
   let busPoll = null;
   traffic = trafficLayer(() => { if (alive) draw(); });
   // 목록에서 고른 곳: 목록은 지금 화면 안 곳이라 지도는 그대로 두고 그 점의 카드만 (지도를 옮기면 목록 순서가 바뀜)
+  const offPins = SearchPins.on(() => { if (alive) draw(); });
   ChipResults.open = (x) => { if (alive && dotHandler) dotHandler({ id: x.id, lat: x.lat, lng: x.lng }); };
   const off = MapView.onIdle(load);
   // 누가 정류장 위치를 고치면 바로 다시 (지도는 그대로)
@@ -470,7 +474,7 @@ export function stopsMap(host, focus) {
   MapView.ready.then(() => { load(); if (alive) busPoll = livePoll(busTick, MAP_BUS_MS); });
   // 초정밀 버스가 보이면 1초마다 다시 그림 (움직이는 자리)
   const liveTimer = setInterval(() => { if (alive && !document.hidden && busDots.some((d) => d.live)) draw(); }, 1000);
-  return () => { alive = false; clearInterval(liveTimer); busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
+  return () => { alive = false; offPins(); clearInterval(liveTimer); busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
 }
 
 // ── 지도 오른쪽 클릭(PC)·꾹 누르기(폰·태블릿): 그 자리를 출발·경유·도착으로 (모든 지도 화면) ──

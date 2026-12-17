@@ -426,3 +426,10 @@ textarea:focus { border-color: var(--primary); }
 /* 분류 단추 결과 목록 (home.js drawChip) */
 .chiphead { display: flex; align-items: center; gap: 8px; padding: 16px 16px 4px; font-size: 18px; }
 .chipnote { margin: 0; padding: 0 16px 10px; font-size: 13px; }
+/* 검색 결과 탭·「현 지도에서 검색」 (home.js paintSearch) */
+.stabs { display: flex; border-bottom: 1px solid var(--line); }
+.stab { flex: 1; text-align: center; padding: 13px 0 11px; border: 0; border-bottom: 3px solid transparent; background: none; font-size: 16px; color: inherit; opacity: .7; cursor: pointer; }
+.stab small { display: inline; font-size: 12px; opacity: .8; margin-left: 2px; }
+.stab.on { color: var(--primary); font-weight: 700; opacity: 1; border-bottom-color: var(--primary); }
+.rebtn { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 645; border: 0; border-radius: 20px; padding: 9px 16px; background: #fff; color: var(--primary); font-weight: 700; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.22); cursor: pointer; white-space: nowrap; }
+@media (min-width: 860px) { #side .rebtn { left: calc(50% + 214px); } }

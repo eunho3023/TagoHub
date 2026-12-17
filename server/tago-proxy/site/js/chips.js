@@ -49,3 +49,12 @@ export const ChipResults = {
   close: () => {},
   open: () => {},
 };
+
+// 검색 결과 지도 핀 (home.js 검색 결과 탭 → app.js 지도). 핀 id 는 "sp:" 로 시작, 누르면 pick(d)
+const pinSubs = new Set();
+export const SearchPins = {
+  dots: [],
+  pick: () => {},
+  set(dots, pick) { this.dots = dots || []; if (pick) this.pick = pick; pinSubs.forEach((f) => f()); },
+  on(f) { pinSubs.add(f); return () => pinSubs.delete(f); },
+};
