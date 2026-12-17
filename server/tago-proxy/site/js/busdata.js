@@ -657,6 +657,12 @@ async function shapeNet(routeId, city, stops, no, { noEdit = false } = {}) {
 export function fitsStops(line, stops, maxM = 30, ratio = 0.9) {
   const pts = stops.filter((s) => s.lat != null && s.lng != null);
   if (!pts.length) return true;
+  // 정류장을 차례로 이은 거리의 3배+3km 보다 길면 잘못 이어 붙은 모양 (서울 마을버스 강서01: 8km 노선에 200km). 서버 shape.js tooLong 과 같음
+  const m = (a, b) => Math.hypot((a[1] - b[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180), (a[0] - b[0]) * 110540);
+  let chain = 0, len = 0;
+  for (let i = 1; i < pts.length; i++) chain += m([pts[i - 1].lat, pts[i - 1].lng], [pts[i].lat, pts[i].lng]);
+  for (let i = 1; i < line.length; i++) len += m(line[i - 1], line[i]);
+  if (pts.length >= 2 && len > chain * 3 + 3000) return false;
   let ok = 0;
   for (const s of pts) {
     const kx = 111320 * Math.cos((s.lat * Math.PI) / 180), ky = 110540;
