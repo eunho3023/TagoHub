@@ -10,6 +10,7 @@ import { latestNotice } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
+import { MapView } from "./map.js";
 
 // 지역 도착(전주·제주·울산·대전·경기)을 기다리는 시간. 넘으면 TAGO 도착부터 (정류장 화면 bus.js 와 같은 값)
 const QUICK_LOCAL_MS = 3000;
@@ -245,7 +246,9 @@ export function render(root, _p, ctx) {
     const out = body.querySelector("#aiplaces");
     if (!out) return;
     out.innerHTML = note("AI가 찾는 중...");
-    const here = await locate().catch(() => null);
+    // 내 위치를 못 받으면 지금 보는 지도 가운데 근처에서 (앱 MapViewModel.aiPlaces 와 같게)
+    const me = await locate().catch(() => null);
+    const here = me || MapView.center();
     let res;
     try { res = JSON.parse(await getText("w/ai/place", { q, x: here?.[1], y: here?.[0] })); }
     catch (e) {
@@ -260,7 +263,7 @@ export function render(root, _p, ctx) {
     const ps = res.places || [];
     const said = res.ai === false ? "지금은 AI를 쓸 수 없어 AI 없이 찾았어요" : res.explain;
     const head = said || res.queries?.length ? `<p class="muted" style="margin:8px 4px">${esc([said, res.queries?.length ? "찾은 말: " + res.queries.join(", ") : null].filter(Boolean).join(" · "))}</p>` : "";
-    out.innerHTML = head + (ps.length ? `<div class="list">${ps.map((pl, i) => `<button class="row" data-i="${i}"><span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, here ? distText(meters(here[0], here[1], pl.lat, pl.lng)) : null, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : note("맞는 장소를 못 찾았어요"));
+    out.innerHTML = head + (ps.length ? `<div class="list">${ps.map((pl, i) => `<button class="row" data-i="${i}"><span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, me ? distText(meters(me[0], me[1], pl.lat, pl.lng)) : null, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : note("맞는 장소를 못 찾았어요"));
     out.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => { st.q = ""; startDirections(ps[+b.dataset.i]); }));
   }
 

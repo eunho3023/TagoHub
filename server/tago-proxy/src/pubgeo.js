@@ -92,7 +92,7 @@ function vwItems(body) {
  * 같은 이름·자리(같은 주소나 30m 안)는 하나로, 이름이 검색어와 같은 것 → 검색어로 시작 → 교통시설 → 가까운 곳 순.
  * 브이월드는 원래 순서가 들쭉날쭉(청주터미널 → 은행 지점 먼저)이라 다시 줄 세움
  */
-export function vworldPlaces(body, query, near) {
+export function vworldPlaces(body, query, near, { transit = true } = {}) {
   const q = String(query || "").replace(/\s+/g, "");
   const out = [];
   for (const it of vwItems(body)) {
@@ -102,7 +102,9 @@ export function vworldPlaces(body, query, near) {
     // 같은 이름이 같은 주소이거나 30m 안이면 하나 (서울역 승강장이 여러 줄로 나왔음)
     if (out.some((p) => p.name === name && ((a.road || a.parcel) && p.address === (a.road || a.parcel) || meters(p.lat, p.lng, lat, lng) < 30))) continue;
     const category = String(it.category || "").split(">").map((s) => s.trim()).filter(Boolean).pop() || null;
-    out.push({ name, address: a.road || a.parcel || null, lat, lng, category, transit: TRANSIT.test(String(it.category || "")) });
+    const isTransit = TRANSIT.test(String(it.category || ""));
+    if (!transit && isTransit) continue;
+    out.push({ name, address: a.road || a.parcel || null, lat, lng, category, transit: isTransit });
   }
   const rank = (p) => {
     const n = p.name.replace(/\s+/g, "");
@@ -314,6 +316,13 @@ const r5 = (v) => Number(v).toFixed(5);
 const vwUrl = (path, params, key) => VWORLD + path + "?" + new URLSearchParams({ ...params, format: "json", errorformat: "json", key }).toString();
 
 /** 경로·질의 → 할 일 { cacheKey, ttl, run(env, fetchJson) } (허락하지 않으면 null) */
+/** 위도·경도 둘레 km 의 브이월드 bbox "경도1,위도1,경도2,위도2" */
+export function boxAround(lat, lng, km) {
+  const dy = km / 111, dx = km / (111 * Math.cos((lat * Math.PI) / 180));
+  const f = (v) => v.toFixed(5);
+  return [f(lng - dx), f(lat - dy), f(lng + dx), f(lat + dy)].join(",");
+}
+
 export function pubRequest(pathname, search) {
   const p = new URLSearchParams(search);
   const near = () => { const x = p.get("x"), y = p.get("y"); return x && y && COORD.test(x) && COORD.test(y) ? [+r5(y), +r5(x)] : null; };
@@ -321,13 +330,17 @@ export function pubRequest(pathname, search) {
     const q = (p.get("q") || "").trim();
     if (!q || q.length > 40 || /[<>{}\\]/.test(q)) return null;
     const at = near();
+    // r(km, 0.5~20): 그 둘레 안에서만 찾음 (브이월드 bbox, AI 장소 검색 src/aisearch.js). 범위 검색은 버스·지하철 정류장을 뺌
+    const r = +p.get("r");
+    const box = at && r >= 0.5 && r <= 20 ? boxAround(at[0], at[1], r) : null;
     return {
-      cacheKey: "place?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}) }), ttl: 86400,
+      cacheKey: "place?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get) {
-        const ask = (query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place" }, env.VWORLD_KEY)).catch(() => null);
+        const ask = (query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(box ? { bbox: box } : {}) }, env.VWORLD_KEY)).catch(() => null);
         const body = await ask(q);
         // 브이월드가 답을 못 함(오류) → 빈 결과는 5분만 저장 (브이월드가 돌아오면 바로)
         if (!body) return { src: "vworld", places: [], short: true };
+        if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
         let places = vworldPlaces(body, q, at).slice(0, 15);
         // 띄어 쓴 검색어("스타벅스 강남")를 못 찾음 → 붙여서, 그래도 없으면 가장 긴 낱말로 찾아 나머지 낱말이 든 곳만 (카카오 대신, 2026-12-01)
         for (const again of retryQueries(q)) {

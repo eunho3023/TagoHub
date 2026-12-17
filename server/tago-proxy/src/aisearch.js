@@ -52,7 +52,12 @@ export async function askPlan(q, ai) {
     response_format: { type: "json_schema", json_schema: SCHEMA },
     max_tokens: 200,
   });
-  return parsePlan(out?.response) || { error: "ai_shape" };
+  const plan = parsePlan(out?.response);
+  if (!plan) return { error: "ai_shape" };
+  // 작은 모델이 가끔 영어 검색어를 지어 붙임 ("When in Seoul"): 한글이 없는 말은 사용자가 쓴 말에 든 것만
+  const hangul = /[가-힣]/.test(q);
+  plan.queries = plan.queries.filter((s) => !hangul || /[가-힣]/.test(s) || q.toLowerCase().includes(s.toLowerCase()));
+  return plan;
 }
 
 // AI 없이 찾을 때 빼는 꾸밈말·군말 (낱말 통째로)
@@ -70,6 +75,28 @@ const dist = (a, b) => {
   const k = Math.PI / 180, x = (b.lng - a.lng) * k * Math.cos(((a.lat + b.lat) / 2) * k), y = (b.lat - a.lat) * k;
   return Math.sqrt(x * x + y * y) * 6371000;
 };
+
+/**
+ * 검색어 하나로 찾기. 근처면 내 둘레 3km, 없으면 10km 안에서 (브이월드는 위치와 상관없이 전국에서 찾음).
+ * 근처가 아니고 "전주역 약국"처럼 낱말이 둘 이상이면 앞말(전주역)을 먼저 찾아 그 둘레 2km 에서 끝말(약국)을 찾고, 없으면 통째로 전국에서
+ */
+export async function findOne(s, near, here, searchPlace) {
+  const byDist = (list, at) => [...list].sort((a, b) => dist(at, a) - dist(at, b));
+  if (near && here) {
+    for (const r of [3, 10]) {
+      const l = await searchPlace(s, here.lng, here.lat, r);
+      if (l.length) return byDist(l, here);
+    }
+    return [];
+  }
+  const words = s.split(/\s+/).filter(Boolean);
+  if (words.length >= 2) {
+    const anchor = (await searchPlace(words.slice(0, -1).join(" ")))[0];
+    const l = anchor ? await searchPlace(words[words.length - 1], anchor.lng, anchor.lat, 2) : [];
+    if (l.length) return byDist(l, anchor);
+  }
+  return searchPlace(s, here?.lng, here?.lat);
+}
 
 /** 검색어마다 찾은 장소를 합침: 이름·좌표가 같은 곳은 한 번, near 이면 가까운 순 (검색어 순서는 그대로 고르게 섞음) */
 export function mergePlaces(lists, near, here) {
@@ -108,7 +135,7 @@ export async function handleAiPlace(url, env, ctx, searchPlace, { now = Date.now
   const x = num("x"), y = num("y");
   // 같은 말·같은 동네(약 1km)면 하루 저장한 것을 씀 (AI 로 찾은 것만 저장)
   const cell = x != null && y != null ? `${x.toFixed(2)},${y.toFixed(2)}` : "-";
-  const cacheKey = new Request(`https://cache.tagohub/ai/place?q=${encodeURIComponent(q.toLowerCase())}&c=${cell}`);
+  const cacheKey = new Request(`https://cache.tagohub/ai/place/v2?q=${encodeURIComponent(q.toLowerCase())}&c=${cell}`);
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const hit = cache && (await cache.match(cacheKey));
   if (hit) return new Response(hit.body, { headers: { ...headers, "Cache-Control": "public, max-age=3600" } });
@@ -122,8 +149,8 @@ export async function handleAiPlace(url, env, ctx, searchPlace, { now = Date.now
   const ai = !plan.error;
   // AI 가 못 하면 꾸밈말을 뺀 말로 그냥 찾음 (가까운 순)
   if (!ai) plan = { queries: ruleQueries(q), near: true, explain: "" };
-  const lists = await Promise.all(plan.queries.map((s) => searchPlace(s, x, y).catch(() => [])));
   const here = x != null && y != null ? { lat: y, lng: x } : null;
+  const lists = await Promise.all(plan.queries.map((s) => findOne(s, plan.near, here, searchPlace).catch(() => [])));
   const out = { places: mergePlaces(lists, plan.near, here), queries: plan.queries, explain: plan.explain, ai };
   const res = reply(out, 200, ai ? 3600 : 0);
   if (cache && ai && out.places.length) ctx?.waitUntil?.(cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { ...headers, "Cache-Control": "public, max-age=86400" } })));

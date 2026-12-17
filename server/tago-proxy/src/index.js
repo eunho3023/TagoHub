@@ -202,12 +202,13 @@ async function web(request, url, env, ctx) {
   if (url.pathname === "/w/ai/place") {
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     if (env.WEB_LIMIT && !(await env.WEB_LIMIT.limit({ key: "ai:" + ip })).success) return new Response(JSON.stringify({ error: "busy" }), { status: 429, headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8" } });
-    const searchPlace = async (q, x, y) => {
+    const searchPlace = async (q, x, y, r) => {
       const u = new URL("https://tabolkka.local/w/pub/place");
       u.searchParams.set("q", q);
       if (x != null && y != null) { u.searchParams.set("x", String(x)); u.searchParams.set("y", String(y)); }
-      const r = await handlePub(new Request(u), u, env, ctx, { fetcher: (a, i) => upstreamFetch(a, i || {}, env) });
-      return r.ok ? ((await r.json()).places || []) : [];
+      if (r) u.searchParams.set("r", String(r));
+      const res = await handlePub(new Request(u), u, env, ctx, { fetcher: (a, i) => upstreamFetch(a, i || {}, env) });
+      return res.ok ? ((await res.json()).places || []) : [];
     };
     return handleAiPlace(url, env, ctx, searchPlace);
   }
