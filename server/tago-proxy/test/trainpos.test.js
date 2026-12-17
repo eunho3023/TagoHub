@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { adjacency, placeTrain } from "../site/js/trainpos.js";
+import { adjacency, placeTrain, routeAhead, sideOf } from "../site/js/trainpos.js";
 
 const lines = JSON.parse(readFileSync(new URL("../../../app/src/main/assets/subway_lines.json", import.meta.url), "utf8"));
 
@@ -62,4 +62,53 @@ test("선로 모양: 풀기·방향·선 위 지점", async () => {
   assert.deepEqual(edgePath(noPath, 0, 1), [[37.5, 127.0], [37.51, 127.0]]);
   const mid = alongPath([[37.5, 127.0], [37.51, 127.0]], 0.5);
   assert.ok(Math.abs(mid[0] - 37.505) < 1e-9 && mid[1] === 127.0);
+});
+
+test("열차 자리: 받은 뒤 흐른 시간만큼 달리는 쪽으로, 다음 역 바로 앞까지만, 다시 받아도 뒤로 안 튐", async () => {
+  const { advanceTrain, carryOver } = await import("../site/js/trainpos.js");
+  // 가–나 약 11km 남북 선 (1초에 11m 면 1000초에 끝)
+  const line = { stations: [["가", 37.0, 127.0], ["나", 37.1, 127.0], ["다", 37.2, 127.0]], edges: [[0, 1], [1, 2]] };
+  const adj = adjacency(line);
+  const row = (st, s) => ({ statnNm: st, statnTnm: "다", trainSttus: String(s), trainNo: "7", updnLine: "0", directAt: "0", lstcarAt: "0" });
+  const dep = placeTrain(line, adj, row("가", 2));                    // 가 출발: 가→나 30%
+  assert.deepEqual(dep.seg, [0, 1, 0.3]);
+  const later = advanceTrain(line, dep, 100);                          // 100초 → 약 1.1km 더
+  assert.ok(later.lat > dep.lat + 0.009 && later.lat < dep.lat + 0.011, String(later.lat));
+  assert.ok(advanceTrain(line, dep, 1e6).lat <= 37.09 + 1e-9);          // 다음 역 앞(90%)까지만
+  const stop = placeTrain(line, adj, row("나", 1));
+  assert.equal(advanceTrain(line, stop, 100).lat, 37.1);               // 역에 서 있으면 그대로
+  // 다시 받으니 '나 전역 출발'(가→나 30%) → 앞서 그린 자리부터
+  const again = carryOver(later, placeTrain(line, adj, row("나", 3)));
+  assert.ok(Math.abs(again.seg[2] - later.f) < 1e-9);
+  assert.equal(carryOver(later, stop), stop);                          // 다른 상태면 받은 대로
+});
+
+test("열차 카드: 지금 역부터 행선지까지 남은 역 (4호선 진접행·오이도행, 1호선 인천행)", () => {
+  for (const [id, from, to] of [["1004", "서울", "진접"], ["1004", "명동", "오이도"], ["1001", "구로", "인천"]]) {
+    const l = lines[id], idx = (n) => l.stations.findIndex((s) => s[0] === n);
+    const r = routeAhead(adjacency(l), idx(from), idx(to)).map((i) => l.stations[i][0]);
+    assert.equal(r[0], from);
+    assert.equal(r[r.length - 1], to);
+    assert.equal(new Set(r).size, r.length);
+    for (let k = 1; k < r.length; k++) assert.ok(l.edges.some(([i, j]) => (l.stations[i][0] === r[k - 1] && l.stations[j][0] === r[k]) || (l.stations[j][0] === r[k - 1] && l.stations[i][0] === r[k])), r[k]);
+  }
+  const l = lines["1004"], s = l.stations.findIndex((x) => x[0] === "서울");
+  assert.deepEqual(routeAhead(adjacency(l), s, s), [s]);
+  assert.deepEqual(routeAhead(adjacency(l), s, null), [s]);
+  const t = placeTrain(l, adjacency(l), { statnNm: "서울역", statnTnm: "진접", trainSttus: "2", trainNo: "4001" });
+  assert.equal(l.stations[t.destIdx][0], "진접");
+});
+
+test("같은 역에 선 상·하행 열차는 가는 쪽 오른쪽으로 비켜 겹치지 않음 (2026-12-08)", () => {
+  const line = { stations: [["가", 37.0, 127.0], ["나", 37.1, 127.0], ["다", 37.2, 127.0]], edges: [[0, 1], [1, 2]] };
+  const adj = adjacency(line);
+  const row = (dest) => ({ statnNm: "나", statnTnm: dest, trainSttus: "1", trainNo: "1", updnLine: "0", directAt: "0", lstcarAt: "0" });
+  const up = placeTrain(line, adj, row("다")), down = placeTrain(line, adj, row("가"));
+  assert.deepEqual([up.lat, up.lng], [down.lat, down.lng]);   // 받은 자리는 같은 역
+  const [ua, ul] = sideOf(up, 20), [da, dl] = sideOf(down, 20);
+  assert.ok(Math.abs(ua - 37.1) < 1e-9 && Math.abs(da - 37.1) < 1e-9);   // 남북으로 가는 노선이라 동서로만 비킴
+  assert.ok(ul > 127 && dl < 127, `${ul} ${dl}`);                          // 북쪽으로 가면 동쪽, 남쪽으로 가면 서쪽
+  assert.ok(Math.abs((ul - 127) * 111320 * Math.cos((37.1 * Math.PI) / 180) - 20) < 0.01);
+  // 가는 쪽을 모르면 그대로
+  assert.deepEqual(sideOf({ lat: 1, lng: 2 }, 20), [1, 2]);
 });

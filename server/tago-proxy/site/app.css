@@ -148,6 +148,12 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .mbus3d .wh { position: absolute; z-index: -1; top: 17px; width: 6px; height: 6px; border-radius: 50%; background: #282828; }
 .mbus3d .wh.l { left: calc(50% - 9px); } .mbus3d .wh.r { left: calc(50% + 5px); }
 .mbus3d .cap { margin-top: 6px; background: #fff; color: #222; font: 500 9px/13px var(--font); padding: 0 4px; border-radius: 7px; border: .8px solid rgba(0,0,0,.35); white-space: nowrap; }
+/* 지하철 열차: 버스 모양에서 앞뒤를 둥글게, 바퀴 대신 바닥 줄 */
+.mtrain3d .body { border-radius: 9px; min-width: 36px; }
+.mtrain3d .rail { position: absolute; z-index: -1; top: 18px; left: calc(50% - 12px); width: 24px; height: 3px; border-radius: 2px; background: #282828; }
+.mtrain3d .cap { margin-top: 5px; }
+/* 지하철역: 동그라미 대신 둥근 네모 + 열차 그림 */
+.mdot.mstation { border-radius: 5px; display: flex; align-items: center; justify-content: center; }
 .mbus3d .dir { position: absolute; top: -8px; right: -8px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); display: flex; align-items: center; justify-content: center; }
 .lowbtn.on { background: var(--accent, #2F7CF6); color: #fff; border-radius: 12px; }
 .rtimes { padding: 4px 16px 8px; font-size: 13px; }
@@ -162,7 +168,28 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .mdot-label.up { top: auto; left: 0; transform: translateX(-50%); font-size: 12px; padding: 3px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .side-card { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 500; display: none; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 12px 16px; box-shadow: var(--shadow); max-width: 520px; }
 .side-card div { flex: 1; }
-.map-slot .side-card { left: 8px; right: 8px; bottom: 8px; }
+/* 건물 가게 층별 목록 (stores.js shopsHtml) */
+.shops { margin-top: 6px; font-size: 13px; }
+.shops summary { cursor: pointer; color: var(--primary); font-weight: 600; }
+.shops .shopfl { display: flex; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
+.shops .shopfl b { flex: 0 0 72px; font-size: 12px; }
+.shops .shopfl span { flex: 1; }
+.shops i { font-style: normal; color: var(--muted); font-size: 11px; }
+/* 카드가 지도보다 길면(열차 정차역 등) 위가 잘리지 않게 지도 안에서 넘기기 (사용자 요청 2026-12-08) */
+.side-card { max-height: calc(100% - 32px); overflow-y: auto; overscroll-behavior: contain; align-items: center; align-items: safe center; }
+.map-slot .side-card { left: 8px; right: 8px; bottom: 8px; max-height: calc(100% - 16px); z-index: 1001; }
+.map-slot .side-card .trainstops { max-height: none; overflow: visible; }
+/* 열차 카드 정차역 목록 (지도 열차 점을 눌렀을 때) */
+.trainstops { list-style: none; margin: 4px 0; padding: 0; max-height: 34vh; overflow-y: auto; font-size: 13px; }
+.trainstops li { display: flex; gap: 8px; padding: 2px 0; }
+.trainstops li span { min-width: 84px; color: var(--muted, #6b7280); font-variant-numeric: tabular-nums; }
+.trainstops li.past { opacity: .45; }
+.trainstops li.next { font-weight: 700; }
+/* 기차 탭: 지도에서 고른 열차 카드 */
+.picked-train { background: var(--surface); border-bottom: 1px solid var(--line); padding: 12px 16px; }
+.picked-train > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.picked-train .trainstops { max-height: none; font-size: 14px; }
+.picked-train .flexrow { gap: 16px; margin-top: 6px; }
 
 /* 노선 화면 */
 .status { background: var(--surface); padding: 10px 16px; border-bottom: 1px solid var(--line); }
@@ -231,6 +258,9 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .toolrow { display: flex; align-items: center; gap: 8px; padding: 6px 16px; background: var(--surface); justify-content: space-between; }
 .segs { display: flex; gap: 6px; padding: 6px 16px; background: var(--surface); }
 .toolrow .segs { padding: 0; }
+/* 옆으로 미는 줄 (정류장에 서는 버스가 많을 때 잘리거나 번호가 두 줄로 꺾이지 않게) */
+.chiprow { justify-content: flex-start; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.chiprow > * { flex: 0 0 auto; white-space: nowrap; }
 .segs button { padding: 5px 12px; border-radius: 8px; color: var(--muted); font-size: 14px; }
 .segs button.on { background: var(--text); color: var(--surface); font-weight: 700; }
 .links { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
@@ -244,6 +274,13 @@ small.blue { color: var(--primary); }
 .eta-m.soon { color: var(--soon); }
 .shead.live { background: var(--bg); color: var(--primary); font-weight: 700; }
 .flexrow { display: flex; align-items: center; gap: 8px; }
+/* 열차 카드 오늘 지연 고치기 (trainpick.js) */
+.latectl { margin: 8px 0 4px; }
+.latectl .flexrow, .picked-train .latectl .flexrow { gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.pillbtn.on { background: var(--text); color: var(--surface); border-color: var(--text); }
+.latectl .latemin { min-width: 40px; text-align: center; font-weight: 700; }
+.trainstops li[data-act] { cursor: pointer; }
+.trainstops li.sel { background: var(--pcont); outline: 2px solid var(--primary); outline-offset: 1px; border-radius: 6px; }
 .cbars { display: flex; align-items: flex-end; gap: 1px; height: 56px; margin-top: 8px; }
 .cbars i { flex: 1; display: block; }
 .cticks { display: flex; justify-content: space-between; }
@@ -360,3 +397,10 @@ textarea:focus { border-color: var(--primary); }
 .datepick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; }
 .btn.searchgo { display: block; width: calc(100% - 32px); margin: 12px 16px 0; height: 48px; border-radius: 8px; font-size: 16px; font-weight: 700; text-align: center; }
 .routehead b { font-size: 17px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+/* 여러 노선 역의 노선 고르기 (노선 색 알약: 지금 노선은 칠하고 나머지는 테두리만) */
+.linepills { flex: none; display: flex; gap: 6px; padding: 4px 16px 8px; overflow-x: auto; background: var(--surface); }
+.linepills button { flex: none; padding: 4px 12px; border-radius: 999px; border: 2px solid var(--c); color: var(--c); background: var(--surface); font-weight: 700; font-size: 14px; white-space: nowrap; }
+.linepills button.on { background: var(--c); color: #fff; cursor: default; }
+/* 기차 시간 고치기 칸 (traintimes.js) */
+.tin { display: flex; flex-direction: column; align-items: flex-start; margin-left: 8px; }
+.tin input { width: auto; padding: 6px 8px; margin: 0; }

@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "../site/js/coachweekday.js";
+
+const SAMPLE = [
+  "V\t202503",
+  "M\tNAI_A\t0",
+  "M\tNAI_B\t2,3",
+  "M\tNAI_C\t1",
+  "T\tA-B\t0@425@425;1@460@455;2@504@504",
+  "T\tA-B\t0@425@425;1@460@455;2@504@504",   // 같은 편이 두 번 → 하나만
+  "T\tB-A\t2@600@600;0@680@680",             // 반대 방향 → 안 나옴
+  "T\t심야\t0@1450@1450;3@1530@1530",         // 자정 넘은 출발 → 0시 기준으로
+  "T\tC 경유\t4@300@300;0@330@330;3@400@400",
+].join("\n");
+
+test("평일 기준: 출발 터미널 다음에 도착 터미널이 오는 편만, 출발 순", () => {
+  const db = parseWeekday(SAMPLE);
+  assert.equal(db.version, "202503");
+  assert.deepEqual(weekdayTrips(db, "NAI_A", "NAI_B"), [
+    { depMin: 10, arrMin: 90, route: "심야" },
+    { depMin: 330, arrMin: 400, route: "C 경유" },
+    { depMin: 425, arrMin: 504, route: "A-B" },
+  ]);
+  assert.deepEqual(weekdayTrips(db, "NAI_C", "NAI_B").map((x) => x.depMin), [460]);
+  assert.deepEqual(weekdayTrips(db, "NAI_A", "없음"), []);
+});
+
+test("실제 자료: 전주시외터미널 → 유성복합 (국토교통부 API 에 없는 구간)", { skip: !existsSync(new URL("../../../app/src/main/assets/coach_weekday.tsv", import.meta.url)) }, () => {
+  const db = parseWeekday(readFileSync(new URL("../../../app/src/main/assets/coach_weekday.tsv", import.meta.url), "utf8"));
+  const t = weekdayTrips(db, "NAI5493301", "NAI3417501");
+  assert.ok(t.length >= 20, `${t.length}편`);
+  assert.equal(t[0].depMin, 7 * 60 + 5);
+  assert.ok(t.every((x) => x.arrMin > x.depMin && x.arrMin - x.depMin < 180));
+  assert.ok(weekdayTrips(db, "NAEK020", "NAEK600").length >= 50);   // 센트럴시티 → 전주 고속
+});
+
+test("같은 이름·시·도 터미널은 하나로 묶고, 고속과 시외는 따로", () => {
+  const rows = ["NAEK600", "NAEK601", "NAEK602"].map((id) => ({ id, name: "전주", region: "전북", lat: 35.83, lng: 127.13 }))
+    .concat([{ id: "NAEK609", name: "전주시외", region: "전북" }, { id: "NAI5493301", name: "전주", region: "전북" }, { id: "NAEK700", name: "부산", region: "부산" }]);
+  const g = groupTerminals(rows);
+  assert.deepEqual(g.map((x) => [x.name, x.ids]), [["전주", ["NAEK600", "NAEK601", "NAEK602"]], ["전주시외", ["NAEK609"]], ["전주", ["NAI5493301"]], ["부산", ["NAEK700"]]]);
+  assert.equal(g[0].id, "NAEK600");
+  // 예전에 저장한 최근 조회(ids 없음)도 묶음으로
+  assert.deepEqual(idsOf({ id: "NAEK602", name: "전주" }, g), ["NAEK600", "NAEK601", "NAEK602"]);
+  assert.deepEqual(idsOf({ id: "NAX1" }, g), ["NAX1"]);
+  assert.deepEqual(codePairs(["A", "B"], ["B", "C"]), [["A", "B"], ["A", "C"], ["B", "C"]]);
+  assert.equal(codePairs(["a", "b", "c", "d", "e", "f"], ["1", "2", "3", "4", "5", "6"]).length, 30);
+});
+
+test("조합마다 받은 편 합치기: 같은 시각·등급은 하나(요금 있는 것), 시각 차례", () => {
+  const m = mergeTrips([[{ depMin: 600, arrMin: 780, grade: "우등", fare: null }, { depMin: 420, arrMin: 600, grade: "일반", fare: 18000 }],
+    [], [{ depMin: 600, arrMin: 780, grade: "우등", fare: 27000 }, { depMin: 600, arrMin: 780, grade: "일반", fare: 18000 }]]);
+  assert.deepEqual(m.map((x) => [x.depMin, x.grade, x.fare]), [[420, "일반", 18000], [600, "우등", 27000], [600, "일반", 18000]]);
+});
+
+test("이어지는 터미널: 출발에서 갈 수 있는 곳 / 도착으로 올 수 있는 곳, 표에 없으면 null", () => {
+  const db = parseWeekday(["V\t1", "M\tA\t1", "M\tB\t2", "M\tC\t3", "M\tD\t4", "M\tE\t5", "T\tr1\t1@600@600;2@650@640;3@700@700", "T\tr2\t4@600@600;2@700@690", "T\tr3\t5@600@600;1@700@700"].join("\n"));
+  assert.deepEqual([...reachable(db, ["A"])].sort(), ["B", "C"]);
+  assert.deepEqual([...reachable(db, ["B"])].sort(), ["C"]);
+  assert.deepEqual([...reachable(db, ["B"], false)].sort(), ["A", "D"]);
+  assert.deepEqual([...reachable(db, ["A"], false)].sort(), ["E"]);
+  assert.equal(reachable(db, ["Z"]), null);
+});

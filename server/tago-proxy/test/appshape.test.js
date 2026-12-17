@@ -24,8 +24,13 @@ test("앱이 모양을 물으면 버스가 실제로 지나간 자리로 만든 
   };
   const get = async () => (await handleAppShape(new Request("https://x/appshape/TSB305001088"), new URL("https://x/appshape/TSB305001088"), { DB: db })).json();
   assert.deepEqual(await get(), { poly: "GPS", src: "gps" });
-  rows.shapes = { sig: "v7:3:1,2:3,4:k", poly: "KAKAO" };   // 버스 자리 모양이 아니면 앱이 올린 모양
-  assert.deepEqual(await get(), { poly: "APP" });
+  // 버스 자리 모양이 아니면: 앱이 올린 모양(대부분 카카오로 만든 것)은 2026-12-08 부터 주지 않음 (KAKAO_SHAPES)
+  rows.shapes = { sig: "v7:3:1,2:3,4:k", poly: "KAKAO" };
+  const r = await handleAppShape(new Request("https://x/appshape/TSB305001088"), new URL("https://x/appshape/TSB305001088"), { DB: db });
+  assert.equal(r.status, 404);
+  // 올려도 저장하지 않음
+  const put = await handleAppShape(new Request("https://x/appshape/TSB305001088", { method: "PUT", body: JSON.stringify({ poly: "_p~iF~ps|U_ulLnnqC" }) }), new URL("https://x/appshape/TSB305001088"), { DB: db });
+  assert.deepEqual(await put.json(), { ok: true, kept: false, why: "off" });
 });
 
 test("서울 노선은 서울시 공식 경로를 앱이 올린 모양보다 먼저 줌 (서울 API 401 때 올라간 엉뚱한 모양 덮기)", async () => {
@@ -46,8 +51,8 @@ test("서울 노선은 서울시 공식 경로를 앱이 올린 모양보다 먼
   assert.deepEqual(await get("SEB103900011"), { poly: encode([[37.55, 127.02], [37.56, 127.03]], 5), src: "official" });
   await get("SEB103900011");
   assert.equal(asked, 1, "하루 저장");
-  // 서울·경기·전주가 아니면 그대로 앱 모양
-  assert.deepEqual(await get("TSB305000104"), { poly: "APP" });
+  // 서울·경기·전주가 아니어도 앱 모양은 주지 않음 (KAKAO_SHAPES 끔)
+  assert.equal((await handleAppShape(new Request("https://x/appshape/TSB305000104"), new URL("https://x/appshape/TSB305000104"), env, fetcher)).status, 404);
   // 서울·경기는 앱 모양을 받지 않음
   const put = await handleAppShape(new Request("https://x/appshape/SEB103900011", { method: "PUT", body: JSON.stringify({ poly: "_p~iF~ps|U_ulLnnqC" }) }), new URL("https://x/appshape/SEB103900011"), env, fetcher);
   assert.deepEqual(await put.json(), { ok: true, kept: false, why: "official" });

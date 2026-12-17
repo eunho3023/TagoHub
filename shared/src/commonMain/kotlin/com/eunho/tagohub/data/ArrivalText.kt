@@ -13,7 +13,21 @@ object ArrivalText {
         else -> "${sec / 60}분"
     }
 
+    /** 한 정류장에 이 초보다 덜 걸린다는 도착 시간은 믿지 않음 (가장 빠른 도심 구간도 정류장 사이 30초 넘음) */
+    const val MIN_SEC_PER_STOP = 20
+
+    /**
+     * 남은 정류장 수에 비해 말이 안 되게 짧은 도착 시간: 금산 940 "31정류장 전 · 43초", "20정류장 전 · 곧 도착"
+     * (TAGO 가 지난 예측을 그대로 줌, 2026-12-08). 이러면 시간은 버리고 정류장 수만 씀 (웹 busdata.js implausibleTime 과 같음)
+     */
+    fun implausible(a: BusArrival): Boolean {
+        val sec = a.arrSeconds ?: return false
+        val n = a.prevStops ?: return false
+        return !a.waiting && !a.departing && n >= 3 && sec < n * MIN_SEC_PER_STOP
+    }
+
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
+        if (implausible(a)) return line(a.copy(arrSeconds = null), elapsedSec).replace("정보없음 · ", "")
         val sec = a.arrSeconds?.minus(elapsedSec)?.coerceAtLeast(0)
         if (a.waiting) return listOfNotNull("출발 대기", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
         if (a.departing) {

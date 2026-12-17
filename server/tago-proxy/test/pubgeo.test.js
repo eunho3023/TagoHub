@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -67,7 +67,7 @@ test("요청 검사: 이상한 값은 null, 주유소는 500m 칸·반경으로 
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.5&lng=127&r=9000"), null);
   assert.equal(pubRequest("/w/pub/nope", ""), null);
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.50312&lng=127.01088&r=2400").cacheKey, "gas?lat=37.505&lng=127.010&r=2500");
-  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where?lat=37.5031&lng=127.0109");
+  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where3?lat=37.5031&lng=127.0109");
 });
 
 function fakeFetch(routes) {
@@ -197,7 +197,10 @@ test("같은 건물 가게: 층 낮은 순(지하 먼저), 지점명 붙이고 �
 test("상권·건물 요청 모양: 좌표·건물관리번호만, 잘못된 값은 거절", () => {
   assert.equal(pubRequest("/w/pub/zone", "?lat=37.49791&lng=127.02762").cacheKey, "zone?lat=37.4980&lng=127.0275");
   assert.equal(pubRequest("/w/pub/zone", "?lat=abc&lng=127"), null);
-  assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg?key=1165010800113180008019994");
+  assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg2?key=1165010800113180008019994");
+  assert.equal(pubRequest("/w/pub/here", "?lat=37.5671485&lng=126.9787201").cacheKey, "here?lat=37.56715&lng=126.97872");
+  assert.equal(pubRequest("/w/pub/here", "?lat=x&lng=1"), null);
+  assert.equal(pubRequest("/w/pub/bldgs", "?lat=37.4979&lng=127.0276").cacheKey, "bldgs?lat=37.498&lng=127.028");
   assert.equal(pubRequest("/w/pub/building", "?key=../x"), null);
 });
 
@@ -207,4 +210,189 @@ test("주소: 브이월드가 오류면 빈 결과가 아니라 502, 찾았는�
   const none = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/address?q=없는주소 1"), { VWORLD_KEY: "vk" }, ctx, { fetcher: fakeFetch([["api.vworld.kr", vw([])]]) });
   assert.deepEqual((await none.json()).places, []);
   assert.equal(none.headers.get("Cache-Control"), "public, max-age=300");
+});
+
+// ── 지도에서 누른 곳이 학교·마트면 그 이름 (2026-12-08, 브이월드 장소 검색 결과 모양) ──
+const poi = (title, category, y, x, parcel = "") => ({ title, category, point: { x: String(x), y: String(y) }, address: { road: "", parcel } });
+const SCHOOL = poi("전주중앙초등학교", "중앙행정기관 > 교육부 > 초등학교", 35.81491, 127.15137, "전북특별자치도 전주시 완산구 풍남동3가 67-3");
+
+test("누른 곳 이름: 학교는 같은 땅일 때만 (둘레 길·공터·옆집은 주소)", () => {
+  // 학교 땅 (건물 이름 없음)
+  assert.equal(whereLandmark([SCHOOL], 35.8150, 127.1515, { parcel: "전북특별자치도 전주시 완산구 풍남동3가 67-3", road: "경기전길 99" }), "전주중앙초등학교");
+  // 옆집 (다른 땅, 건물 있음): 54m 떨어졌어도 학교라 하지 않음
+  assert.equal(whereLandmark([SCHOOL], 35.81491, 127.15197, { parcel: "전북특별자치도 전주시 완산구 풍남동3가 67-33", road: "태조로 26" }), null);
+  // 학교 둘레 길·공터 (건물 없는 다른 땅): 가까워도 학교라 하지 않음 (2026-12-08 화면 녹화: 학교 둘레를 누르면 다 학교)
+  assert.equal(whereLandmark([SCHOOL], 35.8156, 127.1514, { parcel: "풍남동3가 67-5" }), null);
+  // 운동장 (학교 땅, 건물 없음)
+  assert.equal(whereLandmark([SCHOOL], 35.8152, 127.1514, { parcel: "풍남동3가 67-3" }), "전주중앙초등학교");
+  // 학교 도서관·정류장은 이름으로 안 씀, 제대로 된 건물 이름이 있으면 학교를 찾지 않음
+  assert.equal(whereLandmark([poi("전주중앙초등학교", "학교도서관", 35.81491, 127.15137)], 35.81491, 127.15137, {}), null);
+  assert.equal(whereLandmark([SCHOOL], 35.81491, 127.15137, { building: "한옥마을 공영주차장" }), null);
+  assert.equal(whereLandmark([SCHOOL], 35.81491, 127.15137, { building: "본관", parcel: "풍남동3가 67-3", road: "경기전길 99" }), "전주중앙초등학교");
+});
+
+test("누른 곳 이름: 마트는 업종이 마트인 것 먼저, 마트 안 가게는 빼고, 상표 뒤를 띄움", () => {
+  const at = { parcel: "전북특별자치도 전주시 완산구 서신동 767", road: "당산로 111", building: "E마트" };
+  const items = [
+    poi("스타벅스 전주이마트점", "카페 > 프랜차이즈 > 스타벅스", 35.83259, 127.12045, "서신동 767"),
+    poi("이마트전주송희", "의약품,의료용기구,화장품및방향제소매업 > 화장품소매업", 35.83259, 127.12045, "서신동 767"),
+    poi("이마트", "도로시설 > 버스터미널/정류장", 35.83259, 127.12045),
+    poi("이마트전주점", "음ㆍ식료품위주종합소매업 > 슈퍼마켓 > 슈퍼마켓", 35.83272, 127.12045, "서신동 767"),
+  ];
+  assert.equal(whereLandmark(items, 35.83259, 127.12045, at), "이마트 전주점");
+  // 업종이 사업장으로만 있는 홈플러스
+  assert.equal(whereLandmark([poi("홈플러스(주)효자점", "기타식품제조업", 35.80660, 127.11425, "효자동1가 431-5")], 35.80660, 127.11425,
+    { parcel: "전북특별자치도 전주시 완산구 효자동1가 431-5", road: "용머리로 31" }), "홈플러스 효자점");
+  // 다른 땅의 건물을 눌렀으면 NEAR_M 넘는 마트는 아님
+  assert.equal(whereLandmark(items.slice(3), 35.83310, 127.12045, { parcel: "서신동 800", road: "당산로 99" }), null);
+});
+
+test("누른 곳 이름: 물어볼 말·지번·이름 다듬기", () => {
+  assert.deepEqual(landmarkQueries("전주시청"), []);
+  assert.deepEqual(landmarkQueries("E마트").map((q) => q[0]), ["마트", "홈플러스", "백화점"]);
+  assert.deepEqual(landmarkQueries("").map((q) => q[0]), ["학교", "아파트", "마트", "홈플러스", "백화점"]);
+  assert.deepEqual(landmarkQueries("101동").map((q) => q[0])[0], "학교");
+  assert.equal(parcelKey("전북특별자치도 전주시 완산구 효자동1가 431-5 대"), "효자동1가 431-5");
+  assert.equal(parcelKey("경기도 화성시 서신면 상안리 산 872"), "상안리 산872");
+  assert.equal(parcelKey(""), null);
+  assert.equal(tidyName("롯데마트(송천점)"), "롯데마트 송천점");
+  assert.equal(tidyName("홈플러스(주)전주효자점"), "홈플러스 전주효자점");
+  assert.equal(tidyName("고산농협하나로마트"), "고산농협하나로마트");
+  assert.equal(vworldBuilding({ response: { status: "OK", result: [{ type: "road", structure: { detail: "E마트" } }] } }), "E마트");
+  assert.equal(vworldBuilding({ response: { status: "NOT_FOUND" } }), "");
+});
+
+test("/w/pub/where: 건물 이름 없는 학교 땅이면 장소 검색으로 학교 이름, 건물 이름이 있으면 검색 안 함", async () => {
+  const addr = (detail) => ({ response: { status: "OK", result: [
+    { type: "parcel", text: "전북특별자치도 전주시 완산구 풍남동3가 67-3", structure: { level1: "전북특별자치도", level2: "전주시 완산구", level4L: "풍남동3가", level4LC: "4511111000" } },
+    { type: "road", text: "전북특별자치도 전주시 완산구 경기전길 99", structure: { detail } }] } });
+  const run = async (detail) => {
+    const asked = [];
+    const get = async (u) => { asked.push(u); return u.includes("/address?") ? addr(detail) : vw(u.includes("query=%ED%95%99%EA%B5%90") ? [SCHOOL] : []); };
+    const w = await pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137").run({ VWORLD_KEY: "k" }, get);
+    return { name: w.name, asked: asked.length };
+  };
+  assert.deepEqual(await run(""), { name: "전주중앙초등학교", asked: 6 });
+  assert.deepEqual(await run("전주중앙초등학교"), { name: "전주중앙초등학교", asked: 1 });
+  assert.deepEqual(await run("2동"), { name: "전주중앙초등학교", asked: 6 });
+});
+
+test("누른 곳 이름: 아파트 단지 이름 글자(건물 밖)를 누르면 단지 이름, 단지 안이면 옆 학교보다 그 땅 건물 이름", () => {
+  const apt = poi("에코시티더샵아파트", "시설구역경계 > 아파트단지", 35.872076, 127.128663, "전북특별자치도 전주시 덕진구 송천동2가 1338");
+  const at = { parcel: "전북특별자치도 전주시 덕진구 송천동2가 1338" };
+  assert.equal(whereLandmark([apt], 35.87210, 127.12870, at), "에코시티더샵아파트");
+  // 다른 땅이면 (건물이 있든 없든) 단지 이름을 쓰지 않음
+  assert.equal(whereLandmark([apt], 35.87210, 127.12870, { parcel: "송천동2가 1400", road: "세병로 1" }), null);
+  assert.equal(whereLandmark([apt], 35.87210, 127.12870, { parcel: "송천동2가 1400" }), null);
+  // 단지 안(건물 없는 땅): 100m 떨어진 다른 땅 학교보다 그 땅에 등록된 건물 이름
+  const school = poi("단국공업고등학교", "중앙행정기관 > 교육부 > 고등학교", 37.4956, 127.0570, "서울특별시 강남구 대치동 1000");
+  assert.equal(whereLandmark([school], 37.4947, 127.0570, { parcel: "서울특별시 강남구 대치동 1027", parcelName: "래미안 대치 팰리스" }), "래미안 대치 팰리스");
+  assert.equal(whereLandmark([school], 37.4947, 127.0570, { parcel: "서울특별시 강남구 대치동 1027" }), null);
+  assert.equal(parcelBuilding(vw([{ address: { bldnm: "", parcel: "대치동 1027-1" } }, { address: { bldnm: "래미안 대치 팰리스", parcel: "서울특별시 강남구 대치동 1027" } }]), "서울특별시 강남구 대치동 1027"), "래미안 대치 팰리스");
+  assert.equal(parcelBuilding(vw([{ address: { bldnm: "래미안", parcel: "대치동 1027-1" } }]), "서울특별시 강남구 대치동 1027"), null);
+});
+
+test("누른 자리 건물: 브이월드 도로명주소 건물 → 건물관리번호·이름·도로명", () => {
+  const body = { response: { status: "OK", result: { featureCollection: { features: [{ properties: {
+    bd_mgt_sn: "1114010100100250001000001", buld_nm: "원창빌딩", sido: "서울특별시", sigungu: "중구", rd_nm: "세종대로20길", buld_no: "23" } }] } } } };
+  assert.deepEqual(spbdBuilding(body), { key: "1114010100100250001000001", building: "원창빌딩", address: "서울특별시 중구 세종대로20길 23" });
+  assert.equal(spbdBuilding({ response: { status: "NOT_FOUND" } }), null);
+});
+
+test("누른 자리 건물 가게: 건물 찾고 그 건물 가게, 건물 밖이면 none (짧게 저장)", async () => {
+  const spbd = { response: { status: "OK", result: { featureCollection: { features: [{ properties: { bd_mgt_sn: "1114010100100250001000001", buld_nm: "원창빌딩" } }] } } } };
+  const shops = { body: { items: [{ bizesNm: "카페A", indsSclsNm: "카페", flrNo: "1" }, { bizesNm: "식당B", indsSclsNm: "한식", flrNo: "B1" }] } };
+  const f = fakeFetch([["LT_C_SPBD", spbd], ["storeListInBuilding", shops]]);
+  const env = { VWORLD_KEY: "vk", DATA_GO_KR_KEY: "dk" };
+  const r = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/here?lat=37.56715&lng=126.97872"), env, ctx, { fetcher: f });
+  const j = await r.json();
+  assert.equal(j.key, "1114010100100250001000001"); assert.equal(j.building, "원창빌딩");
+  assert.deepEqual(j.places.map((x) => x.name), ["식당B", "카페A"]);
+  assert.ok(f.calls.some((c) => c.u.includes("key=1114010100100250001000001")));
+  const none = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/here?lat=37.5&lng=127.0"), env, ctx, { fetcher: fakeFetch([["LT_C_SPBD", { response: { status: "NOT_FOUND" } }]]) });
+  assert.deepEqual(await none.json(), { none: true, places: [] });
+  assert.match(none.headers.get("Cache-Control"), /max-age=300/);
+});
+
+test("지도 건물 가게: 건물마다 하나로 묶고 가게 많은 건물 먼저", () => {
+  const body = { body: { items: [
+    { bldMngNo: "1111", bldNm: "가빌딩", bizesNm: "a", lat: "37.5", lon: "127.0", rdnmAdr: "도로 1" },
+    { bldMngNo: "2222222222", bldNm: "", bizesNm: "b", lat: "37.6", lon: "127.1" },
+    { bldMngNo: "1111111111", bldNm: "나빌딩", bizesNm: "c", lat: "37.5", lon: "127.0" },
+    { bldMngNo: "1111111111", bldNm: "나빌딩", bizesNm: "d", lat: "37.5002", lon: "127.0002" },
+  ] } };
+  const out = sdscBuildings(body);
+  assert.deepEqual(out.map((b) => [b.bldg, b.count]), [["1111111111", 2], ["2222222222", 1]]);   // 번호가 짧은(잘못된) 것은 뺌
+  assert.equal(out[0].name, "나빌딩"); assert.equal(out[0].lat, 37.5001); assert.deepEqual(out[0].top, ["c", "d"]);
+  assert.equal(out[1].name, null);
+});
+
+test("누른 자리 건물: 브이월드가 안 되면 상가정보 25m 안 가장 가까운 가게의 건물, 5분만 저장", async () => {
+  const near = { body: { items: [
+    { bldMngNo: "2222222222", bldNm: "먼빌딩", lat: "37.5003", lon: "127.0" },
+    { bldMngNo: "1111111111", bldNm: "가까운빌딩", rdnmAdr: "도로 5", lat: "37.50005", lon: "127.0" },
+  ] } };
+  assert.deepEqual(nearestBuilding(near, 37.5, 127.0), { key: "1111111111", building: "가까운빌딩", address: "도로 5" });
+  assert.equal(nearestBuilding({ body: { items: [{ bldMngNo: "2222222222", lat: "37.5003", lon: "127.0" }] } }, 37.5, 127.0), null);   // 33m
+  const f = async (u) => {
+    if (String(u).includes("vworld")) return new Response("x", { status: 520 });
+    if (String(u).includes("storeListInRadius")) return new Response(JSON.stringify(near));
+    return new Response(JSON.stringify({ body: { items: [{ bizesNm: "가게", flrNo: "1" }] } }));
+  };
+  const r = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/here?lat=37.5&lng=127.0"), { VWORLD_KEY: "vk", DATA_GO_KR_KEY: "dk" }, ctx, { fetcher: f });
+  const j = await r.json();
+  assert.equal(j.key, "1111111111"); assert.equal(j.places.length, 1);
+  assert.match(r.headers.get("Cache-Control"), /max-age=300/);
+});
+
+test("/w/pub/where: 브이월드가 안 되면 통계청 SGIS 주소 (5분만 저장), 토큰이 끝나면 새로 받음", async () => {
+  const { sgisWhere, resetSgisToken } = await import("../src/pubgeo.js");
+  const road = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", full_addr: "전북특별자치도 전주시 완산구 효자로 225", bd_nm: "전북특별자치도청", sub_bd_nm: "" }] };
+  const lot = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", emdong_nm: "효자5동", main_no: "1", full_addr: "전북특별자치도 전주시 완산구 효자5동 1" }] };
+  assert.deepEqual(sgisWhere(road, lot), { name: "전북특별자치도청", road: "전북특별자치도 전주시 완산구 효자로 225", parcel: null, legal: null, region: "전북특별자치도 전주시 완산구 효자5동" });
+  // 도로명이 없는 땅: 행정동 이름에 붙은 번지는 실제 지번이 아니라서 동까지만
+  assert.equal(sgisWhere({ errCd: -100, errMsg: "검색결과가 존재하지 않습니다" }, lot).name, "전북특별자치도 전주시 완산구 효자5동");
+  assert.equal(sgisWhere(null, { errCd: -100 }), null);
+
+  resetSgisToken();
+  let auths = 0, expired = true;
+  const asked = [];
+  const get = async (u) => {
+    asked.push(u);
+    if (u.includes("vworld")) throw new Error("HTTP 520");
+    if (u.includes("/auth/")) { auths++; return { errCd: 0, result: { accessToken: "t" + auths, accessTimeout: String(Math.floor(Date.now() / 1000) + 14400) } }; }
+    if (u.includes("accessToken=t1") && expired) return { errCd: -401, errMsg: "인증정보가 존재하지 않습니다" };
+    return u.includes("addr_type=10") ? road : lot;
+  };
+  const job = pubRequest("/w/pub/where", "?lat=35.82031&lng=127.11052");
+  const w = await job.run({ VWORLD_KEY: "k", SGIS_KEY: "a", SGIS_SECRET: "b" }, get);
+  assert.equal(w.name, "전북특별자치도청");
+  assert.equal(w.short, true);
+  assert.ok(asked.some((u) => u.startsWith("https://sgisapi.mods.go.kr/OpenAPI3/addr/rgeocodewgs84.json?") && u.includes("x_coor=127.1105") && u.includes("y_coor=35.8203")));
+  assert.ok(auths >= 2);
+  // 토큰은 다시 씀
+  expired = false; const before = auths;
+  await job.run({ VWORLD_KEY: "k", SGIS_KEY: "a", SGIS_SECRET: "b" }, get);
+  assert.equal(auths, before);
+  // SGIS 키가 없으면 예전처럼 오류
+  await assert.rejects(job.run({ VWORLD_KEY: "k" }, get), /520/);
+});
+
+test("/w/pub/where: 브이월드가 늦으면 기다리지 않고 SGIS 주소, 늦은 브이월드가 실패해도 괜찮음", async () => {
+  const { resetSgisToken } = await import("../src/pubgeo.js");
+  resetSgisToken();
+  const road = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", full_addr: "전북특별자치도 전주시 완산구 효자로 225" }] };
+  let fail;
+  const get = (u) => {
+    if (u.includes("vworld")) return new Promise((_, no) => { fail = () => no(new Error("HTTP 520")); });
+    if (u.includes("/auth/")) return Promise.resolve({ errCd: 0, result: { accessToken: "t", accessTimeout: String(Date.now() + 3600000) } });
+    return Promise.resolve(u.includes("addr_type=10") ? road : { errCd: -100 });
+  };
+  const t0 = Date.now();
+  const w = await pubRequest("/w/pub/where", "?lat=35.82031&lng=127.11052").run({ VWORLD_KEY: "k", SGIS_KEY: "a", SGIS_SECRET: "b", WHERE_WAIT_MS: "30" }, get);
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(w.name, "전북특별자치도 전주시 완산구 효자로 225");
+  assert.equal(w.short, true);
+  fail();
+  await new Promise((r) => setTimeout(r, 10));
 });

@@ -122,11 +122,13 @@ fun StationDetailPanel(
     /** ★ 자주 가는 곳에 넣기 */
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
+    /** 있으면 머리에 새로고침 단추 (지도 화면: 도착 정보와 지도 열차 위치를 바로 다시 받음) */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val base = MaterialTheme.typography
     val smaller = remember(base) { base.scaled(0.92f) }
     MaterialTheme(colorScheme = MaterialTheme.colorScheme, shapes = MaterialTheme.shapes, typography = smaller) {
-        StationDetailBody(d, c, onClose, refreshKey, onArrivalClick, onUseStation, railStationName, onRailJump, onStationName, neighborResolver, favorite, onFavorite)
+        StationDetailBody(d, c, onClose, refreshKey, onArrivalClick, onUseStation, railStationName, onRailJump, onStationName, neighborResolver, favorite, onFavorite, onRefresh)
     }
 }
 
@@ -164,6 +166,8 @@ private fun StationDetailBody(
     neighborResolver: ((String, List<KricRouteStation>, String?) -> StationIndex.Around?)? = null,
     favorite: Boolean = false,
     onFavorite: (() -> Unit)? = null,
+    /** 있으면 머리에 새로고침 단추 (지도 화면: 도착 정보와 지도 열차 위치를 바로 다시 받음) */
+    onRefresh: (() -> Unit)? = null,
 ) {
     val tab by d.tab.collectAsStateWithLifecycle()
     val infoTab by d.infoTab.collectAsStateWithLifecycle()
@@ -210,6 +214,7 @@ private fun StationDetailBody(
                 }
             }
             Spacer(Modifier.width(10.dp))
+            onRefresh?.let { com.eunho.tagohub.ui.map.RefreshButton(it) }
             if (onFavorite != null) {
                 androidx.compose.material3.IconButton(onClick = onFavorite) {
                     Icon(
@@ -794,6 +799,7 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
         val schedule by d.schedule.collectAsStateWithLifecycle()
         val kricSchedule by d.kricTimetable.collectAsStateWithLifecycle()
         val kricStops by d.kricStops.collectAsStateWithLifecycle()
+        val noSaturday by d.noSaturday.collectAsStateWithLifecycle()
         val lineColor = subwayLineColor(line.routeName)
         Column(Modifier.fillMaxSize()) {
             SingleChoiceSegmentedButtonRow(
@@ -811,8 +817,15 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                     }
             }
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(DayType.entries) { t ->
-                    FilterChip(selected = t == day, onClick = { c.setDay(d, t) }, label = { Text(t.label) })
+                // 토요일 시간표가 따로 없는 역(서울 등): "평일 / 토요일·휴일" 둘 (열차별 시간표는 그대로 셋)
+                val shown = if (noSaturday && source == SubwayTimetableSource.Tago) listOf(DayType.Weekday, DayType.Sunday) else DayType.entries
+                items(shown) { t ->
+                    val merged = noSaturday && source == SubwayTimetableSource.Tago && t == DayType.Sunday
+                    FilterChip(
+                        selected = t == day || (merged && day == DayType.Saturday),
+                        onClick = { c.setDay(d, t) },
+                        label = { Text(if (merged) "토요일·휴일" else t.label) },
+                    )
                 }
             }
             if (source == SubwayTimetableSource.Tago) {
@@ -836,7 +849,12 @@ private fun TimetableTab(d: StationDetail, c: StationDetailController) {
                     onRetry = { c.loadSchedule(d) },
                     isEmpty = { it.isEmpty() },
                     emptyText = "이 조건의 시간표가 없어요. 종착역이면 반대 방향을 확인하세요.",
-                ) { list -> TimetableBoard(list, lineColor, live = day == DayType.today()) }
+                ) { list ->
+                    // 토요일·휴일을 하나로 보이는 역이면 토요일에 "토요일·휴일"을 골라도 오늘 시간표
+                    val weekend = setOf(DayType.Saturday, DayType.Sunday)
+                    val today = DayType.today()
+                    TimetableBoard(list, lineColor, live = day == today || (noSaturday && day in weekend && today in weekend))
+                }
             } else {
                 LoadView(
                     kricSchedule,

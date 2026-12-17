@@ -46,5 +46,15 @@ class MiryangTimesTest(unittest.TestCase):
         self.assertEqual(parse_miryang("<table></table>"), [])
 
 
+class CertFallbackTest(unittest.TestCase):
+    """인증서 확인 실패(천안·구미)만 curl 로 다시 받음"""
+    def test_cert_failed(self):
+        import ssl, urllib.error
+        from fetch_city_times import _cert_failed
+        self.assertTrue(_cert_failed(urllib.error.URLError(ssl.SSLCertVerificationError("self-signed certificate in certificate chain"))))
+        self.assertFalse(_cert_failed(urllib.error.URLError(TimeoutError())))
+        self.assertFalse(_cert_failed(ValueError()))
+
+
 if __name__ == "__main__":
     unittest.main()

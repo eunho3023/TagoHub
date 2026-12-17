@@ -1,5 +1,5 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
-import { esc, busColor, naturalCompare, isoDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
+import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
 import { act, header, note, sectionHead, bindInput, icon } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -8,10 +8,12 @@ import * as B from "./busdata.js";
 import { Alight } from "./alight.js";
 import { Arrive } from "./arrive.js";
 import * as Edits from "./edits.js";
+import { parseTimes, dayKey, busFixPayload } from "./timecalc.js";
 import { tidyRoad } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
+import { liveTracker, lineOf } from "./klidlive.js";
 export { offsetRight };
 
 // 버스 위치는 15초마다 (사용자 요청 2026-11-25: 5초일 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 그 사이는 늦은 만큼 앞으로 움직여 그리고, 새로고침 단추로 바로
@@ -38,28 +40,36 @@ function stopLine(s, sub) {
 const search = { q: "", result: [] };
 export function busSearch(root, chipsHtml) {
   root.innerHTML = header("타볼까", "버스 정류장 실시간 도착", { action: { label: "지도", run: () => go("map") } }) + chipsHtml +
-    `<div class="searchbox"><input id="q" type="search" placeholder="정류장 이름·초성" value="${esc(search.q)}" autocomplete="off"></div><div id="out"></div>`;
+    `<div class="searchbox"><input id="q" type="search" placeholder="정류장 이름·번호, 노선 번호" value="${esc(search.q)}" autocomplete="off"></div><div id="out"></div>`;
   const out = root.querySelector("#out");
   let seq = 0;
   const draw = async () => {
     const q = search.q.trim();
     if (!q) {
       const fav = Favorites.stops.items, rec = Recent.stops.items;
-      out.innerHTML = note("정류장 이름을 입력해 주세요") +
+      out.innerHTML = note("정류장 이름·번호나 노선 번호를 입력해 주세요") +
         (fav.length ? sectionHead("즐겨찾기") + `<div class="list">${fav.map((s) => stopLine(s)).join("")}</div>` : "") +
         (rec.length ? sectionHead("최근 본 정류장", () => { Recent.stops.clear(); draw(); }) + `<div class="list">${rec.map((s) => stopLine(s)).join("")}</div>` : "");
       return;
     }
     const my = ++seq;
     out.innerHTML = note("찾는 중...");
-    const r = await B.searchStops(q).catch(() => null);
+    // 숫자가 든 검색어는 노선 번호·정류장 번호로도 (사용자 요청 2026-12-07)
+    const [named, routes, byNo] = await Promise.all([
+      B.searchStops(q).catch(() => null), B.searchRoutes(q).catch(() => []), B.searchStopsByNo(q).catch(() => []),
+    ]);
     if (my !== seq) return;
-    lastFailed = !r;
-    if (!r) { out.innerHTML = note("정류장 목록을 받지 못했어요"); return; }
-    if (!r.length) { out.innerHTML = note("찾는 정류장이 없어요"); return; }
-    out.innerHTML = `<div class="list">${r.map((s) => stopLine(s, "")).join("")}</div>`;
+    lastFailed = !named && !routes.length && !byNo.length;
+    if (lastFailed) { out.innerHTML = note("정류장 목록을 받지 못했어요"); return; }
+    // 번호로 찾은 정류장 먼저, 이름으로 찾은 것 중 같은 정류장은 뺌
+    const seen = new Set(byNo.map((s) => s.id));
+    const r = [...byNo, ...(named || []).filter((s) => !seen.has(s.id))];
+    if (!r.length && !routes.length) { out.innerHTML = note("찾는 정류장·노선이 없어요"); return; }
+    const routeHtml = routes.length ? sectionHead("노선") + `<div class="list">${routes.map((x) => `<button class="row route" ${act(() => go("route", x.id, { city: x.city, no: x.no, type: x.type }))}>
+        <span class="grow">${x.type ? `<span class="badge rtype" style="background:${busColor(x.type)}">${esc(String(x.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(x.type)}">${esc(x.no)}</span><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
+    out.innerHTML = routeHtml + (r.length ? (routes.length ? sectionHead("정류장") : "") + `<div class="list" id="stoplist">${r.map((s) => stopLine(s, "")).join("")}</div>` : "");
     // 시군 이름과 방면(지나는 노선의 다음 정류장)은 나중에 채움
-    const rows = out.querySelectorAll(".row small");
+    const rows = out.querySelectorAll("#stoplist .row small");
     const info = r.map(() => ({ c: null, t: null, n: null }));
     const fill = (i) => { if (rows[i] && my === seq) rows[i].textContent = [info[i].c, r[i].no ? "정류장 번호 " + r[i].no : null, info[i].n, info[i].t ? info[i].t + " 방면" : null].filter(Boolean).join(" · "); };
     r.forEach((s, i) => B.cityName(s.city).then((c) => { info[i].c = c; fill(i); }));
@@ -158,7 +168,7 @@ export function stopScreen(root, p) {
   /** 매초: 남은 시간 글자만 바꿈 (줄을 다시 만들면 누르는 중인 것이 사라짐) */
   const tickTimes = () => {
     if (!alive) return;
-    const el = elapsedNow(), day = isoDay();
+    const el = elapsedNow(), day = scheduleDay();
     rows.forEach((r, i) => {
       const sp = root.querySelector(`[data-r="${i}"]`);
       const html = rightOf(r, el, day);
@@ -228,7 +238,7 @@ export function stopScreen(root, p) {
     // 오는 버스가 없는 갈래 노선들이 번호·기점→종점·오른쪽 글(시간표 시각 등)까지 같으면 한 줄만
     // (제주공항 202번 갈래 여러 개가 "시간표 19:53 · 12분 후" 로 똑같이 여러 줄 나왔음, 2026-11-27. 제주 시간표는 노선 번호로 받음)
     {
-      const seen = new Set(), day = isoDay();
+      const seen = new Set(), day = scheduleDay();
       rows = rows.filter((r) => {
         if (r.arr && r.arr.some((a) => !B.passed(a, elapsed))) return true;
         const k = [r.no, endsOf(r), rightOf(r, elapsed, day)].join("|");
@@ -363,21 +373,62 @@ const hhmm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + Str
 /** 우리가 옮기지 못하는 시간표(완주 고산북부권 등)는 원본 사이트로 (busdata.js OUTSIDE_TIMES) */
 const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.city) : []).map((x) => `<a class="link pad" href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.label)} ›</a>`).join("");
 
+const DAY_KEY_NAME = { weekday: "평일(월~금)", sat: "토요일", holi: "일요일·공휴일" };
+
 export function stopTable(root, p) {
-  let alive = true, day = isoDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
+  let alive = true, day = scheduleDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
   const plans = new Map();   // 노선 id → {sum, offset} (예상 시간표 재료)
+  // 시간표 고치기 (사용자 요청 2026-12-10): null | {rid: 노선 id 또는 null(고르는 중), text, noteText, msg, busy}
+  let fixing = null;
+  const fixHtml = (head, rows) => {
+    const fixable = sums.filter((s) => plans.get(s.id) && plans.get(s.id).baseOffset != null);
+    if (!fixing.rid) {
+      return head + note("고칠 노선을 골라 주세요. 이 정류장에서 시각을 고치면 다른 정류장 시각은 기점에서 걸리는 시간(거리)에 맞춰 함께 바뀌어요.") +
+        (fixable.length ? `<div class="list">${fixable.map((s) => `<button class="row" ${act(() => {
+          fixing.rid = s.id;
+          fixing.text = rows.filter((r) => r.s.id === s.id).map((r) => hhmm(r.m) === "00:00" && r.m >= 1440 ? "24:00" : (r.m >= 1440 ? `${Math.floor(r.m / 60)}:${String(r.m % 60).padStart(2, "0")}` : hhmm(r.m))).join(" ");
+          draw();
+        })}><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span><span class="grow"><small>${esc([s.start, s.end].filter(Boolean).join(" → ") || "")}</small></span></button>`).join("")}</div>`
+          : note("이 정류장에서 고칠 수 있는 노선을 아직 불러오는 중이거나, 노선 정류장 정보가 없어요.")) +
+        `<button class="link pad" ${act(() => { fixing = null; draw(); })}>취소</button>`;
+    }
+    const s = sums.find((x) => x.id === fixing.rid), plan = plans.get(fixing.rid), key = dayKey(day);
+    const off = Math.round(plan.baseOffset || 0), admin = Edits.isAdmin();
+    return head + `<div class="list"><div class="row col"><b><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span> ${esc(DAY_KEY_NAME[key])} · 이 정류장 시각</b>` +
+      `<small>기점에서 이 정류장까지 약 ${off}분으로 계산해요. 저장되면 기점 출발 = 이 시각 − ${off}분, 다른 정류장은 거리에 맞춰 함께 바뀌어요.</small>` +
+      `<textarea id="fixtimes" rows="6" placeholder="06:10 06:40 07:10 …">${esc(fixing.text || "")}</textarea>` +
+      `<input id="fixnote" type="text" maxlength="300" placeholder="고친 까닭 (예: 정류장 안내판 사진 기준)" value="${esc(fixing.noteText || "")}">` +
+      `<div class="flexrow"><button class="btn" ${act(() => sendFix(s, plan, key))}>${admin ? "바로 고치기 (관리자)" : "고치기 제안 보내기"}</button><button class="link" ${act(() => { fixing.rid = null; draw(); })}>다른 노선</button><button class="link" ${act(() => { fixing = null; draw(); })}>취소</button></div>` +
+      (fixing.msg ? note(fixing.msg) : "") + (admin ? "" : `<small>관리자가 확인하면 모두에게 반영돼요.</small>`) + `</div></div>`;
+  };
+  const sendFix = async (s, plan, key) => {
+    if (fixing.busy) return;
+    fixing.text = root.querySelector("#fixtimes")?.value || "";
+    fixing.noteText = root.querySelector("#fixnote")?.value || "";
+    const { times, bad } = parseTimes(fixing.text);
+    if (bad.length) { fixing.msg = `읽지 못한 시각이 있어요: ${bad.slice(0, 5).join(", ")} (예: 06:10)`; draw(); return; }
+    const cur = plan.sum && plan.sum.deps ? plan.sum.deps : { weekday: B.plannedTimes(plan.sum, 0, 1), sat: B.plannedTimes(plan.sum, 0, 6), holi: B.plannedTimes(plan.sum, 0, 7) };
+    const payload = busFixPayload(times, plan.baseOffset, key, cur);
+    fixing.busy = true; fixing.msg = "보내는 중..."; draw();
+    try {
+      if (Edits.isAdmin()) { await Edits.save("bustime", s.id, payload); fixing = null; plans.delete(s.id); B.plannedFor(stop, s).then((x) => { if (x) plans.set(s.id, x); draw(); }); return; }
+      await Edits.suggestTime("bustime", s.id, payload, `${stop.name} 정류장 ${DAY_KEY_NAME[key]} 기준. ${fixing.noteText}`.trim());
+      fixing.msg = "보냈어요. 관리자가 확인하면 모두에게 반영돼요."; fixing.busy = false; draw();
+    } catch (e) { fixing.busy = false; fixing.msg = e.message; draw(); }
+  };
   const draw = () => {
     if (!alive) return;
     const head = header(stop ? stop.name : "정류장", "정류장 시간표 · 지난 운행 기록 + 예상", { back: true }) +
       outsideLinks(stop) + `<div class="seg">${DAY_NAMES.map((n, i) => `<button class="${day === i + 1 ? "on" : ""}" ${act(() => { day = i + 1; draw(); })}>${n}</button>`).join("")}</div>`;
     if (!log || !sums) { root.innerHTML = head + note("불러오는 중..."); return; }
+    const editBtn = `<button class="link pad" ${act(() => { fixing = { rid: null }; draw(); })}>✎ 시간표 고치기</button>`;
     const noOf = new Map(sums.map((s) => [s.id, s]));
     // 노선마다 이 요일 시간표 → 여러 날(2일 넘게) 같은 무렵에 기록된 운행만
     const rows = [], recorded = new Set();
     let recDays = 0;
     for (const [rid, mins] of Object.entries(log)) {
       const s = noOf.get(rid);
-      if (!s) continue;
+      if (!s || Edits.busTimeFix(rid)) continue;   // 고친 시간표가 있으면 기록 대신 그것
       const t = B.timetable(mins, day);
       recDays = Math.max(recDays, t.days);
       for (const sl of t.slots) if (sl.days >= 2) { rows.push({ m: sl.expected, early: sl.earliest, late: sl.latest, days: sl.days, of: t.days, s }); recorded.add(rid); }
@@ -389,14 +440,17 @@ export function stopTable(root, p) {
       const { sum, offset, downOffset } = plans.get(s.id);
       if (!sum) continue;
       const ts = B.plannedTimes(sum, offset, day, downOffset);
-      if (ts.length) { if (sum.deps) officialCount++; else estCount++; }
+      if (ts.length && !sum.fixed) { if (sum.deps) officialCount++; else estCount++; }
       for (const m of ts) rows.push({ m, est: true, s, sum });
     }
     rows.sort((a, b) => a.m - b.m || naturalCompare(a.s.no, b.s.no));
-    const today = day === isoDay(), sn = seoulNow(), nowMin = sn.h * 60 + sn.mi;
+    if (fixing) { root.innerHTML = fixHtml(head, rows); return; }
+    const fixedCount = new Set(rows.filter((r) => r.sum && r.sum.fixed).map((r) => r.s.id)).size;
+    const today = day === scheduleDay(), sn = seoulNow(), nowMin = sn.h * 60 + sn.mi;
     let html = head + note(`기록: 최근 6주 동안 버스가 이 정류장을 지난 시각 중 여러 날 같은 무렵에 온 운행 (${DAY_NAMES[day - 1]}요일 기록 ${recDays}일).` +
       (officialCount ? ` ~ 표시 중 노선 ${officialCount}개는 지자체 공식 배차시간표(기점 출발 시각)에 이 정류장까지 걸리는 시간을 더한 시각이에요.` : "") +
-      (estCount ? ` ~ 표시 중 노선 ${estCount}개는 첫차·막차·배차 간격으로 계산한 예상 시각이라 실제와 다를 수 있어요.` : ""));
+      (estCount ? ` ~ 표시 중 노선 ${estCount}개는 첫차·막차·배차 간격으로 계산한 예상 시각이라 실제와 다를 수 있어요.` : "") +
+      (fixedCount ? ` ✎ 표시 노선 ${fixedCount}개는 사람들이 고친 시간표예요.` : "")) + editBtn;
     if (failed) html += note("지난 운행 기록을 받지 못해 예상 시각만 보여 줘요.");
     if (!rows.length) {
       html += note("아직 이 요일 기록이 모자라고, 계산할 첫차·막차 정보도 없어요.");
@@ -412,7 +466,7 @@ export function stopTable(root, p) {
     for (const r of rows) { const h = Math.floor(r.m / 60) % 24; if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(r); }
     html += `<div class="list">${[...byHour.entries()].map(([h, list]) => `<div class="row col"><b>${String(h).padStart(2, "0")}시</b><span class="ttimes">${list.map((r) => {
       const tip = r.est && r.sum.deps ? `${r.sum.source || "공식 배차시간표"} 출발 시각 + 이 정류장까지 걸리는 시간 (예상)` : r.est ? `예상 · 기점 첫차 ${r.sum.first || "?"} 막차 ${r.sum.last || "?"}${B.intervalOn(r.sum, day) > 0 ? " 배차 " + B.intervalOn(r.sum, day) + "분" : ""}` : `${hhmm(r.early)}~${hhmm(r.late)} · ${r.days}일 기록`;
-      return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(tip)}"><b>${r.est ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
+      return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(r.sum && r.sum.fixed ? "고친 시간표 출발 시각 + 이 정류장까지 걸리는 시간" : tip)}"><b>${r.sum && r.sum.fixed ? "✎" : r.est ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
     }).join(" ")}</span></div>`).join("")}</div>`;
     root.innerHTML = html;
     if (today) root.querySelector(`.tt:not(.muted)`)?.scrollIntoView({ block: "center" });
@@ -535,6 +589,8 @@ const str0 = (v) => (v == null ? "" : String(v).trim());
 const STOP_LIVE = new Map();
 export function routeScreen(root, p, ctx) {
   let r = null, pos = null, road = null, snapped = null, alive = true, fitted = false, focusSeq = null, linesOf = null, refreshing = false;
+  // 지도에서 방금 받은 이 노선 버스 위치가 있으면 처음부터 그것으로 (노선 정보를 받는 동안에도 "받는 중..." 대신, 사용자 보고 2026-12-09)
+  { const seen = B.recentPositions(p.id); if (seen) pos = { ...seen.got, at: seen.at }; }
   // 화면에 그린 노선 선 (도로 선을 진행 방향 오른쪽으로 비킨 것)과 그때의 m/px·비킨 거리(m)
   let drawn = null, drawnMpp = 0, sideM = 0, roadTwoWay = null, twoWayOf = null;
   const timers = [];
@@ -596,9 +652,24 @@ export function routeScreen(root, p, ctx) {
       track.set(b.vehicleNo, { a, from: null, at: now, idx: moved ? idx : prev.idx, back: 0 });
     }
     for (const k of [...track.keys()]) if (!seen.has(k)) track.delete(k);
+    // 받아들인 좌표를 지도 탭과 같은 움직임 계산(klidlive.js)에 넘김: 자료가 오는 사이에도 노선 선을 따라 매초 앞으로
+    for (const b of pos.buses || []) {
+      const t = track.get(b.vehicleNo);
+      if (t) live.update(b.vehicleNo, { lat: t.a.raw[0], lng: t.a.raw[1], at: b.dataAt || t.at, spd: b.spd, dir: b.dir });
+    }
+    live.keep(new Set(track.keys()));
   };
-  /** 지금 보일 자리: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)를 그린 노선 선 위로 */
-  const busXY = (b) => { const t = track.get(b.vehicleNo); return onLine(t ? t.a.raw : [b.lat, b.lng]); };
+  // 지도 탭은 버스를 노선 선 따라 매초 앞으로 그리는데 노선 화면은 받은 자리에 세워 둬서, 지도에서 움직이던 버스를 누르면 노선 화면에선 멈춰 보였음 (사용자 보고 2026-12-09)
+  const live = liveTracker();
+  let liveLine = null, liveLineOf = null;
+  /** 지금 보일 자리: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)에서 노선 선(도로 모양)을 따라 앞으로 간 곳을 그린 노선 선 위로 */
+  const busXY = (b) => {
+    const t = track.get(b.vehicleNo);
+    if (!t) return onLine([b.lat, b.lng]);
+    if (road && liveLineOf !== road) { liveLineOf = road; liveLine = lineOf(road); }
+    const q = live.pos(b.vehicleNo, road ? liveLine : null);
+    return onLine(q ? [q.lat, q.lng] : t.a.raw);
+  };
   const ON_LINE_M = 100;
   /** 점을 그린 노선 선(drawn) 위 가장 가까운 곳으로. 선이 없거나 [ON_LINE_M] 넘게 멀면 그대로 */
   const onLine = (p) => {
@@ -633,7 +704,7 @@ export function routeScreen(root, p, ctx) {
     // 다른 정류장·지하철역 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
     const mine = new Set(r.stops.map((s) => s.id && B.legacyId(s.id)).filter(Boolean));
     const others = thinDots([
-      ...near.stations.map((g, i) => { const at = stationAt(g); return { id: "ost:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 7, label: z0 >= 14 ? g.name + "역" : null }; }),
+      ...near.stations.map((g, i) => { const at = stationAt(g); return { id: "ost:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 8, station: true, label: z0 >= 14 ? g.name + "역" : null }; }),
       ...near.stops.filter((s) => !mine.has(B.legacyId(s.id))).map((s) => ({ id: "os:" + s.id, lat: s.lat, lng: s.lng, color: BUS_STOP_COLOR, ring: "#fff", r: 7, bus: true })),
     ], MapView.metersPerPx());
     const dots = [...others, ...(traffic ? traffic.dots() : []), ...(road ? lineArrows(drawn) : [])];
@@ -661,7 +732,7 @@ export function routeScreen(root, p, ctx) {
     }
     MapView.dots(B.declutterCaptions(dots, MapView.zoom(), MapView.metersPerPx()), (d) => {
       // 레이어 점(돌발·자전거·주차장·편의시설·주유소·휴게소·CCTV): 지도 아래 카드 (topis.js card)
-      if (/^(acc|bike|park|pl|cctv|rest|gas|st):/.test(d.id) && traffic && layerCard) {
+      if (/^(acc|ev|rk|sg|dam|rv|fy|wr|bike|park|pl|cctv|rest|gas|st|bd):/.test(d.id) && traffic && layerCard) {
         const asked = ++cardSeq;
         const show = (h) => { if (!h || asked !== cardSeq || !layerCard) return; layerCard.innerHTML = h + `<button class="link">닫기</button>`; layerCard.style.display = "flex"; layerCard.querySelector("button.link:last-child").onclick = () => { layerCard.style.display = "none"; }; };
         show(traffic.card(d.id, show));
@@ -686,13 +757,14 @@ export function routeScreen(root, p, ctx) {
       r.sum && B.inService(r.sum.first, r.sum.last, B.kstMinute()) ? `실시간 위치가 들어오지 않아요 · 시간표상 운행 시간이에요 (${B.planText({ first: r.sum.first, last: r.sum.last }, 0).startsWith("하루") ? B.planText({ first: r.sum.first, last: r.sum.last }, 0) : r.sum.first + "~" + r.sum.last})` :
       "지금 운행 중인 버스가 없어요";
     const s = r.sum;
-    const plan = B.planText(s, isoDay());
+    const plan = B.planText(s, scheduleDay());
     const list = root.querySelector("#stops");
     // 들어온 정류장까지 오는 버스: "3정류장 전 · 5분 후" (앞 두 대, 걸리는 시간은 정류장 시간표와 같은 거리 어림)
-    let come = "";
+    let come = "", aways = null;
     const fi = p.from ? r.stops.findIndex((st) => st.id && B.legacyId(st.id) === B.legacyId(p.from)) : -1;
     if (fi >= 0 && pos && pos.buses) {
       const ids = new Set([r.stops[fi].id]);
+      if (pos.state === "ok") aways = pos.buses.map((b) => stopIdx(b)).filter((i) => i >= 0 && i <= fi).map((i) => fi - i);
       const near = pos.buses.map((b) => stopIdx(b)).filter((i) => i >= 0 && i <= fi)
         .map((i) => ({ n: fi - i, m: i === fi ? 0 : B.offsetMinutes(r.stops, ids, i) ?? 0 }))
         .sort((x, y) => x.m - y.m).slice(0, 2);
@@ -706,13 +778,13 @@ export function routeScreen(root, p, ctx) {
     const saved = fi >= 0 && STOP_LIVE.get(B.legacyId(p.from));
     if (saved) {
       const mine = saved.list.filter((a) => (a.routeId ? B.legacyId(a.routeId) === B.legacyId(r.id || p.id) : a.routeNo === (p.no || r.no)));
-      const official = B.officialHeadline(r.stops[fi].name, mine, Math.floor((Date.now() - saved.at) / 1000));
+      const official = B.officialHeadline(r.stops[fi].name, mine, Math.floor((Date.now() - saved.at) / 1000), aways);
       if (official) come = official;
     }
     // 버스 몰림·빈 구간 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)
     let spacing = "";
     if ((pos?.buses || []).length >= 2) {
-      const sp = B.busSpacing(r.stops, pos.buses.map((b) => stopIdx(b)), B.intervalOn(r.sum || {}, isoDay()));
+      const sp = B.busSpacing(r.stops, pos.buses.map((b) => stopIdx(b)), B.intervalOn(r.sum || {}, scheduleDay()));
       // 셋 넘게 붙어 다니면 이웃한 쌍이 여럿이라 같은 정류장 이름이 겹침 → 정류장마다 한 번, 대수는 붙은 만큼
       const near = new Map();
       for (const x of sp.bunched) { const k = r.stops[x.j].name; near.set(k, (near.get(k) || 1) + 1); }
@@ -784,7 +856,8 @@ export function routeScreen(root, p, ctx) {
     ctx.useMap(root.querySelector(".map-slot"));
     layerCard = document.createElement("div");
     layerCard.className = "side-card";
-    root.querySelector(".map-slot")?.appendChild(layerCard);
+    // 넓은 화면은 지도가 오른쪽(#side)에 있고 지도 자리는 숨겨져 카드가 안 보였음 → 지도 쪽에
+    (isWide() ? document.getElementById("side") : root.querySelector(".map-slot"))?.appendChild(layerCard);
     traffic = trafficLayer(() => { if (alive) drawMap(); });
     timers.push(() => { traffic?.destroy(); traffic = null; layerCard?.remove(); layerCard = null; });
     drawList(); drawMap();
@@ -833,7 +906,13 @@ export function routeScreen(root, p, ctx) {
       learn(); drawList(); drawMap();
       return got.state !== "failed";
     }
+    // 지도가 받아 둔 지역 전체 위치(초정밀 버스, 목포·춘천 등)에 이 노선 버스가 있으면 TAGO 답을 기다리지 않고 먼저 그림
+    if (!pos) { const k = await B.klidMemoPositions(r).catch(() => null); if (k && alive && !pos) pos = { ...k, at: Date.now() }; }
+    if (pos) { learn(); drawList(); drawMap(); }
     const poll = livePoll(tick, BUS_POS_MS);
+    // 버스를 매초 다시 그림 (좌표가 있는 버스가 있고 화면이 보일 때만)
+    const moveTimer = setInterval(() => { if (alive && road && !document.hidden && (pos?.buses || []).some((b) => b.lat != null)) drawMap(); }, 1000);
+    timers.push(() => clearInterval(moveTimer));
     tickNow = () => poll.now();
     timers.push(() => poll.stop());
   };

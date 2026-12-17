@@ -149,7 +149,7 @@ export function fixStopsScreen(root, p, ctx) {
       // 이 정류장에 서는 버스 (누르면 그 노선 모양 고치기)
       const got = buses.get(sel.id);
       const list = (got && got.length ? got : routes || []).slice().sort((a, b) => String(a.no).localeCompare(String(b.no), "ko", { numeric: true }));
-      if (list.length) h += `<p class="note">이 정류장에 서는 버스 ${list.length}개 · 누르면 노선 모양 고치기</p><div class="toolrow">${list.map((r) => `<button class="link" title="${esc([r.start, r.end].filter(Boolean).join(" → "))}" ${act(() => openRoute(r.id, r.city || sel.city, r.no))}>${esc(r.no)}</button>`).join("")}</div>`;
+      if (list.length) h += `<p class="note">이 정류장에 서는 버스 ${list.length}개 · 누르면 노선 모양 고치기 · 옆으로 밀어서 더 보기</p><div class="toolrow chiprow">${list.map((r) => `<button class="link" title="${esc([r.start, r.end].filter(Boolean).join(" → "))}" ${act(() => openRoute(r.id, r.city || sel.city, r.no))}>${esc(r.no)}</button>`).join("")}</div>`;
       else h += `<p class="note">${got || routes ? "서는 버스 정보가 없어요." : "서는 버스 찾는 중..."}</p>`;
     }
     h += `<div class="toolrow"><span class="grow muted">${moves.size ? `${moves.size}곳 옮김 (저장 전)` : ""}</span>

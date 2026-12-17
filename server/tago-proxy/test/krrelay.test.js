@@ -158,9 +158,12 @@ test("노트북 중계가 타볼까 예약 작업을 부름 (POST /w/cron, X-Cro
 test("브이월드도 국내 중계로 (Cloudflare 에서 막힘), 다른 곳은 안 됨", async () => {
   const { RELAY_HOSTS } = await import("../src/krrelay.js");
   assert.ok(RELAY_HOSTS.has("api.vworld.kr"));
-  assert.ok(RELAY_HOSTS.has("bus.jeju.go.kr"));   // 제주 버스정보도 Cloudflare 에서 504
+  assert.ok(RELAY_HOSTS.has("bus.jeju.go.kr"));
+  assert.ok(RELAY_HOSTS.has("www.utic.go.kr"));   // 제주 버스정보도 Cloudflare 에서 504
   assert.equal(allowedTarget("https://bus.jeju.go.kr/data/schedule/downScheduleExcel?gscheduleId=1"), true);
   assert.equal(allowedTarget("https://api.vworld.kr/req/search?x=1"), true);
+  assert.equal(allowedTarget("https://www.utic.go.kr/guide/imsOpenData.do?key=x"), true);   // 도시교통정보센터: 등록한 IP(집)에서만
+  assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do?key=x"), false);
   assert.equal(allowedTarget("https://www.opinet.co.kr/api/aroundAll.do"), false);
 });
 
@@ -228,4 +231,21 @@ test("D1 이 막혀도 중계 알림은 받고(200), 상태는 오류 없이 답
   assert.equal(reg.status, 200);
   const st = await handleRelay(new Request("https://x.dev/w/relay/status"), new URL("https://x.dev/w/relay/status"), env);
   assert.equal(st.status, 200);
+});
+
+test("중계: 국가교통정보센터는 CCTV 목록·돌발상황(9443 /cctvInfo·/eventInfo)만", () => {
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/cctvInfo?apiKey=x"), true);
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/eventInfo?apiKey=x"), true);
+  assert.equal(allowedTarget("https://openapi.its.go.kr:9443/trafficInfo?apiKey=x"), false);
+  assert.equal(allowedTarget("https://openapi.its.go.kr/cctvInfo"), false);
+  assert.equal(allowedTarget("http://openapi.its.go.kr:9443/cctvInfo"), false);
+  assert.equal(allowedTarget("https://apis.data.go.kr:9443/1613000/x"), false);
+});
+
+test("중계: UTIC 신호 계획은 http 이 길만", () => {
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo?serviceKey=x"), true);
+  assert.equal(allowedTarget("https://tsihub.utic.go.kr/tsi/api/PlanCrossRoadInfoService/getPlanCROPInfo"), false);
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr/tsi/admin"), false);
+  assert.equal(allowedTarget("http://tsihub.utic.go.kr:8080/tsi/api/PlanCrossRoadInfoService/x"), false);
+  assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do"), false);
 });

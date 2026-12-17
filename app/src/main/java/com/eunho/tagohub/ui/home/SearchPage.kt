@@ -100,7 +100,7 @@ private val CATEGORIES = listOf(
     Category("약국", "PM9", Icons.Filled.LocalPharmacy),
     Category("병원", "HP8", Icons.Filled.LocalHospital),
     Category("은행", "BK9", Icons.Filled.AccountBalance),
-)
+).filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.code) }
 
 /** 최근 기록 탭 */
 private enum class RecentTab(val label: String) { All("최근"), Place("장소"), Transit("대중교통"), Trip("길찾기") }

@@ -11,7 +11,10 @@
 # Cloudflare 토큰은 처음 한 번만 붙여 넣으면 이 Windows 계정으로만 풀리게 잠가(DPAPI) %LOCALAPPDATA%\TagoHub\cf-token.dat 에 둠
 param([switch]$SkipSecrets, [switch]$ForceSecrets, [switch]$NewToken)
 $ErrorActionPreference = 'Continue'
-Set-Location $PSScriptRoot
+# 끝나면(실패해도) 실행한 폴더로 돌아감. 예전엔 server\tago-proxy 에 남아서 같은 명령(.\server\tago-proxy\deploy.ps1)을
+# 다시 치면 "인식되지 않습니다" 오류가 났음 (2026-12-07)
+Push-Location $PSScriptRoot
+try {
 $props = Join-Path $PSScriptRoot '..\..\local.properties'
 if (-not (Test-Path $props)) { throw 'local.properties 를 찾지 못했어요 (TagoHub 폴더에 있어야 함)' }
 
@@ -149,7 +152,7 @@ PutSecret 'APP_TOKEN' $appToken
 PutSecret 'DATA_GO_KR_KEY' $dataKey
 # 앱이 자리표시(TAGOHUB_<이름>)로 보내는 키들 (src/proxy.js 의 KEY_NAMES). 비어 있는 것은 건너뜀
 $fallback = @{ 'KLID_BUS_KEY' = 'TAGO_SERVICE_KEY'; 'KAC_API_KEY' = 'TAGO_SERVICE_KEY' }
-foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUBWAY_KEY', 'SEOUL_SIGNAL_KEY', 'EX_API_KEY', 'SEOUL_SUBWAY_KEY', 'KAKAO_REST_KEY', 'KMA_HUB_KEY', 'KEPCO_API_KEY', 'VWORLD_KEY', 'OPINET_KEY', 'DEV_IDS')) {
+foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUBWAY_KEY', 'SEOUL_SIGNAL_KEY', 'EX_API_KEY', 'SEOUL_SUBWAY_KEY', 'KAKAO_REST_KEY', 'KMA_HUB_KEY', 'KEPCO_API_KEY', 'VWORLD_KEY', 'OPINET_KEY', 'DEV_IDS', 'ITS_API_KEY', 'HRFCO_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'UTIC_API_KEY', 'SGIS_KEY', 'SGIS_SECRET')) {
     $v = Prop $name
     if (-not $v -and $fallback.ContainsKey($name)) { $v = Prop $fallback[$name] }
     if ($v) {
@@ -257,10 +260,31 @@ New-Item -ItemType Directory $dist | Out-Null
 Get-ChildItem (Join-Path $PSScriptRoot 'site') | Copy-Item -Destination $dist -Recurse -Force
 if (Test-Path (Join-Path $pub 'data')) { Copy-Item (Join-Path $pub 'data') -Destination $dist -Recurse -Force }
 Copy-Item (Join-Path $pub '_headers') -Destination $dist -Force
+# 표 자료(.tsv·.csv)는 text/plain 으로: Cloudflare 는 tsv·csv 를 압축하지 않아 원래 크기 그대로 나갔음
+# (지하철 열차 metro_trains.tsv 1.7MB → 압축 0.5MB, 기차 시간표 0.34MB → 0.07MB, 2026-12-08). 파일마다 한 줄씩 (Pages 규칙 100개 한도 안)
+$tables = @(Get-ChildItem (Join-Path $dist 'data\files') -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.tsv', '.csv' } | Sort-Object Name)
+if ($tables.Count -gt 0 -and $tables.Count -le 80) {
+    $rules = $tables | ForEach-Object { "/data/files/$($_.Name)`n  Content-Type: text/plain; charset=utf-8" }
+    [IO.File]::AppendAllText((Join-Path $dist '_headers'), "`n# 표 자료를 압축해 보내게 (deploy.ps1 이 붙임)`n" + ($rules -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+}
+# 화면 코드 미리 받기: js 파일이 서로 불러 4단계로 차례차례 받던 것을 처음에 한꺼번에 (모두 첫 화면에서 쓰는 파일)
+$indexPath = Join-Path $dist 'index.html'
+$preload = (Get-ChildItem (Join-Path $dist 'js') -Filter '*.js' -File | Where-Object { $_.Name -ne 'app.js' } | Sort-Object Name | ForEach-Object { "  <link rel=`"modulepreload`" href=`"js/$($_.Name)`">" }) -join "`n"
+$indexHtml = [IO.File]::ReadAllText($indexPath)
+$appTag = '  <script type="module" src="js/app.js"></script>'
+if ($indexHtml.Contains($appTag)) { [IO.File]::WriteAllText($indexPath, $indexHtml.Replace($appTag, $preload + "`n" + $appTag), (New-Object Text.UTF8Encoding $false)) }
+# 화면 파일 이름에 내용 해시를 붙여 dist/a/ 에 (tools/hash_assets.py): 브라우저·서비스 워커(site/sw.js)가 오래 저장해 두고 바로 씀.
+# 못 하면 배포를 멈춤 (index.html 이 없는 파일을 가리키면 화면이 안 열리므로)
+if ($py) {
+    & $py (Join-Path $PSScriptRoot 'tools\hash_assets.py') $dist
+    if ($LASTEXITCODE -ne 0) { Write-Host '  화면 파일 이름 바꾸기에 실패해 배포를 멈췄어요. 아무것도 올리지 않았어요.' -ForegroundColor Red; exit 1 }
+} else { Write-Host '  파이썬이 없어 화면 파일을 해시 이름으로 바꾸지 못했어요 (예전처럼 js/ 를 늘 새로 확인)' -ForegroundColor Yellow }
 Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
 [IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`nwindow.TAGOHUB_KAKAO_JS_KEY = `"$jsKey`";`n", (New-Object Text.UTF8Encoding $false))
 # Pages 설정 (데이터베이스 번호가 들어가 저장소에는 안 올림: .gitignore)
 $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompatibility_date = `"2025-10-01`"`n"
+# OSRM 공개 시험 서버(router.project-osrm.org)에 노선 모양을 묻지 않음: 이용 정책상 서비스용이 아님 (src/shape.js noOsrm, 2026-12-09)
+$ptoml += "`n[vars]`nOSRM_OFF = `"1`"`n"
 if ($db -and $db.uuid) { $ptoml += "`n[[d1_databases]]`nbinding = `"DB`"`ndatabase_name = `"tagohub-log`"`ndatabase_id = `"$($db.uuid)`"`n" }
 [IO.File]::WriteAllText((Join-Path $pagesRoot 'wrangler.toml'), $ptoml, (New-Object Text.UTF8Encoding $false))
 # 올리기: "Deployment complete" 가 안 나오면(Cloudflare 연결이 끊기는 등) 30초 쉬고 두 번 더. 예전엔 실패해도 끝에 "상태: ok" 라고 나왔음
@@ -285,3 +309,6 @@ if (-not $deployed) {
 Start-Sleep -Seconds 3
 try { $h = (Invoke-WebRequest "$pagesUrl/health" -UseBasicParsing).Content } catch { $h = $_.Exception.Message }
 Write-Host "끝: $pagesUrl (상태: $h)"
+} finally {
+    Pop-Location
+}

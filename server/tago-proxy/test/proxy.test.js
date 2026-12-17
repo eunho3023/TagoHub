@@ -337,6 +337,8 @@ import { ovWebRequest, cctvRows, kakaoWebRequest as kakaoWebRequest2, webRequest
 test("웹 CCTV 목록: 고속도로·국도 파일만, XML 을 [이름, 위도, 경도, 주소]로", () => {
   assert.deepEqual(ovWebRequest("/w/ov/cctv/ex"), { file: "ov_its_cctv_ex.xml.gz", type: "ex", ttl: 600 });
   assert.equal(ovWebRequest("/w/ov/cctv/x"), null);
+  assert.deepEqual(ovWebRequest("/w/ov/train/delays"), { file: "train_delays.json.gz", json: true, ttl: 3600 });
+  assert.equal(ovWebRequest("/w/ov/train/delays.json"), null);
   assert.equal(ovWebRequest("/w/ov/../ov_meta.json"), null);
   const xml = "<response><data><cctvurl>http://a.kr/1/x+y==</cctvurl><coordy>37.4067123</coordy><cctvname>[경부선] 판교</cctvname><coordx>127.097</coordx></data>" +
     "<data><cctvurl></cctvurl><coordy>37.1</coordy><coordx>127.1</coordx><cctvname>주소 없음</cctvname></data>" +
@@ -352,4 +354,19 @@ test("웹 여객선 운항: 날짜만 받고 JSON 으로", () => {
   const r = webRequest2("/w/dg/B554035/oprt-schd-info-v2/get-oprt-schd-info-v2", "?rlvtYmd=20261122&serviceKey=evil");
   assert.equal(r.search, "?rlvtYmd=20261122&pageNo=1&numOfRows=1000&dataType=JSON");
   assert.equal(webRequest2("/w/dg/B554035/oprt-schd-info-v2/get-oprt-schd-info-v2", "?rlvtYmd=2026-11-22"), null);
+});
+
+test("웹 CCTV 새 영상 주소: 그 CCTV 둘레만 9443 으로 묻고, 같은 이름(없으면 가까운 것)의 주소를 https 로", async () => {
+  const { cctvFreshRequest, pickCctvUrl } = await import("../src/proxy.js");
+  const r = cctvFreshRequest("?type=ex&lat=37.4067&lng=127.097&name=" + encodeURIComponent("[수도권제1순환선] 판교분기점"), "K");
+  assert.match(r.url, /^https:\/\/openapi\.its\.go\.kr:9443\/cctvInfo\?apiKey=K&type=ex&cctvType=1&minX=127\.09620&maxX=127\.09780/);
+  assert.equal(r.name, "[수도권제1순환선] 판교분기점");
+  assert.equal(cctvFreshRequest("?type=ex&lat=37.4&lng=127.0", ""), null);          // 키 없음
+  assert.equal(cctvFreshRequest("?type=zz&lat=37.4&lng=127.0", "K"), null);         // 종류 틀림
+  assert.equal(cctvFreshRequest("?type=its&lat=10&lng=127.0", "K"), null);          // 나라 밖
+  const xml = "<data><cctvname>가</cctvname><coordx>127.0950</coordx><coordy>37.4060</coordy><cctvurl>http://cctvsec.ktict.co.kr/1/aa</cctvurl></data>"
+    + "<data><cctvname>[수도권제1순환선] 판교분기점</cctvname><coordx>127.097</coordx><coordy>37.4067</coordy><cctvurl>http://cctvsec.ktict.co.kr/1/bb</cctvurl></data>";
+  assert.equal(pickCctvUrl(xml, "[수도권제1순환선] 판교분기점", 37.4067, 127.097), "https://cctvsec.ktict.co.kr/1/bb");
+  assert.equal(pickCctvUrl(xml, "없는 이름", 37.406, 127.0951), "https://cctvsec.ktict.co.kr/1/aa");
+  assert.equal(pickCctvUrl("<x/>", "가", 37.4, 127.0), null);
 });

@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        com.eunho.tagohub.ui.common.Ads.release(this)
         // 뒤로 가기 등으로 앱을 끝낼 때는 경로 안내도 끝냄 (홈 버튼·화면 회전은 해당 없음: 안내는 계속)
         if (isFinishing && !isChangingConfigurations && com.eunho.tagohub.guidance.DriveGuidance.active.value) {
             com.eunho.tagohub.guidance.DriveGuidance.stop(applicationContext)
@@ -42,6 +43,7 @@ class MainActivity : ComponentActivity() {
         // 앱이 비정상 종료되면 원인을 저장해 둠 (더보기 → 최근 오류)
         com.eunho.tagohub.data.CrashLog.install(applicationContext)
         com.eunho.tagohub.core.DevMode.init(applicationContext)
+        com.eunho.tagohub.ui.common.Ads.init(this)
         enableEdgeToEdge()
         // 전국 정류장 DB 를 화면 그리기와 동시에 준비 (첫 실행 때만 복사, 이후엔 바로 열림)
         // 즐겨찾기·설정을 계정에 맞춰 둠 (로그인·네트워크가 안 되면 조용히 건너뜀)

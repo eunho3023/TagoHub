@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -13,7 +13,9 @@ import { noteInterest, pollCron, pollStatus } from "./poll.js";
 import { handleJeonjuTime, handleBusTime } from "./timetable.js";
 import { handleReport } from "./report.js";
 import { handleEdits } from "./edits.js";
+import { handleTimefix } from "./timefix.js";
 import { handleNotices } from "./notices.js";
+import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
@@ -36,6 +38,8 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   // upstreamFetch 는 apis.data.go.kr 만 중계로 보내고 나머지는 바로 물음
   const viaRelay = fetcher === fetch ? (u, i) => upstreamFetch(u, i || {}, env) : fetcher;
   if (await healthDue(env, now).catch(() => false)) return { health: await healthCron(env, viaRelay).catch(() => null) != null };
+  // 뉴스 공지 후보 → 관리자 텔레그램 알림 (src/newsalert.js, 30분에 한 번, 그 번엔 이것만: 바깥 요청 15번 남짓)
+  if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: String(e && e.message || e).slice(0, 80) })) };
   // 버스 위치 모으기·노선 모양 만들기도 중계를 거침: 바로 물어서 실패가 성공보다 많았음 (2026-11-23 bad 250, hits 240)
   await pollCron(env, viaRelay).catch(() => null);
   await shapeCron(env, viaRelay).catch(() => null);
@@ -89,6 +93,31 @@ async function route(request, env, ctx) {
   }
 }
 
+/** 묶어 묻기 (/w/batch): 한 번에 이만큼까지. 하나가 바깥에 2~4번(저장소 확인·중계·저장) 물어서 한 요청의 바깥 요청 한도(50) 안에 들게 */
+export const BATCH_MAX = 8;
+/** 묶어 물어도 되는 길: 버스 도착·위치(/w/bus/)와 공공데이터포털(/w/dg/) GET 만 */
+export const batchable = (p) => typeof p === "string" && /^\/w\/(bus|dg)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
+/**
+ * 웹 묶어 묻기 (/w/batch?p=/w/bus/…&p=/w/dg/…, 화면 core.js getText): 지도에 보이는 노선 40개 버스 위치를 15초마다 하나씩 물어
+ * 대전 지도를 가만히 둬도 20초에 52번 요청했음 (2026-12-10). 같은 서버 길을 안에서 차례로 불러 [{s: 상태, t: 글}] 로 돌려줌.
+ * 하나하나는 따로 물을 때와 똑같이 처리(주소마다 분당 한도·저장 포함). 안에서 예외가 나면 s: 0 (화면이 그것만 따로 다시 물음)
+ */
+async function webBatch(request, url, env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...WEB_HEADERS };
+  const ps = url.searchParams.getAll("p");
+  if (!ps.length || ps.length > BATCH_MAX || !ps.every(batchable)) return new Response(JSON.stringify({ message: "bad" }), { status: 400, headers });
+  const out = await Promise.all(ps.map(async (p) => {
+    try {
+      const sub = new Request(url.origin + p, { headers: request.headers });
+      const res = await web(sub, new URL(sub.url), env, ctx);
+      return { s: res.status, t: await res.text() };
+    } catch (e) {
+      return { s: 0, t: "" };
+    }
+  }));
+  return new Response(JSON.stringify(out), { headers });
+}
+
 const WEB_HEADERS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type, X-TagoHub-Admin, Authorization" };
 
 /** 웹 버전: 토큰 없이 실시간 버스 도착·위치만 (proxy.js webRequest), 주소(IP)마다 분당 요청 수 제한 */
@@ -120,6 +149,16 @@ async function web(request, url, env, ctx) {
     }
     return handleEdits(request, env, ctx, url.pathname);
   }
+  // 시간표 고치기 제안 (src/timefix.js): 아무나 제안, 관리자가 승인. 보내기(POST)는 주소마다 분당 제한
+  if (url.pathname === "/w/timefix" || url.pathname === "/w/timefix/review") {
+    if (request.method === "POST" && env.WEB_LIMIT) {
+      const { success } = await env.WEB_LIMIT.limit({ key: "timefix:" + (request.headers.get("CF-Connecting-IP") || "unknown") });
+      if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
+    }
+    return handleTimefix(request, env, ctx, url.pathname);
+  }
+  // 공지 후보 (src/newsalert.js): 관리자만, 뉴스에서 찾은 교통 파업·운행 중단
+  if (url.pathname === "/w/notices/candidates") return handleCandidates(request, env, ctx);
   // 공지사항 (src/notices.js): 관리자가 웹에서 쓰고 고침. 쓰기(POST)는 주소마다 분당 제한
   if (url.pathname === "/w/notices") {
     if (request.method === "POST" && env.WEB_LIMIT) {
@@ -129,6 +168,7 @@ async function web(request, url, env, ctx) {
     return handleNotices(request, env);
   }
   if (request.method !== "GET") return new Response("GET only", { status: 405, headers: WEB_HEADERS });
+  if (url.pathname === "/w/batch") return webBatch(request, url, env, ctx);
   // 자료 제공처 연결 상태 (src/health.js, 30분마다 확인한 기록)
   if (url.pathname === "/w/health") return handleHealth(env);
   if (env.WEB_LIMIT && (url.pathname.startsWith("/w/shape/") || url.pathname.startsWith("/w/log/") || url.pathname.startsWith("/w/poll/") || url.pathname.startsWith("/w/gps/") || url.pathname.startsWith("/w/topis/"))) {
@@ -150,6 +190,7 @@ async function web(request, url, env, ctx) {
     return new Response(JSON.stringify(body), { headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   }
   if (url.pathname === "/w/poll/status") return new Response(JSON.stringify(await pollStatus(env)), { headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
+  if (url.pathname === "/w/ex/flow") return exFlowWeb(env, ctx);
   if (url.pathname.startsWith("/w/ex/")) return exWeb(request, url, env, ctx);
   // 서울시 교통정보(TOPIS): 실시간 도로 소통·돌발·교통량 (src/seoultraffic.js)
   if (url.pathname.startsWith("/w/topis/")) return handleSeoulTraffic(url, env, ctx);
@@ -160,10 +201,17 @@ async function web(request, url, env, ctx) {
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
     return handlePub(request, url, env, ctx, { fetcher: (u, i) => upstreamFetch(u, i || {}, env), limit: env.WEB_LIMIT ? async () => (await env.WEB_LIMIT.limit({ key: "pub:" + ip })).success : null });
   }
+  if (url.pathname === "/w/ov/cctv/fresh") return cctvFresh(request, url, env, ctx);
+  if (url.pathname === "/w/its/event") return itsEventWeb(request, env, ctx);
+  if (url.pathname === "/w/utic/risk") return uticRiskWeb(env, ctx);
+  if (url.pathname === "/w/utic/sigplan") return sigPlanWeb(url, env, ctx);
+  if (url.pathname === "/w/dam") return hrfcoWeb(env, ctx, "dam", damMerge);
+  if (url.pathname === "/w/river") return hrfcoWeb(env, ctx, "waterlevel", riverMerge);
   if (url.pathname.startsWith("/w/ov/")) return ovWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/kac/")) return kacWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/signal/")) return signalWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/klid/")) return klidWeb(request, url, env, ctx);
+  if (url.pathname.startsWith("/w/tsbis/")) return tsbisWeb(request, url, env, ctx);
   // 지자체 공식 배차시간표 (전주·울산·천안·창원·대구·제주·진주·구미 버스정보 사이트, src/timetable.js)
   if (url.pathname.startsWith("/w/bus/jeonju/time/")) return handleJeonjuTime(url.pathname.slice("/w/bus/jeonju/time/".length), ctx);
   if (url.pathname.startsWith("/w/bus/time/")) { const [area, id] = url.pathname.slice("/w/bus/time/".length).split("/"); return handleBusTime(area, id, ctx, area === "jeju" ? (u, i) => upstreamFetch(u, i || {}, env) : fetch, url.searchParams.get("no")); }   // 제주만 국내 중계로 (Cloudflare 에서 바로 물으면 504)
@@ -359,6 +407,24 @@ async function cachedJson(request, env, ctx, cacheUrl, upstream, ttl, ok, extraH
   return stored;
 }
 
+/** 웹 고속도로 소통: 전국 구간 소통을 받아 검지기별 등급·속도로 줄여 2분 저장 (proxy.js exFlowCompact) */
+async function exFlowWeb(env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  const cache = caches.default, key = new Request("https://cache.tagohub/ex/flow");
+  const hit = await cache.match(key);
+  if (hit) { const out = new Response(hit.body, hit); out.headers.set("X-Cache", "HIT"); return out; }
+  if (!env.EX_API_KEY) return new Response("server key missing", { status: 500, headers });
+  try {
+    const res = await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env);
+    const body = JSON.stringify(exFlowCompact(await res.text()));
+    const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=120", "X-Cache": "MISS" } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch {
+    return new Response("{\"code\":\"ERROR\",\"message\":\"upstream fetch failed\"}", { status: 502, headers });
+  }
+}
+
 /** 웹 버전 한국도로공사: 허락한 기능만, 서버 키로 묻고 잠시 저장 (proxy.js exWebRequest) */
 async function exWeb(request, url, env, ctx) {
   const r = exWebRequest(url.pathname, url.search);
@@ -389,6 +455,149 @@ async function kakaoWeb(request, url, env, ctx) {
     (b) => /"(documents|routes|status)"\s*:/.test(b), { Authorization: "KakaoAK " + key });
 }
 
+/** 웹 CCTV 재생 직전 새 영상 주소 (proxy.js cctvFreshRequest): 국내 중계로 국가교통정보센터에 물어 {url} 을 5분 저장 */
+async function cctvFresh(request, url, env, ctx) {
+  const r = cctvFreshRequest(url.search, env.ITS_API_KEY);
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!r) return new Response(JSON.stringify({ url: null }), { status: 400, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/" + r.cacheKey + "?" + encodeURIComponent(r.name));
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  if (env.WEB_LIMIT) {
+    const { success } = await env.WEB_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+    if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
+  }
+  try {
+    const res = await upstreamFetch(r.url, {}, env);
+    const u = res.ok ? pickCctvUrl(await res.text(), r.name, r.lat, r.lng) : null;
+    if (!u) throw new Error("HTTP " + res.status);
+    const out = new Response(JSON.stringify({ url: u }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    return new Response(JSON.stringify({ url: null, message: String(e.message || e).slice(0, 80) }), { status: 502, headers });
+  }
+}
+
+/**
+ * 웹 지도 공사·사고·통제 (proxy.js itsEventRequest·itsEvents): 국내 중계로 국가교통정보센터 돌발상황을 전국 한 번에 받아
+ * {at, items:[…]} 로 5분 저장. 지도 범위는 화면이 거름 (전국 300건 남짓이라 나눠 묻는 것보다 한 번이 싸다)
+ */
+async function itsEventWeb(request, env, ctx) {
+  const r = itsEventRequest(env.ITS_API_KEY), u = uticRequest(env.UTIC_API_KEY, "incidents");
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!r && !u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/its/event/all3");
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  // 국가교통정보센터(고속도로·국도·일부 시군도) + UTIC 돌발정보(경찰청·지자체 시내 도로, 2026-12-10). 하나만 돼도 씀
+  const get = async (req, parse) => {
+    if (!req) return null;
+    const res = await upstreamFetch(req.url, {}, env);
+    const items = res.ok ? parse(await res.text()) : null;
+    if (!items) throw new Error("HTTP " + res.status);
+    return items;
+  };
+  const [its, utic] = await Promise.allSettled([get(r, itsEvents), get(u, uticEvents)]);
+  const items = [...(its.status === "fulfilled" && its.value ? its.value : []), ...(utic.status === "fulfilled" && utic.value ? utic.value : [])];
+  const bad = (x) => (x.status === "rejected" ? String(x.reason && x.reason.message || x.reason).slice(0, 60) : null);
+  const got = { its: its.status === "fulfilled" && its.value ? its.value.length : bad(its), utic: utic.status === "fulfilled" && utic.value ? utic.value.length : bad(utic) };
+  if (!items.length) return new Response(JSON.stringify({ at: null, items: [], got }), { status: 502, headers });
+  // 한쪽이 안 됐으면 1분만 저장 (곧 다시 물음)
+  const ttl = typeof got.its === "number" && (!u || typeof got.utic === "number") ? 300 : 60;
+  const out = new Response(JSON.stringify({ at: Date.now(), items, got }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + ttl } });
+  ctx.waitUntil(cache.put(key, out.clone()));
+  return out;
+}
+
+/** 웹 지도 도로 위험 (/w/utic/risk, proxy.js uticRisks): UTIC 도로위험상황예보 전국을 30분 저장 */
+async function uticRiskWeb(env, ctx) {
+  const u = uticRequest(env.UTIC_API_KEY, "risk");
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/utic/risk3");
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  try {
+    const res = await upstreamFetch(u.url, {}, env);
+    const items = res.ok ? uticRisks(await res.text()) : null;
+    // 빈 목록도 실패로 (저장하지 않음): 중계를 못 거치면 UTIC 가 "허용된 IP 아님"을 결과 없음처럼 줘서 30분 동안 빈 레이어였음 (2026-12-10)
+    if (!items || !items.length) throw new Error(items ? "empty" : "HTTP " + res.status);
+    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + u.ttl } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
+    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+  }
+}
+
+/**
+ * 웹 지도 교차로 신호 계획 (/w/utic/sigplan?r=L02&n=교차로이름&no=교차로번호, proxy.js sigPlanUrl·sigPlanRows, 화면 sigplan.js):
+ * 세 가지(시간대별 주기·현시, 요일 계획, 특수일 계획)를 이름으로 찾고 번호가 같은 줄만 {op, wd, hd} 로 6시간 저장 (UTIC 가 하루 한 번 갱신).
+ * 한 쪽 100줄까지라 쪽이 더 있으면 4쪽까지 더 받음. UTIC 는 등록한 IP 만 받아서 국내 중계로
+ */
+async function sigPlanWeb(url, env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  const r = url.searchParams.get("r") || "", n = (url.searchParams.get("n") || "").trim(), no = (url.searchParams.get("no") || "").trim();
+  if (!/^\d{1,6}$/.test(no) || !sigPlanUrl(env.UTIC_API_KEY, "op", r, n)) return new Response(JSON.stringify({ message: "bad" }), { status: env.UTIC_API_KEY ? 400 : 503, headers });
+  const cache = caches.default, key = new Request(`https://cache.tagohub/utic/sigplan/${r}/${no}`);
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  const one = async (op) => {
+    const get = async (page) => {
+      const res = await upstreamFetch(sigPlanUrl(env.UTIC_API_KEY, op, r, n, page), {}, env);
+      const v = res.ok ? sigPlanRows(await res.text(), no) : null;
+      if (!v) throw new Error("HTTP " + res.status);
+      return v;
+    };
+    const first = await get(1);
+    const more = await Promise.all(Array.from({ length: Math.min(first.pages, 5) - 1 }, (_, i) => get(i + 2)));
+    return [first, ...more].flatMap((v) => v.rows);
+  };
+  try {
+    const [op, wd, hd] = await Promise.all(Object.keys(SIGNAL_OPS).map(one));
+    // 계획 줄이 없으면 저장은 짧게 (이름이 바뀌었거나 잠깐 빈 답)
+    const out = new Response(JSON.stringify({ at: Date.now(), op, wd, hd }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + (op.length ? 21600 : 600) } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
+    return new Response(JSON.stringify({ message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+  }
+}
+
+/**
+ * 웹 지도 댐 방류(/w/dam)·하천 수위(/w/river) (proxy.js hrfcoRequests·damMerge·riverMerge): 한강홍수통제소 [kind] 정보(하루 저장)와
+ * 10분 자료를 [merge] 로 합쳐 {at, items:[…]} 로 10분 저장. 키가 주소 안에 있어 오류 글에도 주소는 쓰지 않음
+ */
+async function hrfcoWeb(env, ctx, kind, merge) {
+  const r = hrfcoRequests(env.HRFCO_API_KEY, kind);
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  if (!r) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
+  const cache = caches.default, key = new Request(`https://cache.tagohub/${kind}/now2`), infoKey = new Request(`https://cache.tagohub/${kind}/info`);
+  const hit = await cache.match(key);
+  if (hit) return new Response(hit.body, hit);
+  try {
+    const get = async (u) => { const res = await upstreamFetch(u, {}, env); if (!res.ok) throw new Error("HTTP " + res.status); return res.text(); };
+    const infoHit = await cache.match(infoKey);
+    const [info, list] = await Promise.all([infoHit ? infoHit.text() : get(r.info), get(r.list)]);
+    const items = merge(info, list);
+    if (!items || !items.length) throw new Error("bad data");
+    if (!infoHit) ctx.waitUntil(cache.put(infoKey, new Response(info, { headers: { "Cache-Control": "public, max-age=" + r.infoTtl } })));
+    // 받은 개수 [정보, 정보 중 빈 항목, 10분 자료, 그중 빈 항목]: Cloudflare 에서 받으면 절반이 빠지는 까닭을 보려고 (2026-12-09)
+    const cnt = (t) => { try { const c = JSON.parse(t).content || []; return [c.length, c.filter((x) => !x || typeof x !== "object").length]; } catch { return [-1, -1]; } };
+    const got = [...cnt(info), ...cnt(list)];
+    // 10분 자료가 바뀐 직후엔 관측소 절반만 채워져 있음 (2026-12-09 21:54 에 받은 21:50 자료 503곳/1000곳) → 그땐 2분만 저장
+    const ttl = items.length < (got[0] - got[1]) * 0.7 ? 120 : r.ttl;
+    const out = new Response(JSON.stringify({ at: Date.now(), got, items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + ttl } });
+    ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch (e) {
+    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+  }
+}
+
 /** 웹 버전 CCTV 목록 (proxy.js ovWebRequest): 집 PC 가 올린 전국 목록 파일을 받아 [[이름, 위도, 경도, 영상 주소]] 로 줄여 10분 저장 */
 const OV_RELEASE = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/";
 async function ovWeb(request, url, env, ctx) {
@@ -410,10 +619,11 @@ async function ovWeb(request, url, env, ctx) {
   try {
     const res = await fetch(OV_RELEASE + r.file, { headers: { "User-Agent": "TagoHub" } });
     if (!res.ok || !res.body) throw new Error("HTTP " + res.status);
-    const xml = await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).text();
-    const rows = cctvRows(xml);
-    if (!rows.length) throw new Error("empty");
-    const stored = new Response(JSON.stringify(rows), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
+    const text = await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).text();
+    // json: 받은 파일 그대로 (JSON 인지만 확인), 아니면 CCTV 목록 XML → [[이름, 위도, 경도, 영상 주소]]
+    const body = r.json ? JSON.stringify(JSON.parse(text)) : JSON.stringify(cctvRows(text));
+    if (body === "[]") throw new Error("empty");
+    const stored = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + r.ttl } });
     ctx.waitUntil(cache.put(key, stored.clone()));
     return stored;
   } catch (e) {
@@ -472,6 +682,14 @@ async function klidWeb(request, url, env, ctx) {
   const raw = env.KLID_BUS_KEY || env.DATA_GO_KR_KEY;
   const upstream = raw ? `https://apis.data.go.kr/B551982/rte/${r.op}?serviceKey=${encodeKey(raw)}&type=json&pageNo=${r.page}&numOfRows=1000&stdgCd=${r.code}` : null;
   return cachedJson(request, env, ctx, `https://cache.tagohub/klid/${r.op}/${r.code}/${r.page}`, upstream, r.ttl, (b) => /"resultCode"\s*:\s*"K0"/.test(b));
+}
+
+/** 교통안전공단 버스정보시스템 노선 버스 위치 (proxy.js tsbisWebRequest). 우리 앱 이름을 밝혀 물음, 정상(success true)만 저장 */
+async function tsbisWeb(request, url, env, ctx) {
+  const r = tsbisWebRequest(url.pathname);
+  if (!r) return new Response("not allowed", { status: 404, headers: WEB_HEADERS });
+  return cachedJson(request, env, ctx, "https://cache.tagohub/tsbis/vehicles/" + r.id, r.url, r.ttl, (b) => /"success"\s*:\s*true/.test(b),
+    { "User-Agent": "TagoHub/1.0 (bus info app; tabolkka.pages.dev)", Referer: "https://www.tsbis.kr/search" });
 }
 
 /** 웹 버전 실시간 신호등 (proxy.js signalWebRequest). 서울은 SEOUL_SIGNAL_KEY, 울산은 KLID_BUS_KEY(없으면 공공데이터포털 키) */

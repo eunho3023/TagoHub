@@ -1,4 +1,4 @@
-// 기차(서버에 올린 한국철도공사 시간표 + 국토교통부 종류·요금)와 고속·시외버스(국토교통부) 시간표.
+// 기차(서버에 올린 한국철도공사 시간표 + 국토교통부 종류·요금)와 고속·시외버스(국토교통부, 0편이면 국가교통DB 평일 기준) 시간표.
 // 앱 TimetablePane 처럼: 출발·도착은 빈칸에서 시작(직접 고른 것만), 아래 날짜와 "시간표 조회" 버튼, 그 아래 최근 조회.
 // 조회하면 구간 요약·수정, 날짜 막대(전날·다음날·달력), 편 목록.
 import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, storeGet, storeSet, tryLater, distText } from "./core.js";
@@ -6,6 +6,10 @@ import { locate } from "./geo.js";
 import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
+import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
+import { go } from "./nav.js";
+import * as Edits from "./edits.js";
+import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -171,18 +175,35 @@ export function tripList(root, list, now, row) {
 export const nowMin = (st) => { if (st.day) return -1; const t = seoulNow(); return t.h * 60 + t.mi; };
 
 // ── 기차 ──
-const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
+export const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
 let trainsP = null, stationsP = null;
 function trains() {
   if (!trainsP) trainsP = cachedText("data/files/train_timetable.tsv").then((t) => t.split("\n").map((l) => {
     const f = l.split("\t");
     if (f.length < 4 || !f[0].trim()) return null;
-    const stops = f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); const n = s.slice(0, i), m = parseInt(s.slice(i + 1), 10); return i > 0 && n.trim() && Number.isFinite(m) ? [n, m] : null; }).filter(Boolean);
+    // 다섯째 칸: 역마다 도착 분 (없으면 도착 = 출발) → [역, 출발분, 도착분]
+    const arrs = (f[4] || "").split(";").map((x) => parseInt(x, 10));
+    const stops = f[3].split(";").map((s, j) => { const i = s.lastIndexOf("@"); const n = s.slice(0, i), m = parseInt(s.slice(i + 1), 10); return i > 0 && n.trim() && Number.isFinite(m) ? [n, m, Number.isFinite(arrs[j]) && arrs[j] <= m ? arrs[j] : m] : null; }).filter(Boolean);
     return stops.length < 2 ? null : { no: f[0].trim(), kind: f[1].trim(), remark: f[2].trim(), stops, keys: stops.map((s) => norm(s[0])) };
   }).filter(Boolean));
   return trainsP;
 }
-function trainStations() {
+/**
+ * 승인된 기차 시간표 고침(edits.js trainFix: [[역, 도착|null, 출발|null], …])을 그 번호 열차에 씌움 (평일·토·일 모두).
+ * 시간표 화면·역 시간표·열차 정차역이 모두 이것을 씀
+ */
+export function withTrainFix(x) {
+  const f = Edits.trainFix(x.no);
+  if (!f) return x;
+  const stops = f.map(([n, a, d]) => [n, d ?? a, a ?? d]);
+  return { ...x, stops, keys: stops.map((s) => norm(s[0])), fixed: true };
+}
+/** 기차 시간표 (고친 것 반영) */
+export async function trainsNow() {
+  const [all] = await Promise.all([trains(), Edits.ready().catch(() => null)]);
+  return all.map(withTrainFix);
+}
+export function trainStations() {
   if (!stationsP) stationsP = Promise.all([trains(), cachedText("data/files/train_stations.tsv")]).then(([tr, t]) => {
     const known = new Set(tr.flatMap((x) => x.keys)), seen = new Set();
     return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NAT"))
@@ -190,7 +211,7 @@ function trainStations() {
   });
   return stationsP;
 }
-function runsOn(remark, d) {
+export function runsOn(remark, d) {
   const r = remark.replace(/^실적/, "");
   if (r === "평일") return d < 6;
   if (r === "토") return d === 6;
@@ -219,7 +240,7 @@ function directTrips(all, d, from, to) {
   return all.map((x) => {
     if (!runsOn(x.remark, d)) return null;
     const i = x.keys.indexOf(fk), j = x.keys.indexOf(tk);
-    return i < 0 || j <= i ? null : { no: x.no, kind: x.kind || null, depMin: x.stops[i][1], arrMin: x.stops[j][1], fare: null };
+    return i < 0 || j <= i ? null : { no: x.no, kind: x.kind || null, depMin: x.stops[i][1], arrMin: x.stops[j][2], fare: null };
   }).filter((x) => x && !seen.has(x.no + "|" + x.depMin) && seen.add(x.no + "|" + x.depMin)).sort((a, b) => a.depMin - b.depMin);
 }
 /** 환승역 후보 (앱 TrainTransfers.HUBS 와 같음): 노선이 갈라지는 큰 역 */
@@ -278,7 +299,7 @@ export function trainScreen(root, chipsHtml) {
     if (!train.dep || !train.arr) return;
     const t = dayOf(train), d = isoDay(t);
     let all = [];
-    try { all = await trains(); trips = directTrips(all, d, train.dep, train.arr); } catch (e) { failed = true; trips = []; }
+    try { all = await trainsNow(); trips = directTrips(all, d, train.dep, train.arr); } catch (e) { failed = true; trips = []; }
     // 직통이 없으면 환승 경로를 바로 찾아 줌 (앱과 같음)
     if (!failed && !trips.length) { transfers = trainTransfers(all, d, train.dep, train.arr); showTransfers = true; }
     draw();
@@ -300,8 +321,22 @@ export function trainScreen(root, chipsHtml) {
     }
   };
   const redraw = () => { if (train.searched && !train.editing) load(); else draw(); };
+  // 지도에서 누른 열차 (trainpick.js): 시간표 위에 카드로, 15초마다 지금 자리로 다시 (닫으면 시간표만)
+  const pickedHtml = () => {
+    const pk = pickedTrain();
+    if (!pk) return "";
+    let x = null;
+    try { x = pk.get(); } catch (e) { x = null; }
+    const ended = !x;
+    return sectionHead("지도에서 고른 열차") + `<div class="picked-train">${trainCardHtml(x || pk.snap, act)}${ended ? note("지금은 지도에서 이 열차를 찾지 못했어요 (운행이 끝났거나 자료가 바뀌었어요). 고른 때의 내용이에요.") : ""}` +
+      `<div class="flexrow"><button class="link" ${act(() => { history.back(); })}>지도로 돌아가기</button><button class="link" ${act(() => { clearTrain(); draw(); })}>닫기</button></div></div>`;
+  };
+  const pickTimer = setInterval(() => { if (alive && pickedTrain() && !train.editing && !document.hidden) draw(); }, 15000);
+  // 기차 탭에 있을 때 지도에서 다른 열차를 누르면 바로 (trainpick.js)
+  const onPick = () => { if (alive) draw(); };
+  window.addEventListener("trainpick", onPick);
   const transferHtml = () => {
-    if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trains(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
+    if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trainsNow(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
     if (!transfers.length) return note("환승 1회로 갈 수 있는 열차를 찾지 못했어요. 2회 이상 환승이 필요하거나 그날 운행이 없을 수 있어요.");
     const now = nowMin(train), leg = (x) => `${[x.kind, x.no].filter(Boolean).join(" ")} ${clock(x.depMin)}→${clock(x.arrMin)}`;
@@ -312,6 +347,7 @@ export function trainScreen(root, chipsHtml) {
   function draw() {
     if (!alive) return;
     let h = header("타볼까", "기차 시간표") + chipsHtml;
+    if (!train.editing) h += pickedHtml();
     if (train.editing) {
       const q = norm(train.q);
       const shown = stations.filter((s) => !q || norm(s.name).includes(q) || nameHit(s.name, q) || sidoMatch(s.region, q));
@@ -336,15 +372,18 @@ export function trainScreen(root, chipsHtml) {
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (failed) return done(note("시간표를 받지 못했어요. " + tryLater()));
     if (!trips.length) return done(note(`${train.dep} → ${train.arr} 그날 직통 열차가 시간표에 없어요`) + transferHtml());
-    const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)}</small></span>
+    // 역 시간표·열차 정차역 (사용자 요청 2026-12-10 "버스 시간표처럼 역 누르면 정차·출발 시간")
+    const dd = train.day || 0;
+    const stLinks = `<div class="flexrow"><button class="link pad" ${act(() => go("trainstation", train.dep, { day: dd }))}>${esc(train.dep)}역 시간표</button><button class="link pad" ${act(() => go("trainstation", train.arr, { day: dd }))}>${esc(train.arr)}역 시간표</button></div>`;
+    const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)} · <button class="link" ${act(() => go("traintrip", x.no, { day: dd }))}>정차역 ›</button></small></span>
       <span class="right"><b class="sm">${esc([x.kind, x.no].filter(Boolean).join(" "))}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done(r.html + transferHtml());
-    if (!showTransfers) r.after();
+    done(stLinks + r.html + transferHtml());
+    if (!showTransfers && !pickedTrain()) r.after();
   }
   train.searched && train.dep && train.arr ? load() : draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
   const offReturn = onReturn(() => { if (alive && failed) load(); });
-  return () => { alive = false; offReturn(); };
+  return () => { alive = false; offReturn(); clearInterval(pickTimer); window.removeEventListener("trainpick", onPick); };
 }
 
 // ── 고속·시외버스 ──
@@ -352,7 +391,7 @@ let termP = null;
 function terminals() {
   if (!termP) termP = cachedText("data/files/coach_terminals.tsv").then((t) => {
     const seen = new Set();
-    return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((x) => !seen.has(x.id) && seen.add(x.id));
+    return groupTerminals(t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((x) => !seen.has(x.id) && seen.add(x.id)));
   });
   return termP;
 }
@@ -362,10 +401,21 @@ async function suburbTerminals(q) {
   catch (e) { return []; }
 }
 const planMinute = (s) => { const d = (s || "").replace(/\D/g, ""); return d.length >= 12 ? +d.slice(8, 10) * 60 + +d.slice(10, 12) : null; };
+/**
+ * 묶인 터미널이면 출발·도착 코드 조합을 모두 물어 합침 (groupTerminals: 한 터미널이 노선마다 다른 코드라 맞는 조합에만 편이 있음).
+ * 조합이 모두 실패해야 실패 (하나라도 받으면 그것으로)
+ */
 async function coachTrips(dep, arr, day) {
   const path = express(dep) && express(arr) ? "w/dg/1613000/ExpBusInfo/GetStrtpntAlocFndExpbusInfo" : !express(dep) && !express(arr) ? "w/dg/1613000/SuburbsBusInfo/GetStrtpntAlocFndSuberbsBusInfo" : null;
   if (!path) return [];
-  const rows = xmlRows(await getText(path, { depTerminalId: dep.id, arrTerminalId: arr.id, depPlandTime: day }));
+  const groups = await terminals().catch(() => []);
+  const got = await Promise.allSettled(codePairs(idsOf(dep, groups), idsOf(arr, groups)).map(([d, a]) => coachPair(path, d, a, day)));
+  const ok = got.filter((g) => g.status === "fulfilled").map((g) => g.value);
+  if (!ok.length) throw (got[0] && got[0].reason) || new Error("no trips");
+  return mergeTrips(ok);
+}
+async function coachPair(path, depId, arrId, day) {
+  const rows = xmlRows(await getText(path, { depTerminalId: depId, arrTerminalId: arrId, depPlandTime: day }));
   const seen = new Set();
   return rows.map((r) => {
     const d = planMinute(r.depplandtime); if (d == null) return null;
@@ -373,17 +423,47 @@ async function coachTrips(dep, arr, day) {
     return { depMin: d, arrMin: a, grade: (r.gradenm || "").trim() || "일반", fare: parseInt(r.charge, 10) > 0 ? parseInt(r.charge, 10) : null };
   }).filter((x) => x && !seen.has(x.depMin + "|" + x.grade) && seen.add(x.depMin + "|" + x.grade)).sort((a, b) => a.depMin - b.depMin);
 }
+// 국토교통부가 0편이면(시외는 당일만·고속은 3일만 주고 빠진 터미널도 있음) 국가교통DB 평일 시간표 (coachweekday.js)
+let weekdayP = null;
+function weekdayDb() {
+  if (!weekdayP) weekdayP = cachedText("data/files/coach_weekday.tsv").then(parseWeekday).catch((e) => { weekdayP = null; throw e; });
+  return weekdayP;
+}
+async function coachWeekday(dep, arr) {
+  const db = await weekdayDb(), groups = await terminals().catch(() => []);
+  const all = codePairs(idsOf(dep, groups), idsOf(arr, groups)).flatMap(([d, a]) => weekdayTrips(db, d, a));
+  const seen = new Set();
+  return all.filter((x) => !seen.has(x.depMin + "|" + x.route) && seen.add(x.depMin + "|" + x.route)).sort((a, b) => a.depMin - b.depMin).map((x) => ({ depMin: x.depMin, arrMin: x.arrMin, grade: "평일 기준", fare: null, route: x.route, weekday: true }));
+}
+async function coachAll(dep, arr, day) {
+  let live = [], err = null;
+  try { live = await coachTrips(dep, arr, day); } catch (e) { err = e; }
+  if (live.length) return live;
+  let wk = [];
+  try { wk = await coachWeekday(dep, arr); } catch (e) { if (err) throw err; }
+  if (!wk.length && err) throw err;
+  return wk;
+}
 
 const coach = blank();
 export function coachScreen(root, chipsHtml) {
   const MAX = 30;
-  let alive = true, trips = null, failed = false, list = [], extra = [], seq = 0;
+  let alive = true, trips = null, failed = false, list = [], extra = [], seq = 0, wkDb = null, showAll = false, reachMemo = null;
   terminals().then((l) => { list = l; if (coach.editing) draw(); }).catch(() => {});
+  // 이어지는 곳만 보이기에 쓰는 평일 기준표 (못 받으면 거르지 않음)
+  weekdayDb().then((d) => { wkDb = d; if (alive && coach.editing) draw(); }).catch(() => {});
+  /** 지금 고르는 쪽에 보일 터미널 코드들 (반대쪽을 골랐고 그 터미널이 표에 있을 때만, 아니면 null) */
+  const reachSet = (other, forward) => {
+    if (!wkDb || !other || showAll) return null;
+    const ids = idsOf(other, list), k = (forward ? ">" : "<") + ids.join(",");
+    if (!reachMemo || reachMemo.k !== k) reachMemo = { k, v: reachable(wkDb, ids, forward) };
+    return reachMemo.v && reachMemo.v.size ? reachMemo.v : null;
+  };
   const search = () => { coach.searched = true; coach.editing = null; RecentRoutes.add("coach", coach.dep, coach.arr); load(); };
   const load = async () => {
     trips = null; failed = false; draw();
     if (!coach.dep || !coach.arr) return;
-    try { trips = await coachTrips(coach.dep, coach.arr, ymd(dayOf(coach))); } catch (e) { failed = true; trips = []; }
+    try { trips = await coachAll(coach.dep, coach.arr, ymd(dayOf(coach))); } catch (e) { failed = true; trips = []; }
     draw();
   };
   const redraw = () => { if (coach.searched && !coach.editing) load(); else draw(); };
@@ -391,15 +471,20 @@ export function coachScreen(root, chipsHtml) {
     if (!alive) return;
     let h = header("타볼까", "고속·시외버스 시간표") + chipsHtml;
     if (coach.editing) {
-      const q = coach.q.replace(/ /g, ""), other = coach.editing === "arr" ? coach.dep : null, seen = new Set();
-      const shown = [...list, ...extra].filter((x) => !seen.has(x.id) && seen.add(x.id))
-        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || express(x) === express(other));
+      const forward = coach.editing === "arr", other = forward ? coach.dep : coach.arr, q = coach.q.replace(/ /g, ""), seen = new Set();
+      const reach = reachSet(other, forward);
+      // 묶음의 코드가 하나라도 이미 나왔으면 뺌 (검색으로 더 받은 시외 터미널이 목록의 묶음과 겹칠 때)
+      const shown = [...list, ...groupTerminals(extra)].filter((x) => { const ids = x.ids || [x.id]; if (ids.some((i) => seen.has(i))) return false; ids.forEach((i) => seen.add(i)); return true; })
+        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || (express(x) === express(other) && x.id !== other.id))
+        .filter((x) => !reach || (x.ids || [x.id]).some((i) => reach.has(i)));
+      // 이어지는 곳만 보이는 중이면 알리고 모두 보기 (평일 기준표가 오래돼 빠진 노선이 있을 수 있음)
+      const reachNote = other && wkDb && (reach || showAll) ? `<p class="note">${reach ? `${esc(other.name)}${forward ? "에서 갈 수 있는" : "(으)로 올 수 있는"} 곳만 보여요 (${WEEKDAY_SOURCE} 노선) · ` : "모든 터미널을 보여요 · "}<button class="link" ${act(() => { showAll = !showAll; draw(); })}>${reach ? "모두 보기" : "갈 수 있는 곳만"}</button></p>` : "";
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
       const inp = drawPicker(root, coach, h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw), `<input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름·초성" value="${esc(coach.q)}" autocomplete="off">`,
-        `${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
+        `${reachNote}${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {
           if (coach.editing === "dep") { coach.dep = x; if (coach.arr && express(coach.arr) !== express(x)) coach.arr = null; coach.editing = coach.arr ? null : "arr"; }
           else { coach.arr = x; coach.editing = null; }
-          coach.q = ""; extra = []; coach.editing ? draw() : redraw();
+          coach.q = ""; extra = []; showAll = false; coach.editing ? draw() : redraw();
         })}><span class="grow"><b>${esc(x.name)}</b><small>${esc(pickSub(x.region, d))}</small></span><small class="blue">${express(x) ? "고속" : "시외"}</small></button>`, (x) => [x.lat, x.lng])}</div>`);
       if (inp) inp.oninput = () => {
         coach.q = inp.value; draw();
@@ -418,9 +503,10 @@ export function coachScreen(root, chipsHtml) {
     if (failed) return done(note("시간표를 받지 못했어요. " + tryLater()));
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (!trips.length) return done(note(`${coach.dep.name} → ${coach.arr.name} 그날 버스가 없어요`));
-    const r = tripList(root, trips, nowMin(coach), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + clock(x.arrMin) : ""}</b>${x.arrMin != null ? `<small>${duration(x.arrMin - x.depMin)}</small>` : ""}</span>
+    const wk = trips[0].weekday;
+    const r = tripList(root, trips, nowMin(coach), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + (x.weekday ? "약 " : "") + clock(x.arrMin) : ""}</b>${x.arrMin != null ? `<small>${x.weekday ? "약 " : ""}${duration(x.arrMin - x.depMin)}${x.route ? " · " + esc(x.route) : ""}</small>` : ""}</span>
       <span class="right"><b class="sm">${esc(x.grade)}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done(r.html);
+    done((wk ? note(`국토교통부 시간표에 이 날 편이 없어 ${WEEKDAY_SOURCE} 기준 시간표를 보여 드려요. 실제와 다를 수 있으니 터미널에 확인하세요.`) : "") + r.html);
     r.after();
   }
   coach.searched && coach.dep && coach.arr ? load() : draw();

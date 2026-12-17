@@ -49,4 +49,37 @@ class RouteApproachTest {
         val coming = m.mapNotNull { RouteLive.approach(it.fraction(0), 15, seg) }.sortedBy { it.sec }
         assertEquals(listOf(3, 7), coming.map { it.stops })   // 서로 다른 두 버스, 같은 값으로 겹치지 않음
     }
+
+    /** 시간으로만 움직이는 버스는 어림만으로 다음 정류장 "도착"이 되지 않고 "1정류장 전 · 곧 도착"에 머묾 */
+    @Test fun timedBusNeverArrivesByGuess() {
+        val m = RouteLive.Motion(4, null, sinceMs = 0, travelSec = 60.0, seenMs = 0)
+        val late = 10 * 60_000L   // 어림 시간을 한참 넘김
+        assertEquals(4f + RouteLive.TIMED_MAX.toFloat(), m.fraction(late), 1e-6f)
+        assertEquals("1정류장 전 · 곧 도착", RouteLive.approachText(RouteLive.approachAt(m, late, 5, seg)!!))
+    }
+
+    /** 위치가 고정인 버스도 위치 자료가 그대로인 동안 남은 시간은 줄어듦 (정류장 수는 그대로) */
+    @Test fun fixedBusCountsDown() {
+        val m = RouteLive.Motion(2, 2f, 0, 0.0, seenMs = 1_000L)
+        assertEquals(360.0, RouteLive.approachAt(m, 1_000L, 5, seg)!!.sec, 1e-9)
+        val later = RouteLive.approachAt(m, 1_000L + 100_000L, 5, seg)!!
+        assertEquals(3, later.stops)
+        assertEquals(260.0, later.sec, 1e-9)
+        assertEquals(0.0, RouteLive.approachAt(m, 1_000L + 1_000_000L, 5, seg)!!.sec, 1e-9)
+        // 정류장에 와 있는 버스는 그대로 "도착"
+        assertEquals("도착", RouteLive.approachText(RouteLive.approachAt(m, 1_000_000L, 2, seg)!!))
+    }
+
+    /** 정류장 사이가 먼 외곽 구간은 시내보다 빠르게, 거리가 길수록 시간은 늘 늘어남 */
+    @Test fun openRoadSegmentsAreFaster() {
+        val tp = com.eunho.tagohub.data.TripPlanner
+        assertEquals(400.0 / tp.BUS_M_PER_MIN, tp.segmentDriveMinutes(400.0), 1e-9)
+        assertEquals(3000.0 / tp.OPEN_ROAD_M_PER_MIN, tp.segmentDriveMinutes(3000.0), 1e-9)
+        var prev = 0.0
+        for (m in 0..5000 step 50) {
+            val v = tp.segmentDriveMinutes(m.toDouble())
+            assert(v >= prev) { "${m}m: $v < $prev" }
+            prev = v
+        }
+    }
 }

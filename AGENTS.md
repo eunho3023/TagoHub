@@ -56,7 +56,8 @@ Co-authored-by: Manus <dev-agent@manus.ai>
 
 | 대상 | 명령 |
 |---|---|
-| 웹 | `node --check web/static/app.js` |
+| 웹·중계 서버 | `server/tago-proxy` 에서 `npm test` (웹 화면은 `site/js`, 서버는 `src`) |
+| 웹 자료 | `python pipeline/test_build_web_data.py` (자료를 바꿨을 때) |
 | 앱 | `./gradlew :app:compileDebugKotlin` (JDK 17 + Android SDK, `google-services.json` 필요) |
 | 커밋 전 | `git status` 로 의도한 파일만 스테이징됐는지 확인 |
 

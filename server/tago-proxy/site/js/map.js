@@ -4,7 +4,7 @@
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
-import { reconcile, dotKey, lineKey } from "./mapdiff.js";
+import { reconcile, dotKeys, lineKey } from "./mapdiff.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -47,18 +47,23 @@ function dotEl(d) {
   // 입체 버스 (d.bus3d = {no, caption}): 노선색 몸통 + 어두운 옆면 두께 + 창 줄 + 바퀴, 안에 노선 번호, 아래에 "저상 · 차량번호" (앱 MarkerBitmaps.bus3d 와 같은 모양)
   if (d.bus3d) {
     const b = document.createElement("div");
-    b.className = "mbus3d";
+    // 지하철 열차 (d.bus3d.train): 버스처럼 안에 노선 이름, 아래에 "OO행". 몸통은 앞뒤가 둥근 열차 모양, 바퀴 대신 바닥 줄
+    b.className = d.bus3d.train ? "mbus3d mtrain3d" : "mbus3d";
     b.style.setProperty("--c", d.color);
     // 진행 방향 (d.bus3d.dir: 북쪽 0도, 시계 방향): 몸통 오른쪽 위 작은 동그라미 화살표
     const dir = d.bus3d.dir != null && Number.isFinite(d.bus3d.dir) ? `<i class="dir" style="transform:rotate(${Math.round(d.bus3d.dir)}deg)"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.5 L8.5 8 L5 6.3 L1.5 8 Z" fill="${esc3d(d.color)}"/></svg></i>` : "";
-    b.innerHTML = `<div class="body"><i class="win"></i><b>${esc3d(d.bus3d.no)}</b>${dir}</div><i class="wh l"></i><i class="wh r"></i>` +
+    b.innerHTML = `<div class="body"><i class="win"></i><b>${esc3d(d.bus3d.no)}</b>${dir}</div>` + (d.bus3d.train ? `<i class="rail"></i>` : `<i class="wh l"></i><i class="wh r"></i>`) +
       (d.bus3d.caption ? `<div class="cap">${esc3d(d.bus3d.caption)}</div>` : "");
     wrap.appendChild(b);
   } else {
   const dot = document.createElement("div");
   dot.className = "mdot";
   dot.style.cssText = `width:${size}px;height:${size}px;background:${d.color};border-color:${d.ring || "#fff"}`;
-  if (d.bus) {
+  if (d.station) {
+    // 지하철역 (d.station): 동그라미 대신 노선색 둥근 네모 + 열차 그림 (버스 정류장의 버스 그림처럼)
+    dot.className = "mdot mstation";
+    dot.innerHTML = `<svg width="${Math.round(size * 0.74)}" height="${Math.round(size * 0.74)}" viewBox="0 0 24 24"><path fill="#fff" d="M12 2c-4 0-8 .5-8 4v9.5C4 17.43 5.57 19 7.5 19L6 20.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 19c1.93 0 3.5-1.57 3.5-3.5V6c0-3.5-3.58-4-8-4zM7.5 17c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm3.5-7H6V6h5v4zm2 0V6h5v4h-5zm3.5 7c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>`;
+  } else if (d.bus) {
     dot.className = "mdot mbus";
     dot.innerHTML = `<svg width="${Math.round(size * 0.78)}" height="${Math.round(size * 0.78)}" viewBox="0 0 24 24"><path fill="#fff" d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4v10zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17zm9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm1.5-6H6V6h12v5z"/></svg>`;
   }
@@ -84,10 +89,20 @@ function dotEl(d) {
     const moved = Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]);
     down = null;
     e.stopPropagation();
-    if (moved < 8 && dotCb) dotCb(d);
+    if (moved < 8 && dotCb) dotCb(wrap._d || d);   // 옮겨 쓴 점은 지금 내용 (_d)
   });
   wrap.addEventListener("click", (e) => e.stopPropagation());
   return wrap;
+}
+
+/** 옮겨 쓰는 점(mapdiff dotShapeKey)의 지금 내용: 누를 때 쓸 내용과 진행 방향 화살표 각도 */
+function turnDot(el, d) {
+  if (!el || typeof el !== "object") return;
+  el._d = d;
+  const deg = d.bus3d ? d.bus3d.dir : d.dir;
+  if (deg == null || !Number.isFinite(deg)) return;
+  const a = d.bus3d ? el.querySelector(".mbus3d .dir") : el.querySelector(".mdot > svg");
+  if (a) a.style.transform = `rotate(${Math.round(deg)}deg)`;
 }
 
 /** 내 위치 점 (파란 점 + 퍼지는 테두리) */
@@ -132,9 +147,10 @@ async function kakaoImpl() {
       }, (o) => o.forEach((x) => x.setMap(null)));
     },
     dots(ds) {
-      dotObjs = reconcile(dotObjs, ds, dotKey,
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
         (d) => new K.CustomOverlay({ map, position: new K.LatLng(d.lat, d.lng), content: dotEl(d), xAnchor: 0.5, yAnchor: 0.5, zIndex: d.chevron != null ? 1 : d.label ? 3 : 2, clickable: d.chevron == null }),
-        (o) => o.setMap(null));
+        (o) => o.setMap(null),
+        (o, d) => { const p = o.getPosition(); if (p.getLat() !== d.lat || p.getLng() !== d.lng) o.setPosition(new K.LatLng(d.lat, d.lng)); turnDot(o.getContent(), d); });
     },
     bounds() { const b = map.getBounds(), sw = b.getSouthWest(), ne = b.getNorthEast(); return { s: sw.getLat(), w: sw.getLng(), n: ne.getLat(), e: ne.getLng() }; },
     zoom() { return 20 - map.getLevel(); },
@@ -157,10 +173,13 @@ async function kakaoImpl() {
 const LEAFLET = "vendor/leaflet-1.9.4/";
 const dark = () => document.documentElement.dataset.theme === "dark";
 
-/** OpenStreetMap 그림 (브이월드 키가 없거나 브이월드가 안 될 때). 위성은 Esri */
+/**
+ * OpenStreetMap 그림 (브이월드 키가 없거나 브이월드가 안 될 때). 위성 그림은 없음: 키 없이 쓰던 Esri 위성은
+ * 광고 수익이 있는 서비스에서 쓸 수 있는지 불분명해 뺌 (2026-12-09). 위성은 브이월드로만
+ */
 function osmSet(L) {
-  const day = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" });
-  return { vworld: false, day, night: day, sky: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", { maxZoom: 19, attribution: "Imagery © Esri" }) };
+  const day = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" });
+  return { vworld: false, day, night: day, sky: day };
 }
 
 /**
@@ -229,9 +248,11 @@ async function leafletImpl() {
       ], (o) => o.forEach((x) => lineLayer.removeLayer(x)));
     },
     dots(ds) {
-      dotObjs = reconcile(dotObjs, ds, dotKey,
-        (d) => L.marker([d.lat, d.lng], { icon: L.divIcon({ html: dotEl(d), className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer),
-        (o) => dotLayer.removeLayer(o));
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
+        (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
+        (o) => dotLayer.removeLayer(o),
+        // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게)
+        (o, d) => { const p = o.getLatLng(); if (p.lat !== d.lat || p.lng !== d.lng) o.setLatLng([d.lat, d.lng]); turnDot(o._tagoEl, d); });
     },
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },
     zoom() { return map.getZoom(); },

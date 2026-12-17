@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { lineOf, project, pointAt, liveTracker, LEAD_MAX_S } from "../site/js/klidlive.js";
+
+// 동쪽으로 1km 갔다가 같은 길로 돌아오는 왕복 노선 (위도 35.5, 경도 0.011° ≈ 1km)
+const E = 0.011;
+const line = lineOf([[35.5, 129], [35.5, 129 + E], [35.5001, 129 + E], [35.5001, 129]]);
+
+test("선에 붙이기: 왕복 노선은 진행 방향이 맞는 쪽, 멀면 null", () => {
+  const p = [35.50005, 129 + E / 2];
+  const go = project(line, p, 90), back = project(line, p, 270);
+  assert.ok(Math.abs(go - line.cum[1] / 2) < 5);
+  assert.ok(back > line.cum[2] && Math.abs(back - (line.cum[2] + (line.len - line.cum[2]) / 2)) < 5);
+  assert.equal(project(line, [35.51, 129.005], 90), null);
+  const q = pointAt(line, line.cum[1] / 2);
+  assert.ok(Math.abs(q.lng - (129 + E / 2)) < 1e-6 && Math.abs(q.dir - 90) < 1);
+});
+
+test("움직이는 버스: 지난 시간 × 속도만큼 선 따라 앞, 오래되면 멈춤, 서 있으면 그대로", () => {
+  const t = liveTracker(), at = 1_000_000;
+  t.update("a", { lat: 35.5, lng: 129, at, spd: 36, dir: 90 });   // 36km/h = 10m/s
+  let p10; for (let k = 0; k <= 10; k++) p10 = t.pos("a", line, at + k * 1000);   // 1초마다 그림
+  assert.ok(Math.abs(p10.lng - 129 - E * 100 / line.cum[1]) < 1e-6);
+  const pFar = t.pos("a", line, at + 600_000);
+  const pCap = t.pos("a", line, at + LEAD_MAX_S * 1000);
+  assert.deepEqual(pFar, pCap);
+  t.update("b", { lat: 35.5, lng: 129 + E / 2, at, spd: 0, dir: 90 });
+  t.pos("b", line, at);
+  const pb = t.pos("b", line, at + 30_000);
+  assert.ok(Math.abs(pb.lng - (129 + E / 2)) < 1e-6);
+  // 선이 아직 없으면 받은 자리 그대로
+  assert.deepEqual(t.pos("b", null, at), { lat: 35.5, lng: 129 + E / 2, dir: 90 });
+});
+
+test("새 위치가 뒤면 기다렸다 따라가고, 앞이면 몇 초에 걸쳐 따라감, 속도는 실제로 간 평균", () => {
+  const t = liveTracker(), at = 1_000_000;
+  t.update("a", { lat: 35.5, lng: 129, at, spd: 36, dir: 90 });
+  for (let k = 0; k <= 59; k++) t.pos("a", line, at + k * 1000);
+  const before = t.pos("a", line, at + 60_000);                  // 10m/s 로 600m 앞까지 그림
+  t.update("a", { lat: 35.5, lng: 129 + E * 0.5, at: at + 60_000, spd: 0, dir: 90 });   // 실제로는 약 500m (평균 8.3m/s), 받은 순간은 정차
+  const now = t.pos("a", line, at + 61_000);
+  assert.ok(Math.abs(now.lng - before.lng) < 1e-9);              // 뒤로 가지 않고 그 자리에서 기다림
+  let p; for (let k = 62; k <= 75; k++) p = t.pos("a", line, at + k * 1000);
+  assert.ok(p.lng > before.lng);                                 // 순간 속도 0 이어도 평균 속도로: 500 + 8.3 × 15 ≈ 625m
+
+  const u = liveTracker();
+  u.update("b", { lat: 35.5, lng: 129, at, spd: 0, dir: 90 });
+  for (let k = 0; k <= 60; k++) u.pos("b", line, at + k * 1000);
+  u.update("b", { lat: 35.5, lng: 129 + E * 0.5, at: at + 60_000, spd: 0, dir: 90 });   // 500m 앞으로 옴
+  const step = u.pos("b", line, at + 61_000);
+  assert.ok(step.lng > 129 && step.lng < 129 + E * 0.5);         // 한 번에 뛰지 않음
+  let q; for (let k = 62; k <= 77; k++) q = u.pos("b", line, at + k * 1000);
+  assert.ok(q.lng >= 129 + E * 0.5 && q.lng < 129 + E * 0.7);   // 15초 안에 따라잡고 평균 속도로 계속 앞으로
+});
+
+test("선 차는 천천히 뒤로, 화면을 막 열었을 때 선을 받으면 바로 예측 자리", () => {
+  const t = liveTracker(), at = 1_000_000;
+  t.update("a", { lat: 35.5, lng: 129, at, spd: 36, dir: 90 });
+  for (let k = 0; k <= 60; k++) t.pos("a", line, at + k * 1000);   // 600m 앞까지 그림
+  t.update("a", { lat: 35.5, lng: 129, at: at + 60_000, spd: 0, dir: 90 });   // 실제로는 그대로 서 있었음 (평균 0)
+  const a1 = t.pos("a", line, at + 61_000), a2 = t.pos("a", line, at + 62_000);
+  assert.ok(a2.lng < a1.lng && a1.lng > 129 + E * 0.4);           // 뛰지 않고 뒤로 미끄러짐
+  let z; for (let k = 63; k <= 80; k++) z = t.pos("a", line, at + k * 1000);
+  assert.ok(Math.abs(z.lng - 129) < 1e-6);                         // 15초쯤에 제자리
+
+  const u = liveTracker();
+  u.update("b", { lat: 35.5, lng: 129, at, spd: 36, dir: 90 });
+  u.pos("b", null, at + 30_000);                                   // 선 없이 받은 자리에 그림
+  const first = u.pos("b", line, at + 31_000);                     // 1초 뒤 선을 받음: 바로 310m 앞
+  assert.ok(Math.abs(first.lng - 129 - E * 310 / line.cum[1]) < 1e-6);
+});

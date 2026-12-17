@@ -58,7 +58,7 @@ npm test
 
 웹 버전 화면은 HTML·자바스크립트(`site/`, 빌드 없이 브라우저가 바로 실행, 시스템 글꼴)이고 `deploy.ps1` 이 그대로 `public/` 에 복사한다.
 타볼까(`https://tabolkka.pages.dev`)를 브라우저로 열면 바로 뜬다. 넓은 화면은 왼쪽 목록 + 오른쪽 지도, 좁은 화면은 앱처럼 아래 탭.
-로컬 시험: `py -m http.server 8091 --directory server/tago-proxy/site` 후 `http://localhost:8091/?server=https://tabolkka.pages.dev/` (예전 Compose 웹 `composeApp` 은 PC 버전용으로만 남음).
+로컬 시험: `py -m http.server 8091 --directory server/tago-proxy/site` 후 `http://localhost:8091/?server=https://tabolkka.pages.dev/`.
 
 - 웹 페이지에는 앱 토큰을 넣을 수 없으므로, 실시간은 `/w/dg/1613000/...` 로 토큰 없이 받는다.
   허락하는 것은 버스 도착(`ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList`)·위치(`BusLcInfoInqireService/getRouteAcctoBusLcList`)뿐이고,
@@ -74,7 +74,7 @@ npm test
 - 인천공항 운항 `/w/icn/dep|arr?date=yyyyMMdd&pageNo=1~5` (인천국제공항공사, 여객 하루치 1000건씩, 1분, 공공데이터포털 키, `icnWebRequest`).
 - 위 JSON 통로는 모두 `src/index.js` `cachedJson` 으로: 저장해 둔 것이 있으면 바로, 없으면 주소마다 분당 제한을 지나 묻고 정상 응답만 저장.
 - 앱과 같은 5초 저장을 같이 쓰고, 주소(IP)마다 1분 120번까지 (`WEB_LIMIT`, Pages 에는 아직 없음).
-- PC 버전(데스크톱)은 같은 화면을 `./gradlew :composeApp:run` 으로 띄움 (서버 주소는 local.properties 의 `TAGO_PROXY_URL`).
+- PC 에서는 브라우저로 웹 버전을 연다 (예전 Compose PC·웹 버전 `composeApp` 과 Expo 앱 `mobile/` 은 2026-12 정리하며 지움).
 
 ## 노선 도로 모양 (`/w/shape/<노선 id>`)
 

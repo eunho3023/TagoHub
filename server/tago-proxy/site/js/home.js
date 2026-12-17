@@ -1,6 +1,6 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 공지.
 import { esc, busColor, subwayColor, meters, distText, livePoll } from "./core.js";
-import { act, icon, note, bindInput } from "./ui.js";
+import { act, icon, note, bindInput, sectionHead } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import * as B from "./busdata.js";
@@ -9,6 +9,7 @@ import { startDirections } from "./places.js";
 import { latestNotice } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
+import { searchLines } from "./subway.js";
 
 // 지역 도착(전주·제주·울산·대전·경기)을 기다리는 시간. 넘으면 TAGO 도착부터 (정류장 화면 bus.js 와 같은 값)
 const QUICK_LOCAL_MS = 3000;
@@ -36,7 +37,7 @@ export function render(root, _p, ctx) {
   let alive = true;
   root.innerHTML = `<div class="homecard">
       <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div></div>
-      <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="정류장 이름·초성으로 찾기" value="${esc(st.q)}" autocomplete="off"></label>
+      <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="정류장 이름·번호, 버스·지하철 노선" value="${esc(st.q)}" autocomplete="off"></label>
     </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div>` : ""}<div id="body"></div>`;
   const body = root.querySelector("#body");
   const mapSlot = root.querySelector(".home-map");
@@ -51,12 +52,22 @@ export function render(root, _p, ctx) {
       if (st.q.trim().length < 2) { body.innerHTML = note("두 글자 이상 입력해 주세요"); return; }
       body.innerHTML = note("찾는 중...");
       // 정류장 이름 찾기는 기기 안에서 (이름 목록 파일만 받음, 검색어·위치는 보내지 않음)
-      const r = (await B.searchStops(st.q, 30).catch(() => null)) || [];
+      // 정류장 번호·버스 노선 번호·지하철 노선으로도 (사용자 요청 2026-12-07)
+      const [named, byNo, routes, lines] = await Promise.all([
+        B.searchStops(st.q, 30).catch(() => null), B.searchStopsByNo(st.q).catch(() => []), B.searchRoutes(st.q, 20).catch(() => []), searchLines(st.q).catch(() => []),
+      ]);
       if (my !== seq || !alive) return;
-      body.innerHTML = r.length ? `<div class="list">${r.map((s) => { remember(s); return `<button class="row" ${act(() => { st.q = ""; go("stop", s.id, { lat: s.lat, lng: s.lng }); })}>
-        ${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small>${s.no ? "정류장 번호 " + esc(s.no) : ""}</small></span></button>`; }).join("")}</div>` : note("찾는 정류장이 없어요");
+      const seen = new Set(byNo.map((s) => s.id));
+      const r = [...byNo, ...(named || []).filter((s) => !seen.has(s.id))];
+      const lineHtml = lines.length ? sectionHead("지하철 노선") + `<div class="list">${lines.map((L) => `<button class="row" ${act(() => { st.q = ""; go("subwayline", L.id, { line: L.name }); })}>
+        <span class="badge" style="background:${L.color}">${esc(L.name.slice(0, 8))}</span><b class="grow">${esc(L.name)}</b></button>`).join("")}</div>` : "";
+      const routeHtml = routes.length ? sectionHead("버스 노선") + `<div class="list">${routes.map((x) => `<button class="row" ${act(() => { st.q = ""; go("route", x.id, { city: x.city, no: x.no, type: x.type }); })}>
+        <span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
+      const stopHtml = r.length ? ((lines.length || routes.length) ? sectionHead("정류장") : "") + `<div class="list" id="homestops">${r.map((s) => { remember(s); return `<button class="row" ${act(() => { st.q = ""; go("stop", s.id, { lat: s.lat, lng: s.lng }); })}>
+        ${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small>${s.no ? "정류장 번호 " + esc(s.no) : ""}</small></span></button>`; }).join("")}</div>` : "";
+      body.innerHTML = lineHtml + routeHtml + stopHtml || note("찾는 정류장·노선이 없어요");
       // 서는 노선 번호 몇 개(위 12개)와 어느 방면인지(지나는 노선의 다음 정류장, 위 15개): 비슷한 이름이 많을 때 고르기 쉽게
-      const smalls = body.querySelectorAll(".row small");
+      const smalls = body.querySelectorAll("#homestops .row small");
       const info = r.map(() => ({ n: null, t: null }));
       const fill = (i) => { if (smalls[i] && my === seq) smalls[i].textContent = [r[i].no ? "정류장 번호 " + r[i].no : null, info[i].n, info[i].t ? info[i].t + " 방면" : null].filter(Boolean).join(" · "); };
       B.routeNoLabels(r.slice(0, 12)).then((ls) => ls.forEach((l, i) => { if (l) { info[i].n = l; fill(i); } })).catch(() => {});

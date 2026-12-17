@@ -118,7 +118,20 @@ data class TrainView(
     val originNorm: String? = null,
     /** 전역 (열차가 방금 떠난 바로 앞 역) */
     val previousNorm: String? = null,
+    /** 시간표로 그리는 열차(KTX·ITX·무궁화, 대구·대전·광주·김해)면 정차역 시각표. 있으면 [path] 대신 이것을 보임 */
+    val timed: TimedTrain? = null,
+    /** 지도에서 누른 수도권 실시간 열차: 위치를 다시 받을 때마다 상태·경로도 새로 */
+    val live: Boolean = false,
 )
+
+/** 정차역 하나: 운행일 0시부터 초 (자정 넘으면 86400 넘음). 첫 역은 도착 = 출발 */
+data class TimedStop(val name: String, val arrSec: Int, val depSec: Int)
+
+/**
+ * 시간표 열차의 출발역 → 종착역과 정차역 (웹 topis.js 열차 카드와 같음).
+ * [clock]: 지금이 이 열차 운행일 0시부터 몇 초인지 (창이 떠 있는 동안 다시 셈)
+ */
+data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val clock: () -> Int)
 
 /** 버스 탭 / 지하철 탭 — 같은 지도 화면을 레이어만 다르게 */
 /** Transit = 버스·지하철을 한 지도에 (정류장·역·버스·열차 모두) */
@@ -135,6 +148,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         com.eunho.tagohub.data.ExMapLayers.vdsJson = {
             app.assets.open("ex_vds.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
         }
+        // 고속도로 소통 선을 검지기 사이 직선 대신 고속도로 위로 (앱 안 도로 조각, 처음 쓸 때 읽음)
+        com.eunho.tagohub.data.ExMapLayers.roadRoute = { a, b -> com.eunho.tagohub.data.RoadLinkIndex.load(app)?.highwayPath(a, b) }
         // 설정에서 내 위치 아이콘을 바꾸면 지도에 바로 반영
         viewModelScope.launch { com.eunho.tagohub.data.VehicleSettings.selected.collect { canvas?.setVehicle(it) } }
     }
@@ -325,6 +340,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var itsCctvJob: Job? = null
     private var itsCctvDebounceJob: Job? = null
     private var itsCctvRequestedAt = 0L
+    /** 마지막으로 CCTV 를 받은 범위 (이 안에서 옮기면 30초 간격, 밖으로 나가면 바로) */
+    private var itsCctvBox: DoubleArray? = null
     private var itsCctvGeneration = 0
     val itsRoadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val itsRoadLoading = MutableStateFlow<Set<String>>(emptySet())
@@ -335,6 +352,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private val itsRoadRequestedAt = mutableMapOf<String, Long>()
     private val itsRoadGenerations = mutableMapOf<String, Int>()
     private val itsRoadCoverage = mutableMapOf<String, DoubleArray>()
+    /** 받는 중에 지도를 옮겨 끝나면 다시 받을 레이어 */
+    private val itsRoadPending = mutableSetOf<String>()
     val itsMainlineSections = MutableStateFlow<List<ItsMainlineSection>>(emptyList())
     val itsFogSections = MutableStateFlow<List<ItsFogSection>>(emptyList())
     val itsTrafficRows = MutableStateFlow<List<ItsTrafficRow>>(emptyList())
@@ -431,11 +450,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             banner.value = "ITS CCTV를 불러오려면 지도에서 도로 주변을 더 확대하세요."
             return
         }
-        if (itsCctvJob?.isActive == true) return
-
-        val requestBox = box.copyOf()
         val now = android.os.SystemClock.elapsedRealtime()
-        val waitMs = (ITS_CCTV_REFRESH_INTERVAL_MS - (now - itsCctvRequestedAt)).coerceAtLeast(0L)
+        // 30초 간격은 이미 받은 범위 안에서 새로 받을 때만. 받지 않은 곳으로 옮기면 기다리던 것을 버리고 바로 받음 (예전엔 최대 30초 기다렸음)
+        val covered = itsCctvBox?.coversBounds(box) == true
+        if (itsCctvJob?.isActive == true) {
+            if (covered) return
+            itsCctvJob?.cancel()
+        }
+        val requestBox = box.padded(0.25)
+        val waitMs = if (covered) (ITS_CCTV_REFRESH_INTERVAL_MS - (now - itsCctvRequestedAt)).coerceAtLeast(0L) else 0L
         val generation = ++itsCctvGeneration
         itsCctvLoading.value = true
         itsCctvJob = viewModelScope.launch {
@@ -443,6 +466,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (waitMs > 0) delay(waitMs)
                 if (ITS_CCTV_OVERLAY !in overlays.value) return@launch
                 itsCctvRequestedAt = android.os.SystemClock.elapsedRealtime()
+                itsCctvBox = requestBox
                 itsCctvItems = itsCctvRepo.cctvs(
                     south = requestBox[0],
                     west = requestBox[1],
@@ -454,12 +478,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: IOException) {
                 itsCctvRequestedAt = 0L
+                itsCctvBox = null
                 banner.value = "ITS CCTV를 불러오지 못했어요: ${e.message}"
             } finally {
                 if (generation == itsCctvGeneration) {
                     itsCctvLoading.value = false
                     itsCctvJob = null
-                    if (ITS_CCTV_OVERLAY in overlays.value && lastBox?.contentEquals(requestBox) == false) {
+                    // 받는 사이 받은 범위 밖으로 옮겼으면 지금 화면으로 한 번 더
+                    if (ITS_CCTV_OVERLAY in overlays.value && lastBox?.let { requestBox.coversBounds(it) } == false) {
                         scheduleItsCctvRefresh()
                     }
                 }
@@ -496,16 +522,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun refreshItsRoadLayer(id: String) {
         if (id !in overlays.value || id in STATIC_ITS_ROAD_LAYERS) return
         val box = lastBox ?: return
-        if (itsRoadJobs[id]?.isActive == true) return
         val seoul = id in com.eunho.tagohub.data.SeoulTopis.LAYERS
         if (!seoul && com.eunho.tagohub.BuildConfig.ITS_API_KEY.isBlank()) {
             banner.value = com.eunho.tagohub.core.DevMode.msg("ITS 도로정보를 사용하려면 local.properties에 ITS_API_KEY를 설정하세요.")
             return
         }
         if (box[2] - box[0] > ITS_ROAD_MAX_LAT_SPAN || box[3] - box[1] > ITS_ROAD_MAX_LNG_SPAN) return
+        // 건물 가게는 많이 확대했을 때만 (넓게 받은 빈 범위를 받은 것으로 여겨 확대해도 안 뜨지 않게, 묻기 전에 거름)
+        if (id == com.eunho.tagohub.data.BuildingShops.LAYER &&
+            (box[2] - box[0] > com.eunho.tagohub.data.BuildingShops.MAX_SPAN || box[3] - box[1] > com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.25)) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now - (itsRoadRequestedAt[id] ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
-        val requestBox = box.copyOf()
+        // 1분에 한 번은 이미 받은 범위 안에서 새 값만 받을 때. 받지 않은 곳으로 옮기면 바로 받음
+        // (예전엔 옮겨도 1분을 기다려 휴게소·주차장 등이 늦게 떴음, 사용자 제보 2026-12-08: 웹은 바로 뜨는데 앱은 기다려야 뜸)
+        val covered = itsRoadCoverage[id]?.coversBounds(box) == true && itsRoadItems.containsKey(id)
+        if (covered && now - (itsRoadRequestedAt[id] ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
+        if (itsRoadJobs[id]?.isActive == true) { itsRoadPending += id; return }
+        val wide = box.padded(0.25)
+        val requestBox = if (wide[2] - wide[0] <= ITS_ROAD_MAX_LAT_SPAN && wide[3] - wide[1] <= ITS_ROAD_MAX_LNG_SPAN) wide else box.copyOf()
         itsRoadRequestedAt[id] = now
         itsRoadLoading.value = itsRoadLoading.value + id
         val generation = (itsRoadGenerations[id] ?: 0) + 1
@@ -528,6 +561,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (itsRoadGenerations[id] == generation) {
                     itsRoadJobs.remove(id)
                     itsRoadLoading.value = itsRoadLoading.value - id
+                    // 받는 사이 지도를 옮겼으면 지금 화면으로 한 번 더
+                    if (itsRoadPending.remove(id)) refreshItsRoadLayer(id)
                 }
             }
         }
@@ -620,6 +655,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .filter { id ->
                 id in STATIC_ITS_ROAD_LAYERS || itsRoadCoverage[id]?.intersectsBounds(box) == true
             }
+            // 건물 가게 점은 많이 확대했을 때만 (넓게 보면 점이 너무 많음)
+            .filter { id -> id != com.eunho.tagohub.data.BuildingShops.LAYER || box[2] - box[0] <= com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.6 }
             .flatMap { id ->
                 val latMargin = (box[2] - box[0]).coerceAtLeast(0.0) * 0.1
                 val lngMargin = (box[3] - box[1]).coerceAtLeast(0.0) * 0.1
@@ -707,6 +744,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             this[0] in -90.0..90.0 && this[2] in -90.0..90.0 &&
             this[1] in -180.0..180.0 && this[3] in -180.0..180.0 &&
             this[0] <= this[2] && this[1] <= this[3]
+
+    /** 이 범위가 [inner] 를 다 덮는지 */
+    private fun DoubleArray.coversBounds(inner: DoubleArray): Boolean =
+        isValidItsRoadBounds() && inner.isValidItsRoadBounds() &&
+            this[0] <= inner[0] && this[2] >= inner[2] && this[1] <= inner[1] && this[3] >= inner[3]
+
+    /** 화면 범위를 사방으로 [frac] 만큼 넓힘 (조금 옮겨도 다시 받지 않게) */
+    private fun DoubleArray.padded(frac: Double): DoubleArray {
+        val dLat = (this[2] - this[0]) * frac
+        val dLng = (this[3] - this[1]) * frac
+        return doubleArrayOf((this[0] - dLat).coerceAtLeast(-90.0), (this[1] - dLng).coerceAtLeast(-180.0),
+            (this[2] + dLat).coerceAtMost(90.0), (this[3] + dLng).coerceAtMost(180.0))
+    }
 
     private fun DoubleArray.intersectsBounds(other: DoubleArray): Boolean =
         isValidItsRoadBounds() && other.isValidItsRoadBounds() &&
@@ -1059,10 +1109,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (mapEdit.value != null) { editTap(lat, lng); return }
         if (stopFix.value != null) { stopFixTap(lat, lng); return }
         if (panel.value == MapPanel.Plan && trip.editing.value != null) {
-            trip.pick(PlanPoint("선택한 위치", null, lat, lng))
+            val point = PlanPoint(UNNAMED, null, lat, lng)
+            trip.pick(point)
+            trip.nameByAddress(point)
             return
         }
-        val p = PickedPlace("선택한 위치", "주소 확인 중…", lat, lng)
+        val p = PickedPlace(UNNAMED, "주소 확인 중…", lat, lng)
         clearForPlace()
         picked.value = p
         nearby.value = null
@@ -1119,7 +1171,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun usePicked(asOrigin: Boolean) {
         val p = picked.value ?: return
-        setTripEndpoint(PlanPoint(p.name, p.sub, p.lat, p.lng), asOrigin)
+        // 이름 없는 자리: 받아 둔 주소가 있으면 그것을 이름으로, 아직이면 받아서 바꿈
+        val address = p.sub?.takeIf { p.name == UNNAMED && it.isNotBlank() && it != "주소 확인 중…" && !Regex("""^-?\d+\.\d+, -?\d+\.\d+$""").matches(it) }
+        val point = if (address != null) PlanPoint(address, null, p.lat, p.lng) else PlanPoint(p.name, p.sub, p.lat, p.lng)
+        setTripEndpoint(point, asOrigin)
+        trip.nameByAddress(point)
         closePick()
     }
 
@@ -1154,14 +1210,21 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         clearBusSearch()
         panel.value = MapPanel.Plan
         // 경유지는 모든 수단이 같은 목록 (5곳까지, TripController.carVias)
-        trip.addCarVia(PlanPoint(p.name, p.sub, p.lat, p.lng))
+        val via = PlanPoint(p.name, p.sub, p.lat, p.lng)
+        trip.addCarVia(via)
+        trip.nameByAddress(via)
         closePick()
     }
 
     fun closePick() {
+        dropPick()
+        canvas?.setPin(null, null)
+    }
+
+    /** 장소 카드만 닫음 (핀은 그대로: 역·정류장·열차를 열면 그쪽이 핀을 다시 꽂음) */
+    private fun dropPick() {
         nearby.value = null
         picked.value = null
-        canvas?.setPin(null, null)
         nearbyTransitJob?.cancel()
         nearbyTransit.value = null
     }
@@ -1204,6 +1267,28 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var klidBusJob: Job? = null
     private var klidBusCityCode: String? = null
     private var klidBusPositions: List<KlidBusPosition> = emptyList()
+    /** 초정밀 버스를 노선 선 따라 앞으로 (KlidLive): 차마다 선에 붙인 자리·평균 속도, 노선 선(처음 보일 때 한 번, 4개씩) */
+    private val klidLive = com.eunho.tagohub.data.KlidLive.Tracker()
+    private val klidLines = HashMap<String, com.eunho.tagohub.data.KlidLive.Line?>()
+    private val klidLineGate = kotlinx.coroutines.sync.Semaphore(4)
+
+    private fun klidLine(routeId: String): com.eunho.tagohub.data.KlidLive.Line? {
+        if (klidLines.containsKey(routeId)) return klidLines[routeId]
+        klidLines[routeId] = null
+        viewModelScope.launch {
+            val pts = klidLineGate.withPermit {
+                runCatching {
+                    withContext(Dispatchers.IO) { com.eunho.tagohub.data.StaticCache.shape(routeId) }?.takeIf { it.size >= 2 }
+                        ?: com.eunho.tagohub.data.AppShapes.publicShape(routeId)
+                }.getOrNull()
+            }
+            if (pts != null && pts.size >= 2) {
+                klidLines[routeId] = com.eunho.tagohub.data.KlidLive.Line(pts)
+                pushKlidBuses()
+            }
+        }
+        return null
+    }
     /** 마지막 검색에 쓴 지역 (노선 열 때 사용) */
     private var searchCity: City? = null
 
@@ -1245,6 +1330,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var trainLines: Set<String> = emptySet()
     private var trainJob: Job? = null
     private var lastTrainError: String? = null
+    /** 시간표로 그리는 열차 (대구·대전·광주·부산김해경전철: 실시간 위치 API 가 없음) */
+    private var plannedLines: Set<String> = emptySet()
+    private var plannedJob: Job? = null
+    private var plannedPins: List<VehiclePin> = emptyList()
+    private var plannedLoading = false
+    /** 시간표로 그리는 KTX·SRT·일반열차 (축척과 상관없이 화면 안 열차) */
+    private var railJob: Job? = null
+    private var railPins: List<VehiclePin> = emptyList()
 
     // ── 지도 상태 ──
     /** 합쳐진 정류장: 대표 정류장 id → (대표 + 같은 자리의 다른 시군 정류장) */
@@ -1464,6 +1557,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         // 지도가 안 보이면 실시간 호출 중단 (서울 API 일일 한도 보호)
         trainJob?.cancel()
         trainLines = emptySet()
+        plannedJob?.cancel()
+        plannedLines = emptySet()
+        railJob?.cancel()
         nearbyJob?.cancel()
         klidBusJob?.cancel()
         klidBusJob = null
@@ -1690,12 +1786,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .sortedBy { Geo.meters(centerLat, centerLng, it.latitude, it.longitude) }
             .take(MAX_KLID_BUS_PINS)
             .map {
+                // 노선 선이 있으면 그 선 따라 앞으로 갈 길 (지도가 그 길을 따라 움직임), 없으면 받은 자리
+                val line = com.eunho.tagohub.data.KlidLive.routeId(it.stdgCode, it.rteId)?.let(::klidLine)
+                val at = it.atMs
+                val placed = if (line != null && at != null) klidLive.place(it.id, line, it.latitude, it.longitude, at, it.speedKmh, it.headingDeg) else null
+                val mv = if (line != null && at != null && placed != null) com.eunho.tagohub.data.KlidLive.move(line, placed.first, placed.second, at, now) else null
                 VehiclePin(
                     id = "klid:${it.id}",
-                    path = listOf(LatLng(it.latitude, it.longitude)),
-                    startFrac = 1.0,
+                    path = mv?.path ?: listOf(LatLng(it.latitude, it.longitude)),
+                    startFrac = mv?.startFrac ?: 1.0,
                     endFrac = 1.0,
-                    durationMs = 0L,
+                    durationMs = mv?.durationMs ?: 0L,
                     color = it.routeType?.let { t -> busRouteColor(t).toArgb() } ?: KLID_BUS_COLOR,
                     label = it.routeNo,
                     glyph = "실",
@@ -1704,6 +1805,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             .toList()
+        klidLive.keep(pins.mapTo(HashSet()) { it.id.removePrefix("klid:") })
         canvas?.setKlidBuses(pins)
     }
 
@@ -1813,6 +1915,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             if (!busLayer) return
         }
         val stop = stops[id] ?: routeStopAsBusStop(id) ?: return
+        dropPick()
         selected.value = BusDest.Stop(stop, merged[stop.nodeId]?.others)
         panel.value = MapPanel.Stop
         pushStops()
@@ -1838,13 +1941,59 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 지도에서 열차를 누름 → 행선지까지 경로 */
     fun onTrainClick(id: String) {
-        val idx = index ?: return
-        val t = trainsByLine.values.flatten().firstOrNull { "t:${it.lineId}:${it.trainNo}" == id } ?: return
-        val cur = idx.locate(t.lineId, t.stationName) ?: return
+        when {
+            id.startsWith("r:") -> railTrainView(id)
+            id.startsWith("p:") -> plannedTrainView(id)
+            else -> seoulTrainView(id)
+        }?.let { dropPick(); showTrain(it) }
+    }
+
+    /** KTX·ITX·무궁화 (id "r:번호"): 시간표의 모든 정차역과 도착·출발 시각 */
+    private fun railTrainView(id: String): TrainView? {
+        val rail = com.eunho.tagohub.data.RailTrains.peek() ?: return null
+        val no = id.removePrefix("r:")
+        val (run, m) = rail.running(no, LocalDateTime.now()) ?: return null
+        val t = run.train ?: return null
+        val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
+        val stops = t.stops.indices.map { k ->
+            TimedStop(com.eunho.tagohub.data.RailTrains.display(t.stops[k].first), (if (k == 0) t.stops[k].second else t.arr(k)) * 60, t.stops[k].second * 60)
+        }
+        return TrainView(
+            lineId = "rail", lineName = run.kind, dest = run.destName, trainId = id, trainNo = no, status = null, path = emptyList(),
+            focusNorm = null, trainAtNorm = null,
+            timed = TimedTrain(run.kind, railKindColor(run.kind), stops) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
+        )
+    }
+
+    /** 대구·대전·광주·김해 시간표 열차 (id "p:운영기관:노선:번호") */
+    private fun plannedTrainView(id: String): TrainView? {
+        val mt = com.eunho.tagohub.data.MetroTrains
+        val data = mt.peek() ?: return null
+        val rest = id.removePrefix("p:")
+        val lineKey = rest.substringBeforeLast(':')
+        val no = rest.substringAfterLast(':')
+        val (day, sec) = mt.serviceClock(LocalDateTime.now())
+        val t = mt.running(data, day, sec, lineKey, no) ?: return null
+        val names = t.stops.map { data.stations["$lineKey:${it.code}"] }
+        val dest = names.lastOrNull { it != null } ?: return null
+        val lineName = mt.displayLine(dest)
+        return TrainView(
+            lineId = lineKey, lineName = lineName, dest = dest.name, trainId = id, trainNo = no, status = null, path = emptyList(),
+            focusNorm = null, trainAtNorm = null,
+            timed = TimedTrain(lineName, subwayLineColor(lineName).toArgb(), t.stops.mapIndexedNotNull { k, s -> names[k]?.let { TimedStop(it.name, s.arr, s.dep) } }) {
+                mt.serviceClock(LocalDateTime.now()).second
+            },
+        )
+    }
+
+    /** 수도권 실시간 열차 (id "t:노선:번호"): 기점 → 지금 역 → 행선지 */
+    private fun seoulTrainView(id: String): TrainView? {
+        val idx = index ?: return null
+        val t = trainsByLine.values.flatten().firstOrNull { "t:${it.lineId}:${it.trainNo}" == id } ?: return null
+        val cur = idx.locate(t.lineId, t.stationName) ?: return null
         val dest = t.destName?.let { idx.locate(t.lineId, it) }
         val behind = idx.pathBehind(t.lineId, cur, dest)
-        showTrain(
-            TrainView(
+        return TrainView(
                 lineId = t.lineId,
                 lineName = SeoulLines.byId[t.lineId]?.apiName ?: cur.displayLine,
                 dest = t.destName,
@@ -1857,8 +2006,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 trainAtNorm = cur.norm,
                 originNorm = (behind.firstOrNull() ?: cur).norm,
                 previousNorm = behind.lastOrNull()?.norm,
-            ),
+                live = true,
         )
+    }
+
+    /** 수도권 열차 위치를 다시 받았을 때: 지도에서 누른 열차 창이 떠 있으면 상태·경로를 새로 (사라진 열차면 그대로) */
+    private fun refreshLiveTrainView() {
+        val v = trainView.value ?: return
+        if (!v.live || v.trainId == null) return
+        val n = seoulTrainView(v.trainId) ?: return
+        if (n == v) return
+        trainView.value = n
+        pushTrainPath()
     }
 
     /** 역 상세의 실시간 도착 "~행"을 누름 → 그 열차가 지금 있는 역부터 행선지까지 */
@@ -1903,6 +2062,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun openStation(g: StationGroup, line: String? = null) {
+        // 장소를 누른 뒤 역을 열면 장소 카드는 지움 (사용자 제보 2026-12-08: 도라산역 위에 "선택한 위치"가 남음)
+        dropPick()
         val existing = station.value?.takeIf { it.group.id == g.id }
         if (existing == null) station.value = stations.open(g).also { it.preferLine = line }
         else if (line != null) {
@@ -2484,6 +2645,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         lastBox?.let { box -> if (lastLevel >= 2 && busLayer) loadStopsInView(box, immediate = true) }
         trainLines = emptySet()
         trainJob?.cancel()
+        plannedLines = emptySet()
+        plannedJob?.cancel()
         updateTrainLines()
     }
 
@@ -2613,8 +2776,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (d.shape.value == null) {
             viewModelScope.launch {
                 val pts = d.stops.value.valueOrNull()?.mapNotNull { s -> s.lat?.let { la -> s.lng?.let { LatLng(la, it) } } }.orEmpty()
-                // 노선 선: 카카오 지도 도로를 따라 (카카오 대중교통 경로에서 이 노선 번호 구간).
-                // 카카오가 못 찾은 구간은 지역 공식 모양(서울시·경기·전주시)으로, 그것도 없으면 OSRM.
+                // 노선 선: 공공 자료 노선 길(서버 자료 조각, 인천·대구는 앱 안 파일) → 지역 공식 모양(서울시·경기·전주시) → OSRM.
+                // (카카오 길찾기로 만들던 것은 2026-12-08 에 끔, RoadShapeClient.KAKAO_SHAPES)
                 // 저장해 둔 모양도 지금 정류장과 맞을 때만 씀 (예전에 잘못 저장됐거나 노선이 바뀌었으면 새로 만듦)
                 // 1) 바로 그림: 손으로 고친 모양(받아 둔 것) 또는 폰에 저장된 모양 — 서버를 기다리지 않음 (노선을 열 때마다 늦던 문제)
                 val fixedNow = com.eunho.tagohub.data.MapEdits.busShape(d.routeId)
@@ -2662,7 +2825,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 이 폰이 가진(만든·저장한) 모양을 서버에 올려 웹·다른 폰도 같은 선을 쓰게 (서버에 이미 있으면 그대로).
                 // 서울·경기는 서버가 공식 경로를 주므로 올리지 않음 (서울 API 401 때 카카오·OSRM 으로 만든 엉뚱한 모양이 올라가 모두에게 퍼졌음)
                 val officialRegion = com.eunho.tagohub.data.SeoulBus.isSeoul(d.routeId) || com.eunho.tagohub.data.Gyeonggi.isGyeonggi(d.routeId) || incheon != null
-                if (fixed == null && shared == null && shape != null && !officialRegion) com.eunho.tagohub.data.AppShapes.upload(d.routeId, shape)
+                // 2026-12-08 부터 서버가 앱 모양을 받지 않음 (카카오로 만든 모양을 저장·공유하지 않게, RoadShapeClient.KAKAO_SHAPES)
+                if (com.eunho.tagohub.data.RoadShapeClient.KAKAO_SHAPES && fixed == null && shared == null && shape != null && !officialRegion) com.eunho.tagohub.data.AppShapes.upload(d.routeId, shape)
                 if (shape != null && shape != d.shape.value && route.value === d) {
                     d.shape.value = tidyShape(d, shape)
                     pushRoute()
@@ -2683,6 +2847,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * 노선 집합이 그대로면 지도를 조금 움직여도 루프를 재시작하지 않는다.
      */
     private fun updateTrainLines() {
+        updatePlannedLines()
+        updateRailTrains()
         val box = lastBox
         val idx = index
         val want: Set<String> = if (subwayLayer && trainsOn.value && seoul.hasKey && lastTrainsVisible && box != null && idx != null) {
@@ -2714,8 +2880,139 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 if (error != null && error != lastTrainError) banner.value = error
                 lastTrainError = error
                 pushTrains()
+                refreshLiveTrainView()
                 com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(trainFails, 30_000), map = true)
             }
+        }
+    }
+
+    /**
+     * 화면 안에 역이 있는 시간표 노선(대구·대전·광주·부산김해경전철)의 열차를 15초마다 다시 놓음.
+     * 인터넷 호출 없이 앱 안 시각표([com.eunho.tagohub.data.MetroTrains])로 계산한다.
+     */
+    private fun updatePlannedLines() {
+        val box = lastBox
+        val on = subwayLayer && trainsOn.value && lastTrainsVisible && box != null
+        val data = com.eunho.tagohub.data.MetroTrains.peek()
+        if (on && data == null) {
+            // 처음 한 번은 시각표 파일을 백그라운드에서 읽고 다시
+            if (!plannedLoading) {
+                plannedLoading = true
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) { com.eunho.tagohub.data.MetroTrains.load() }
+                    if (com.eunho.tagohub.data.MetroTrains.peek() != null) updatePlannedLines()
+                }
+            }
+            return
+        }
+        val want: Set<String> = if (on && data != null && box != null) {
+            val dLat = (box[2] - box[0]) * 0.1
+            val dLng = (box[3] - box[1]) * 0.1
+            com.eunho.tagohub.data.MetroTrains.linesIn(data, box[0] - dLat, box[1] - dLng, box[2] + dLat, box[3] + dLng)
+        } else emptySet()
+        if (want == plannedLines && (want.isEmpty() || plannedJob?.isActive == true)) return
+        plannedLines = want
+        plannedJob?.cancel()
+        if (want.isEmpty()) {
+            if (plannedPins.isNotEmpty()) {
+                plannedPins = emptyList()
+                pushTrains()
+            }
+            return
+        }
+        plannedJob = viewModelScope.launch {
+            while (true) {
+                com.eunho.tagohub.core.AppState.awaitMapVisible()
+                plannedPins = withContext(Dispatchers.Default) { plannedTrainPins(want, LocalDateTime.now()) }
+                pushTrains()
+                com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
+            }
+        }
+    }
+
+    /**
+     * 화면 안의 KTX·SRT·일반열차를 시간표 위치로 (지도를 움직일 때마다, 그리고 15초마다 다시).
+     * 인터넷 호출 없음 ([com.eunho.tagohub.data.RailTrains]).
+     */
+    private fun updateRailTrains() {
+        railJob?.cancel()
+        val box = lastBox
+        if (!(subwayLayer && trainsOn.value) || box == null) {
+            if (railPins.isNotEmpty()) {
+                railPins = emptyList()
+                pushTrains()
+            }
+            return
+        }
+        railJob = viewModelScope.launch {
+            val rail = withContext(Dispatchers.IO) { com.eunho.tagohub.data.RailTrains.load() } ?: return@launch
+            while (true) {
+                com.eunho.tagohub.core.AppState.awaitMapVisible()
+                val b = lastBox ?: box
+                railPins = withContext(Dispatchers.Default) { railTrainPins(rail, b, LocalDateTime.now()) }
+                pushTrains()
+                com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
+            }
+        }
+    }
+
+    private fun railTrainPins(rail: com.eunho.tagohub.data.RailTrains, box: DoubleArray, now: LocalDateTime): List<VehiclePin> {
+        val dLat = (box[2] - box[0]) * 0.1
+        val dLng = (box[3] - box[1]) * 0.1
+        fun inBox(p: Pair<Double, Double>) = p.first in (box[0] - dLat)..(box[2] + dLat) && p.second in (box[1] - dLng)..(box[3] + dLng)
+        return rail.positions(now).mapNotNull { p ->
+            val path = p.path.map { LatLng(it.first, it.second) }
+            val here = Shapes.along(path, p.frac)
+            if (!inBox(here.lat to here.lng)) return@mapNotNull null
+            VehiclePin(
+                id = "r:${p.no}",
+                path = path,
+                startFrac = p.frac,
+                endFrac = 1.0,
+                durationMs = p.toArriveSec * 1000L,
+                color = railKindColor(p.kind),
+                label = "${p.kind} ${p.no} ${p.destName}행",
+                glyph = "",
+            )
+        }
+    }
+
+    private fun railKindColor(kind: String): Int = when {
+        kind.startsWith("SRT") -> 0xFF5B2C83.toInt()
+        kind.startsWith("KTX") -> 0xFF0B3C8C.toInt()
+        "새마을" in kind -> 0xFFD32F2F.toInt()
+        "청춘" in kind -> 0xFF2E7D32.toInt()
+        "마음" in kind -> 0xFF00838F.toInt()
+        "무궁화" in kind || "누리로" in kind -> 0xFFEF6C00.toInt()
+        else -> 0xFF546E7A.toInt()
+    }
+
+    private fun plannedTrainPins(lines: Set<String>, now: LocalDateTime): List<VehiclePin> {
+        val mt = com.eunho.tagohub.data.MetroTrains
+        val data = mt.load() ?: return emptyList()
+        val (day, sec) = mt.serviceClock(now)
+        return mt.positions(data, day, sec, lines).map { p ->
+            val bearing = if (p.stopped) {
+                Geo.bearing(p.from.lat, p.from.lng, p.dest.lat, p.dest.lng)
+            } else {
+                Geo.bearing(p.from.lat, p.from.lng, p.to.lat, p.to.lng)
+            }
+            fun pt(la0: Double, ln0: Double): LatLng {
+                val (la, ln) = Geo.offset(la0, ln0, bearing + 90.0, TRAIN_SIDE_M)
+                return LatLng(la, ln)
+            }
+            val stopped = p.stopped || p.toArriveSec <= 0
+            VehiclePin(
+                id = "p:${p.lineKey}:${p.trainNo}",
+                // 역 사이는 선로 모양(metro_paths.tsv)을 따라: 지도에 그려진 노선 색 선 위로
+                path = if (stopped) listOf(pt(p.from.lat, p.from.lng)) else mt.track(data, p.lineKey, p.from, p.to).map { (la, ln) -> pt(la, ln) },
+                startFrac = if (stopped) 0.0 else p.frac,
+                endFrac = if (stopped) 0.0 else 1.0,
+                durationMs = if (stopped) 0L else p.toArriveSec * 1000L,
+                color = subwayLineColor(p.lineName).toArgb(),
+                label = "${p.dest.name}행 · 시간표",
+                glyph = "",
+            )
         }
     }
 
@@ -3272,6 +3569,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushTrainPath() {
         val c = canvas ?: return
         val v = trainView.value ?: return
+        if (v.timed != null) { c.setRoute(null, emptyList(), null); return }
         val idx = index ?: return
         // 지도 고치기로 고친 지하철 노선 모양이 있으면 그 선의 이 구간 (없으면 역을 잇는 직선)
         val shape = v.path.takeIf { it.size >= 2 }?.let { p ->
@@ -3350,6 +3648,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+        if (trainsOn.value && subwayLayer && lastTrainsVisible) list += plannedPins
+        if (trainsOn.value && subwayLayer) list += railPins
         trainCount.value = list.size
         canvas?.setTrains(list)
     }
@@ -3565,6 +3865,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val EDIT_TOL_M = 2.0
         /** 지하철 열차 모형을 선로에서 비켜 놓는 거리(m) */
         const val TRAIN_SIDE_M = 7.0
+        /** 시간표 열차를 다시 놓는 간격 (그 사이는 지도가 다음 역까지 움직임) */
+        const val PLANNED_REFRESH_MS = 15_000L
         /** 지도 버스 위치를 다시 받는 간격 (노선 버스·정류장 노선 버스·지도 범위 버스 모두). 그 사이는 늦은 만큼 앞으로 움직여 그림 */
         const val MAP_BUS_REFRESH_MS = 5_000L
         const val KLID_BUS_REFRESH_MS = MAP_BUS_REFRESH_MS
@@ -3607,6 +3909,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             com.eunho.tagohub.data.Parking.LAYER,
             // 전기차 충전소 (한국전력, data/EvCharger.kt): 지금 충전 가능한 대수
             com.eunho.tagohub.data.EvCharger.LAYER,
+            // 건물 가게 (상가정보, data/BuildingShops.kt): 건물마다 가게 수, 누르면 층별 목록
+            com.eunho.tagohub.data.BuildingShops.LAYER,
         ) + com.eunho.tagohub.data.Amenity.LAYERS // 편의시설 (화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터, data/Amenity.kt)
         val STATIC_ITS_ROAD_LAYERS = setOf("its_vds", "its_ice_sections")
         const val UTIC_REFRESH_INTERVAL_MS = 60_000L
@@ -3614,7 +3918,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val UTIC_SAFETY_REFRESH_MS = 30L * 24 * 60 * 60 * 1_000
         const val UTIC_SAFETY_MAX_MARKERS = 500
         const val ITS_CCTV_REFRESH_INTERVAL_MS = 30_000L
-        const val ITS_CCTV_DEBOUNCE_MS = 600L
+        const val ITS_CCTV_DEBOUNCE_MS = 250L
         const val ITS_CCTV_MAX_LAT_SPAN = 1.5
         const val ITS_CCTV_MAX_LNG_SPAN = 2.0
         const val ITS_CCTV_MAX_MARKERS = 300

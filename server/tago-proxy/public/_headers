@@ -19,6 +19,13 @@
 /legal/*
   Cache-Control: no-cache
 
+# 이름에 내용 해시가 붙은 화면 파일 (deploy.ps1 → tools/hash_assets.py): 내용이 바뀌면 이름이 바뀌므로 1년 저장
+/a/*
+  Cache-Control: public, max-age=31536000, immutable
+# 서비스 워커 (site/sw.js): 늘 새로 확인해야 고친 것이 바로 퍼짐
+/sw.js
+  Cache-Control: no-cache
+
 # 지도 도구 Leaflet 1.9.4 (site/vendor/leaflet, 외부 배포 사이트 대신 타볼까에서 줌): 판이 바뀌면 폴더 이름도 바꿈
 /vendor/*
   Cache-Control: public, max-age=604800

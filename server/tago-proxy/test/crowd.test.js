@@ -9,7 +9,7 @@ globalThis.window = noop;
 // edits.js 가 불러올 때 거는 주기 확인(setInterval)이 테스트를 끝나지 못하게 붙잡지 않게
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { crowdSeoul, crowdGyeonggi, arrivalParts, atOrigin, markWaiting, passed, jeonjuType, jeonjuNo, inService, kstMinute, markDeparting, nextDeparture, departText, carryArrivals } = await import("../site/js/busdata.js");
+const { crowdSeoul, crowdGyeonggi, arrivalParts, atOrigin, markWaiting, passed, jeonjuType, jeonjuNo, inService, mayRun, kstMinute, markDeparting, nextDeparture, departText, carryArrivals } = await import("../site/js/busdata.js");
 
 test("혼잡·빈자리: 서울 congestion·isFullFlag, 경기 crowded·remainSeatCnt (앱 Crowd 와 같게)", () => {
   assert.equal(crowdSeoul(3, 0), "여유");
@@ -204,11 +204,20 @@ test("광주 버스 위치는 광주 BIS 응답에서 (정류장 id KJB+CURR_STO
 
 test("완주 고산북부권은 시간표를 옮기지 않고 원본(완주군시설관리공단) 링크만 (공공누리 제4유형, 2026-11-27)", async () => {
   const { outsideTimes, routeDeps } = await import("../site/js/busdata.js");
-  const at = outsideTimes(36.09, 127.28);   // 운주터미널
+  const at = outsideTimes(36.09, 127.28, "TS312");   // 운주터미널
   assert.equal(at.length, 1);
   assert.ok(at[0].url.startsWith("https://www.wjss.or.kr/") && at[0].label.includes("완주"));
   assert.deepEqual(outsideTimes(35.82, 127.15), []);   // 전주 시내
   assert.deepEqual(outsideTimes(null, null), []);
+  // 같은 사각형 안이어도 완주군 정류장만: 금산 용진·논산·대전·익산·진안은 아님 (2026-12-08)
+  assert.deepEqual(outsideTimes(36.073, 127.391, "34310"), []);
+  assert.deepEqual(outsideTimes(36.08, 127.10, "34060"), []);
+  assert.deepEqual(outsideTimes(36.196, 127.271, "25"), []);
+  assert.deepEqual(outsideTimes(35.99, 127.105, "35030"), []);
+  assert.deepEqual(outsideTimes(35.974, 127.37, "35320"), []);
+  // 전주 자료로 들어온 완주 정류장: 고산터미널은 붙고 봉동은 안 붙음
+  assert.equal(outsideTimes(35.975, 127.206, "35010").length, 1);
+  assert.deepEqual(outsideTimes(35.995, 127.13, "35010"), []);
   // 영덕은 정류장 도시 코드로만 (CC 저작자표시-비영리-변경금지, 2026-11-30). 이웃 청송(37330)·포항 정류장엔 안 붙음
   const yd = outsideTimes(36.41, 129.36, "37350");
   assert.equal(yd.length, 1);
@@ -241,6 +250,28 @@ test("교통안전공단 노선(TSB)도 TAGO 도시 코드가 있으면 버스 �
   assert.equal(p.state === "unsupported", false);
   // 도시 코드가 숫자가 아닌 교통안전공단 노선(TAGO 에 없는 곳)은 예전처럼 묻지 않음
   assert.equal((await positions({ id: "TSB312000001", city: "TS312" })).state, "unsupported");
+});
+
+test("광주 BIS 를 못 받고(하루 한도) TAGO 도 비면 '버스 없음'이 아니라 받지 못함 (화순218, 2026-12-08)", async () => {
+  const { positions } = await import("../site/js/busdata.js");
+  const realFetch = globalThis.fetch;
+  const empty = `<response><header><resultCode>00</resultCode></header><body><items/></body></response>`;
+  const quota = `<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR</errMsg><returnReasonCode>22</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>`;
+  const answer = (gj) => async (url) => {
+    const u = String(url);
+    if (u.includes("gj_bis")) return { ok: gj.ok, status: gj.ok ? 200 : 429, headers: { get: () => null }, text: async () => gj.body };
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => empty };
+  };
+  let p;
+  try {
+    globalThis.fetch = answer({ ok: false, body: quota });
+    p = await positions({ id: "KJB924", city: "24", stops: [] });
+    assert.equal(p.state, "failed");
+    // 광주 BIS 가 정상으로 "지금 버스 없음"이라 답하면 그대로 없음
+    globalThis.fetch = answer({ ok: true, body: JSON.stringify({ RESPONSE: { RESULT: { RESULT_CODE: "SUCCESS" }, BUSLOCATION_LIST: { ITEM: [] } } }) });
+    p = await positions({ id: "KJB925", city: "24", stops: [] });
+    assert.deepEqual(p, { state: "ok", buses: [] });
+  } finally { globalThis.fetch = realFetch; }
 });
 
 test("종점 내리는 곳: 이 정류장 id 가 노선 맨 끝에만 있으면 기점 출발 대신 '종점 · 내리는 곳' (구례공영버스터미널 3310054, 2026-11-27)", async () => {
@@ -283,6 +314,19 @@ test("노선 화면 머리줄은 정류장 화면과 같은 도착 예정 시간
   assert.equal(officialHeadline(name, [], 0), null);
 });
 
+test("정류장 수에 비해 말이 안 되는 도착 시간은 버리고, 버스 위치와 안 맞으면 머리줄에 안 씀 (금산 940, 2026-12-08)", async () => {
+  const { officialHeadline, arrivalParts, implausibleTime, useApiAtFocus } = await import("../site/js/busdata.js");
+  const a = (prevStops, arrSeconds) => ({ routeId: "R", routeNo: "940", prevStops, arrSeconds });
+  assert.ok(implausibleTime(a(31, 43)) && implausibleTime(a(20, 10)));
+  assert.ok(!implausibleTime(a(15, 816)) && !implausibleTime(a(2, 20)));
+  assert.deepEqual(arrivalParts(a(31, 43)), ["31정류장 전"]);
+  assert.equal(officialHeadline("용진", [a(20, 10)], 0), null);
+  // 위치: 가장 가까운 버스가 2정류장 전인데 도착정보는 7정류장 전 → 위치를 따름 (앱 useApiAtFocus 와 같음)
+  assert.equal(officialHeadline("용진", [a(7, 600)], 0, [2]), null);
+  assert.equal(officialHeadline("용진", [a(3, 240)], 0, [3]), "용진까지 · 3정류장 전 · 4분");
+  assert.ok(useApiAtFocus(5, []));
+});
+
 test("전주 도착: 같은 자리 버스는 남은 시간을 이어 세고, 기점에 선 버스는 출발 시각표로, 멀면 '잠시 후' (앱과 같음, 2026-12-01)", () => {
   // 같은 정류장·같은 정류장 수로 다시 와도(95초) 다 줄어든 값을 되돌리지 않음 → 지나간 버스로 빠짐
   const at = 1_000_000;
@@ -304,4 +348,116 @@ test("전주 도착: 같은 자리 버스는 남은 시간을 이어 세고, 기
   // 예상 시간이 다 줄었는데 두 정류장 넘게 남으면
   assert.equal(arrivalParts({ prevStops: 2, arrSeconds: 100 }, 90)[0], "잠시 후");
   assert.equal(arrivalParts({ prevStops: 1, arrSeconds: 100 }, 90)[0], "곧 도착");
+});
+
+test("지역 도착: 부산 BIMS(앞차·뒷차, 분)·광주 BIS(JSON)·여수 BIS(출발 예정은 뺌), 웹 허락 목록", async () => {
+  const { busanArrivalList, gwangjuArrivalList, yeosuArrivalList, refineArrivals } = await import("../site/js/busdata.js");
+  const { webRequest } = await import("../src/proxy.js");
+  const bs = busanArrivalList(`<response><header><resultCode>00</resultCode></header><body><items><item><arsno> </arsno><bstopid>216150101</bstopid><lineno>2000</lineno><min1>4</min1><station1>2</station1><lowplate1>0</lowplate1><min2>17</min2><station2>9</station2><lowplate2>1</lowplate2><bustype>일반버스</bustype><lineid>5202000000</lineid></item><item><lineno>11</lineno><lineid>1</lineid><min1>운행대기</min1></item></items></body></response>`);
+  assert.deepEqual(bs.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.vehicleType]), [["BSB5202000000", "2000", 240, 2, null], ["BSB5202000000", "2000", 1020, 9, "저상버스"]]);
+  assert.throws(() => busanArrivalList("<resultCode>30</resultCode>"));
+  const gj = gwangjuArrivalList(JSON.stringify({ RESPONSE: { RESULT: { RESULT_CODE: "SUCCESS" }, ARRIVE_LIST: { ITEM: [{ LINE_ID: 518, LINE_NAME: "송정19", REMAIN_MIN: 3, REMAIN_STOP: 2, BUSSTOP_NAME: "광주역", DIR_END: "송정역", LOW_BUS: "1" }] } } }));
+  assert.deepEqual(gj.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.atStop, a.towards, a.vehicleType]), [["KJB518", "송정19", 180, 2, "광주역", "송정역", "저상버스"]]);
+  assert.deepEqual(gwangjuArrivalList(JSON.stringify({ RESPONSE: { RESULT: { RESULT_CODE: "SUCCESS" }, ARRIVE_LIST: { ITEM: [] } } })), []);
+  const ye = yeosuArrivalList(`<response><body><items><item><ROUTE_ID>325000001</ROUTE_ID><ROUTE_NAME>2</ROUTE_NAME><RSTOP>3</RSTOP><PROVIDE_TYPE>5분 후 도착</PROVIDE_TYPE><LAST_STOP_NAME>시청</LAST_STOP_NAME></item><item><ROUTE_ID>325000002</ROUTE_ID><ROUTE_NAME>7</ROUTE_NAME><RSTOP>기점</RSTOP><PROVIDE_TYPE>15시 35분 출발 예정</PROVIDE_TYPE></item></items></body></response>`);
+  assert.deepEqual(ye.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.atStop]), [["YEB325000001", "2", 300, 3, "시청"]]);
+  assert.throws(() => yeosuArrivalList("<OpenAPI_ServiceResponse><returnReasonCode>04</returnReasonCode></OpenAPI_ServiceResponse>"));
+  // 버스 위치로 고치지 않음: 받은 목록 그대로
+  const list = [{ routeId: "A", prevStops: 2, arrSeconds: 100 }];
+  assert.equal(await refineArrivals({ id: "X" }, list), list);
+  // 서버 웹 허락: 값 모양이 맞을 때만
+  assert.ok(webRequest("/w/dg/6260000/BusanBIMS/stopArrByBstopid", "?bstopid=216150101"));
+  assert.ok(webRequest("/w/dg/6290000/gj_bis/arriveInfo", "?BUSSTOP_ID=929"));
+  assert.ok(webRequest("/w/dg/4810000/arrive/getArrInfoByStopID", "?busStopID=325099253"));
+  assert.equal(webRequest("/w/dg/6260000/BusanBIMS/stopArrByBstopid", "?bstopid=abc"), null);
+});
+
+test("인천 옛 노선 id(ICB1…)로 불러도 버스 위치는 지금 id(ICB3…)로 물음 (2026-12-08)", async () => {
+  const { positions } = await import("../site/js/busdata.js");
+  const asked = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    const body = `<response><header><resultCode>00</resultCode></header><body><items><item><gpslati>37.47</gpslati><gpslong>126.63</gpslong>` +
+      `<nodeid>ICB389000123</nodeid><nodeord>5</nodeord><vehicleno>인천70바1234</vehicleno></item></items></body></response>`;
+    return { ok: true, status: 200, headers: { get: () => null }, text: async () => body };
+  };
+  let p;
+  try { p = await positions({ id: "ICB165000016", city: "23" }); } finally { globalThis.fetch = realFetch; }
+  const q = asked.find((u) => u.includes("getRouteAcctoBusLcList"));
+  assert.ok(q && q.includes("ICB365000016") && !q.includes("ICB165000016"), q);
+  assert.notEqual(p.state, "unsupported");
+});
+
+test("초정밀 버스: TAGO 가 빈 노선은 지역 자료에서 이 노선 최근 위치를 가까운 정류장에 붙임 (춘천, 2026-12-08)", async () => {
+  const { klidRouteBuses, klidRegionsFor } = await import("../site/js/busdata.js");
+  const now = Date.parse("2026-12-08T18:00:00+09:00");
+  const rows = [
+    { rteId: "250000900", vhclNo: "강원70자1001", lat: "37.8800", lot: "127.7300", gthrDt: "2026-12-08 17:59:30.1" },
+    { rteId: "250000900", vhclNo: "강원70자1001", lat: "37.8800", lot: "127.7300", gthrDt: "2026-12-08 17:59:30.1" }, // 같은 차 두 줄
+    { rteId: "250000900", vhclNo: "강원70자1002", lat: "37.9000", lot: "127.7000", gthrDt: "2026-12-07 09:00:00" },     // 어제 마지막 위치
+    { rteId: "250001101", vhclNo: "강원70자1003", lat: "37.8800", lot: "127.7300", gthrDt: "2026-12-08 17:59:50" },     // 다른 노선
+  ];
+  const stops = [{ id: "CCB250001", seq: 1, lat: 37.8801, lng: 127.7302 }, { id: "CCB250002", seq: 2, lat: 37.89, lng: 127.74 }];
+  const b = klidRouteBuses(rows, "250000900", stops, now);
+  assert.equal(b.length, 1);
+  assert.equal(b[0].nodeId, "CCB250001");
+  assert.equal(b[0].ord, 1);
+  assert.equal(b[0].vehicleNo, "강원70자1001");
+  // 정류장 목록이 없으면 좌표만
+  assert.equal(klidRouteBuses(rows, "250000900", undefined, now)[0].nodeId, null);
+  // 어느 지역에 물을지: 목포·무안은 같은 MPB → 도시가 같은 곳 먼저, 교통안전공단(TSB)은 도시가 같을 때만, 경기는 묻지 않음
+  assert.deepEqual(klidRegionsFor({ id: "MPB324000100", city: "36420" }).map((g) => g.name), ["무안", "목포"]);
+  assert.deepEqual(klidRegionsFor({ id: "TSB396000038", city: "38380" }).map((g) => g.name), ["함양"]);
+  assert.deepEqual(klidRegionsFor({ id: "TSB262000053", city: "32360" }), []);
+  assert.deepEqual(klidRegionsFor({ id: "GGB234000001", city: "31100" }), []);
+  assert.deepEqual(klidRegionsFor({ id: "CCB250000900", city: "32010" }).map((g) => g.name), ["춘천"]);
+});
+
+test("교통안전공단 버스정보시스템(tsbis): 최근 위치만, 지금 정류장 없으면 가까운 정류장, 저상 여부 (홍천·봉화, 2026-12-08)", async () => {
+  const { tsbisBuses, tsbisTime } = await import("../site/js/busdata.js");
+  const now = Date.parse("2026-12-08T18:35:00+09:00");
+  assert.equal(tsbisTime("20261208183353"), Date.parse("2026-12-08T18:33:53+09:00"));
+  assert.equal(tsbisTime("2026"), null);
+  const j = { success: true, data: [
+    { vehId: "371000001", plateNo: "경북70자9508", lowYn: "N", coordsX: 128.7301, coordsY: 36.8931, eventTime: "20261208183353", curPnodeRouteSeq: null, curStationId: null },
+    { vehId: "371000002", plateNo: "경북70자9509", lowYn: "Y", coordsX: 128.75, coordsY: 36.9, eventTime: "20261208183400", curPnodeRouteSeq: 7, curStationId: "371000777" },
+    { vehId: "262000026", plateNo: "강원74자7107", lowYn: "N", coordsX: 127.21, coordsY: 38.2, eventTime: "20260421111223" },   // 4월에 멈춘 차
+  ] };
+  const stops = [{ id: "TSB371000100", seq: 3, lat: 36.8932, lng: 128.7302 }];
+  const b = tsbisBuses(j, stops, now);
+  assert.equal(b.length, 2);
+  assert.deepEqual([b[0].nodeId, b[0].ord, b[0].vehicleNo, b[0].kind], ["TSB371000100", 3, "경북70자9508", "일반"]);
+  assert.deepEqual([b[1].nodeId, b[1].ord, b[1].kind], ["TSB371000777", 7, "저상"]);
+  assert.equal(tsbisBuses({ success: false, data: null }, stops, now), null);
+});
+
+test("갈래 노선 버스가 지금 길 위에 있을 수 있는지 (전주 3-2 하루 1번 06:07 갈래에 밤 버스가 붙어 왔음, 앱 TagoTime.mayRun 과 같음)", () => {
+  assert.equal(mayRun("06:07", "06:07", 36, 21 * 60 + 17), false);  // 밤 9시: 다른 갈래 버스
+  assert.equal(mayRun("06:07", "06:07", 36, 6 * 60 + 50), true);    // 출발 43분 뒤: 아직 도는 중 (36정류장 × 3분)
+  assert.equal(mayRun("06:07", "06:07", 36, 5 * 60 + 50), true);    // 첫차 20분 전부터
+  assert.equal(mayRun("06:07", "06:07", 36, 5 * 60 + 40), false);
+  assert.equal(mayRun("06:07", "06:07", 10, 7 * 60 + 7), true);     // 정류장이 적어도 1시간은 봄
+  assert.equal(mayRun("06:07", "06:07", 10, 7 * 60 + 8), false);
+  assert.equal(mayRun("05:30", "23:30", 40, 60), true);             // 막차가 자정 넘어 도는 중 (23:30 + 120분)
+  assert.equal(mayRun("05:30", "23:30", 40, 2 * 60), false);
+  assert.equal(mayRun(null, "06:07", 36, 21 * 60), true);           // 모르면 거르지 않음
+});
+
+test("차고지에 몰린 초정밀 버스 빼기 (같은 정류장 3대 넘으면 운행 중 아님)", async () => {
+  const { dropDepot } = await import("../site/js/busdata.js");
+  const g = (v, nodeId) => ({ vehicleNo: v, nodeId });
+  const out = dropDepot([g("a", "S6"), g("b", "S6"), g("c", "S6"), g("d", "S41"), g("e", "S6"), g("f", null), g("h", "S1"), g("i", "S1")]);
+  assert.deepEqual(out.map((x) => x.vehicleNo), ["d", "f", "h", "i"]);
+});
+
+test("TAGO 버스에 초정밀 버스 좌표·속도를 번호판 끝 4자리로 붙임", async () => {
+  const { klidMatch } = await import("../site/js/busdata.js");
+  const tago = [{ vehicleNo: "전남70아1265", nodeId: "N1", ord: 3, lat: 1, lng: 1 }, { vehicleNo: "전남70아1999", ord: 5, lat: 2, lng: 2 }, { vehicleNo: "전남70아1300", ord: 7, lat: 3, lng: 3 }];
+  const kb = [{ vehicleNo: "324031265", lat: 34.8, lng: 126.4, dataAt: 100, spd: 30, dir: 90 },
+    { vehicleNo: "324031300", lat: 9, lng: 9, dataAt: 100 }, { vehicleNo: "324051300", lat: 8, lng: 8, dataAt: 100 }];   // 1300 은 둘이라 안 붙임
+  const out = klidMatch(tago, kb);
+  assert.deepEqual(out[0], { vehicleNo: "전남70아1265", nodeId: "N1", ord: 3, lat: 34.8, lng: 126.4, dataAt: 100, spd: 30, dir: 90 });
+  assert.equal(out[1].lat, 2);
+  assert.equal(out[2].lat, 3);
 });

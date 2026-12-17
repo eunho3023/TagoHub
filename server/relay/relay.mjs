@@ -23,7 +23,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PORT = 8792;
 // 타볼까 krrelay.js RELAY_HOSTS 와 같게 (브이월드는 Cloudflare 에서 막힘, 제주 버스정보는 Cloudflare 에서 504 — 2026-11-24)
-export const ALLOWED = new Set(["apis.data.go.kr", "api.vworld.kr", "bus.jeju.go.kr"]);
+// 도시교통정보센터(www.utic.go.kr)는 등록한 IP 에서만 답함 → 집 노트북에서 물음 (2026-12-10 돌발정보·도로위험 예보)
+export const ALLOWED = new Set(["apis.data.go.kr", "api.vworld.kr", "bus.jeju.go.kr", "www.utic.go.kr"]);
 const SERVER = "https://tabolkka.pages.dev";
 const UPSTREAM_TIMEOUT_MS = 12000;
 // 공공데이터포털이 요청을 절반쯤 7~20초 붙잡다 HTTP_ERROR 로 끝냄 (2026-11-24 잰 것: 국내에서 바로 물어도 도착·위치·정류소·노선 모두,
@@ -61,10 +62,23 @@ export function same(a, b) {
   return d === 0;
 }
 
-/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 */
+/**
+ * 국가교통정보센터 CCTV 목록(openapi.its.go.kr:9443/cctvInfo)만 9443 포트로: Cloudflare 는 9443 을 못 불러서 웹 CCTV 가 집 PC 가 받아 둔
+ * 목록의 영상 주소를 썼는데, 주소에 든 시각이 지나면 열리지 않음(2026-12-07 이틀 지난 목록이라 모두 401). 재생 직전에 여기서 새로 받음
+ */
+export const ITS_CCTV = { host: "openapi.its.go.kr", port: "9443", path: "/cctvInfo" };
+/** 국가교통정보센터에서 물어도 되는 길: CCTV 목록 + 돌발상황(공사·사고·통제, 2026-12-09 웹 지도 공사·통제 표시) */
+export const ITS_PATHS = new Set([ITS_CCTV.path, "/eventInfo"]);
+
+/** UTIC 신호 개방 데이터(교차로 신호 운영계획)는 http 만 되는 곳이라 이 길만 http 로 (2026-12-10 웹 지도 신호 계획) */
+export const UTIC_SIGNAL = { host: "tsihub.utic.go.kr", path: "/tsi/api/PlanCrossRoadInfoService/" };
+
+/** 물어도 되는 주소인지: https + 허락한 호스트 + 기본 포트 (국가교통정보센터 CCTV 목록·돌발상황만 9443, UTIC 신호 계획만 http) */
 export function allowedTarget(u) {
   try {
     const t = new URL(u);
+    if (t.hostname === UTIC_SIGNAL.host) return t.protocol === "http:" && t.port === "" && t.pathname.startsWith(UTIC_SIGNAL.path) && !t.pathname.includes("..");
+    if (t.protocol === "https:" && t.hostname === ITS_CCTV.host) return t.port === ITS_CCTV.port && ITS_PATHS.has(t.pathname);
     return t.protocol === "https:" && ALLOWED.has(t.hostname) && (t.port === "" || t.port === "443");
   } catch {
     return false;

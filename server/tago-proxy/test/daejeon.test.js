@@ -11,7 +11,7 @@ globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); 
 const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, declutterCaptions, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
 const { slotOf, timeScore, byTime } = await import("../site/js/store.js");
 const { dotKey } = await import("../site/js/mapdiff.js");
-const { klidWebRequest } = await import("../src/proxy.js");
+const { klidWebRequest, tsbisWebRequest } = await import("../src/proxy.js");
 
 const head = (cd) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><ServiceResult><msgHeader><currentPage>1</currentPage><headerCd>${cd}</headerCd><headerMsg>정상적으로 처리되었습니다.</headerMsg></msgHeader><msgBody>`;
 
@@ -38,12 +38,13 @@ test("지도 범위 버스(초정밀): 3분 넘은 위치·지도 밖은 빼고,
   assert.equal(now, Date.parse("2026-11-24T12:10:00Z"));
   const routes = new Map([["192000001", { rteId: "192000001", rteNo: "중구01", rteType: "지선버스" }]]);
   const rows = [
-    { rteId: "192000001", vhclNo: "1", rteNo: "", lat: "35.57", lot: "129.33", gthrDt: "2026-11-24 21:09:30.1" },
+    { rteId: "192000001", vhclNo: "1", rteNo: "", lat: "35.57", lot: "129.33", gthrDt: "2026-11-24 21:09:30.1", oprSpd: "32", oprDrct: "358" },
     { rteId: "192000001", vhclNo: "2", rteNo: "", lat: "35.57", lot: "129.33", gthrDt: "2026-11-11 12:10:01.9" },   // 며칠 전
     { rteId: "192000001", vhclNo: "3", rteNo: "", lat: "36.50", lot: "129.33", gthrDt: "2026-11-24 21:09:59" },     // 지도 밖
   ];
   const out = klidPick(rows, routes, KLID_REGIONS[0], { s: 35.5, w: 129.2, n: 35.6, e: 129.4 }, now);
-  assert.deepEqual(out, [{ key: "192000001:1", routeId: "USB192000001", city: "26", no: "중구01", type: "지선버스", lat: 35.57, lng: 129.33 }]);
+  // 보낸 시각·속도(km/h)·진행 방향도 넘김 (노선 선 따라 앞으로 그릴 때, klidlive.js)
+  assert.deepEqual(out, [{ key: "192000001:1", routeId: "USB192000001", city: "26", no: "중구01", type: "지선버스", lat: 35.57, lng: 129.33, at: klidTime("2026-11-24 21:09:30"), spd: 32, dir: 358 }]);
   // 위치 줄 rteNo 가 내부 id 인 지역(구미): 기준정보 번호, 기준정보에 없으면 빈 번호
   const gumi = KLID_REGIONS.find((r) => r.name === "구미");
   const gRoutes = new Map([["355000004", { rteId: "355000004", rteNo: "20-2", rteType: "13" }]]);
@@ -169,4 +170,11 @@ test("경기 노선 정보 → 요약: 기점 평일 첫차·막차, 평일·토
   assert.equal(ts[0], 4 * 60 + 40 + 15);
   assert.equal(ts[1] - ts[0], 10);
   assert.equal(ggInfoSum({ response: { msgHeader: { resultCode: 4 } } }, "GGB1"), null);
+});
+
+test("교통안전공단 버스정보시스템 노선 버스 주소: 9자리 노선만 (2026-12-08)", () => {
+  assert.deepEqual(tsbisWebRequest("/w/tsbis/vehicles/371000011"), { id: "371000011", url: "https://www.tsbis.kr/api/routes/371000011/vehicles", ttl: 4 });
+  assert.equal(tsbisWebRequest("/w/tsbis/vehicles/37100001"), null);
+  assert.equal(tsbisWebRequest("/w/tsbis/vehicles/371000011/../x"), null);
+  assert.equal(tsbisWebRequest("/w/tsbis/stations/371000011"), null);
 });

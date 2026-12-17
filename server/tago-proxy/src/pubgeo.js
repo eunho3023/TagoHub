@@ -12,6 +12,8 @@ const OPINET = "https://www.opinet.co.kr/api/aroundAll.do";
 const SDSC = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInRadius";
 const SDSC_ZONE = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeZoneInRadius";
 const SDSC_BLDG = "https://apis.data.go.kr/B553077/api/open/sdsc2/storeListInBuilding";
+// 통계청 SGIS (국가데이터처, 옛 sgisapi.kostat.go.kr): 브이월드가 안 될 때 좌표 → 주소 (2026-12-17)
+const SGIS = "https://sgisapi.mods.go.kr/OpenAPI3/";
 const COORD = /^-?\d{1,3}(\.\d{1,17})?$/;
 const HEADERS = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" };
 
@@ -163,8 +165,139 @@ export function vworldWhere(body) {
   };
 }
 
+/** 브이월드 좌표 → 주소 응답의 건물 이름 (도로명주소에 등록된 것, 없으면 "") */
+export function vworldBuilding(body) {
+  const r = body && body.response;
+  const road = r && r.status === "OK" && Array.isArray(r.result) ? r.result.find((x) => x.type === "road") : null;
+  return String((road && road.structure && road.structure.detail) || "").trim();
+}
+
+// ── 지도에서 누른 곳이 학교·마트면 그 이름 (2026-12-08) ──
+// 주소의 건물 이름은 학교 운동장·교문(건물 밖)에선 없고, 마트 건물은 이름이 없거나 "E마트"처럼 적혀 있어서
+// 브이월드 장소(POI)에서 둘레 학교·마트를 찾아 씀. 마트 안 가게(스타벅스 ○○이마트점 등)는 업종이 달라 빠짐
+const SCHOOL_CAT = /교육부\s*>\s*(초등학교|중학교|고등학교|대학교|대학|특수학교|각종학교)/;
+const NOT_PLACE = /(도서관|입구|정문|후문|정류장|주차장|충전소|화장실|대피소)/;
+const NOT_PLACE_CAT = /(도로시설|진출입시설|정류장)/;
+// 아파트 단지 (2026-12-08: 단지 이름 글자를 누르면 건물 밖이라 주소만 나왔음)
+const APT_CAT = /아파트단지|공동주택단지/;
+const MART_CAT = /(슈퍼마켓|대형마트|백화점|할인점|대형종합소매|쇼핑센터)/;
+const MART_NAME = /(마트|홈플러스|코스트코|트레이더스|백화점|아울렛|하나로|GS더프레시|노브랜드|롯데슈퍼)/i;
+// 큰 마트·백화점: 이름이 이것으로 시작하면 업종이 무엇으로 적혀 있든 (홈플러스는 "홈플러스(주)전주효자점"처럼 사업장으로만 있음)
+const BRAND = /^(이마트에브리데이|이마트|홈플러스익스프레스|홈플러스|롯데마트|롯데슈퍼|코스트코|트레이더스|농협하나로마트|하나로마트|메가마트|GS더프레시|노브랜드|롯데백화점|현대백화점|신세계백화점|갤러리아백화점|NC백화점|뉴코아아울렛|롯데아울렛|현대아울렛)/i;
+// 학교 안 건물 이름처럼 그것만으론 어딘지 모르는 이름
+const GENERIC_BUILDING = /^(본관|별관|신관|구관|후관|강당|체육관|관리동|경비실|창고|주택|기숙사|[가-힣A-Za-z0-9]{0,3}동|제?\d+(호관|관|동))$/;
+export const SCHOOL_M = 120, MART_M = 50, NEAR_M = 25;
+
+/** 건물 이름에 따라 물어볼 [검색어, 반경 m] (건물 이름이 제대로 있고 마트가 아니면 묻지 않음) */
+export function landmarkQueries(building) {
+  const real = building && !GENERIC_BUILDING.test(building);
+  if (real && !MART_NAME.test(building)) return [];
+  const marts = [["마트", MART_M], ["홈플러스", MART_M], ["백화점", MART_M]];
+  return real ? marts : [["학교", SCHOOL_M], ["아파트", SCHOOL_M], ...marts];
+}
+
+/** 지번 주소의 "동·리 번지" ("… 효자동1가 431-5 대" → "효자동1가 431-5"), 없으면 null */
+export function parcelKey(s) {
+  const m = /(\S+(?:동|리|가|로))\s+(산\s*)?(\d+(?:-\d+)?)/.exec(String(s || "").replace(/\s+/g, " "));
+  return m ? `${m[1]} ${m[2] ? "산" : ""}${m[3]}` : null;
+}
+
+/** 지번 주소 검색 결과 → 그 땅(지번이 같은 것)에 등록된 건물 이름, 없으면 null ("래미안 대치 팰리스", "서신중학교") */
+export function parcelBuilding(body, parcel) {
+  const key = parcelKey(parcel);
+  if (!key) return null;
+  for (const it of vwItems(body)) {
+    const a = it.address || {}, nm = String(a.bldnm || "").trim();
+    if (nm && parcelKey(a.parcel) === key && !GENERIC_BUILDING.test(nm)) return nm;
+  }
+  return null;
+}
+
+/** 이름 다듬기: "(주)" 빼고, 상표 뒤 지점 이름 띄우기 ("홈플러스(주)전주효자점" → "홈플러스 전주효자점", "롯데마트(송천점)" → "롯데마트 송천점") */
+export function tidyName(s) {
+  let n = String(s).replace(/\((주|유|사)\)|주식회사/g, " ").replace(/\(([^()]*점)\)/, " $1").replace(/\s+/g, " ").trim();
+  const m = BRAND.exec(n);
+  if (m && n.length > m[0].length && n[m[0].length] !== " ") n = m[0] + " " + n.slice(m[0].length);
+  return n;
+}
+
+/**
+ * 장소 검색 결과(누른 자리 둘레) → 누른 곳 이름 (학교·마트, 없으면 null).
+ * at: {building 건물 이름, parcel 누른 곳 지번 주소, road 도로명 주소(건물이 있는 땅이면 있음)}
+ * - 학교·마트가 누른 곳과 같은 땅(지번)에 있으면 그것
+ * - 다른 땅이면 쓰지 않음: 학교·단지 둘레 길·공터를 눌러도 학교 이름이 나왔음 (2026-12-08). 둘레는 주소로
+ * - 다만 마트는 건물을 눌렀고 NEAR_M 안이면 (큰 마트 건물이 여러 필지에 걸침)
+ * - 같은 땅에서 못 찾았고 at.parcelName(건물 없는 땅을 눌렀을 때 그 땅에 등록된 건물 이름)이 있으면 그것
+ * 옆집을 눌렀는데 학교 이름이 나오지 않게 (2026-12-08 시험: 전주중앙초 옆 주택)
+ */
+export function whereLandmark(items, lat, lng, at = {}) {
+  const realBuilding = at.building && !GENERIC_BUILDING.test(at.building);
+  const here = parcelKey(at.parcel), onBuilding = !!at.road;
+  let best = null;
+  for (const it of items || []) {
+    const la = num(it.point && it.point.y), lo = num(it.point && it.point.x), name = String(it.title || "").trim(), cat = String(it.category || "");
+    if (la == null || lo == null || !name || NOT_PLACE.test(name) || NOT_PLACE_CAT.test(cat)) continue;
+    const school = SCHOOL_CAT.test(cat);
+    const martCat = MART_CAT.test(cat) && MART_NAME.test(name), mart = martCat || BRAND.test(tidyName(name)), apt = APT_CAT.test(cat);
+    if (!(mart || ((school || apt) && !realBuilding))) continue;
+    const m = meters(lat, lng, la, lo), same = here && parcelKey(it.address && it.address.parcel) === here;
+    if (!(same || (mart && onBuilding && m <= NEAR_M))) continue;
+    // 같은 땅 먼저, 그다음 마트(업종이 마트인 것 먼저: 마트 안 화장품 가게 "이마트전주송희"보다 "이마트전주점"), 가까운 곳, 짧은 이름
+    const rank = [same ? 0 : 1, mart ? 0 : school ? 1 : 2, martCat ? 0 : 1, Math.round(m / 10), name.length];
+    if (!best || less(rank, best.rank)) best = { rank, name };
+  }
+  if ((!best || best.rank[0]) && at.parcelName) return at.parcelName;
+  return best ? tidyName(best.name) : null;
+}
+const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+
 const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅크", SOL: "S-OIL", RTE: "알뜰주유소", RTX: "고속도로 알뜰", NHO: "농협 알뜰", ETC: "자가상표", E1G: "E1", SKG: "SK가스" };
 /** 오피넷 반경 검색 → [{id, name, brand, price 휘발유 원, lat, lng, dist m}] (가까운 순) */
+/** 좌표 → 주소에서 브이월드를 기다리는 시간. 넘으면 SGIS 주소 (보통 브이월드는 1초 안) */
+export const WHERE_WAIT_MS = 2500;
+
+/** SGIS 접근 토큰 (몇 시간 쓸 수 있음. 워커가 살아 있는 동안 같이 씀) */
+let sgisToken = null;
+export function resetSgisToken() { sgisToken = null; }
+async function sgisAuth(env, get, fresh) {
+  if (!fresh && sgisToken && sgisToken.until > Date.now() + 60000) return sgisToken.token;
+  const body = await get(SGIS + "auth/authentication.json?" + new URLSearchParams({ consumer_key: String(env.SGIS_KEY).trim(), consumer_secret: String(env.SGIS_SECRET).trim() }));
+  const r = body && body.result;
+  if (!body || +body.errCd !== 0 || !r || !r.accessToken) throw new Error("sgis auth " + (body && body.errCd));
+  // accessTimeout: 끝나는 때 (문서엔 1970년부터 초. 밀리초로 올 수도 있어 둘 다). 모르면 1시간
+  const t = +r.accessTimeout, now = Date.now();
+  const until = t > 1e12 ? t : t > 1e9 ? t * 1000 : now + 3600000;
+  sgisToken = { token: r.accessToken, until: Math.min(until, now + 3 * 3600000) };
+  return sgisToken.token;
+}
+
+/** SGIS 좌표 → 주소 (WGS84): 도로명(addr_type 10)과 지번(21)을 같이 물어 브이월드 답과 같은 모양으로 */
+async function sgisLookup(env, get, la, lo) {
+  const ask = async (type, fresh = false) => {
+    const qs = new URLSearchParams({ accessToken: await sgisAuth(env, get, fresh), x_coor: lo, y_coor: la, addr_type: type });
+    const body = await get(SGIS + "addr/rgeocodewgs84.json?" + qs);
+    // -401: 토큰이 끝남 → 새로 받아 한 번 더
+    return !fresh && body && +body.errCd === -401 ? ask(type, true) : body;
+  };
+  const [road, lot] = await Promise.all([ask("10"), ask("21")]);
+  return sgisWhere(road, lot);
+}
+
+/**
+ * SGIS 좌표 → 주소 응답 둘(도로명, 행정동)을 { name, road, parcel, legal, region } 로. 둘 다 없으면 null
+ * SGIS 지번(addr_type 21)은 법정동이 아닌 행정동 이름에 번지를 붙여("효자5동 1") 실제 지번 주소와 달라서 지번은 비우고,
+ * 도로명이 없는 땅(단지 안·공터)이면 행정동까지만 이름으로 씀
+ */
+export function sgisWhere(roadBody, lotBody) {
+  const first = (b) => b && +b.errCd === 0 && Array.isArray(b.result) && b.result[0] || null;
+  const r = first(roadBody), l = first(lotBody), at = l || r;
+  const road = (r && r.full_addr || "").trim() || null;
+  const region = at ? [at.sido_nm, at.sgg_nm, at.emdong_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ") || null : null;
+  if (!road && !(l && l.emdong_nm)) return null;
+  const building = [r && r.bd_nm, r && r.sub_bd_nm].map((x) => (x || "").trim()).filter(Boolean).join(" ");
+  return { name: building || road || region, road, parcel: null, legal: null, region };
+}
+
 export function opinetStations(body) {
   const list = body && body.RESULT && body.RESULT.OIL;
   if (!Array.isArray(list)) return [];
@@ -229,10 +362,53 @@ export function pubRequest(pathname, search) {
     // 약 10m 칸으로 맞춰 같은 자리 요청끼리 저장을 같이 씀
     const la = (+lat).toFixed(4), lo = (+lng).toFixed(4);
     return {
-      cacheKey: `where?lat=${la}&lng=${lo}`, ttl: 86400,
+      // where3: 학교 둘레를 눌러도 학교라 하던 답(where2)을 쓰지 않게 (2026-12-08)
+      cacheKey: `where3?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
-        const body = await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY));
-        return vworldWhere(body) || { name: null, road: null, parcel: null, legal: null, region: null };
+        // 브이월드가 안 되거나(국내 중계가 멈추면 HTTP 520) 늦으면(중계가 반쯤 고장 나면 20초 넘게) 통계청 SGIS 주소.
+        // 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로 (2026-12-17)
+        const sgisOn = !!(env.SGIS_KEY && env.SGIS_SECRET);
+        const vw = Promise.resolve().then(() => get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY)));
+        vw.catch(() => {});
+        let sgis = null;
+        const bySgis = async () => {
+          sgis = sgis || (sgisOn ? sgisLookup(env, get, la, lo).catch(() => null) : Promise.resolve(null));
+          const s = await sgis;
+          return s && s.name ? { ...s, short: true } : null;
+        };
+        let body;
+        try {
+          const slow = {};
+          let timer;
+          body = sgisOn ? await Promise.race([vw, new Promise((r) => { timer = setTimeout(() => r(slow), +env.WHERE_WAIT_MS || WHERE_WAIT_MS); })]) : await vw;
+          clearTimeout(timer);
+          if (body === slow) {
+            const s = await bySgis();
+            if (s) return s;
+            body = await vw;
+          }
+        } catch (e) {
+          const s = await bySgis();
+          if (s) return s;
+          throw e;
+        }
+        const w = vworldWhere(body) || { name: null, road: null, parcel: null, legal: null, region: null };
+        const building = vworldBuilding(body);
+        const ask = landmarkQueries(building);
+        if (!ask.length) return w;
+        // 브이월드 장소 검색을 누른 자리 둘레로 좁혀 물음 (검색어가 이름에 든 곳만 나옴)
+        // 건물 없는 땅(단지 안·운동장)이면 그 땅에 등록된 건물 이름도 물음 (지번으로 주소 검색 → 건물 이름)
+        const parcelAsk = !w.road && w.parcel ? get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "10", page: "1",
+          query: w.parcel, type: "address", category: "parcel" }, env.VWORLD_KEY)).catch(() => null) : null;
+        const found = await Promise.all(ask.map(([query, m]) => {
+          const dy = m / 111000, dx = dy / Math.cos(+la * RAD);
+          return get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place",
+            bbox: [+lo - dx, +la - dy, +lo + dx, +la + dy].map((v) => v.toFixed(6)).join(",") }, env.VWORLD_KEY)).catch(() => null);
+        }));
+        const parcelName = parcelBuilding(await parcelAsk, w.parcel);
+        const name = whereLandmark(found.flatMap(vwItems), +la, +lo, { building, parcel: w.parcel, road: w.road, parcelName });
+        // 찾은 게 없고 건물 이름이 "2동"·"본관"처럼 그것만으론 모르는 이름이면 주소로
+        return name ? { ...w, name } : building && w.name === building ? { ...w, name: w.road || w.parcel || building } : w;
       },
     };
   }
@@ -288,10 +464,44 @@ export function pubRequest(pathname, search) {
     const key = p.get("key") || "";
     if (!/^\d{10,30}$/.test(key)) return null;
     return {
-      cacheKey: `bldg?key=${key}`, ttl: 86400,
+      cacheKey: `bldg2?key=${key}`, ttl: 86400,
+      async run(env, get) { return { places: await buildingShops(env, get, key) }; },
+    };
+  }
+  // 누른 자리의 건물과 그 안 가게 (장소 카드, 2026-12-16): 브이월드 도로명주소 건물(LT_C_SPBD)로 건물관리번호를 찾고
+  // (상가정보 bldMngNo 와 같은 번호) 상가정보 건물 단위 목록으로. 건물 밖이면 { none: true }
+  if (pathname === "/w/pub/here") {
+    const lat = p.get("lat"), lng = p.get("lng");
+    if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
+    const la = (+lat).toFixed(5), lo = (+lng).toFixed(5);   // 약 1m: 이웃 건물과 섞이지 않게
+    return {
+      cacheKey: `here?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
-        const qs = new URLSearchParams({ key, type: "json", numOfRows: "300", pageNo: "1" });
-        return { places: sdscBuilding(await get(`${SDSC_BLDG}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`)) };
+        let b;
+        try {
+          b = spbdBuilding(await get(vwUrl("data", { service: "data", request: "GetFeature", data: "LT_C_SPBD", geomFilter: `POINT(${lo} ${la})`,
+            size: "1", page: "1", geometry: "false", attribute: "true", crs: "EPSG:4326", domain: "tabolkka.pages.dev" }, env.VWORLD_KEY)));
+        } catch {
+          // 브이월드가 안 되면(국내 중계가 멈추면 Cloudflare 에서 바로 물어 520) 상가정보에서 25m 안 가장 가까운 가게의 건물로, 짧게 저장
+          const qs = new URLSearchParams({ radius: "30", cx: lo, cy: la, type: "json", numOfRows: "200", pageNo: "1" });
+          b = nearestBuilding(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), +la, +lo);
+          if (b) b.short = true;
+        }
+        if (!b) return { none: true, places: [] };
+        return { ...b, places: await buildingShops(env, get, b.key) };
+      },
+    };
+  }
+  // 지도 "건물 가게" 층 (2026-12-16): 약 200m 칸 가운데에서 160m 안 가게를 건물마다 하나로 (가게 수 · 이름)
+  if (pathname === "/w/pub/bldgs") {
+    const lat = p.get("lat"), lng = p.get("lng");
+    if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
+    const la = (Math.round(+lat * 500) / 500).toFixed(3), lo = (Math.round(+lng * 500) / 500).toFixed(3);
+    return {
+      cacheKey: `bldgs?lat=${la}&lng=${lo}`, ttl: 86400,
+      async run(env, get) {
+        const qs = new URLSearchParams({ radius: String(BLDG_RADIUS), cx: lo, cy: la, type: "json", numOfRows: "1000", pageNo: "1" });
+        return { places: sdscBuildings(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`)) };
       },
     };
   }
@@ -328,6 +538,56 @@ export function sdscZone(body, lat, lng) {
   }
   return best;
 }
+/** 지도 건물 칸 반경(m): 칸(0.002도, 약 220×180m)의 대각선 절반보다 조금 넓게 */
+export const BLDG_RADIUS = 160;
+
+/** 상가정보 건물 단위 목록 (큰 건물은 수백 곳이라 1,000까지) */
+async function buildingShops(env, get, key) {
+  const qs = new URLSearchParams({ key, type: "json", numOfRows: "1000", pageNo: "1" });
+  return sdscBuilding(await get(`${SDSC_BLDG}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`));
+}
+
+/** 브이월드 도로명주소 건물 응답 → { key: 건물관리번호, building: 건물 이름, address: 도로명 } (없으면 null) */
+export function spbdBuilding(body) {
+  const r = body && body.response;
+  const f = r && r.status === "OK" && r.result && r.result.featureCollection && Array.isArray(r.result.featureCollection.features) ? r.result.featureCollection.features[0] : null;
+  const a = (f && f.properties) || {};
+  const key = String(a.bd_mgt_sn || "");
+  if (!/^\d{10,30}$/.test(key)) return null;
+  const no = String(a.buld_no || "").trim();
+  const road = [a.sido, a.sigungu, a.rd_nm].map((v) => String(v || "").trim()).filter(Boolean).join(" ");
+  return { key, building: String(a.buld_nm || "").trim() || null, address: road ? (no && no !== "0" ? road + " " + no : road) : null };
+}
+
+/** 상가정보 반경 응답 → 이 자리에서 25m 안 가장 가까운 가게의 건물 { key, building, address } (없으면 null) */
+export function nearestBuilding(body, lat, lng, maxM = 25) {
+  const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
+  let best = null;
+  for (const it of items) {
+    const key = String(it.bldMngNo || ""), la = num(it.lat), lo = num(it.lon);
+    if (!/^\d{10,30}$/.test(key) || la == null || lo == null) continue;
+    const d = meters(lat, lng, la, lo);
+    if (d <= maxM && (!best || d < best.d)) best = { d, key, building: String(it.bldNm || "").trim() || null, address: String(it.rdnmAdr || it.lnoAdr || "").trim() || null };
+  }
+  return best && { key: best.key, building: best.building, address: best.address };
+}
+
+/** 상가정보 반경 응답 → 건물마다 하나 [{bldg, name, address, lat, lng, count, top}] (가게 많은 건물 먼저, top: 이름 셋) */
+export function sdscBuildings(body) {
+  const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
+  const by = new Map();
+  for (const it of items) {
+    const key = String(it.bldMngNo || ""), la = num(it.lat), lo = num(it.lon), nm = String(it.bizesNm || "").trim();
+    if (!/^\d{10,30}$/.test(key) || la == null || lo == null || !nm) continue;
+    let b = by.get(key);
+    if (!b) by.set(key, b = { bldg: key, name: String(it.bldNm || "").trim() || null, address: String(it.rdnmAdr || it.lnoAdr || "").trim() || null, la: 0, lo: 0, count: 0, names: [] });
+    b.la += la; b.lo += lo; b.count++;
+    if (b.names.length < 3) b.names.push(nm);
+  }
+  return [...by.values()].map((b) => ({ bldg: b.bldg, name: b.name, address: b.address, lat: +(b.la / b.count).toFixed(6), lng: +(b.lo / b.count).toFixed(6), count: b.count, top: b.names }))
+    .sort((a, b) => b.count - a.count);
+}
+
 /** 건물 안 가게 응답 → [{name, category, floor}] (층 낮은 순, 같은 이름은 하나) */
 export function sdscBuilding(body) {
   const items = (body && body.body && Array.isArray(body.body.items)) ? body.body.items : [];
@@ -384,7 +644,7 @@ export function sdscStores(body, lat, lng, keep = null, bad = null, need = null)
 }
 
 /** 키 이름 (없으면 그 요청은 500) */
-const NEEDS = { "/w/pub/place": "VWORLD_KEY", "/w/pub/address": "VWORLD_KEY", "/w/pub/where": "VWORLD_KEY", "/w/pub/gas": "OPINET_KEY", "/w/pub/store": "DATA_GO_KR_KEY", "/w/pub/zone": "DATA_GO_KR_KEY", "/w/pub/building": "DATA_GO_KR_KEY" };
+const NEEDS = { "/w/pub/place": "VWORLD_KEY", "/w/pub/address": "VWORLD_KEY", "/w/pub/where": "VWORLD_KEY", "/w/pub/gas": "OPINET_KEY", "/w/pub/store": "DATA_GO_KR_KEY", "/w/pub/zone": "DATA_GO_KR_KEY", "/w/pub/building": "DATA_GO_KR_KEY", "/w/pub/here": "DATA_GO_KR_KEY", "/w/pub/bldgs": "DATA_GO_KR_KEY" };
 
 /** GET /w/pub/... (src/index.js). limit: 저장에 없을 때만 주소마다 분당 제한 */
 export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit = null } = {}) {

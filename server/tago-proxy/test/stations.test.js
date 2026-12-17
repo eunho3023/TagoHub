@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { parseStations, stationsIn, stationNorm, lineLabel, pickSearchRow } from "../site/js/stations.js";
+import { parseStations, stationsIn, stationNorm, lineLabel, pickSearchRow, lineMatches } from "../site/js/stations.js";
 
 const tsv = readFileSync(new URL("../../../app/src/main/assets/subway_stations.tsv", import.meta.url), "utf8");
 
@@ -55,4 +55,15 @@ test("역 고치기 열쇠와 고친 자리", async () => {
   assert.deepEqual(stationPos(seoul, () => null), [seoul.lat, seoul.lng]);
   const k = seoul.keys[1];
   assert.deepEqual(stationPos(seoul, (x) => (x === k ? [37.55, 126.97] : null)), [37.55, 126.97]);
+});
+
+test("노선 번호·이름으로 노선 찾기 (지하철 검색)", () => {
+  // 숫자는 번호가 같은 노선만: "2" 는 2호선·대구 2호선, 12호선·2호선이 아닌 것은 아님
+  assert.ok(lineMatches("2호선", "2") && lineMatches("2호선", "2호선") && lineMatches("대구 2호선", "2호선"));
+  assert.ok(!lineMatches("1호선", "2") && !lineMatches("2호선", "12"));
+  assert.ok(lineMatches("대구 1호선", "대구1호선") && lineMatches("대구 1호선", "대구") && !lineMatches("대전 1호선", "대구"));
+  // 글자는 두 글자 이상이 이름에 들면 ("경의" → 경의중앙선, "분당" → 수인분당선·신분당선, "김해" → 부산김해경전철)
+  assert.ok(lineMatches("경의중앙선", "경의") && lineMatches("수인분당선", "분당") && lineMatches("신분당선", "분당") && lineMatches("부산김해경전철", "김해"));
+  assert.ok(lineMatches("공항철도", "공항철도") && lineMatches("GTX-A", "gtx".toUpperCase()));
+  assert.ok(!lineMatches("2호선", "강남") && !lineMatches("2호선", "") && !lineMatches("경의중앙선", "경"));
 });

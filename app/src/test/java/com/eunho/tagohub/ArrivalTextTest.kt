@@ -22,6 +22,18 @@ class ArrivalTextTest {
         assertEquals("2분 05초", Fmt.arrival(125))
     }
 
+    /** 금산 940: TAGO 가 "31정류장 전 · 43초", "20정류장 전 · 곧 도착"처럼 정류장 수에 비해 말이 안 되는 시간을 줌 (2026-12-08) */
+    @Test
+    fun implausibleTimeKeepsOnlyStops() {
+        val far = BusArrival("r", "940", null, null, 31, 43)
+        assertEquals(true, ArrivalText.implausible(far))
+        assertEquals("31정류장 전", ArrivalText.line(far))
+        assertEquals("20정류장 전", ArrivalText.line(BusArrival("r", "940", null, null, 20, 10)))
+        assertEquals(false, ArrivalText.implausible(guide))                                        // 15정류장 816초는 그대로
+        assertEquals("1분 40초 · 3정류장 전", ArrivalText.line(BusArrival("r", "5", null, null, 3, 100)))
+        assertEquals(null, com.eunho.tagohub.data.RouteLive.officialHeadline("용진", listOf(BusArrival("r", "940", null, null, 20, 10)), 0))
+    }
+
     /** 서울·경기 도착 API 의 혼잡도·빈자리 (2026-11-17 실제 응답 값) */
     @Test
     fun crowdAndSeats() {

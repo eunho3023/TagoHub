@@ -108,6 +108,12 @@ export const CHECKS = [
     ok: (b) => /"status"\s*:\s*"OK"/.test(b),
   },
   {
+    // 브이월드가 안 될 때 좌표 → 주소 (src/pubgeo.js sgisLookup). 해외(Cloudflare)에서 바로 되는지 보려고 인증만 확인. 답의 토큰은 적지 않음
+    name: "sgis", label: "통계청 SGIS 주소 (브이월드 대신)",
+    url: (e) => e.SGIS_KEY && e.SGIS_SECRET && `https://sgisapi.mods.go.kr/OpenAPI3/auth/authentication.json?consumer_key=${encodeURIComponent(e.SGIS_KEY.trim())}&consumer_secret=${encodeURIComponent(e.SGIS_SECRET.trim())}`,
+    ok: (b) => /"errCd"\s*:\s*0\b/.test(b) && /"accessToken"/.test(b),
+  },
+  {
     // 주유소 (src/pubgeo.js): 서울역 둘레 1km
     name: "opinet", label: "오피넷 주유소 (한국석유공사)",
     url: (e) => e.OPINET_KEY && `https://www.opinet.co.kr/api/aroundAll.do?code=${encodeURIComponent(e.OPINET_KEY.trim())}&x=309251&y=550771&radius=1000&prodcd=B027&sort=2&out=json`,

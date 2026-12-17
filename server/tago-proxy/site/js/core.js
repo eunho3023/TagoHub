@@ -1,3 +1,4 @@
+import { scheduleIso } from "./holidays.js";
 // 공통: 서버 묻기, 응답 해석(XML·JSON), 이 기기 저장, 시간·거리·글자 도우미.
 // 서버 주소는 이 페이지를 내준 서버. 시험할 때는 ?server=https://….workers.dev/ 로 바꿀 수 있음.
 
@@ -14,6 +15,63 @@ export async function getText(path, query) {
     const s = p.toString();
     if (s) url += (url.includes("?") ? "&" : "?") + s;
   }
+  const rel = url.startsWith(BASE) ? "/" + url.slice(BASE.length) : null;
+  if (rel && batchable(rel)) return batched(rel, url);
+  return fetchText(url);
+}
+
+/**
+ * 묶어 묻기 (서버 /w/batch, src/index.js webBatch): 버스 도착·위치(w/bus/)·공공데이터포털(w/dg/)은 BATCH_WAIT_MS 동안 모아 BATCH_MAX 개씩 한 번에.
+ * 지도에 보이는 노선 40개 버스 위치를 15초마다 하나씩 물어 대전 지도를 가만히 둬도 20초에 52번 요청했음 (2026-12-10).
+ * 묶음이 통째로 안 되거나(예전 서버 등) 하나가 서버 안에서 실패(s: 0)하면 그것만 예전처럼 따로 물음
+ */
+export const BATCH_MAX = 8, BATCH_WAIT_MS = 15;
+export const batchable = (p) => /^\/w\/(bus|dg)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
+let queue = [], flushTimer = null, batchOff = 0;
+function batched(rel, url) {
+  if (Date.now() < batchOff) return fetchText(url);
+  return new Promise((resolve, reject) => {
+    queue.push({ rel, url, resolve, reject });
+    if (queue.length >= BATCH_MAX) flush();
+    else if (!flushTimer) flushTimer = setTimeout(flush, BATCH_WAIT_MS);
+  });
+}
+function flush() {
+  clearTimeout(flushTimer);
+  flushTimer = null;
+  const all = queue;
+  queue = [];
+  // 같은 주소는 한 번만
+  const uniq = new Map();
+  for (const q of all) (uniq.get(q.rel) || uniq.set(q.rel, []).get(q.rel)).push(q);
+  const keys = [...uniq.keys()];
+  for (let i = 0; i < keys.length; i += BATCH_MAX) sendBatch(keys.slice(i, i + BATCH_MAX), uniq);
+}
+async function sendBatch(rels, uniq) {
+  const settle = (rel, fn) => { for (const q of uniq.get(rel)) fn(q); };
+  const alone = (rel) => { const p = fetchText(uniq.get(rel)[0].url); settle(rel, (q) => p.then(q.resolve, q.reject)); };
+  if (rels.length === 1) { alone(rels[0]); return; }
+  let got = null;
+  try {
+    const qs = rels.map((r) => "p=" + encodeURIComponent(r)).join("&");
+    got = JSON.parse(await fetchText(BASE + "w/batch?" + qs));
+    if (!Array.isArray(got) || got.length !== rels.length) throw new Error("batch");
+  } catch (e) {
+    // 묶음을 못 씀 (예전 서버·통신 오류): 1분 동안 예전처럼 하나씩
+    batchOff = Date.now() + 60000;
+    rels.forEach(alone);
+    return;
+  }
+  rels.forEach((rel, i) => {
+    const x = got[i] || {};
+    if (!x.s) { alone(rel); return; }
+    const text = String(x.t ?? "");
+    if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
+    settle(rel, (q) => (x.s >= 200 && x.s < 300 ? q.resolve(text) : q.reject(new Error("HTTP " + x.s))));
+  });
+}
+
+async function fetchText(url) {
   let r;
   for (let i = 0; ; i++) {
     try { r = await fetch(url); break; }
@@ -27,7 +85,8 @@ export async function getText(path, query) {
   }
   const text = await r.text();
   // 공공데이터포털 하루 한도 초과: 오류 문구를 "잠시 뒤 다시"가 아니라 "밤 12시 뒤"로 (tryLater)
-  if (/LIMITED_NUMBER_OF_SERVICE/.test(text.slice(0, 4000))) quotaAt = Date.now();
+  // 카카오 하루 한도 초과(대중교통 길찾기 "API limit has been exceeded", code -10)도 같게
+  if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
   if (!r.ok) throw new Error("HTTP " + r.status);
   return text;
 }
@@ -260,6 +319,8 @@ export function ymd(t = seoulNow()) { return `${t.y}${pad2(t.m)}${pad2(t.d)}`; }
 export function addDays(t, n) { const d = new Date(Date.UTC(t.y, t.m - 1, t.d + n)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), h: 0, mi: 0, dow: d.getUTCDay() }; }
 /** 요일 번호 (월 1 … 일 7) */
 export function isoDay(t = seoulNow()) { return t.dow === 0 ? 7 : t.dow; }
+/** 버스·지하철 시간표를 고를 요일 (월 1 … 일 7): 공휴일이면 일요일 7 (holidays.js, 앱 Holidays.scheduleDay 와 같음) */
+export function scheduleDay(t = seoulNow()) { return scheduleIso(t.y, t.m, t.d, isoDay(t)); }
 
 /** 두 점 사이 거리(m), 짧은 거리용 근사 */
 export function meters(la1, lo1, la2, lo2) {

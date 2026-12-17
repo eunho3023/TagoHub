@@ -1,6 +1,6 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
-import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare } from "./core.js";
+import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay } from "./core.js";
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
 
@@ -222,6 +222,59 @@ export async function searchStops(query, limit = 60) {
     .slice(0, limit);
 }
 
+/** 정류장 번호(세 자리 이상 숫자)로: 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것 (data/nos/{앞 세 자리}.json, 사용자 요청 2026-12-07) */
+export async function searchStopsByNo(query, limit = 20) {
+  const q = String(query || "").replace(/[\s-]/g, "");
+  if (!/^\d{3,}$/.test(q)) return [];
+  await Edits.ready();
+  const rows = parseStops(await cached(`data/nos/${q.slice(0, 3)}.json`).catch(() => []));
+  // 같은 자리의 다른 시군 정류장(서울·인천에 같은 정류장)은 이름 검색처럼 하나로
+  return oneBySpot(mergeSameSpot(rows.filter((s) => String(s.no || "").replace(/\s/g, "").startsWith(q))))
+    .sort((a, b) => (a.no === q ? 0 : 1) - (b.no === q ? 0 : 1) || String(a.no).length - String(b.no).length || naturalCompare(String(a.no), String(b.no)))
+    .slice(0, limit);
+}
+
+/** 노선 번호 표기 맞추기: 띄어쓰기·"-" 빼고 대문자 ("m 4108" → "M4108") */
+const routeKey = (s) => String(s || "").replace(/[\s-]/g, "").toUpperCase();
+/**
+ * 노선 번호가 검색어에 맞는지: 0 똑같음, 1 그 번호로 시작, -1 아님.
+ * 검색어에 "-" 가 있으면 "-" 까지 맞아야 함: 예전엔 "3-1" 을 "31" 로 바꿔 찾아 31번이 똑같은 번호로 줄줄이 나왔음 (2026-12-08)
+ */
+export function routeMatch(no, query) {
+  const dash = (s) => String(s || "").replace(/\s/g, "").toUpperCase();
+  const q = /-/.test(query) ? dash(query) : routeKey(query);
+  const k = /-/.test(query) ? dash(no) : routeKey(no);
+  return k === q ? 0 : k.startsWith(q) ? 1 : -1;
+}
+/**
+ * 노선 번호로 (숫자가 든 검색어만, data/routes_by_no.json — 경기 노선은 "GG" 아래).
+ * 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것. [{id, no, city, start, end, type, cityName}]
+ */
+export async function searchRoutes(query, limit = 30) {
+  const q = routeKey(query);
+  if (!q || !/\d/.test(q) || q.length > 12) return [];
+  if (!byNoP) byNoP = cached("data/routes_by_no.json").catch(() => { byNoP = null; return {}; });
+  const all = await byNoP;
+  const hits = [];
+  for (const [city, nos] of Object.entries(all || {})) {
+    for (const [no, ids] of Object.entries(nos || {})) {
+      const m = routeMatch(no, query);
+      if (m < 0) continue;
+      for (const id of ids) hits.push({ id, no, city: city === "GG" ? null : city, exact: m === 0 });
+    }
+  }
+  hits.sort((a, b) => (a.exact ? 0 : 1) - (b.exact ? 0 : 1) || a.no.length - b.no.length || naturalCompare(a.no, b.no));
+  const top = hits.slice(0, limit);
+  const sums = await routeSums(top.map((h) => h.id)).catch(() => ({}));
+  const { names } = await cities();
+  return top.map((h) => {
+    const s = sums[h.id];
+    // 경기(GG…)는 시군을 모름 → "경기"
+    return { id: h.id, no: h.no, city: h.city, start: s?.start || null, end: s?.end || null, type: s?.type || null,
+      cityName: h.city ? names[h.city] || null : h.id.startsWith("GGB") ? "경기" : null };
+  });
+}
+
 /** 이 범위 안의 정류장 (지도) */
 export async function stopsIn(s, w, n, e, limit = 400) {
   const names = tileNames(s, w, n, e);
@@ -284,6 +337,20 @@ export function inService(first, last, nowMin) {
   if (f == null || l == null || nowMin == null) return false;
   const n = nowMin < 180 ? nowMin + 1440 : nowMin;
   return f <= n && n <= l;
+}
+/**
+ * 노선 버스가 지금 길 위에 있을 수 있는지: 첫차 20분 전 ~ 막차 + 한 바퀴(정류장 수 × 3분, 적어도 1시간).
+ * 전주시 버스 위치 자료는 같은 정류장을 지나는 갈래 노선마다 같은 버스를 붙여 줌: 하루 1번(06:07) 다니는 3-2 동부시장→전주대
+ * 노선에 밤에 다니는 3-2 버스 3대가 보였음 (사용자 보고 2026-12-09, 앱 TagoTime.mayRun 과 같음). 첫차·막차를 모르면 true
+ */
+export function mayRun(first, last, stopCount, nowMin) {
+  // serviceMin 은 빈 값을 00:00 으로 읽으므로 먼저 거름
+  if (!/\d/.test(first || "") || !/\d/.test(last || "") || nowMin == null) return true;
+  const f = serviceMin(first), l = serviceMin(last);
+  if (f == null || l == null) return true;
+  const trip = Math.max(60, (stopCount || 0) * 3);
+  const n = nowMin < 180 ? nowMin + 1440 : nowMin;
+  return f - 20 <= n && n <= l + trip;
 }
 /** 지금 한국 시각 (자정 기준 분) */
 export const kstMinute = (ms = Date.now()) => { const d = new Date(ms + 9 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
@@ -854,8 +921,59 @@ export function daejeonBusList(xml) {
   }));
 }
 
-/** 정류장의 지역 자체 도착 (경기 GBIS·전주시·제주 BIS·울산 BIS·대전 BIS). 없으면 null */
+/** 부산 BIMS 정류장 도착 (앱 RegionalMappers.busan): 한 줄에 앞차(min1·station1)·뒷차(min2·station2), 분 단위 */
+/** XML 의 <item> 들 → [{태그: 값}] (브라우저 밖 시험에서도 돌게 DOMParser 없이) */
+function xmlItems(xml) {
+  return [...String(xml).matchAll(/<item>([\s\S]*?)<\/item>/g)].map((m) => {
+    const o = {};
+    for (const [, k, v] of m[1].matchAll(/<(\w+)>([^<]*)<\/\1>/g)) o[k] = v.trim();
+    return o;
+  });
+}
+export function busanArrivalList(xml) {
+  const code = /<resultCode>\s*(\w+)\s*<\/resultCode>/.exec(xml)?.[1];
+  if (code && code !== "00") throw new Error("부산 오류 " + code);
+  return xmlItems(xml).flatMap((r) => {
+    return [1, 2].map((n) => {
+      const min = int(r["min" + n]);
+      return min == null ? null : { routeId: "BSB" + (r.lineid || ""), routeNo: cleanNo(r.lineno), routeType: str(r.bustype), vehicleType: r["lowplate" + n] === "1" ? "저상버스" : null,
+        prevStops: int(r["station" + n]), arrSeconds: min * 60, city: "21" };
+    }).filter(Boolean);
+  }).filter((a) => a.routeNo);
+}
+/** 광주 BIS 정류장 도착 (앱 RegionalMappers.gwangju, JSON): REMAIN_MIN 분, REMAIN_STOP 남은 정류장, BUSSTOP_NAME 현재 정류장, DIR_END 방면 */
+export function gwangjuArrivalList(text) {
+  const j = JSON.parse(text);
+  const res = j.RESPONSE || j.response || {};
+  const code = res.RESULT?.RESULT_CODE;
+  if (code && code !== "SUCCESS") throw new Error("광주 오류 " + code);
+  const items = res.ARRIVE_LIST?.ITEM || [];
+  return (Array.isArray(items) ? items : [items]).map((r) => {
+    const min = int(r.REMAIN_MIN);
+    return { routeId: "KJB" + (r.LINE_ID ?? ""), routeNo: str(r.LINE_NAME) || str(r.SHORT_LINE_NAME), routeType: null, vehicleType: String(r.LOW_BUS) === "1" ? "저상버스" : null,
+      prevStops: int(r.REMAIN_STOP), arrSeconds: min == null ? null : min * 60, city: "24", atStop: str(r.BUSSTOP_NAME), towards: str(r.DIR_END) };
+  }).filter((a) => a.routeNo && a.arrSeconds != null);
+}
+/** 여수 BIS 정류장 도착 (앱 RegionalMappers.yeosu): PROVIDE_TYPE "3분 후 도착"(차가 없으면 "15시 35분 출발 예정" → 뺌), RSTOP 남은 정류장 */
+export function yeosuArrivalList(xml) {
+  const err = /<returnReasonCode>\s*(\w+)\s*<\/returnReasonCode>/.exec(xml)?.[1];
+  if (err) throw new Error("여수 오류 " + err);
+  return xmlItems(xml).map((x) => {
+    const r = Object.fromEntries(Object.entries(x).map(([k, v]) => [k.toUpperCase(), v]));
+    const p = r.PROVIDE_TYPE || "", m = /(\d+)\s*분/.exec(p);
+    return { routeId: "YEB" + (r.ROUTE_ID || ""), routeNo: str(r.ROUTE_NAME), routeType: null, vehicleType: null, prevStops: int(r.RSTOP),
+      arrSeconds: m && !p.includes("출발") ? +m[1] * 60 : null, city: "36020", atStop: str(r.LAST_STOP_NAME), towards: str(r.ED_STOP_NAME) };
+  }).filter((a) => a.routeNo && a.arrSeconds != null);
+}
+
+/**
+ * 정류장의 지역 자체 도착 (경기 GBIS·전주시·제주 BIS·울산·대전·부산 BIMS·광주 BIS·여수). 없으면 null.
+ * 지역 API 가 있으면 TAGO 보다 먼저, 못 받거나 비었을 때만 TAGO (2026-12-07 사용자: "각 지역 api 있으면 그걸로")
+ */
 function localArrivals(s) {
+  if (/^BSB\d{9,10}$/.test(s.id)) return getText("w/dg/6260000/BusanBIMS/stopArrByBstopid", { bstopid: s.id.slice(3) }).then(busanArrivalList);
+  if (/^KJB\d{1,6}$/.test(s.id) && String(s.city) === "24") return getText("w/dg/6290000/gj_bis/arriveInfo", { BUSSTOP_ID: s.id.slice(3) }).then(gwangjuArrivalList);
+  if (/^YEB\d{9}$/.test(s.id)) return getText("w/dg/4810000/arrive/getArrInfoByStopID", { busStopID: s.id.slice(3) }).then(yeosuArrivalList);
   if (/^JUB\d{9}$/.test(s.id)) return jeonjuArrivals(s.id);
   if (/^JEB\d{9}$/.test(s.id)) return jejuArrivals(s.id);
   if (/^USB\d{9}$/.test(s.id)) return ulsanArrivals(s.id);
@@ -1061,16 +1179,19 @@ const FILE_ONLY_AREAS = new Set(["andong", "geoje", "gangneung", "sokcho", "jech
  * 노선·시각을 옮기지 않고 원본으로 보냄 (사용자 결정 2026-11-27, 예전 PR 456a8b4 는 구간별 노선으로 옮겼었음)
  */
 export const OUTSIDE_TIMES = [
-  { box: [35.95, 36.20, 127.10, 127.45], label: "완주 고산북부권 마을버스 시간표 (완주군시설관리공단)", url: "https://www.wjss.or.kr/index.do?contentsSid=262" },
+  // 완주군 정류장만: 사각형만 보면 금산(용진)·논산·대전·익산·진안 정류장에도 떴음 (2026-12-08). 전주 자료(35010)로 들어온 완주 정류장은 고산 쪽(동경 127.17 이상)만 — 봉동은 아님
+  { areas: [{ box: [35.95, 36.20, 127.10, 127.45], cities: ["TS312", "35310"] }, { box: [35.95, 36.20, 127.17, 127.45], cities: ["35010"] }],
+    label: "완주 고산북부권 마을버스 시간표 (완주군시설관리공단)", url: "https://www.wjss.or.kr/index.do?contentsSid=262" },
   // 영덕군 시내버스 운행시간표 (영덕군 누리집, CC 저작자표시-비영리-변경금지라 옮기지 않음)
   { city: "37350", label: "영덕 시내버스 운행시간표 (영덕군)", url: "https://www.yd.go.kr/?p=32933" },
   // 곡성·무안 군내버스: 군청 누리집 표가 방면별 출발·회차표라 우리 노선(갈래 번호)과 1:1 로 안 맞음 → 틀린 시간을 넣지 않고 링크만 (2026-12-01)
   { city: "36320", label: "곡성 군내버스 시간표 (곡성군)", url: "https://gokseong.go.kr/kr/subPage.do?menuNo=103003001000" },
   { city: "36420", label: "무안 군내버스 운행시간표 (무안군)", url: "https://www.muan.go.kr/www/information/traffic" },
 ];
-/** 이 정류장에 붙일 원본 시간표 링크들: box 는 자리 사각형, city 는 정류장 도시 코드(이웃 군과 겹치지 않게) */
+/** 이 정류장에 붙일 원본 시간표 링크들: city 는 정류장 도시 코드, areas 는 [자리 사각형 + 그 안에서 맞는 도시 코드] 중 하나에 들면 (이웃 군과 겹치지 않게) */
+const inBox = (b, lat, lng) => lat != null && lng != null && lat >= b[0] && lat <= b[1] && lng >= b[2] && lng <= b[3];
 export const outsideTimes = (lat, lng, city) => OUTSIDE_TIMES.filter((x) => (x.city ? x.city === city :
-  lat != null && lng != null && lat >= x.box[0] && lat <= x.box[1] && lng >= x.box[2] && lng <= x.box[3]));
+  x.areas.some((a) => inBox(a.box, lat, lng) && a.cities.includes(String(city)))));
 /**
  * 노선의 공식 배차시간표 {weekday, sat, holi:[분], source, tables?} — 지자체 버스정보 사이트(서버 하루 저장) 또는 배포 때 받은 자료 조각. 없으면 null
  */
@@ -1082,8 +1203,8 @@ export async function routeDeps(id, no) {
   if ((!deps || !Array.isArray(deps.weekday)) && FILE_TIME_AREAS.has(area)) deps = (await cached(`data/times/${area}.json`).catch(() => ({})))[id.slice(3)] || null;
   return deps && Array.isArray(deps.weekday) && (deps.weekday.length || (deps.holi || []).length) ? deps : null;
 }
-/** 오늘(한국 시각 요일) 시간표 칸: 토 → sat, 일 → holi, 나머지 weekday (공휴일은 모름). 빈 칸은 평일 것으로 (exact 면 빈 채로) */
-export function todayDeps(deps, dow = new Date(Date.now() + 9 * 3600 * 1000).getUTCDay()) {
+/** 오늘(한국 시각 요일) 시간표 칸: 토 → sat, 일·공휴일 → holi, 나머지 weekday. 빈 칸은 평일 것으로 (exact 면 빈 채로) */
+export function todayDeps(deps, dow = scheduleDay() % 7) {
   if (!deps) return [];
   const k = dow === 6 ? "sat" : dow === 0 ? "holi" : "weekday";
   // exact(제천): 빈 칸은 그날 운행 없음
@@ -1193,16 +1314,25 @@ export async function plannedFor(stop, rt) {
       sum = { ...(sum || {}), first: fmt(deps.weekday[0]), last: fmt(deps.weekday[deps.weekday.length - 1]), deps, source: deps.source };
     }
   }
+  // 사람이 고친 기점 출발 시각 (시간표 고치기 제안을 관리자가 승인, src/timefix.js): 공식·예상 시각 대신 이것.
+  // 정류장마다 시각은 이 출발 시각 + 기점에서 걸리는 시간(거리)으로 다시 계산됨
+  const fix = Edits.busTimeFix(rt.id);
+  if (fix) {
+    const all = [...(fix.weekday || []), ...(fix.sat || []), ...(fix.holi || [])].sort((a, b) => a - b);
+    const fmt = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+    const keepDown = sum && sum.deps ? Object.fromEntries(["weekdayDown", "satDown", "holiDown"].filter((k) => sum.deps[k]).map((k) => [k, sum.deps[k]])) : {};
+    sum = { ...(sum || {}), first: all.length ? fmt(all[0]) : (sum && sum.first) || null, last: all.length ? fmt(all[all.length - 1]) : (sum && sum.last) || null, deps: { ...keepDown, ...fix, source: "고친 시간표" }, source: "고친 시간표", fixed: true };
+  }
   if (!sum || !sum.first) return alightOnly ? { alightOnly: true, sum: null, offset: null, downOffset: null } : null;
-  if (alightOnly) return { alightOnly: true, sum, offset: offsetMinutes(r.stops, own), downOffset: null };
+  if (alightOnly) return { alightOnly: true, sum, offset: offsetMinutes(r.stops, own), baseOffset: offsetMinutes(r.stops, own), downOffset: null };
   const offset = offsetMinutes(r.stops, ids);
   if (offset == null) return null;
   // 주요 정류장 통과 시각표가 있으면 (대구·제주) 이 정류장 시각을 바로 계산. 방향별 표 여러 개면 정류장 순서가 맞는 표만
-  if (sum.deps && Array.isArray(sum.deps.tables) && sum.deps.tables.length) {
+  if (!sum.fixed && sum.deps && Array.isArray(sum.deps.tables) && sum.deps.tables.length) {
     const i = r.stops.findIndex((s) => ids.has(s.id) || ids.has(currentId(s.id || "")));
     const dayTimes = (key) => [...new Set(sum.deps.tables.filter((t) => (t.days || []).includes(key)).flatMap((t) => timesAtStop(t, r.stops, i)))].sort((a, b) => a - b);
     const at = { weekday: dayTimes("weekday"), sat: dayTimes("sat"), holi: dayTimes("holi") };
-    if (at.weekday.length || at.sat.length) return { sum: { ...sum, deps: { ...at, source: sum.deps.source } }, offset: 0, downOffset: null };
+    if (at.weekday.length || at.sat.length) return { sum: { ...sum, deps: { ...at, source: sum.deps.source } }, offset: 0, baseOffset: offset, downOffset: null };
   }
   // 종점에서도 출발하는 노선: 종점(회차) 정류장 뒤쪽이면 종점 출발 버스는 회차점부터 걸리는 시간
   let downOffset = null;
@@ -1212,7 +1342,7 @@ export async function plannedFor(stop, rt) {
     const turn = endName ? r.stops.findIndex((s, k) => k > 0 && sameName(normName(s.name), endName)) : -1;
     if (turn > 0) downOffset = offsetMinutes(r.stops, ids, turn);
   }
-  return { sum, offset, downOffset };
+  return { sum, offset, baseOffset: offset, downOffset };
 }
 
 /** 정류장 방면: 이 정류장을 지나는 노선에서 바로 다음 정류장 이름 (노선 몇 개를 보고 가장 많이 나온 것). 모르면 null */
@@ -1230,9 +1360,12 @@ export async function towardOf(stop, routes) {
   return [...names.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null;
 }
 
-/** 받은 도착 목록을 버스 위치로 고친 목록 (못 고치면 같은 목록). 화면은 먼저 받은 목록을 보여 주고 이것이 오면 바꿈 */
-export function refineArrivals(stop, list) { return fixByPosition(stop, list).catch(() => list); }
-async function fixByPosition(stop, list) {
+/**
+ * 받은 도착 목록 그대로 (옛 TAGO 교통 앱처럼). 예전엔 버스 위치로 "지나간 버스"를 빼고 남은 정류장을 줄였는데(아래 fixByPosition),
+ * 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠져서 끔 (2026-12-07 사용자: 옛 앱이 더 정확, 앱과 같이)
+ */
+export function refineArrivals(stop, list) { return Promise.resolve(list); }
+export async function fixByPosition(stop, list) {
   const firsts = new Map();
   for (const a of list) {
     if (a.prevStops == null || a.prevStops > APPROACH_STOPS || !a.routeId) continue;
@@ -1416,7 +1549,24 @@ async function jeonjuPositions(r) {
  * kind: 차 종류("저상"·"일반"·"굴절"·"2층"…), 위치 자료가 알려 주는 서울·경기·전주·부산·광주만 (대전 BIS·TAGO 위치 자료에는 없어 null)
  * background: 지도 화면 노선들처럼 급하지 않은 것 (TAGO 요청 줄에서 노선 화면·고른 정류장 뒤로)
  */
-export async function positions(r, { background = false } = {}) {
+export async function positions(r, opts = {}) {
+  const got = await positionsRaw(r, opts);
+  if (got && got.state === "ok" && r && r.id) {
+    lastPos.set(r.id, { at: Date.now(), got });
+    if (lastPos.size > 400) for (const [k, v] of lastPos) if (Date.now() - v.at > LAST_POS_MS) lastPos.delete(k);
+  }
+  return got;
+}
+/**
+ * 마지막으로 받은 노선 버스 위치 ({at, got}, LAST_POS_MS 안의 것만): 지도에 이미 띄운 노선을 누르면 노선 화면이 "버스 위치를 받는 중..."
+ * 없이 바로 그 위치를 보여 주고 뒤에서 새로 받음 (사용자 보고 2026-12-09 목포 66-1)
+ */
+const lastPos = new Map(), LAST_POS_MS = 30000;
+export function recentPositions(id) {
+  const m = lastPos.get(id);
+  return m && Date.now() - m.at < LAST_POS_MS ? m : null;
+}
+async function positionsRaw(r, { background = false } = {}) {
   try {
     const sid = seoulId(r.id), gid = ggId(r.id);
     if (sid) {
@@ -1440,23 +1590,45 @@ export async function positions(r, { background = false } = {}) {
       if (bs) return { state: "ok", buses: bs };
     }
     // 광주: 광주 BIS 먼저 (TAGO 보다 빠름), 못 받으면 아래 TAGO
+    let regionFailed = false;
     if (/^KJB\d{1,6}$/.test(r.id)) {
       const gj = await gwangjuPositions(r);
       if (gj) return { state: "ok", buses: gj };
+      regionFailed = true;
     }
     // 전주: 전주시 버스정보 먼저 (TAGO 보다 빠름), 못 받으면 아래 TAGO
     if (/^JUB\d{9}$/.test(r.id)) {
+      // 운행 시간 밖의 갈래 노선에는 다른 갈래 버스가 붙어 옴 (mayRun): 다니는 버스 없음으로
+      const raw = r.sum && r.stops ? r : await routeRaw(r.id, r.city).catch(() => null);
+      if (raw && raw.sum && !mayRun(raw.sum.first, raw.sum.last, (raw.stops || []).length, kstMinute())) return { state: "ok", buses: [] };
       const jj = await jeonjuPositions(r);
       if (jj) return { state: "ok", buses: jj };
     }
     // 교통안전공단 노선(TSB…)도 TAGO 도시 코드가 있으면 TAGO 에 물음: 구례(36330) 6-1번처럼 TAGO 가 같은 id 로 버스 위치를 줌
     // (예전엔 TSB 를 통째로 막아 "실시간 버스 위치는 웹 버전에서 볼 수 없어요"로 보였음, 2026-11-27)
     if (!r.city || !/^\d+$/.test(r.city) || metroId(r.id, r.city)) return { state: "unsupported", buses: [] };
-    const text = await tagoPositions(r.city, r.id, !background);
-    // 한도 오류(OpenAPI_ServiceResponse·errMsg)는 줄이 없어 예전엔 "다니는 버스 없음"처럼 보였음 → 받지 못함으로 (다음 갱신 때 다시 물음)
-    if (/<errMsg>|<returnReasonCode>/.test(text.slice(0, 2000))) return { state: "failed", buses: [] };
-    const rows = xmlRows(text);
-    return { state: "ok", buses: rows.map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) })) };
+    // 인천: 정류장 조각·DB 의 노선 id 는 옛 번호(ICB1…/ICB2…)라 그대로 물으면 TAGO 가 늘 빈 답 → 지도에 인천 버스가 하나도 안 보였음 (2026-12-08)
+    let text = "", rows = [], tagoBad = false;
+    try {
+      text = await tagoPositions(r.city, currentId(r.id), !background);
+      // 한도 오류(OpenAPI_ServiceResponse·errMsg)는 줄이 없어 예전엔 "다니는 버스 없음"처럼 보였음 → 받지 못함으로 (다음 갱신 때 다시 물음)
+      tagoBad = /<errMsg>|<returnReasonCode>/.test(text.slice(0, 2000));
+      if (!tagoBad) rows = xmlRows(text);
+    } catch { tagoBad = true; }
+    // TAGO 가 비거나 못 받으면(세션 없음 99 등) 초정밀 버스(한국지역정보개발원) 지역은 그 자료로: 춘천·무안·충주 등 15곳 (2026-12-08)
+    if (!rows.length) {
+      const kb = await klidRoutePositions(r).catch(() => null);
+      if (kb && kb.length) return { state: "ok", buses: kb };
+      // 교통안전공단 노선(TSB)은 교통안전공단 버스정보시스템(tsbis.kr): 홍천·봉화·합천은 TAGO 0대일 때 여기에 버스가 있었음 (2026-12-08)
+      const tb = /^TSB\d{9}$/.test(r.id) ? await tsbisPositions(r).catch(() => null) : null;
+      if (tb && tb.length) return { state: "ok", buses: tb };
+    }
+    if (tagoBad) return { state: "failed", buses: [] };
+    // 지역 BIS 를 못 받았는데(광주 BIS 하루 한도 초과 등) TAGO 도 비었으면 "다니는 버스 없음"이 아니라 받지 못함:
+    // 화순218 처럼 TAGO 에는 위치가 아예 안 오는 노선은 도착정보에 버스가 있는데 "운행 중인 버스가 없어요"로 보였음 (2026-12-08)
+    if (!rows.length && regionFailed) return { state: "failed", buses: [] };
+    const buses = rows.map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) }));
+    return { state: "ok", buses: klidRegionsFor(r).length ? await klidEnrich(r, buses).catch(() => buses) : buses };
   } catch (e) {
     return { state: "failed", buses: [] };
   }
@@ -1492,11 +1664,13 @@ export const OFFICIAL_MAX_AGE_SEC = 120;
  * "○○까지 · 2정류장 전 · 2분 44초 / 다음 5정류장 전 · 11분", 서 있으면 "○○ 도착 / 다음 …".
  * 위치 어림(estimated)·배차 어림(scheduled)·지나간 버스는 빼고, 쓸 것이 없거나 오래됐으면 null (버스 위치 어림으로)
  */
-export function officialHeadline(name, list, elapsed) {
+export function officialHeadline(name, list, elapsed, aways = null) {
   if (elapsed > OFFICIAL_MAX_AGE_SEC) return null;
-  const live = (list || []).filter((a) => !a.estimated && !a.scheduled && a.arrSeconds != null && !passed(a, elapsed))
+  const live = (list || []).filter((a) => !a.estimated && !a.scheduled && a.arrSeconds != null && !passed(a, elapsed) && !implausibleTime(a))
     .sort((x, y) => x.arrSeconds - y.arrSeconds).slice(0, 2);
   if (!live.length) return null;
+  // 버스 위치로 센 정류장 수와 1정류장 넘게 다르면(다른 버스이거나 늦게 갱신됨) 쓰지 않음 (앱 RouteLive.useApiAtFocus 와 같음)
+  if (aways && !useApiAtFocus(live[0].prevStops, aways)) return null;
   const part = (a) => {
     const sec = Math.max(0, a.arrSeconds - elapsed);
     if (a.waiting) return "출발 대기";
@@ -1506,7 +1680,28 @@ export function officialHeadline(name, list, elapsed) {
   const first = part(live[0]), rest = live.slice(1).map((a) => " / 다음 " + part(a)).join("");
   return first === "도착" || first === "출발 대기" ? `${name} ${first}${rest}` : `${name}까지 · ${first}${rest}`;
 }
+/** 한 정류장에 이 초보다 덜 걸린다는 도착 시간은 믿지 않음 (앱 ArrivalText.MIN_SEC_PER_STOP) */
+export const MIN_SEC_PER_STOP = 20;
+/**
+ * 남은 정류장 수에 비해 말이 안 되게 짧은 도착 시간: 금산 940 "31정류장 전 · 43초", "20정류장 전 · 곧 도착"
+ * (TAGO 가 지난 예측을 그대로 줌, 2026-12-08). 시간은 버리고 정류장 수만 (앱 ArrivalText.implausible 과 같음)
+ */
+export const implausibleTime = (a) => a.arrSeconds != null && a.prevStops != null && !a.waiting && !a.departing && a.prevStops >= 3 && a.arrSeconds < a.prevStops * MIN_SEC_PER_STOP;
+/** 버스 위치로 가장 가까운 버스가 도착정보보다 3정류장 넘게 가깝거나 이미 와 있으면 위치를 따름 (앱 RouteLive.preferPosition) */
+export function preferPosition(apiPrev, aways) {
+  if (!aways.length) return false;
+  const nearest = Math.min(...aways);
+  if (apiPrev == null || nearest === 0 || nearest <= apiPrev - 3) return true;
+  return nearest < apiPrev && aways.some((x) => x !== nearest && Math.abs(x - apiPrev) <= 1);
+}
+/** 고른 정류장에 도착정보를 그대로 쓸지: 위치로 센 가장 가까운 버스와 1정류장 안으로 맞을 때만 (위치가 없으면 씀, 앱 RouteLive.useApiAtFocus) */
+export function useApiAtFocus(apiPrev, aways) {
+  if (!aways.length) return true;
+  if (preferPosition(apiPrev, aways)) return false;
+  return apiPrev != null && Math.abs(apiPrev - Math.min(...aways)) <= 1;
+}
 export function arrivalParts(a, elapsed = 0) {
+  if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
   const sec = a.arrSeconds == null ? null : Math.max(0, a.arrSeconds - elapsed);
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
   if (a.waiting) return ["출발 대기", low, a.crowd].filter(Boolean);
@@ -1666,26 +1861,158 @@ const klidItems = (j) => { const it = j?.body?.items?.item; return Array.isArray
 export const klidTime = (s) => { const t = Date.parse(String(s || "").slice(0, 19).replace(" ", "T") + "+09:00"); return Number.isFinite(t) ? t : null; };
 const klidRouteMemo = new Map();
 /**
- * 지도 범위 안 버스 [{key, routeId, city, no, type, lat, lng}] — 최근 위치만, 노선 번호·종류는 노선 기준정보로 (위치 자료의 rteNo 는 비어 옴)
+ * 지도 범위 안 버스 [{key, routeId, city, no, type, lat, lng, at, spd(km/h), dir(도)}] — 최근 위치만, 노선 번호·종류는 노선 기준정보로 (위치 자료의 rteNo 는 비어 옴)
  * b: {s, w, n, e}. 자료를 주는 지역이 아니면 []
  */
 export async function klidBuses(b, now = Date.now()) {
   // 지도가 걸친 지역 모두 (목포·무안처럼 붙어 있는 곳). 같은 차는 한 번만
   const lists = await Promise.all(KLID_REGIONS.filter((r) => overlaps(r, b)).map((r) => klidRegionBuses(r, b, now).catch(() => [])));
   const seen = new Set();
-  return lists.flat().filter((x) => !seen.has(x.key) && seen.add(x.key));
+  // 지난 위치 줄이 섞여 있어 같은 차는 가장 새 것 (초정밀 버스를 앞으로 움직여 그릴 때 옛 자리에서 다시 시작하지 않게)
+  return lists.flat().sort((a, b) => (b.at || 0) - (a.at || 0)).filter((x) => !seen.has(x.key) && seen.add(x.key));
 }
 async function klidRegionBuses(reg, b, now) {
   if (!klidRouteMemo.has(reg.code)) {
     klidRouteMemo.set(reg.code, getText(`w/klid/routes/${reg.code}/1`).then((t) => new Map(klidItems(JSON.parse(t)).map((x) => [String(x.rteId), x])))
       .catch(() => { klidRouteMemo.delete(reg.code); return new Map(); }));
   }
-  const [routes, first] = await Promise.all([klidRouteMemo.get(reg.code), getText(`w/klid/pos/${reg.code}/1`).then(JSON.parse)]);
-  const rows = klidItems(first);
-  // 지난 위치가 섞여 있어 새 위치가 모든 쪽에 흩어져 있음: 30쪽까지 다 받음 (충주 19쪽, 2026-11-25)
-  const pages = Math.min(KLID_MAX_PAGES, Math.ceil((+first?.body?.totalCount || 0) / 1000));
-  for (const more of await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getText(`w/klid/pos/${reg.code}/${i + 2}`).then((t) => klidItems(JSON.parse(t))).catch(() => [])))) rows.push(...more);
+  const [routes, rows] = await Promise.all([klidRouteMemo.get(reg.code), klidRegionRows(reg)]);
   return klidPick(rows, routes, reg, b, now);
+}
+const klidRowsMemo = new Map();
+export const KLID_ROWS_MS = 12000;
+/** 그 지역 위치 줄 모두 (지도 버스·노선 버스가 같이 씀, KLID_ROWS_MS 동안 다시 묻지 않음: 자료는 1분마다 오는데 지도를 옮길 때마다 30쪽까지 다시 받아 늦었음) */
+function klidRegionRows(reg) {
+  const m = klidRowsMemo.get(reg.code);
+  if (m && Date.now() - m.at < KLID_ROWS_MS) return m.p;
+  const p = (async () => {
+    const first = JSON.parse(await getText(`w/klid/pos/${reg.code}/1`));
+    const rows = klidItems(first);
+    // 지난 위치가 섞여 있어 새 위치가 모든 쪽에 흩어져 있음: 30쪽까지 다 받음 (충주 19쪽, 2026-11-25)
+    const pages = Math.min(KLID_MAX_PAGES, Math.ceil((+first?.body?.totalCount || 0) / 1000));
+    for (const more of await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getText(`w/klid/pos/${reg.code}/${i + 2}`).then((t) => klidItems(JSON.parse(t))).catch(() => [])))) rows.push(...more);
+    return rows;
+  })();
+  klidRowsMemo.set(reg.code, { at: Date.now(), p });
+  p.catch(() => klidRowsMemo.delete(reg.code));
+  return p;
+}
+/**
+ * 노선 id 로 물을 초정밀 버스 지역: 접두가 같은 곳 중 도시가 같은 곳 먼저 (목포·무안은 둘 다 MPB). 경기(GGB)는 GBIS 가 있어 뺌.
+ * 교통안전공단(TSB)은 전국 공통 접두라 도시가 같을 때만 (철원 TSB 노선이 함양 자료를 30쪽씩 받지 않게)
+ */
+export function klidRegionsFor(r) {
+  const id = String(r?.id || "");
+  return KLID_REGIONS.filter((g) => g.prefix && g.prefix !== "GGB" && id.startsWith(g.prefix) && /^\d+$/.test(id.slice(g.prefix.length)) && (g.prefix !== "TSB" || g.city === r.city))
+    .sort((a, b) => (b.city === r.city) - (a.city === r.city));
+}
+/**
+ * 초정밀 버스 위치 줄 → 이 노선 버스 [{nodeId, ord, vehicleNo, lat, lng, dataAt}] (최근 위치만).
+ * 정류장 id·순번은 오지 않아 노선 정류장 중 300m 안 가장 가까운 곳으로 (정류장이 없으면 좌표만)
+ */
+export function klidRouteBuses(rows, rteId, stops = [], now = Date.now()) {
+  const out = [], seen = new Set();
+  for (const x of rows) {
+    if (String(x.rteId) !== rteId) continue;
+    const lat = num(x.lat), lng = num(x.lot), at = klidTime(x.gthrDt);
+    if (lat == null || lng == null || at == null || now - at > KLID_FRESH_MS) continue;
+    const v = str(x.vhclNo) || `${lat},${lng}`;
+    if (seen.has(v)) continue;
+    seen.add(v);
+    let best = null, bd = 300;
+    for (const s of stops || []) {
+      if (s.lat == null || s.lng == null) continue;
+      const d = meters(lat, lng, s.lat, s.lng);
+      if (d < bd) { bd = d; best = s; }
+    }
+    // spd(km/h)·dir(도): 노선 화면이 지도 탭처럼 버스를 선 따라 앞으로 그릴 때 씀 (klidlive.js)
+    out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at, spd: num(x.oprSpd), dir: num(x.oprDrct) });
+  }
+  return out;
+}
+/** tsbis 시각 "20261208183353"(한국 시각) → ms */
+export const tsbisTime = (s) => { const t = String(s ?? ""); if (!/^\d{14}$/.test(t)) return null; const v = Date.parse(`${t.slice(0, 4)}-${t.slice(4, 6)}-${t.slice(6, 8)}T${t.slice(8, 10)}:${t.slice(10, 12)}:${t.slice(12, 14)}+09:00`); return Number.isFinite(v) ? v : null; };
+/** 이보다 오래된 위치는 지금 안 다니는 차 (철원 노선에 4월에 멈춘 차가 그대로 옴) */
+export const TSBIS_FRESH_MS = 5 * 60 * 1000;
+/**
+ * tsbis.kr 노선 버스 응답 → [{nodeId, ord, vehicleNo, lat, lng, dataAt, kind}] (최근 위치만).
+ * 지금 정류장(curStationId)이 있으면 그것, 없으면 노선 정류장 중 300m 안 가장 가까운 곳
+ */
+export function tsbisBuses(j, stops = [], now = Date.now()) {
+  if (!j || j.success !== true || !Array.isArray(j.data)) return null;
+  const out = [];
+  for (const v of j.data) {
+    const lat = num(v.coordsY), lng = num(v.coordsX), at = tsbisTime(v.eventTime);
+    if (lat == null || lng == null || at == null || now - at > TSBIS_FRESH_MS) continue;
+    let nodeId = v.curStationId ? "TSB" + v.curStationId : null, ord = int(v.curPnodeRouteSeq);
+    if (!nodeId) {
+      let bd = 300;
+      for (const s of stops || []) {
+        if (s.lat == null || s.lng == null) continue;
+        const d = meters(lat, lng, s.lat, s.lng);
+        if (d < bd) { bd = d; nodeId = s.id; ord = s.seq ?? null; }
+      }
+    }
+    out.push({ nodeId, ord, vehicleNo: str(v.plateNo) || str(v.vehId), lat, lng, dataAt: at, kind: v.lowYn === "Y" ? "저상" : v.lowYn === "N" ? "일반" : null });
+  }
+  return out;
+}
+async function tsbisPositions(r) {
+  return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops) || [];
+}
+/**
+ * 차고지에 서 있는 차 빼기: 같은 정류장 자리에 3대 넘게 몰린 차는 운행 중이 아님.
+ * 초정밀 버스는 차고지에 세운 차도 위치를 보냄 (목포 66-1: 12대 중 8대가 석현동차고지 옆 같은 정류장, TAGO 는 운행 중 5대, 2026-12-09)
+ */
+export function dropDepot(buses) {
+  const n = new Map();
+  for (const b of buses) if (b.nodeId) n.set(b.nodeId, (n.get(b.nodeId) || 0) + 1);
+  return buses.filter((b) => !b.nodeId || n.get(b.nodeId) < 3);
+}
+/**
+ * 지도가 이미 받아 둔 초정밀 버스 지역 자료(1분 안)에서 이 노선 버스 — 새로 묻지 않음. 없으면 null.
+ * 지도에 버스가 떠 있는 노선을 누르면 노선 화면이 TAGO 답(1초 남짓)을 기다리지 않고 먼저 그림 (사용자 보고 2026-12-09 목포 66-1:
+ * 지도는 목포 전체 위치(/w/klid/pos)로 그리고 노선 화면은 TAGO 에 따로 물어 "버스 위치를 받는 중..."이 다시 보였음)
+ */
+export async function klidMemoPositions(r) {
+  for (const reg of klidRegionsFor(r)) {
+    const m = klidRowsMemo.get(reg.code);
+    if (!m || Date.now() - m.at > 60000) continue;
+    const buses = dropDepot(klidRouteBuses(await m.p.catch(() => []), r.id.slice(reg.prefix.length), r.stops));
+    if (buses.length) return { state: "ok", buses };
+  }
+  return null;
+}
+/** 번호판 끝 4자리 ("전남70아1265" · 초정밀 버스 "324031265" → "1265") */
+const plate4 = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : null; };
+/**
+ * TAGO 버스 목록(정류장 순번은 맞지만 좌표가 늦고 속도가 없음)에 초정밀 버스 좌표·속도·방향을 번호판 끝 4자리로 붙임.
+ * 지도 탭이 같은 자료로 버스를 매초 움직여 그리는데 노선 화면은 TAGO 좌표에 세워 둬서 멈춰 보였음 (사용자 보고 2026-12-09 목포).
+ * 같은 끝 4자리가 둘이면 붙이지 않음. 초정밀 자료가 더 옛것이면 그대로
+ */
+export function klidMatch(buses, kb) {
+  const by = new Map(), dup = new Set();
+  for (const k of kb) { const p = plate4(k.vehicleNo); if (!p) continue; if (by.has(p)) dup.add(p); else by.set(p, k); }
+  return buses.map((b) => {
+    const p = plate4(b.vehicleNo), k = p && !dup.has(p) ? by.get(p) : null;
+    if (!k || (b.dataAt && k.dataAt && k.dataAt < b.dataAt)) return b;
+    return { ...b, lat: k.lat, lng: k.lng, dataAt: k.dataAt, spd: k.spd, dir: k.dir };
+  });
+}
+async function klidEnrich(r, buses) {
+  if (!buses.length) return buses;
+  for (const reg of klidRegionsFor(r)) {
+    const kb = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops);
+    if (kb.length) return klidMatch(buses, kb);
+  }
+  return buses;
+}
+async function klidRoutePositions(r) {
+  for (const reg of klidRegionsFor(r)) {
+    const buses = dropDepot(klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops));
+    if (buses.length) return buses;
+  }
+  return [];
 }
 /** 위치 줄 → 지도에 그릴 버스 (최근 위치·지도 범위 안만) */
 export function klidPick(rows, routes, reg, b, now = Date.now()) {
@@ -1698,7 +2025,7 @@ export function klidPick(rows, routes, reg, b, now = Date.now()) {
     // 번호는 노선 기준정보 것 먼저: 위치 줄의 rteNo 는 구미·제천·충주에서 "355000175" 같은 내부 id 라 지도에 그대로 나오고
     // 구미·양산은 번호로 노선을 못 찾아 눌러도 안 열렸음 (2026-11-25). 위치 줄 번호는 id 꼴(9자리 이상 숫자)이 아닐 때만
     const posNo = str(x.rteNo);
-    out.push({ key: `${x.rteId}:${x.vhclNo}`, routeId: reg.prefix ? reg.prefix + x.rteId : null, city: reg.city, no: (r && str(r.rteNo)) || (posNo && !/^\d{9,}$/.test(posNo) ? posNo : ""), type: (r && str(r.rteType)) || null, lat, lng });
+    out.push({ key: `${x.rteId}:${x.vhclNo}`, routeId: reg.prefix ? reg.prefix + x.rteId : null, city: reg.city, no: (r && str(r.rteNo)) || (posNo && !/^\d{9,}$/.test(posNo) ? posNo : ""), type: (r && str(r.rteType)) || null, lat, lng, at, spd: num(x.oprSpd), dir: num(x.oprDrct) });
   }
   return out;
 }

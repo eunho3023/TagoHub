@@ -176,6 +176,8 @@ class VWorldCanvas(
         }))
         listOf(itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
             markLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
+        // 지도 출처 (브이월드 이용약관: 오픈플랫폼으로 만든 것임을 표기, 키가 없을 때 OpenStreetMap 도 출처 표시 필요). 지도 그림 출처를 오른쪽 아래에
+        mapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
         mapView.addMapListener(object : MapListener {
             override fun onScroll(event: ScrollEvent?): Boolean { scheduleReport(); return false }
             override fun onZoom(event: ZoomEvent?): Boolean { scheduleReport(); return false }
@@ -201,7 +203,7 @@ class VWorldCanvas(
     // ───────────────────────── 지도 그림 ─────────────────────────
 
 
-    private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/")) {
+    private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/"), "© 브이월드(국토교통부)") {
         override fun getTileURLString(index: Long): String =
             "${baseUrl}$vworldKey/$layer/${MapTileIndex.getZoom(index)}/${MapTileIndex.getY(index)}/${MapTileIndex.getX(index)}.$ext"
     }
@@ -513,12 +515,18 @@ class VWorldCanvas(
         // 도로 정보: 선(고속도로 소통)은 소통 등급 색 선, 나머지는 점·배지
         val (lines, points) = itsRoadFeatures.partition { it.path != null && it.path.size >= 2 }
         lines.forEach { f ->
-            val color = when (f.id.split(':').getOrNull(1)) { "3" -> 0xFFD32F2F.toInt(); "2" -> 0xFFF9A825.toInt(); else -> 0xFF2E9E4F.toInt() }
+            val color = when (f.id.split(':').getOrNull(1)) {
+                "3" -> 0xFFD32F2F.toInt()
+                "2" -> 0xFFF9A825.toInt()
+                // 고속도로 소통 정보 없음 (검지기 자료 없는 구간, ExMapLayers.flowLines)
+                "0" -> if (f.layer == "ex_flow") 0xFF9E9E9E.toInt() else 0xFF2E9E4F.toInt()
+                else -> 0xFF2E9E4F.toInt()
+            }
             line(f.path!!, color, 5f).forEach(itsLineLayer::add)
         }
         points.forEach { f ->
             val grade = when {
-                f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" -> f.id.split(':').getOrNull(1)
+                f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" || f.layer == com.eunho.tagohub.data.BuildingShops.LAYER -> f.id.split(':').getOrNull(1)
                 f.layer == "parking" && f.id.startsWith("parking:live:") -> f.id.split(':').getOrNull(2)
                 else -> null
             }
@@ -550,6 +558,8 @@ class VWorldCanvas(
             else -> icons.letterBadge(0xFF1565C0.toInt(), grade)
         }
         "ev" -> icons.letterBadge(if (grade == "0") 0xFF9E9E9E.toInt() else 0xFF00897B.toInt(), grade ?: "충")
+        // 건물 가게: 가게 수 (한 곳이면 "가") — 웹 건물 점과 같은 보라
+        com.eunho.tagohub.data.BuildingShops.LAYER -> icons.letterBadge(0xFF5E35B1.toInt(), grade?.takeIf { it != "1" } ?: "가")
         in com.eunho.tagohub.data.Amenity.KINDS -> com.eunho.tagohub.data.Amenity.KINDS.getValue(layer).let { icons.letterBadge(it.color, it.label) }
         else -> icons.letterBadge(ITS_CCTV_COLOR, "I")
     }

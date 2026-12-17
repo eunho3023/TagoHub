@@ -26,6 +26,12 @@ data class KlidBusPosition(
     /** 기점·종점 (노선 기준정보) — 눌러서 노선을 열 때 같은 번호 중 고르는 데 씀 */
     val startName: String? = null,
     val endName: String? = null,
+    /** 지역 코드·노선 id (rteId): 우리 노선 id 를 만들어 노선 선을 찾음 ([KlidLive.routeId]) */
+    val stdgCode: String = "",
+    val rteId: String = "",
+    /** 보낸 순간 속도(km/h)·진행 방향(도, 북 0) — 노선 선 따라 앞으로 그릴 때 씀 */
+    val speedKmh: Double? = null,
+    val headingDeg: Double? = null,
 )
 
 /** 노선 기준정보 한 줄 (위치 자료의 rteNo 가 비어 있어 rteId 로 번호·종류를 채움, 2026-11-24 울산 2,675대 모두 비어 있었음) */
@@ -92,8 +98,12 @@ class KlidBusRepository(
             val id = if (vehicleNo.isNotBlank()) "$stdgCode:$routeId:$vehicleNo" else "$stdgCode:$routeId:$lat:$lng"
             val r = routes[routeId]
             KlidBusPosition(id, row.text("rteNo").ifBlank { r?.routeNo.orEmpty() }, vehicleNo, lat, lng,
-                atMs = gatheredAt(row.text("gthrDt")), routeType = r?.routeType, startName = r?.startName, endName = r?.endName)
-        }.distinctBy { it.id }
+                atMs = gatheredAt(row.text("gthrDt")), routeType = r?.routeType, startName = r?.startName, endName = r?.endName,
+                stdgCode = stdgCode, rteId = routeId, speedKmh = row.double("oprSpd"), headingDeg = row.double("oprDrct"))
+        }
+            // 지난 위치 줄이 섞여 옴: 같은 차는 가장 새 것 (예전엔 처음 나온 것이라 며칠 전 자리가 남기도 함)
+            .sortedByDescending { it.atMs ?: 0L }
+            .distinctBy { it.id }
     }
 
     private fun fetchAll(endpoint: String, stdgCode: String? = null): List<Row> {

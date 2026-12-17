@@ -78,4 +78,16 @@ object TagoTime {
         val n = serviceMinute(nowMinutes)
         return n in f..l
     }
+
+    /**
+     * 노선 버스가 지금 길 위에 있을 수 있는지: 첫차 20분 전 ~ 막차 + 한 바퀴(정류장 수 × 3분, 적어도 1시간).
+     * 전주시 버스 위치 자료는 같은 정류장을 지나는 갈래 노선마다 같은 버스를 붙여 줌: 하루 1번(06:07) 다니는 3-2 동부시장→전주대
+     * 노선에 밤에 다니는 3-2 버스 3대가 보였음 (사용자 보고 2026-12-09, 웹 busdata.js mayRun 과 같음). 첫차·막차를 모르면 true
+     */
+    fun mayRun(first: String?, last: String?, stopCount: Int, nowMinutes: Int): Boolean {
+        val f = minutesOfDay(first)?.let(::serviceMinute) ?: return true
+        val l = minutesOfDay(last)?.let(::serviceMinute) ?: return true
+        val trip = maxOf(60, stopCount * 3)
+        return serviceMinute(nowMinutes) in (f - 20)..(l + trip)
+    }
 }

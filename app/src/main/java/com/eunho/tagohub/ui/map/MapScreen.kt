@@ -70,6 +70,7 @@ import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Hotel
@@ -211,7 +212,7 @@ private fun LocalTime.hhmm() = TagoTime.clockText(hour * 60 + minute)
 
 /** 새로고침 버튼: 누르면 아이콘이 한 바퀴 돌아 눌렸다는 것을 보여 줌 */
 @Composable
-private fun RefreshButton(onRefresh: () -> Unit) {
+internal fun RefreshButton(onRefresh: () -> Unit) {
     var spins by remember { mutableIntStateOf(0) }
     val angle by androidx.compose.animation.core.animateFloatAsState(spins * 360f, androidx.compose.animation.core.tween(700), label = "refresh-spin")
     IconButton(onClick = { spins++; onRefresh() }) {
@@ -415,6 +416,8 @@ fun MapScreen(
                         Icon(Icons.Filled.Layers, contentDescription = "지도 종류와 레이어")
                     }
                 }
+                // 홈: 레이어 버튼 아래 현 위치 날씨 (누르면 자세히, 홈 위 카드에서 옮겨 옴)
+                if (homeTop != null && !driving) com.eunho.tagohub.ui.home.WeatherPill()
             }
         }
 
@@ -513,6 +516,7 @@ fun MapScreen(
                             d, vm.stations,
                             onClose = vm::closePanel,
                             refreshKey = refreshTick,
+                            onRefresh = vm::refreshNow,
                             onArrivalClick = { a -> vm.showArrivalPath(d.group, a) },
                             onUseStation = { asOrigin -> vm.useStationAs(d.group, asOrigin) },
                             onStationName = { n -> vm.stationGroupNear(n, d.group)?.let { vm.focusStation(it) } },
@@ -545,7 +549,10 @@ fun MapScreen(
     selectedItsRoadFeature?.takeIf { it.layer == com.eunho.tagohub.data.ExMapLayers.REST }?.let { feature ->
         RestAreaDialog(feature, vm::dismissItsRoadFeature)
     }
-    selectedItsRoadFeature?.takeIf { it.layer != com.eunho.tagohub.data.ExMapLayers.REST }?.let { feature ->
+    selectedItsRoadFeature?.takeIf { it.layer == com.eunho.tagohub.data.BuildingShops.LAYER }?.let { feature ->
+        BuildingShopsDialog(feature, vm::dismissItsRoadFeature)
+    }
+    selectedItsRoadFeature?.takeIf { it.layer != com.eunho.tagohub.data.ExMapLayers.REST && it.layer != com.eunho.tagohub.data.BuildingShops.LAYER }?.let { feature ->
         val lines = feature.details.lines().filter { it.isNotBlank() }
         val period = lines.filter { Regex("""\d{4}-\d{2}-\d{2}""").containsMatchIn(it) }
         MapInfoDialog(
@@ -619,6 +626,8 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("parking"), "주차장", Icons.Filled.LocalParking),
         // 전기차 충전소(한국전력): 지금 충전 가능한 대수
         MapLayerOption(listOf("ev"), "전기차 충전", Icons.Filled.EvStation),
+        // 건물 가게(상가정보): 많이 확대했을 때 건물마다 가게 수, 누르면 층별 목록
+        MapLayerOption(listOf(com.eunho.tagohub.data.BuildingShops.LAYER), "건물 가게", Icons.Filled.Store),
         // 편의시설 (표준데이터, data/Amenity.kt): 공중화장실, 교통약자(전동휠체어 충전기·이동지원센터 예약 전화), 졸음쉼터, 환승센터
         MapLayerOption(listOf("amenity_toilet"), "화장실", Icons.Filled.Wc),
         MapLayerOption(listOf("amenity_wheel", "amenity_mobility"), "교통약자", Icons.Filled.Accessible),
@@ -1058,10 +1067,12 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.Work) }) { Text("회사로 저장") }
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.School) }) { Text("학교로 저장") }
             }
+            // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
+            PlaceBuildingShops(p.lat, p.lng)
             // 주변 찾기: 카카오 카테고리 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)
             var busOpen by remember(p) { mutableStateOf(false) }
             val chips = remember {
-                com.eunho.tagohub.data.KakaoLocal.CATEGORIES.flatMap { c -> if (c.first == "SW8") listOf(c, BUS_CHIP to "버스정류장") else listOf(c) }
+                com.eunho.tagohub.data.KakaoLocal.CATEGORIES.filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.first) }.flatMap { c -> if (c.first == "SW8") listOf(c, BUS_CHIP to "버스정류장") else listOf(c) }
             }
             androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(chips) { (code, label) ->
@@ -1806,7 +1817,10 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val turnOrd = remember(all) { if (labels == null) vm.routeTurnOrd(d) else null }
             // 버스 데이터가 바뀔 때만 배치를 계산한다. 배치도는 그 사이를 시간으로 움직이고,
             // 목록의 "정류장 사이" 표시는 다음 버스 갱신 때 새 위치로 옮긴다.
-            val placement = remember(buses, list) {
+            // 위치 자료가 그대로여도(전주처럼 다음 정류장에 닿을 때까지 같은 값) 정류장을 떠난 버스는 목록에서도 옮겨 그리게 5초마다 다시 셈
+            // (사용자 신고 2026-12-04: 남은 시간 글자는 바뀌는데 버스 아이콘은 그 자리에 멈춰 있었음)
+            val placeTick by produceState(System.currentTimeMillis(), buses) { while (true) { delay(5000); value = System.currentTimeMillis() } }
+            val placement = remember(buses, list, placeTick) {
                 val now = System.currentTimeMillis()
                 com.eunho.tagohub.data.RouteLive.placement(buses, list) { b, i ->
                     val from = list.getOrNull(i)
@@ -1881,20 +1895,21 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val focusIdx = list.indexOfFirst { it.nodeId == pick }
             val liveTick by produceState(System.currentTimeMillis(), motions) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
             if (focusIdx >= 0) {
-                val tick by produceState(System.currentTimeMillis(), motions) { while (true) { delay(5000); value = System.currentTimeMillis() } }
                 val fromStop by vm.selected.collectAsStateWithLifecycle()
                 val stopRows = fromStop?.rows?.collectAsStateWithLifecycle()?.value
                 val stopUpdated = fromStop?.updated?.collectAsStateWithLifecycle()?.value
+                // 배치도·목록과 같은 값으로 1초마다 (예전엔 머리줄만 5초마다라 배치도 글자와 어긋났음)
+                val approaching = remember(motions, focusIdx, liveTick) {
+                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, focusIdx, segSec) }
+                }
                 val officialLine = run {
                     val s = fromStop ?: return@run null
                     if (s.stop.nodeId != list[focusIdx].nodeId) return@run null
                     val row = (stopRows as? com.eunho.tagohub.core.Load.Ok)?.value?.firstOrNull { it.routeId == d.routeId } ?: return@run null
                     val elapsed = stopUpdated?.let { java.time.Duration.between(it, liveTick.let { java.time.LocalTime.now() }).seconds.toInt().coerceAtLeast(0) } ?: return@run null
-                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed)
+                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed, approaching.filter { !it.waiting }.map { it.stops })
                 }
-                val coming = remember(motions, focusIdx, tick) {
-                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approach(m.fraction(tick), focusIdx, segSec) }.sortedBy { it.sec }.take(2)
-                }
+                val coming = approaching.sortedBy { it.sec }.take(2)
                 Text(
                     // 정류장 화면에서 연 그 정류장이면 정류장 화면과 같은 도착 예정 정보로 (없거나 오래됐으면 버스 위치 어림)
                     officialLine ?: com.eunho.tagohub.data.RouteLive.headline(list[focusIdx].name, coming),
@@ -1925,7 +1940,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 // 정류장마다 가장 먼저 오는 버스: "3정류장 전 · 5분 후" (배치도와 같은 구간 시간, 1초마다 줄어듦)
                 val liveOf = { i: Int ->
-                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approach(m.fraction(liveTick), i, segSec) }
+                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, i, segSec) }
                         .minByOrNull { it.sec }?.let { com.eunho.tagohub.data.RouteLive.approachText(it) }
                 }
                 itemsIndexed(list) { i, s ->
@@ -2192,6 +2207,7 @@ private fun BusSearchBar(vm: MapViewModel, withStations: Boolean = false) {
 
 @Composable
 private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
+    v.timed?.let { TimedTrainPanel(vm, v, it); return }
     val color = subwayLineColor(v.lineName)
     val listState = rememberLazyListState()
     LaunchedEffect(v) {
@@ -2215,6 +2231,7 @@ private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
             },
             switchLabel = if (hasStation) "역 정보" else null,
             onSwitch = { vm.openPanel(MapPanel.Station) },
+            onRefresh = vm::refreshNow,
         )
         if (v.trainId == null) {
             Text(
@@ -2242,6 +2259,76 @@ private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
     }
 }
 
+/**
+ * 시간표 열차(KTX·ITX·무궁화, 대구·대전·광주·김해)를 누름: 출발역 시각 → 종착역 시각, 지금 상태, 모든 정차역의 도착·출발 시각
+ * (웹 topis.js 열차 카드와 같음). 창이 떠 있는 동안 15초마다 지금 시각으로 다시 셈
+ */
+@Composable
+private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
+    val color = Color(t.color)
+    var now by remember(t) { mutableIntStateOf(t.clock()) }
+    LaunchedEffect(t) { while (true) { delay(15_000); now = t.clock() } }
+    val s = t.stops
+    // 역에 서 있으면 그 역, 달리는 중이면 다음 정차역
+    val at = s.indexOfFirst { now >= it.arrSec && now < it.depSec }
+    val next = if (at >= 0) at else s.indexOfFirst { it.arrSec > now }
+    fun hm(sec: Int) = TagoTime.clockText(Math.floorMod(sec / 60, 1440))
+    fun mins(sec: Int) = ((sec - now + 59) / 60).coerceAtLeast(0)
+    val status = when {
+        at >= 0 -> "${s[at].name} ${if (at == 0) "" else "정차 중 · "}${hm(s[at].depSec)} 출발 (약 ${mins(s[at].depSec)}분 뒤)"
+        next >= 0 -> "다음 정차 ${s[next].name} ${hm(s[next].arrSec)} 도착 (약 ${mins(s[next].arrSec)}분 뒤)"
+        else -> "운행이 끝났어요"
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(t) { if (next > 2) listState.scrollToItem(next - 2) }
+    PanelSurface {
+        PanelHeader(
+            title = v.dest?.let { "${it}행" } ?: "${t.badge} 열차",
+            subtitle = listOfNotNull(
+                v.trainNo?.takeIf { it.isNotEmpty() }?.let { "열차 $it" },
+                "${s.first().name} ${hm(s.first().depSec)} 출발 → ${s.last().name} ${hm(s.last().arrSec)} 도착",
+                status,
+            ).joinToString("   "),
+            color = color,
+            onClose = vm::closePanel,
+            leading = {
+                Pill(t.badge, color)
+                Spacer(Modifier.width(8.dp))
+            },
+            onRefresh = { now = t.clock() },
+        )
+        Text(
+            "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요.",
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(s) { i, st ->
+                val time = when {
+                    i == 0 -> hm(st.depSec)
+                    i == s.lastIndex -> hm(st.arrSec)
+                    st.arrSec != st.depSec -> "${hm(st.arrSec)}–${hm(st.depSec)}"
+                    else -> hm(st.depSec)
+                }
+                MetroTimelineRow(
+                    name = st.name,
+                    color = color,
+                    isFirst = i == 0,
+                    isLast = i == s.lastIndex,
+                    trainHere = i == at,
+                    focused = i == next,
+                    isOrigin = i == 0,
+                    nextStop = i == next && i != at,
+                    past = if (i == s.lastIndex) now >= st.arrSec else now >= st.depSec,
+                    time = time,
+                ) {}
+            }
+        }
+    }
+}
+
 @Composable
 private fun MetroTimelineRow(
     name: String,
@@ -2252,6 +2339,12 @@ private fun MetroTimelineRow(
     focused: Boolean,
     isOrigin: Boolean = false,
     isPrevious: Boolean = false,
+    /** 시간표 열차: 다음에 설 역 */
+    nextStop: Boolean = false,
+    /** 시간표 열차: 이미 지난 역 (흐리게) */
+    past: Boolean = false,
+    /** 시간표 열차: 도착·출발 시각 ("17:46–17:47") */
+    time: String? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -2307,19 +2400,27 @@ private fun MetroTimelineRow(
                 .weight(1f)
                 .padding(horizontal = 10.dp, vertical = 11.dp)
         ) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = if (focused || isLast) FontWeight.Bold else FontWeight.Normal)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (focused || isLast) FontWeight.Bold else FontWeight.Normal,
+                    color = if (past && !trainHere) MaterialTheme.colorScheme.onSurfaceVariant else Color.Unspecified,
+                )
+                time?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (past && !trainHere) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface) }
+            }
             val tags = buildList {
-                if (isOrigin) add("기점")
+                if (isOrigin) add(if (time != null) "출발역" else "기점")
                 if (isPrevious) add("전역")
-                if (trainHere) add("열차 현재 위치")
-                if (isLast) add("종점")
+                if (trainHere) add(if (time != null) "지금 정차 중" else "열차 현재 위치")
+                if (nextStop) add("다음 정차")
+                if (isLast) add(if (time != null) "종착역" else "종점")
             }
             if (tags.isNotEmpty()) {
                 Text(
                     tags.joinToString(" · "),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (trainHere) color else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (trainHere) FontWeight.Bold else FontWeight.Normal,
+                    color = if (trainHere || nextStop) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (trainHere || nextStop) FontWeight.Bold else FontWeight.Normal,
                 )
             }
         }
@@ -2636,10 +2737,10 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
         if (destination != null) {
             androidx.compose.foundation.lazy.LazyRow(
                 Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(PlanMode.entries) { option ->
+                items(PlanMode.shown) { option ->
                     val icon = when (option) {
                         PlanMode.Transit -> Icons.Filled.DirectionsBus
                         PlanMode.Car -> Icons.Filled.DirectionsCar
@@ -2805,8 +2906,18 @@ private fun CarViaBar(t: TripController) {
                 TextButton(onClick = { t.removeCarVia(i) }) { Text("빼기") }
             }
         }
+        // 글자 줄 하나 높이로 (예전 TextButton 은 위아래 빈칸이 커서 수단 줄과 경로 사이가 휑했음, 2026-12-08)
         if (vias.size < com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS) {
-            TextButton(onClick = { t.edit(PlanField.Via) }) { Text(if (vias.isEmpty()) "경유지 추가" else "경유지 더 추가 (${vias.size}/${com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS})") }
+            Text(
+                if (vias.isEmpty()) "+ 경유지 추가" else "+ 경유지 더 추가 (${vias.size}/${com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { t.edit(PlanField.Via) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+            )
         }
     }
 }

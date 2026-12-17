@@ -24,7 +24,24 @@ import kotlin.math.sin
  *  - 미세먼지: 에어코리아 측정소정보로 가장 가까운 측정소(30km 안)의 실시간 값. 못 받으면 내 위치가 든 시·도 측정소들의 가운데 값
  */
 object HomeWeather {
-    data class Now(val temp: Double?, val rain: String?, val air: String?)
+    /** 홈 버튼에 보일 값 (기온·강수 형태·미세먼지 등급) + 눌렀을 때 보일 자세한 값 */
+    data class Now(val temp: Double?, val rain: String?, val air: String?, val detail: Detail? = null)
+
+    /** 초단기실황: 기온(℃)·강수 형태·습도(%)·1시간 강수량(mm)·풍속(m/s)·풍향(도) */
+    data class Obs(val temp: Double?, val rain: String?, val humidity: Int?, val rain1h: Double?, val wind: Double?, val windDeg: Int?)
+
+    /** 미세먼지: 나쁜 쪽 등급과 PM10·PM2.5 값(㎍/㎥)·각 등급, 측정소 이름·측정 시각 (시·도 가운데 값이면 station 이 "○○ 평균") */
+    data class Air(val grade: String?, val pm10: Double?, val pm25: Double?, val station: String?, val time: String?) {
+        val pm10Grade get() = pm10?.let { GRADES[g10(it) - 1] }
+        val pm25Grade get() = pm25?.let { GRADES[g25(it) - 1] }
+    }
+
+    /** 눌렀을 때 보일 자세한 날씨: 실황·하늘 상태(초단기예보)·미세먼지, 기준 시각("12월 8일 19:00") */
+    data class Detail(val obs: Obs?, val sky: String?, val air: Air?, val baseTime: String?)
+
+    private val GRADES = listOf("좋음", "보통", "나쁨", "매우 나쁨")
+    private fun g10(v: Double) = when { v <= 30 -> 1; v <= 80 -> 2; v <= 150 -> 3; else -> 4 }
+    private fun g25(v: Double) = when { v <= 15 -> 1; v <= 35 -> 2; v <= 75 -> 3; else -> 4 }
 
     /** 위경도 → 기상청 격자 (Lambert 정각원추, 기상청 안내 계산식) */
     fun grid(lat: Double, lng: Double): Pair<Int, Int> {
@@ -49,10 +66,25 @@ object HomeWeather {
 
     /** 미세먼지(PM10)·초미세먼지(PM2.5) 중 나쁜 쪽 등급 (환경부 기준) */
     fun airGrade(pm10: Double?, pm25: Double?): String? {
-        fun g10(v: Double) = when { v <= 30 -> 1; v <= 80 -> 2; v <= 150 -> 3; else -> 4 }
-        fun g25(v: Double) = when { v <= 15 -> 1; v <= 35 -> 2; v <= 75 -> 3; else -> 4 }
         val g = listOfNotNull(pm10?.let(::g10), pm25?.let(::g25)).maxOrNull() ?: return null
-        return listOf("좋음", "보통", "나쁨", "매우 나쁨")[g - 1]
+        return GRADES[g - 1]
+    }
+
+    /** 하늘 상태 코드(초단기예보 SKY) → 말 */
+    fun skyName(code: String?) = when (code?.trim()) { "1" -> "맑음"; "3" -> "구름많음"; "4" -> "흐림"; else -> null }
+
+    /** 풍향(도) → 16방위 말 ("북서풍") */
+    fun windName(deg: Int?): String? {
+        if (deg == null || deg < 0) return null
+        val n = listOf("북", "북북동", "북동", "동북동", "동", "동남동", "남동", "남남동", "남", "남남서", "남서", "서남서", "서", "서북서", "북서", "북북서")
+        return n[((deg % 360) / 22.5 + 0.5).toInt() % 16] + "풍"
+    }
+
+    /** 체감온도 (기상청 겨울철 식: 기온 10℃ 이하·풍속 1.3m/s 이상일 때만, 아니면 null) */
+    fun feelsLike(t: Double?, windMs: Double?): Double? {
+        if (t == null || windMs == null || t > 10 || windMs < 1.3) return null
+        val v = (windMs * 3.6).pow(0.16)
+        return 13.12 + 0.6215 * t - 11.37 * v + 0.3965 * v * t
     }
 
     private fun median(v: List<Double>): Double? = v.sorted().takeIf { it.isNotEmpty() }?.let { it[it.size / 2] }
@@ -81,18 +113,39 @@ object HomeWeather {
             ?.takeIf { com.eunho.tagohub.core.Geo.meters(lat, lng, it.lat, it.lng) < 30_000 }
 
     /** 측정소 실시간(getMsrstnAcctoRltmMesureDnsty) → 맨 앞(가장 최근) 값 등급 */
-    fun parseStationAir(body: String?): String? {
+    fun parseStationAir(body: String?): String? = parseStationAirDetail(body, null)?.grade
+
+    /** 측정소 실시간 → 맨 앞(가장 최근) 값과 측정 시각 */
+    fun parseStationAirDetail(body: String?, station: String?): Air? {
         val r = body?.let { AirportLive.rows(it) }.orEmpty().firstOrNull { it["pm10Value"]?.toString()?.toDoubleOrNull() != null || it["pm25Value"]?.toString()?.toDoubleOrNull() != null }
             ?: return null
-        return airGrade(r["pm10Value"]?.toString()?.toDoubleOrNull(), r["pm25Value"]?.toString()?.toDoubleOrNull())
+        val pm10 = r["pm10Value"]?.toString()?.toDoubleOrNull()
+        val pm25 = r["pm25Value"]?.toString()?.toDoubleOrNull()
+        return Air(airGrade(pm10, pm25), pm10, pm25, station, r["dataTime"]?.toString()?.trim()?.ifEmpty { null })
     }
 
     /** 초단기실황 응답 → (기온, 강수) */
-    fun parseNow(body: String?): Pair<Double?, String?> {
+    fun parseNow(body: String?): Pair<Double?, String?> = parseObs(body).let { it.temp to it.rain }
+
+    /** 초단기실황 응답 → 기온·강수 형태·습도·1시간 강수량·바람 */
+    fun parseObs(body: String?): Obs {
         val rows = body?.let { AirportLive.rows(it) }.orEmpty()
-        val v = { c: String -> rows.firstOrNull { it["category"]?.toString() == c }?.get("obsrValue")?.toString() }
-        return v("T1H")?.toDoubleOrNull() to rainName(v("PTY"))
+        val v = { c: String -> rows.firstOrNull { it["category"]?.toString() == c }?.get("obsrValue")?.toString()?.trim() }
+        return Obs(
+            temp = v("T1H")?.toDoubleOrNull(),
+            rain = rainName(v("PTY")),
+            humidity = v("REH")?.toDoubleOrNull()?.let { Math.round(it).toInt() },
+            rain1h = v("RN1")?.toDoubleOrNull()?.takeIf { it > 0 },
+            wind = v("WSD")?.toDoubleOrNull()?.takeIf { it >= 0 },
+            windDeg = v("VEC")?.toDoubleOrNull()?.let { Math.round(it).toInt() },
+        )
     }
+
+    /** 초단기예보 응답 → 가장 이른 시각의 하늘 상태 (맑음·구름많음·흐림) */
+    fun parseSky(body: String?): String? = body?.let { AirportLive.rows(it) }.orEmpty()
+        .filter { it["category"]?.toString() == "SKY" }
+        .minByOrNull { (it["fcstDate"]?.toString().orEmpty()) + (it["fcstTime"]?.toString().orEmpty()) }
+        ?.get("fcstValue")?.toString()?.let(::skyName)
 
     /** 에어코리아 시·도 이름과 대략의 범위 (남, 서, 북, 동). 겹치면 작은 쪽 */
     private val SIDO = listOf(
@@ -131,13 +184,13 @@ object HomeWeather {
         return stations
     }
 
-    /** 가장 가까운 측정소 값 등급 (못 받으면 null) */
-    private fun nearestAir(lat: Double, lng: Double): String? {
+    /** 가장 가까운 측정소 값 (못 받으면 null) */
+    private fun nearestAir(lat: Double, lng: Double): Air? {
         val st = nearestStation(stationList(), lat, lng) ?: return null
         val url = "https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getMsrstnAcctoRltmMesureDnsty".toHttpUrl().newBuilder()
             .addEncodedQueryParameter("serviceKey", key()).addQueryParameter("returnType", "json").addQueryParameter("numOfRows", "3")
             .addQueryParameter("pageNo", "1").addQueryParameter("stationName", st.name).addQueryParameter("dataTerm", "DAILY").addQueryParameter("ver", "1.3").build()
-        return parseStationAir(get(url.toString()))
+        return parseStationAirDetail(get(url.toString()), st.name)
     }
 
     private fun get(url: String): String? = runCatching {
@@ -154,19 +207,27 @@ object HomeWeather {
         val base = LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusMinutes(40)
         coroutineScope {
             val w = async {
-                parseNow(get("https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${key()}&numOfRows=20&pageNo=1&dataType=JSON" +
+                parseObs(get("https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst?serviceKey=${key()}&numOfRows=20&pageNo=1&dataType=JSON" +
                     "&base_date=${base.format(DateTimeFormatter.BASIC_ISO_DATE)}&base_time=${base.format(DateTimeFormatter.ofPattern("HH"))}00&nx=$nx&ny=$ny"))
+            }
+            // 하늘 상태(맑음·구름)는 실황에 없어 초단기예보에서 (매시 30분 발표, 45분쯤 나옴)
+            val fb = LocalDateTime.now(ZoneId.of("Asia/Seoul")).minusMinutes(45)
+            val sky = async {
+                parseSky(get("https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtFcst?serviceKey=${key()}&numOfRows=60&pageNo=1&dataType=JSON" +
+                    "&base_date=${fb.format(DateTimeFormatter.BASIC_ISO_DATE)}&base_time=${fb.format(DateTimeFormatter.ofPattern("HH"))}30&nx=$nx&ny=$ny"))
             }
             val a = async {
                 nearestAir(lat, lng) ?: sido?.let {
                     val url = "https://apis.data.go.kr/B552584/ArpltnInforInqireSvc/getCtprvnRltmMesureDnsty".toHttpUrl().newBuilder()
                         .addEncodedQueryParameter("serviceKey", key()).addQueryParameter("returnType", "json").addQueryParameter("numOfRows", "200")
                         .addQueryParameter("pageNo", "1").addQueryParameter("sidoName", it).addQueryParameter("ver", "1.0").build()
-                    parseAir(get(url.toString()))
+                    parseAir(get(url.toString()))?.let { g -> Air(g, null, null, "$it 평균", null) }
                 }
             }
-            val (t, rain) = w.await()
-            val now = Now(t, rain, a.await())
+            val obs = w.await()
+            val air = a.await()
+            val when_ = base.format(DateTimeFormatter.ofPattern("M월 d일 HH:00"))
+            val now = Now(obs.temp, obs.rain, air?.grade, Detail(obs, sky.await(), air, when_))
             if (now.temp == null && now.air == null) null
             else now.also { synchronized(this@HomeWeather) { key = k; at = System.currentTimeMillis(); last = it } }
         }

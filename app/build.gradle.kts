@@ -40,20 +40,34 @@ val slim = project.hasProperty("slim")
  */
 val store = project.hasProperty("store")
 
+/**
+ * 광고(AdMob): local.properties 에 ADMOB_APP_ID·ADMOB_BANNER_ID 가 둘 다 있을 때만 켬. 없으면 광고 없는 앱
+ * (배너·광고 준비를 하지 않고, 광고 ID 권한도 뺌: src/noads/AndroidManifest.xml). 2026-12-09 광고 없이 출시
+ */
+val admobAppId = localProps.getProperty("ADMOB_APP_ID", "").trim()
+val admobBannerId = localProps.getProperty("ADMOB_BANNER_ID", "").trim()
+val adsOn = admobAppId.isNotEmpty() && admobBannerId.isNotEmpty()
+
 android {
     namespace = "com.eunho.tagohub"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.eunho.tagohub"
+        // 스토어(Play Console) 패키지 이름. 코드 이름(namespace)은 com.eunho.tagohub 그대로
+        applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = 11
         versionName = "1.0"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
         manifestPlaceholders["analyticsEnabled"] = "false"
+        // 광고(AdMob, adsOn 일 때만): 개발 중에는 Google 시험 광고 ID (실제 광고를 누르면 무효 트래픽), release 는 실제 ID.
+        // 광고 라이브러리는 앱 ID 가 없으면 시작할 때 멈추므로 광고가 꺼져 있어도 시험 앱 ID 를 넣어 둠 (광고는 요청하지 않음)
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/9214589741\"")
+        buildConfigField("boolean", "ADS_ON", adsOn.toString())
         buildConfigField("String", "TAGO_SERVICE_KEY", "\"${apiKey("TAGO_SERVICE_KEY")}\"")
         buildConfigField("String", "KLID_BUS_KEY", "\"${apiKey("KLID_BUS_KEY", "TAGO_SERVICE_KEY")}\"")
         // 한국공항공사 항공 스케줄 API (공공데이터포털 flight-schedule). 비우면 TAGO_SERVICE_KEY 를 대신 씀
@@ -110,6 +124,10 @@ android {
             isShrinkResources = true
             manifestPlaceholders["crashlyticsEnabled"] = "true"
             manifestPlaceholders["analyticsEnabled"] = "true"
+            if (adsOn) {
+                manifestPlaceholders["admobAppId"] = admobAppId
+                buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+            }
             buildConfigField("boolean", "NAVI", "false")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
@@ -127,6 +145,9 @@ android {
             ndk { abiFilters += "arm64-v8a" }
         }
     }
+
+    // 광고가 꺼져 있으면 광고 ID·광고 측정 권한을 뺌 (Analytics·광고 라이브러리가 넣는 것). 빌드 종류마다 덧씌우는 매니페스트
+    if (!adsOn) listOf("debug", "release", "fast").forEach { sourceSets.getByName(it).manifest.srcFile("src/noads/AndroidManifest.xml") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -173,6 +194,11 @@ dependencies {
 
     // 브이월드 지도 그리기 (2026-11-30, 카카오맵 대신)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+
+    // 광고: 아래 메뉴(내비게이션 바) 바로 위 배너 (2026-12-09)
+    implementation("com.google.android.gms:play-services-ads:25.5.0")
+    // 광고 라이브러리가 끌고 오는 WorkManager 2.7.0(Room 2.2.5)은 코드 줄이기(R8) 뒤 시작할 때 WorkDatabase 를 못 만들어 앱이 바로 꺼졌음 (2026-12-09)
+    implementation("androidx.work:work-runtime:2.10.0")
 
     // Firebase: 익명 로그인 + Firestore 로 즐겨찾기·설정 동기화
     implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
