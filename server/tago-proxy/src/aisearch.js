@@ -15,12 +15,14 @@ const SYSTEM = `당신은 한국 지도 앱의 장소 검색 도우미입니다.
 사용자가 원하는 곳을 말하면, 한국 장소 검색 엔진에 넣을 짧은 검색어로 바꿉니다.
 규칙:
 - queries: 검색어 1~3개, 각각 2~15자. 업종·가게 종류·장소 이름·지명처럼 장소 이름이나 분류에 실제로 들어가는 한국어 낱말만 씁니다.
+- 가게 이름에는 "빵집"보다 "베이커리"·"제과"가, "국밥집"보다 "국밥"이 들어갑니다. 업종이면 가게 이름에 실제로 쓰이는 비슷한 말을 2~3개 씁니다.
 - "조용한", "맛있는", "분위기 좋은", "싼" 같은 꾸밈말은 검색어에서 뺍니다.
 - 지명이 나오면 검색어 앞에 붙입니다. 지명이 없으면 지명 없이 씁니다.
 - near: 지명이 없거나 "근처·주변·가까운"이 있으면 true, 아니면 false.
 - explain: 무엇을 찾는지 한국어 한 문장(40자 안). 꾸밈말 조건이 있었으면 그건 직접 확인해야 한다고 덧붙입니다.
 - 장소를 찾는 말이 아니면 queries 는 빈 목록.
 예:
+"조용한 빵집" → {"queries":["베이커리","제과","빵"],"near":true,"explain":"가까운 빵집을 찾아요. 조용한지는 직접 확인해 주세요"}
 "조용한 카페" → {"queries":["카페","북카페"],"near":true,"explain":"가까운 카페를 찾아요. 조용한지는 직접 확인해 주세요"}
 "전주역 근처 24시 약국" → {"queries":["전주역 약국"],"near":false,"explain":"전주역 근처 약국을 찾아요. 24시간인지는 직접 확인해 주세요"}
 "아이랑 갈 만한 곳" → {"queries":["키즈카페","놀이터","어린이공원"],"near":true,"explain":"아이와 갈 만한 곳을 찾아요"}`;
@@ -135,7 +137,7 @@ export async function handleAiPlace(url, env, ctx, searchPlace, { now = Date.now
   const x = num("x"), y = num("y");
   // 같은 말·같은 동네(약 1km)면 하루 저장한 것을 씀 (AI 로 찾은 것만 저장)
   const cell = x != null && y != null ? `${x.toFixed(2)},${y.toFixed(2)}` : "-";
-  const cacheKey = new Request(`https://cache.tagohub/ai/place/v2?q=${encodeURIComponent(q.toLowerCase())}&c=${cell}`);
+  const cacheKey = new Request(`https://cache.tagohub/ai/place/v3?q=${encodeURIComponent(q.toLowerCase())}&c=${cell}`);
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const hit = cache && (await cache.match(cacheKey));
   if (hit) return new Response(hit.body, { headers: { ...headers, "Cache-Control": "public, max-age=3600" } });
