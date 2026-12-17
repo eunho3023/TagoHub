@@ -169,14 +169,14 @@ object PublicGeo {
     suspend fun places(q: String, near: LatLng?): List<Place2>? =
         get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString())?.let { parsePlaces(it) }
 
-    /** AI 장소 검색 결과: 찾은 곳, AI 가 바꾼 검색어와 설명, 실패면 error (no_key·busy·daily_limit·fail) */
-    data class AiPlaces(val places: List<Place2>, val queries: List<String>, val explain: String?, val error: String? = null)
+    /** AI 장소 검색 결과: 찾은 곳, 검색어와 설명, ai=false 면 AI 없이 꾸밈말만 빼고 찾음, 실패면 error (busy·fail) */
+    data class AiPlaces(val places: List<Place2>, val queries: List<String>, val explain: String?, val error: String? = null, val ai: Boolean = true)
 
     private val aiClient by lazy { Http.builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build() }
 
     /**
      * AI 장소 검색 (서버 /w/ai/place, server/tago-proxy/src/aisearch.js, 2026-12-17 사용자 요청):
-     * "조용한 카페"처럼 말로 쓰면 서버가 Claude 로 검색어를 만들고 공공 장소 검색으로 찾음. 누를 때만 물음
+     * "조용한 카페"처럼 말로 쓰면 서버가 Cloudflare Workers AI(무료량 안에서)로 검색어를 만들고 공공 장소 검색으로 찾음. 누를 때만 물음
      */
     suspend fun aiPlaces(q: String, near: LatLng?): AiPlaces = withContext(Dispatchers.IO) {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext AiPlaces(emptyList(), emptyList(), null, "fail")
@@ -188,8 +188,9 @@ object PublicGeo {
                 val root = MiniJson.parse(r.body?.string().orEmpty()) as? Map<*, *>
                 if (!r.isSuccessful) {
                     val e = root?.get("error").str()
-                    AiPlaces(emptyList(), emptyList(), null, if (e == "no_key" || e == "busy" || e == "daily_limit") e else "fail")
-                } else AiPlaces(parsePlaces(root), (root?.get("queries") as? List<*>).orEmpty().mapNotNull { it.str() }, root?.get("explain").str())
+                    AiPlaces(emptyList(), emptyList(), null, if (r.code == 429 || e == "busy") "busy" else "fail")
+                } else AiPlaces(parsePlaces(root), (root?.get("queries") as? List<*>).orEmpty().mapNotNull { it.str() }, root?.get("explain").str(),
+                    ai = root?.get("ai") != false)
             }
         }.onFailure { Log.w("TagoMap", "AI 장소 검색 실패: ${it.message}") }.getOrElse { AiPlaces(emptyList(), emptyList(), null, "fail") }
     }

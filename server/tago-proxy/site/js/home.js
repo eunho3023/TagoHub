@@ -65,7 +65,7 @@ export function render(root, _p, ctx) {
         <span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
       const stopHtml = r.length ? ((lines.length || routes.length) ? sectionHead("정류장") : "") + `<div class="list" id="homestops">${r.map((s) => { remember(s); return `<button class="row" ${act(() => { st.q = ""; go("stop", s.id, { lat: s.lat, lng: s.lng }); })}>
         ${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small>${s.no ? "정류장 번호 " + esc(s.no) : ""}</small></span></button>`; }).join("")}</div>` : "";
-      // AI 장소 검색 (사용자 요청 2026-12-17): "조용한 카페"처럼 말로 찾기. 누를 때만 서버(/w/ai/place → Claude)에 물음
+      // AI 장소 검색 (사용자 요청 2026-12-17): "조용한 카페"처럼 말로 찾기. 누를 때만 서버(/w/ai/place → Cloudflare Workers AI)에 물음
       const aiHtml = `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(st.q.trim())}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
       body.innerHTML = (lineHtml + routeHtml + stopHtml || note("찾는 정류장·노선이 없어요")) + aiHtml;
       body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(st.q.trim(), my));
@@ -250,15 +250,16 @@ export function render(root, _p, ctx) {
     try { res = JSON.parse(await getText("w/ai/place", { q, x: here?.[1], y: here?.[0] })); }
     catch (e) {
       const m = String(e?.message || "");
-      res = { error: /503/.test(m) ? "no_key" : /429/.test(m) ? "daily_limit" : "fail" };
+      res = { error: /429/.test(m) ? "busy" : "fail" };
     }
     if (my !== seq || !alive) return;
     if (res.error) {
-      out.innerHTML = note({ no_key: "AI 검색은 아직 준비 중이에요", daily_limit: "AI 검색을 많이 썼어요. 잠시 뒤 다시 해 주세요" }[res.error] || "AI 검색이 지금 안 돼요. 잠시 뒤 다시 해 주세요");
+      out.innerHTML = note(res.error === "busy" ? "AI 검색을 많이 썼어요. 잠시 뒤 다시 해 주세요" : "AI 검색이 지금 안 돼요. 잠시 뒤 다시 해 주세요");
       return;
     }
     const ps = res.places || [];
-    const head = res.explain ? `<p class="muted" style="margin:8px 4px">${esc(res.explain)}${res.queries?.length ? " · 찾은 말: " + res.queries.map(esc).join(", ") : ""}</p>` : "";
+    const said = res.ai === false ? "지금은 AI를 쓸 수 없어 AI 없이 찾았어요" : res.explain;
+    const head = said || res.queries?.length ? `<p class="muted" style="margin:8px 4px">${esc([said, res.queries?.length ? "찾은 말: " + res.queries.join(", ") : null].filter(Boolean).join(" · "))}</p>` : "";
     out.innerHTML = head + (ps.length ? `<div class="list">${ps.map((pl, i) => `<button class="row" data-i="${i}"><span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, here ? distText(meters(here[0], here[1], pl.lat, pl.lng)) : null, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : note("맞는 장소를 못 찾았어요"));
     out.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => { st.q = ""; startDirections(ps[+b.dataset.i]); }));
   }

@@ -234,7 +234,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
 
 /**
  * AI 장소 검색 (2026-12-17 사용자 요청): "조용한 카페", "주차 되는 국밥집"처럼 말로 찾기.
- * 누를 때만 서버(/w/ai/place → Claude)에 물음. 찾은 곳은 보통 장소 결과처럼 누르면 고름
+ * 누를 때만 서버(/w/ai/place → Cloudflare Workers AI)에 물음. 찾은 곳은 보통 장소 결과처럼 누르면 고름
  */
 @Composable
 private fun AiPlaceSearch(vm: MapViewModel, query: String, actions: SearchActions) {
@@ -262,11 +262,11 @@ private fun AiPlaceSearch(vm: MapViewModel, query: String, actions: SearchAction
     when {
         r == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
         r.error != null -> Text(
-            when (r.error) { "no_key" -> "AI 검색은 아직 준비 중이에요"; "busy", "daily_limit" -> "AI 검색을 많이 썼어요. 잠시 뒤 다시 해 주세요"; else -> "AI 검색이 지금 안 돼요. 잠시 뒤 다시 해 주세요" },
+            if (r.error == "busy") "AI 검색을 많이 썼어요. 잠시 뒤 다시 해 주세요" else "AI 검색이 지금 안 돼요. 잠시 뒤 다시 해 주세요",
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
         )
         else -> {
-            val why = listOfNotNull(r.explain, r.queries.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "찾은 말: ")).joinToString(" · ")
+            val why = listOfNotNull(if (!r.ai) "지금은 AI를 쓸 수 없어 AI 없이 찾았어요" else r.explain, r.queries.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "찾은 말: ")).joinToString(" · ")
             if (why.isNotEmpty()) Text(why, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (r.places.isEmpty()) Text("맞는 장소를 못 찾았어요", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
             r.places.take(10).forEach { pl ->

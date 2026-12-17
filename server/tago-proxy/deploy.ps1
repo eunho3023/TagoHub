@@ -152,7 +152,7 @@ PutSecret 'APP_TOKEN' $appToken
 PutSecret 'DATA_GO_KR_KEY' $dataKey
 # 앱이 자리표시(TAGOHUB_<이름>)로 보내는 키들 (src/proxy.js 의 KEY_NAMES). 비어 있는 것은 건너뜀
 $fallback = @{ 'KLID_BUS_KEY' = 'TAGO_SERVICE_KEY'; 'KAC_API_KEY' = 'TAGO_SERVICE_KEY' }
-foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUBWAY_KEY', 'SEOUL_SIGNAL_KEY', 'EX_API_KEY', 'SEOUL_SUBWAY_KEY', 'KAKAO_REST_KEY', 'KMA_HUB_KEY', 'KEPCO_API_KEY', 'VWORLD_KEY', 'OPINET_KEY', 'DEV_IDS', 'ITS_API_KEY', 'HRFCO_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'UTIC_API_KEY', 'SGIS_KEY', 'SGIS_SECRET', 'ANTHROPIC_API_KEY')) {
+foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUBWAY_KEY', 'SEOUL_SIGNAL_KEY', 'EX_API_KEY', 'SEOUL_SUBWAY_KEY', 'KAKAO_REST_KEY', 'KMA_HUB_KEY', 'KEPCO_API_KEY', 'VWORLD_KEY', 'OPINET_KEY', 'DEV_IDS', 'ITS_API_KEY', 'HRFCO_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'UTIC_API_KEY', 'SGIS_KEY', 'SGIS_SECRET')) {
     $v = Prop $name
     if (-not $v -and $fallback.ContainsKey($name)) { $v = Prop $fallback[$name] }
     if ($v) {
@@ -285,6 +285,8 @@ Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
 $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompatibility_date = `"2025-10-01`"`n"
 # OSRM 공개 시험 서버(router.project-osrm.org)에 노선 모양을 묻지 않음: 이용 정책상 서비스용이 아님 (src/shape.js noOsrm, 2026-12-09)
 $ptoml += "`n[vars]`nOSRM_OFF = `"1`"`n"
+# AI 장소 검색 (src/aisearch.js): Cloudflare Workers AI, 열쇠 없음, 하루 무료량 안에서만
+$ptoml += "`n[ai]`nbinding = `"AI`"`n"
 if ($db -and $db.uuid) { $ptoml += "`n[[d1_databases]]`nbinding = `"DB`"`ndatabase_name = `"tagohub-log`"`ndatabase_id = `"$($db.uuid)`"`n" }
 [IO.File]::WriteAllText((Join-Path $pagesRoot 'wrangler.toml'), $ptoml, (New-Object Text.UTF8Encoding $false))
 # 올리기: "Deployment complete" 가 안 나오면(Cloudflare 연결이 끊기는 등) 30초 쉬고 두 번 더. 예전엔 실패해도 끝에 "상태: ok" 라고 나왔음
