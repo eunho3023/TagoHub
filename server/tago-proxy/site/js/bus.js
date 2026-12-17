@@ -377,6 +377,8 @@ const DAY_KEY_NAME = { weekday: "평일(월~금)", sat: "토요일", holi: "일�
 
 export function stopTable(root, p) {
   let alive = true, day = scheduleDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
+  // 계획 시각 ↔ 지난 운행 기록 (앱 정류장 시간표와 같게 따로 봄, 사용자 요청 2026-12-17)
+  let view = "plan";
   const plans = new Map();   // 노선 id → {sum, offset} (예상 시간표 재료)
   // 시간표 고치기 (사용자 요청 2026-12-10): null | {rid: 노선 id 또는 null(고르는 중), text, noteText, msg, busy}
   let fixing = null;
@@ -418,55 +420,70 @@ export function stopTable(root, p) {
   };
   const draw = () => {
     if (!alive) return;
-    const head = header(stop ? stop.name : "정류장", "정류장 시간표 · 지난 운행 기록 + 예상", { back: true }) +
-      outsideLinks(stop) + `<div class="seg">${DAY_NAMES.map((n, i) => `<button class="${day === i + 1 ? "on" : ""}" ${act(() => { day = i + 1; draw(); })}>${n}</button>`).join("")}</div>`;
+    const head = header(stop ? stop.name : "정류장", "정류장 시간표 · 계획 시각 / 지난 운행 기록", { back: true }) +
+      outsideLinks(stop) + `<div class="seg">${DAY_NAMES.map((n, i) => `<button class="${day === i + 1 ? "on" : ""}" ${act(() => { day = i + 1; draw(); })}>${n}</button>`).join("")}</div>` +
+      `<div class="seg">${[["plan", "계획 시각"], ["log", "지난 운행 기록"]].map(([k, n]) => `<button class="${view === k ? "on" : ""}" ${act(() => { view = k; draw(); })}>${n}</button>`).join("")}</div>`;
     if (!log || !sums) { root.innerHTML = head + note("불러오는 중..."); return; }
     const editBtn = `<button class="link pad" ${act(() => { fixing = { rid: null }; draw(); })}>✎ 시간표 고치기</button>`;
     const noOf = new Map(sums.map((s) => [s.id, s]));
-    // 노선마다 이 요일 시간표 → 여러 날(2일 넘게) 같은 무렵에 기록된 운행만
-    const rows = [], recorded = new Set();
-    let recDays = 0;
-    for (const [rid, mins] of Object.entries(log)) {
-      const s = noOf.get(rid);
-      if (!s || Edits.busTimeFix(rid)) continue;   // 고친 시간표가 있으면 기록 대신 그것
-      const t = B.timetable(mins, day);
-      recDays = Math.max(recDays, t.days);
-      for (const sl of t.slots) if (sl.days >= 2) { rows.push({ m: sl.expected, early: sl.earliest, late: sl.latest, days: sl.days, of: t.days, s }); recorded.add(rid); }
-    }
-    // 기록이 모자란 노선은 첫차·막차·배차 간격과 기점에서 걸리는 시간으로 계산한 예상 시각 (~ 표시)
+    // 계획 시각: 기점 출발 시각(고친 시간표 > 지자체 공식 배차시간표 > 첫차·막차·배차 간격) + 기점에서 이 정류장까지 걸리는 시간
+    const planRows = [];
     let estCount = 0, officialCount = 0;
     for (const s of sums) {
-      if (recorded.has(s.id) || !plans.get(s.id)) continue;
+      if (!plans.get(s.id)) continue;
       const { sum, offset, downOffset } = plans.get(s.id);
       if (!sum) continue;
       const ts = B.plannedTimes(sum, offset, day, downOffset);
       if (ts.length && !sum.fixed) { if (sum.deps) officialCount++; else estCount++; }
-      for (const m of ts) rows.push({ m, est: true, s, sum });
+      for (const m of ts) planRows.push({ m, est: true, s, sum });
     }
-    rows.sort((a, b) => a.m - b.m || naturalCompare(a.s.no, b.s.no));
-    if (fixing) { root.innerHTML = fixHtml(head, rows); return; }
-    const fixedCount = new Set(rows.filter((r) => r.sum && r.sum.fixed).map((r) => r.s.id)).size;
+    // 지난 운행 기록: 노선마다 이 요일 시간표 → 여러 날(2일 넘게) 같은 무렵에 기록된 운행만
+    const logRows = [];
+    let recDays = 0;
+    for (const [rid, mins] of Object.entries(log)) {
+      const s = noOf.get(rid);
+      if (!s) continue;
+      const t = B.timetable(mins, day);
+      recDays = Math.max(recDays, t.days);
+      for (const sl of t.slots) if (sl.days >= 2) logRows.push({ m: sl.expected, early: sl.earliest, late: sl.latest, days: sl.days, of: t.days, s });
+    }
+    const byTime = (a, b) => a.m - b.m || naturalCompare(a.s.no, b.s.no);
+    planRows.sort(byTime); logRows.sort(byTime);
+    if (fixing) { root.innerHTML = fixHtml(head, planRows); return; }
+    const rows = view === "log" ? logRows : planRows;
+    const fixedCount = new Set(planRows.filter((r) => r.sum && r.sum.fixed).map((r) => r.s.id)).size;
     const today = day === scheduleDay(), sn = seoulNow(), nowMin = sn.h * 60 + sn.mi;
-    let html = head + note(`기록: 최근 6주 동안 버스가 이 정류장을 지난 시각 중 여러 날 같은 무렵에 온 운행 (${DAY_NAMES[day - 1]}요일 기록 ${recDays}일).` +
-      (officialCount ? ` ~ 표시 중 노선 ${officialCount}개는 지자체 공식 배차시간표(기점 출발 시각)에 이 정류장까지 걸리는 시간을 더한 시각이에요.` : "") +
-      (estCount ? ` ~ 표시 중 노선 ${estCount}개는 첫차·막차·배차 간격으로 계산한 예상 시각이라 실제와 다를 수 있어요.` : "") +
-      (fixedCount ? ` ✎ 표시 노선 ${fixedCount}개는 사람들이 고친 시간표예요.` : "")) + editBtn;
-    if (failed) html += note("지난 운행 기록을 받지 못해 예상 시각만 보여 줘요.");
-    if (!rows.length) {
-      html += note("아직 이 요일 기록이 모자라고, 계산할 첫차·막차 정보도 없어요.");
-      html += sectionHead("노선별 첫차·막차·배차") + `<div class="list">${sums.map((s) => {
-        const plan = B.planText(s, day);
-        return `<div class="row"><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span><span class="grow"><small>${esc(plan || "정보 없음")}</small></span></div>`;
-      }).join("")}</div>`;
-      root.innerHTML = html;
-      return;
+    let html = head;
+    if (view === "plan") {
+      html += note("계획 시각: 버스가 기점을 떠나는 시각에 기점에서 이 정류장까지 걸리는 시간을 더한 예상이에요. " +
+        "걸리는 시간은 버스들의 실제 운행 기록으로 잰 정류장 사이 시간을 쓰고, 아직 못 잰 구간은 거리로 어림해요." +
+        (officialCount ? ` 노선 ${officialCount}개는 지자체 공식 배차시간표의 출발 시각이에요.` : "") +
+        (estCount ? ` ~ 표시 노선 ${estCount}개는 첫차·막차·배차 간격으로 출발 시각을 어림했어요.` : "") +
+        (fixedCount ? ` ✎ 표시 노선 ${fixedCount}개는 사람들이 고친 시간표예요.` : "")) + editBtn;
+      if (!rows.length) {
+        html += note("이 요일에 계산할 첫차·막차·배차 정보가 없어요." + (logRows.length ? " 지난 운행 기록을 보세요." : ""));
+        html += sectionHead("노선별 첫차·막차·배차") + `<div class="list">${sums.map((s) => {
+          const plan = B.planText(s, day);
+          return `<div class="row"><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span><span class="grow"><small>${esc(plan || "정보 없음")}</small></span></div>`;
+        }).join("")}</div>`;
+        root.innerHTML = html;
+        return;
+      }
+    } else {
+      html += note(`지난 운행 기록: 최근 6주 동안 버스가 실제로 이 정류장을 지난 시각이에요. 여러 날 같은 무렵에 온 운행만 모아 가운데 시각을 보여 줘요 (${DAY_NAMES[day - 1]}요일 기록 ${recDays}일). 시각을 누르고 있으면 가장 이르고 늦었던 시각이 보여요.`);
+      if (failed) html += note("지난 운행 기록을 받지 못했어요. " + tryLater());
+      if (!rows.length) {
+        html += note("아직 이 요일 기록이 모자라요. 같은 무렵에 2일 넘게 기록돼야 보여요." + (planRows.length ? " 계획 시각을 보세요." : ""));
+        root.innerHTML = html;
+        return;
+      }
     }
     // 시간대별로 묶어 보여 줌, 오늘이면 지금부터 오는 것을 먼저 표시
     const byHour = new Map();
     for (const r of rows) { const h = Math.floor(r.m / 60) % 24; if (!byHour.has(h)) byHour.set(h, []); byHour.get(h).push(r); }
     html += `<div class="list">${[...byHour.entries()].map(([h, list]) => `<div class="row col"><b>${String(h).padStart(2, "0")}시</b><span class="ttimes">${list.map((r) => {
       const tip = r.est && r.sum.deps ? `${r.sum.source || "공식 배차시간표"} 출발 시각 + 이 정류장까지 걸리는 시간 (예상)` : r.est ? `예상 · 기점 첫차 ${r.sum.first || "?"} 막차 ${r.sum.last || "?"}${B.intervalOn(r.sum, day) > 0 ? " 배차 " + B.intervalOn(r.sum, day) + "분" : ""}` : `${hhmm(r.early)}~${hhmm(r.late)} · ${r.days}일 기록`;
-      return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(r.sum && r.sum.fixed ? "고친 시간표 출발 시각 + 이 정류장까지 걸리는 시간" : tip)}"><b>${r.sum && r.sum.fixed ? "✎" : r.est ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
+      return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(r.sum && r.sum.fixed ? "고친 시간표 출발 시각 + 이 정류장까지 걸리는 시간" : tip)}"><b>${r.sum && r.sum.fixed ? "✎" : r.est && !r.sum.deps ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
     }).join(" ")}</span></div>`).join("")}</div>`;
     root.innerHTML = html;
     if (today) root.querySelector(`.tt:not(.muted)`)?.scrollIntoView({ block: "center" });
