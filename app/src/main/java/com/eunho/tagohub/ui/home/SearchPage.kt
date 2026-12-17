@@ -243,7 +243,7 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
                 val same by produceState<String?>(null, p.bldg) {
                     val others = p.bldg?.let { com.eunho.tagohub.data.PublicGeo.building(it) }.orEmpty().filter { it.name != p.name }
                     value = if (others.isEmpty()) null else
-                        "같은 건물${p.building?.let { " $it" } ?: ""} 가게 ${others.size}곳: " + others.take(8).joinToString(" · ") { it.label } + if (others.size > 8) " 외" else ""
+                        "같은 건물${p.building?.let { " $it" } ?: ""} 입주 ${others.size}곳: " + others.take(8).joinToString(" · ") { it.label } + if (others.size > 8) " 외" else ""
                 }
                 RecentLine(
                     Icons.Filled.Place, Color(0xFFE53935), p.name,

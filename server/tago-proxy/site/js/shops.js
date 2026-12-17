@@ -29,9 +29,3 @@ export function shopsHtml(list, title, open = false) {
   return `<details class="shops"${open ? " open" : ""}><summary>${esc(title)}</summary>${body}<small>소상공인시장진흥공단 상가정보</small></details>`;
 }
 
-const BLDG_COLOR = "#5e35b1";
-/** 건물 점 (가게 2곳 이상이면 옆에 수) */
-export function bldgDots(list, b) {
-  return (list || []).filter((x) => !b || (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e))
-    .map((x) => ({ id: "bd:" + x.bldg, lat: x.lat, lng: x.lng, color: BLDG_COLOR, ring: "#fff", r: x.count >= 10 ? 8 : 6, label: x.count >= 2 ? String(x.count) : null }));
-}

@@ -42,7 +42,7 @@ class BuildingShopsTest {
         val f = BuildingShops.feature(b[0])
         assertEquals("bldg_shops:12:1111111111", f.id)
         assertEquals("1111111111", BuildingShops.keyOf(f))
-        assertEquals("도로 1\n가게 12곳: c · d · e 외", f.details)
+        assertEquals("도로 1\n입주 12곳: c · d · e 외", f.details)
         // 화면 가운데 칸부터 (0.002도 칸)
         val cells = BuildingShops.cellsIn(37.5005, 127.0005, 37.5035, 127.0035)
         assertEquals(37.502, cells.first().first, 1e-9)

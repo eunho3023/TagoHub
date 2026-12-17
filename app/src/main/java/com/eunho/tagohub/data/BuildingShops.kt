@@ -52,7 +52,7 @@ object BuildingShops {
     /** 지도 점 (id = "bldg_shops:<가게 수>:<건물관리번호>", 가게 수는 VWorldCanvas 배지 글자) */
     fun feature(b: PublicGeo.Bldg): ItsRoadFeature = ItsRoadFeature(
         "$LAYER:${b.count}:${b.key}", LAYER, b.name ?: b.address ?: "건물",
-        listOfNotNull(b.address?.takeIf { b.name != null }, "가게 ${b.count}곳" + if (b.top.isNotEmpty()) ": " + b.top.joinToString(" · ") + if (b.count > b.top.size) " 외" else "" else "")
+        listOfNotNull(b.address?.takeIf { b.name != null }, "입주 ${b.count}곳" + if (b.top.isNotEmpty()) ": " + b.top.joinToString(" · ") + if (b.count > b.top.size) " 외" else "" else "")
             .joinToString("\n"),
         b.lat, b.lng,
     )
