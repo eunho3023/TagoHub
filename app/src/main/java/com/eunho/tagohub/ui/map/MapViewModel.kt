@@ -994,6 +994,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun onMapTouched() { hideKeyboard.tryEmit(Unit) }
 
     /** 검색창의 장소 검색 (공공기관 브이월드, 타볼까 서버를 거침) */
+    /** AI 장소 검색 (내 위치나 지도 가운데 근처부터) */
+    suspend fun aiPlaces(q: String): com.eunho.tagohub.data.PublicGeo.AiPlaces {
+        val near = me?.let { LatLng(it.first, it.second) } ?: lastView?.let { LatLng(it.first, it.second) }
+        return com.eunho.tagohub.data.PublicGeo.aiPlaces(q.trim(), near)
+    }
+
     suspend fun searchPlaces(q: String): List<com.eunho.tagohub.data.Place2> {
         // 카카오 장소 검색은 초성을 못 알아듣고 엉뚱한 결과만 줌 → 초성이 섞인 말은 지하철역·정류소 등 앱 안 자료로만 찾음
         if (q.isBlank() || Chosung.hasInitials(q)) return emptyList()

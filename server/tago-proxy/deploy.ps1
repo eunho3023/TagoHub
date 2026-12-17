@@ -285,6 +285,8 @@ Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
 $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompatibility_date = `"2025-10-01`"`n"
 # OSRM 공개 시험 서버(router.project-osrm.org)에 노선 모양을 묻지 않음: 이용 정책상 서비스용이 아님 (src/shape.js noOsrm, 2026-12-09)
 $ptoml += "`n[vars]`nOSRM_OFF = `"1`"`n"
+# AI 장소 검색 (src/aisearch.js): Cloudflare Workers AI, 열쇠 없음, 하루 무료량 안에서만
+$ptoml += "`n[ai]`nbinding = `"AI`"`n"
 if ($db -and $db.uuid) { $ptoml += "`n[[d1_databases]]`nbinding = `"DB`"`ndatabase_name = `"tagohub-log`"`ndatabase_id = `"$($db.uuid)`"`n" }
 [IO.File]::WriteAllText((Join-Path $pagesRoot 'wrangler.toml'), $ptoml, (New-Object Text.UTF8Encoding $false))
 # 올리기: "Deployment complete" 가 안 나오면(Cloudflare 연결이 끊기는 등) 30초 쉬고 두 번 더. 예전엔 실패해도 끝에 "상태: ok" 라고 나왔음

@@ -367,6 +367,8 @@ export const MapView = {
   /** 지도를 이 칸 안으로 옮김 */
   mount(container) { if (el.parentElement !== container) { container.appendChild(el); impl?.relayout(); } },
   view(lat, lng, z) { if (impl) impl.view(lat, lng, z); else pendingView = () => impl.view(lat, lng, z); },
+  /** 지금 보는 지도 가운데 [위도, 경도] (지도가 아직 없으면 null) */
+  center() { try { return impl?.center?.() || null; } catch (_) { return null; } },
   fit(pts) { if (impl) impl.fit(pts); else pendingView = () => impl.fit(pts); },
   // 그리기는 다음 화면 갱신 때 한 번만 (자료가 잇달아 오면 마지막 것만 그림: 정류장·소통 속도·자전거·주차장·편의시설이 따로 옴)
   lines(ls) { pendLines = ls; paintSoon(); },

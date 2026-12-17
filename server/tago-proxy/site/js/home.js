@@ -1,5 +1,5 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 공지.
-import { esc, busColor, subwayColor, meters, distText, livePoll } from "./core.js";
+import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
@@ -10,6 +10,7 @@ import { latestNotice } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
+import { MapView } from "./map.js";
 
 // 지역 도착(전주·제주·울산·대전·경기)을 기다리는 시간. 넘으면 TAGO 도착부터 (정류장 화면 bus.js 와 같은 값)
 const QUICK_LOCAL_MS = 3000;
@@ -65,7 +66,10 @@ export function render(root, _p, ctx) {
         <span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
       const stopHtml = r.length ? ((lines.length || routes.length) ? sectionHead("정류장") : "") + `<div class="list" id="homestops">${r.map((s) => { remember(s); return `<button class="row" ${act(() => { st.q = ""; go("stop", s.id, { lat: s.lat, lng: s.lng }); })}>
         ${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small>${s.no ? "정류장 번호 " + esc(s.no) : ""}</small></span></button>`; }).join("")}</div>` : "";
-      body.innerHTML = lineHtml + routeHtml + stopHtml || note("찾는 정류장·노선이 없어요");
+      // AI 장소 검색 (사용자 요청 2026-12-17): "조용한 카페"처럼 말로 찾기. 누를 때만 서버(/w/ai/place → Cloudflare Workers AI)에 물음
+      const aiHtml = `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(st.q.trim())}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
+      body.innerHTML = (lineHtml + routeHtml + stopHtml || note("찾는 정류장·노선이 없어요")) + aiHtml;
+      body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(st.q.trim(), my));
       // 서는 노선 번호 몇 개(위 12개)와 어느 방면인지(지나는 노선의 다음 정류장, 위 15개): 비슷한 이름이 많을 때 고르기 쉽게
       const smalls = body.querySelectorAll("#homestops .row small");
       const info = r.map(() => ({ n: null, t: null }));
@@ -238,6 +242,31 @@ export function render(root, _p, ctx) {
   }
 
   /** 위 검색칸으로 올려 글자를 넣게 함 (위치를 못 쓸 때) */
+  async function aiPlaces(q, my) {
+    const out = body.querySelector("#aiplaces");
+    if (!out) return;
+    out.innerHTML = note("AI가 찾는 중...");
+    // 내 위치를 못 받으면 지금 보는 지도 가운데 근처에서 (앱 MapViewModel.aiPlaces 와 같게)
+    const me = await locate().catch(() => null);
+    const here = me || MapView.center();
+    let res;
+    try { res = JSON.parse(await getText("w/ai/place", { q, x: here?.[1], y: here?.[0] })); }
+    catch (e) {
+      const m = String(e?.message || "");
+      res = { error: /429/.test(m) ? "busy" : "fail" };
+    }
+    if (my !== seq || !alive) return;
+    if (res.error) {
+      out.innerHTML = note(res.error === "busy" ? "AI 검색을 많이 썼어요. 잠시 뒤 다시 해 주세요" : "AI 검색이 지금 안 돼요. 잠시 뒤 다시 해 주세요");
+      return;
+    }
+    const ps = res.places || [];
+    const said = res.ai === false ? "지금은 AI를 쓸 수 없어 AI 없이 찾았어요" : res.explain;
+    const head = said || res.queries?.length ? `<p class="muted" style="margin:8px 4px">${esc([said, res.queries?.length ? "찾은 말: " + res.queries.join(", ") : null].filter(Boolean).join(" · "))}</p>` : "";
+    out.innerHTML = head + (ps.length ? `<div class="list">${ps.map((pl, i) => `<button class="row" data-i="${i}"><span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, me ? distText(meters(me[0], me[1], pl.lat, pl.lng)) : null, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : note("맞는 장소를 못 찾았어요"));
+    out.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => { st.q = ""; startDirections(ps[+b.dataset.i]); }));
+  }
+
   function searchByName() {
     const q = root.querySelector("#q");
     if (!q) return;
