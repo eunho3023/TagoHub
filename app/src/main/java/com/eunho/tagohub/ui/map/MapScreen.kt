@@ -1895,6 +1895,8 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             var pick by rememberSaveable(d.routeId) { mutableStateOf(d.focusNodeId) }
             val focusIdx = list.indexOfFirst { it.nodeId == pick }
             val liveTick by produceState(System.currentTimeMillis(), motions) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
+            // 고른 정류장 줄에 머리줄과 같은 도착 예정 글귀 (정류장 화면에서 연 그 정류장이고 도착 정보가 새것일 때)
+            var focusOfficial: String? = null
             if (focusIdx >= 0) {
                 val fromStop by vm.selected.collectAsStateWithLifecycle()
                 val stopRows = fromStop?.rows?.collectAsStateWithLifecycle()?.value
@@ -1908,7 +1910,9 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     if (s.stop.nodeId != list[focusIdx].nodeId) return@run null
                     val row = (stopRows as? com.eunho.tagohub.core.Load.Ok)?.value?.firstOrNull { it.routeId == d.routeId } ?: return@run null
                     val elapsed = stopUpdated?.let { java.time.Duration.between(it, liveTick.let { java.time.LocalTime.now() }).seconds.toInt().coerceAtLeast(0) } ?: return@run null
-                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed, approaching.filter { !it.waiting }.map { it.stops })
+                    val stopsAway = approaching.filter { !it.waiting }.map { it.stops }
+                    focusOfficial = com.eunho.tagohub.data.RouteLive.officialParts(row.arrivals, elapsed, stopsAway)?.first()?.let { if (it.contains("정류장 전")) it else null }
+                    com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed, stopsAway)
                 }
                 val coming = approaching.sortedBy { it.sec }.take(2)
                 Text(
@@ -1940,8 +1944,10 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                 )
             } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 // 정류장마다 가장 먼저 오는 버스: "3정류장 전 · 5분 후" (배치도와 같은 구간 시간, 1초마다 줄어듦)
+                val official = focusOfficial
                 val liveOf = { i: Int ->
-                    motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, i, segSec) }
+                    if (i == focusIdx && official != null) official
+                    else motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, i, segSec) }
                         .minByOrNull { it.sec }?.let { com.eunho.tagohub.data.RouteLive.approachText(it) }
                 }
                 itemsIndexed(list) { i, s ->

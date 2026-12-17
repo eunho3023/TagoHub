@@ -110,6 +110,8 @@ fun MainScreen() {
     fun openBus() { if (dest != Dest.Bus) returnTo = dest; dest = Dest.Bus }
     fun onTab(tab: AppTab) {
         if (tab != AppTab.Home) returnTo = Dest.Home
+        // 홈(또는 지도 없이 연 노선·정류장)에서 홈을 누르면 열린 것을 다 닫고 첫 화면으로
+        if (tab == AppTab.Home && (dest == Dest.Home || dest == Dest.Bus)) mapVm.closeAllPanels()
         dest = when (tab) {
             AppTab.Home -> { mapMode = MapMode.Transit; Dest.Home }
             AppTab.Transit -> Dest.Transit

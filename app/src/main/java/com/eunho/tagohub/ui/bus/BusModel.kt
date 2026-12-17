@@ -704,8 +704,7 @@ internal suspend fun loadRouteData(repo: TagoRepository, d: BusDest.Route) {
 
 /**
  * 버스 위치.
- * 1) TAGO 버스위치 = 실시간 GPS (전주 포함). 정류장 순번도 전주시 API 와 같다.
- * 2) TAGO 가 안 되면 전주시 API (정류장 단위, GPS 없음) — [jeonjuWithGps]
+ * 전주: 전주시 API(정류장 단위, TAGO 보다 10~20초 빠름)가 먼저, 같은 정류장이면 TAGO GPS 를 붙임 — [jeonjuWithGps]
  */
 /** 마지막으로 성공한 버스 위치. 노선을 다시 열 때 API 응답을 기다리지 않고 먼저 보여 준다. */
 internal object RouteBusCache {
@@ -772,8 +771,8 @@ private suspend fun fetchBusData(repo: TagoRepository, d: BusDest.Route) {
         return
     }
     if (Jeonju.isJeonju(d.routeId)) {
-        // 전주시 API 는 정류장 순번·저상 여부만 (GPS 없음). TAGO 버스위치는 전주도 GPS 를 줘서 둘 다 받아
-        // GPS 가 있으면 TAGO 목록으로 지도에 버스를 그리고(웹과 같음), 저상 여부는 전주시 API 에서 번호판 끝 4자리로 채움
+        // 전주시 API 는 정류장 순번·저상 여부만 (GPS 없음), TAGO 버스위치는 GPS 를 주지만 10~20초 늦음.
+        // 둘 다 받아 전주시 API 위치를 쓰고, TAGO 가 같은 정류장이라고 할 때만 GPS 를 붙임 (번호판 끝 4자리로 맞춤)
         val (j, t) = coroutineScope {
             val ja = async { Graph.jeonju.positions(d.routeId) }
             val ta = async { repo.busLocations(d.cityCode, d.routeId) }
@@ -866,10 +865,16 @@ internal fun busTag(b: BusLocation): String? {
  */
 internal fun jeonjuWithGps(tago: List<BusLocation>?, jeonju: List<BusLocation>?): List<BusLocation>? {
     fun tail(v: String?) = v?.filter(Char::isDigit)?.takeLast(4)?.takeIf { it.length == 4 }
-    val gps = tago?.filter { it.lat != null && it.lng != null }
-    if (gps.isNullOrEmpty()) return jeonju ?: tago
-    val low = jeonju.orEmpty().mapNotNull { b -> tail(b.vehicleNo)?.let { it to b.lowFloor } }.toMap()
-    return gps.map { b -> if (b.lowFloor == null) low[tail(b.vehicleNo)]?.let { b.copy(lowFloor = it) } ?: b else b }
+    // 전주시 API 가 먼저: TAGO 는 같은 자료를 10~20초 늦게 줘서, 웹은 정류장에 도착했는데 앱은 아직 이전 정류장이었음
+    // (사용자 신고 2026-12-17 61번, 웹 jeonjuPositions 와 같게). TAGO GPS 는 같은 정류장에 있다고 할 때만 붙임
+    // (뒤처진 GPS 를 붙이면 지도 버스가 이전 정류장에 그려짐). 전주시 API 가 비거나 못 받으면 TAGO 그대로
+    if (jeonju.isNullOrEmpty()) return tago?.takeIf { it.isNotEmpty() } ?: jeonju
+    val byTail = tago.orEmpty().filter { it.lat != null && it.lng != null }.mapNotNull { b -> tail(b.vehicleNo)?.let { it to b } }.toMap()
+    return jeonju.map { b ->
+        val t = byTail[tail(b.vehicleNo)] ?: return@map b
+        val low = b.lowFloor ?: t.lowFloor
+        if (t.nodeId == b.nodeId) b.copy(lat = t.lat, lng = t.lng, lowFloor = low) else b.copy(lowFloor = low)
+    }
 }
 
 /** 좌표 없는 버스의 자리: 정류장 ID 가 같은 정류장(순번이 가장 가까운 것), 없으면 같은 순번 정류장의 좌표 */
