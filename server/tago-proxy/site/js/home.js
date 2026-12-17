@@ -111,6 +111,8 @@ export function render(root, _p, ctx) {
 
   /* ───────── 실시간 도착 카드 ───────── */
   let liveSeq = 0;
+  // 정류장 id → 방면 (다음 정류장 이름, 모르면 ""). 한 번 구하면 기억
+  const liveToward = new Map();
   // 도착을 정말 받았는지: 빈 목록인데 일부 자료(TAGO 등)를 못 받았으면 "버스 없음"이 아니라 못 받은 것
   // (지역 도착이 늦어 TAGO 로 물었는데 TAGO 도 막혔을 때 "700m 안에 없어요"·"도착 정보 없음"으로 보였음)
   const received = (x) => x.state === "ok" && (x.list.length > 0 || !x.partial);
@@ -131,7 +133,9 @@ export function render(root, _p, ctx) {
       rows = L.rows.map(({ stop, a, m }, i) => {
         const text = B.arrivalParts(a, Math.floor((Date.now() - L.at) / 1000))[0];
         const soon = (a.arrSeconds ?? 999) <= 30;
-        const meta = [distText(m), a.prevStops != null ? a.prevStops + "정류장 전" : null].filter(Boolean).join(" · ");
+        // 정류장 방면 (다음 정류장 이름): 길 건너 같은 이름 정류장을 구별 (사용자 요청 2026-12-17)
+        const toward = liveToward.get(stop.id);
+        const meta = [toward ? toward + " 방면" : null, distText(m), a.prevStops != null ? a.prevStops + "정류장 전" : null].filter(Boolean).join(" · ");
         return `<button class="live-row" ${act(() => go("stop", stop.id, { lat: stop.lat, lng: stop.lng }))}>
           <span class="badge" style="background:${busColor(a.routeType)}">${esc(a.routeNo)}</span>
           <span class="grow"><b>${esc(stop.name)}</b><small>${esc(meta)}</small></span>
@@ -182,6 +186,11 @@ export function render(root, _p, ctx) {
         .filter((x) => x.m <= 700)
         .sort((a, b) => a.m - b.m)
         .slice(0, 2);
+      for (const { s } of near) {
+        if (liveToward.has(s.id) || !s.routes || !s.routes.length) continue;
+        liveToward.set(s.id, "");
+        B.towardOf(s, s.routes.slice(0, 4).map((id) => ({ id, city: s.city }))).then((t) => { if (t) { liveToward.set(s.id, t); if (alive && st.live.state === "ok") draw(); } }).catch(() => {});
+      }
       // 지역 도착(전주 등)이 3초 안에 안 오면 TAGO 도착을 먼저 보여 주고, 지역 도착은 오는 대로 바꿈 (정류장 화면과 같음).
       // 전주시 서버가 20~40초 답이 없을 때 이 카드가 그동안 계속 불러오는 모양이었음
       const seq = ++liveSeq;
