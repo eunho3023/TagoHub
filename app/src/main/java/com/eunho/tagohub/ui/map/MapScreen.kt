@@ -152,6 +152,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -3326,7 +3327,8 @@ private fun ObservedTimetable(routeId: String, nodeId: String, color: Color) {
             return@Column
         }
         Text(
-            "기록된 날 ${table.days}일 · ${table.slots.size}회",
+            "기록된 날 ${table.days}일 · ${table.slots.size}회" +
+                if (table.slots.any { it.days < com.eunho.tagohub.data.ArrivalStats.MIN_DAYS }) " · 흐린 시각은 하루만 기록됐어요" else "",
             Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3339,13 +3341,15 @@ private fun ObservedTimetable(routeId: String, nodeId: String, color: Color) {
         }
         LazyColumn(Modifier.fillMaxSize()) {
             itemsIndexed(table.slots) { i, slot ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                // 하루만 기록된 운행은 흐리게 (그날만 늦거나 빨랐을 수 있음, 2026-12-17)
+                val once = slot.days < com.eunho.tagohub.data.ArrivalStats.MIN_DAYS
+                Row(Modifier.fillMaxWidth().alpha(if (once) 0.45f else 1f).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                         if (i == 0) {
                             Text("첫", Modifier.border(1.dp, color, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp), color = color, style = MaterialTheme.typography.labelSmall)
                             Spacer(Modifier.width(6.dp))
                         }
-                        Text(clock(slot.expected), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        Text(clock(slot.expected), style = MaterialTheme.typography.titleMedium, fontWeight = if (once) FontWeight.Medium else FontWeight.ExtraBold)
                     }
                     Text(clock(slot.earliest), Modifier.weight(1f), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(clock(slot.latest), Modifier.weight(1f), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
