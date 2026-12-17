@@ -19,7 +19,8 @@ const TTL = 1800;
 /** 교통 수단 낱말 */
 const MODE = /철도|지하철|전철|버스|코레일|KTX|SRT|GTX|열차|여객선|항공|공항|택시|도시철도|경전철|트램/;
 /** 다른 나라 이야기 (日 JAL 처럼 한자 줄임 포함) */
-const ABROAD = /미국|일본|중국|프랑스|영국|독일|캐나다|호주|이탈리아|스페인|인도|대만|홍콩|유럽|해외|뉴욕|런던|파리|도쿄|[日美中英佛獨]/;
+// 파리 RER·트랜실리앙처럼 나라 이름 없이 나오는 것과 "Sortir à Paris" 같은 외국 언론사도 (2026-12-18)
+const ABROAD = /미국|일본|중국|프랑스|영국|독일|캐나다|호주|이탈리아|스페인|인도|대만|홍콩|유럽|해외|뉴욕|런던|파리|도쿄|오사카|베트남|태국|필리핀|RER|트랜실리앙|Paris|London|Tokyo|[日美中英佛獨]/;
 const DAY_MS = 86400000;
 
 /** 일 종류 [이름, 규칙, 긴급]. 앞에서부터 처음 맞는 것 (파업 기사에 "막차 연장"이 같이 나와도 파업) */
@@ -56,12 +57,14 @@ export function parseRss(xml) {
 }
 
 /** 공지 후보가 될 만한 기사인지 (교통 수단 + 일 종류, 다른 나라 아님) */
-export const relevant = (t) => MODE.test(t) && !!kindOf(t) && !ABROAD.test(t);
+export const relevant = (t, source = "") => MODE.test(t) && !!kindOf(t) && !ABROAD.test(t) && !ABROAD.test(source || "");
 
 /** 수단 묶음: 제목에 처음 나오는 수단 낱말 → 철도·지하철·버스·택시·여객선·항공 */
 const RAIL = /(?<!도시)철도|코레일|KTX|SRT|GTX|새마을|무궁화/;
 const FAMILY = [["철도", /(?<!도시)철도|코레일|KTX|SRT|GTX|열차|새마을|무궁화/], ["지하철", /지하철|전철|도시철도|경전철|트램/], ["버스", /버스/], ["택시", /택시/], ["여객선", /여객선/], ["항공", /항공|공항/]];
-const CITY = /서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|창원|청주|전주|천안|수원|성남|고양|용인|포항|김해|진주|원주|춘천|목포|여수|순천|양산|하남|화성|김포|파주|의정부|남양주|안산|안양|부천|평택|시흥|구미|경산|거제|익산|군산/;
+const CITY = /서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|창원|청주|전주|천안|수원|성남|고양|용인|포항|김해|진주|원주|춘천|목포|여수|순천|양산|하남|화성|김포|파주|의정부|남양주|안산|안양|부천|평택|시흥|구미|경산|거제|익산|군산|울릉|백령|연평|흑산|완도|통영/;
+/** 노선 이름 ("2호선", "신분당선") — 도시가 없는 운행 중단을 가를 때 */
+const LINE = /\d+호선|[가-힣]{2,4}선(?=\s|$|[·,…])/;
 /**
  * 같은 일인지 가르는 열쇠: "철도|파업", "버스|파업|부산", "지하철|개통|양산" (버스·지하철·택시는 도시마다 다른 일이라 도시도).
  * 수단은 제목에서 가장 먼저 나오는 것, 단 파업·운행 중단은 철도 낱말이 있으면 철도 (철도 파업이면 전철도 같이 멈춤)
@@ -74,8 +77,11 @@ export function eventKey(t) {
   if (!fam || !k) return null;
   // "화성시 전철 1호선 … 철도 파업 기간" 은 철도 파업 (2026-12-09). 개통·노선은 먼저 나온 수단 그대로 ("용문~홍천 철도 개통" ≠ 지하철 개통)
   if (k[2] && RAIL.test(t)) fam = "철도";
-  const city = /^(버스|지하철|택시)$/.test(fam) ? (CITY.exec(t) || [])[0] : null;
-  return [fam, k[0], city].filter(Boolean).join("|");
+  // 항공·여객선도 지역이 있으면 지역별 ("제주공항 결항" ≠ 다른 항공사 결항, 2026-12-18)
+  const city = /^(버스|지하철|택시|항공|여객선)$/.test(fam) ? (CITY.exec(t) || [])[0] : null;
+  // 도시 없는 운행 중단은 노선, 그것도 없으면 기사 하나씩 (파리 RER 과 퇴근길 전철 사고가 한 묶음이 됐음, 2026-12-18)
+  const where = city || (k[0] === "운행 중단" && fam !== "철도" ? ((LINE.exec(t) || [])[0] || t.replace(/\s+/g, "")) : null);
+  return [fam, k[0], where].filter(Boolean).join("|");
 }
 
 /**
@@ -85,7 +91,7 @@ export function eventKey(t) {
 export function groupNews(items, now = Date.now(), { max = 12 } = {}) {
   const groups = new Map();
   for (const x of [...items].sort((a, b) => (b.at || 0) - (a.at || 0))) {
-    if (!relevant(x.title)) continue;
+    if (!relevant(x.title, x.source)) continue;
     const k = eventKey(x.title), kd = kindOf(x.title);
     if (!k || (x.at != null && now - x.at > keepDays(kd[2]) * DAY_MS)) continue;
     if (!groups.has(k)) groups.set(k, { key: k, kind: kd[0], urgent: kd[2], list: [] });
