@@ -315,13 +315,21 @@ export function opinetStations(body) {
 const r5 = (v) => Number(v).toFixed(5);
 const vwUrl = (path, params, key) => VWORLD + path + "?" + new URLSearchParams({ ...params, format: "json", errorformat: "json", key }).toString();
 
-/** 경로·질의 → 할 일 { cacheKey, ttl, run(env, fetchJson) } (허락하지 않으면 null) */
 /** 위도·경도 둘레 km 의 브이월드 bbox "경도1,위도1,경도2,위도2" */
 export function boxAround(lat, lng, km) {
   const dy = km / 111, dx = km / (111 * Math.cos((lat * Math.PI) / 180));
   const f = (v) => v.toFixed(5);
   return [f(lng - dx), f(lat - dy), f(lng + dx), f(lat + dy)].join(",");
 }
+
+/** 브이월드가 OK 가 아닌 답을 줬을 때 그 상태·오류 코드 (빈 결과 원인 보기, 열쇠는 들어 있지 않음) */
+export function vwError(body) {
+  const r = body && body.response;
+  if (!r || r.status === "OK" || r.status === "NOT_FOUND") return null;
+  return [r.status, r.error && (r.error.code || r.error.level), r.error && String(r.error.text || "").slice(0, 60)].filter(Boolean).join(" ");
+}
+
+/** 경로·질의 → 할 일 { cacheKey, ttl, run(env, fetchJson) } (허락하지 않으면 null) */
 
 export function pubRequest(pathname, search) {
   const p = new URLSearchParams(search);
@@ -336,10 +344,14 @@ export function pubRequest(pathname, search) {
     return {
       cacheKey: "place?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get) {
-        const ask = (query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(box ? { bbox: box } : {}) }, env.VWORLD_KEY)).catch(() => null);
+        let failed = null;
+        const ask = (query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(box ? { bbox: box } : {}) }, env.VWORLD_KEY))
+          .catch((e) => { failed = String((e && e.message) || e).slice(0, 60); return null; });
         const body = await ask(q);
-        // 브이월드가 답을 못 함(오류) → 빈 결과는 5분만 저장 (브이월드가 돌아오면 바로)
-        if (!body) return { src: "vworld", places: [], short: true };
+        // 브이월드가 답을 못 함(오류) → 빈 결과는 5분만 저장 (브이월드가 돌아오면 바로). 까닭(HTTP 상태 등)을 함께
+        if (!body) return { src: "vworld", places: [], vwerr: failed, short: true };
+        const err = vwError(body);
+        if (err) return { src: "vworld", places: [], vwerr: err, short: true };
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
         let places = vworldPlaces(body, q, at).slice(0, 15);
         // 띄어 쓴 검색어("스타벅스 강남")를 못 찾음 → 붙여서, 그래도 없으면 가장 긴 낱말로 찾아 나머지 낱말이 든 곳만 (카카오 대신, 2026-12-01)
