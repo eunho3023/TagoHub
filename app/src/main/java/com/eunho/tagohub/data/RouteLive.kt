@@ -78,6 +78,18 @@ object RouteLive {
      * 받은 지 [OFFICIAL_MAX_AGE_SEC] 가 넘었으면 null (그러면 [headline] 의 버스 위치 어림)
      */
     fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): String? {
+        val parts = officialParts(arrivals, elapsedSec, positionStops) ?: return null
+        val first = parts.first()
+        val rest = parts.drop(1).joinToString("") { " / 다음 $it" }
+        return if (first == "도착" || first == "출발 대기") "$name $first$rest" else "${name}까지 · $first$rest"
+    }
+
+    /**
+     * [officialHeadline] 의 버스별 글귀 ("2정류장 전 · 2분 30초", "도착", "출발 대기"), 먼저 오는 순으로 2대까지. 쓸 것이 없으면 null.
+     * 노선 목록의 고른 정류장 줄도 이것을 써서 머리줄과 같은 말로 보이게 (사용자 신고 2026-12-17: 머리줄은 2정류장 전 · 2분 30초인데
+     * 정류장 줄은 버스 위치 어림으로 1정류장 전 · 2분 후였음)
+     */
+    fun officialParts(arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): List<String>? {
         if (elapsedSec > OFFICIAL_MAX_AGE_SEC) return null
         // 정류장 수에 비해 말이 안 되게 짧은 시간(금산 940 "20정류장 전 · 곧 도착")은 머리줄에 안 씀 → 버스 위치 어림으로
         val live = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) && !ArrivalText.implausible(it) }
@@ -92,9 +104,7 @@ object RouteLive {
             if (a.prevStops == 0 && sec <= 30) return "도착"
             return listOfNotNull(a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, ArrivalText.time(sec)).joinToString(" · ")
         }
-        val first = part(live[0])
-        val rest = live.drop(1).joinToString("") { " / 다음 " + part(it) }
-        return if (first == "도착" || first == "출발 대기") "$name $first$rest" else "${name}까지 · $first$rest"
+        return live.map(::part)
     }
 
     /** 이 정류장 반경 안은 정차 중으로 봄 */

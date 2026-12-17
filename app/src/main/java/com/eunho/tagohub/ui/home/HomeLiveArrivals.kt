@@ -62,11 +62,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 실시간 카드에 그릴 정류장 하나: 정류장·남은 거리·지금 오는 노선 */
+/** 실시간 카드에 그릴 정류장 하나: 정류장·남은 거리·지금 오는 노선·방면(다음 정류장 이름) */
 private data class LiveStopRow(
     val stop: BusStop,
     val meters: Int,
     val routes: List<RouteEta>,
+    val towards: String? = null,
 )
 
 /**
@@ -113,7 +114,7 @@ private object LiveMemory {
             val js = org.json.JSONObject().put("t", now).put("at", s.at).put("s", org.json.JSONArray().apply {
                 s.stops.forEach { r ->
                     put(org.json.JSONObject().put("c", r.stop.cityCode).put("id", r.stop.nodeId).put("n", r.stop.name)
-                        .put("no", r.stop.nodeNo).put("la", r.stop.lat).put("lo", r.stop.lng).put("m", r.meters)
+                        .put("no", r.stop.nodeNo).put("la", r.stop.lat).put("lo", r.stop.lng).put("m", r.meters).put("tw", r.towards)
                         .put("r", org.json.JSONArray().apply {
                             r.routes.forEach { e -> put(org.json.JSONObject().put("no", e.routeNo).put("ty", e.routeType).put("sec", e.seconds)) }
                         }))
@@ -139,6 +140,7 @@ private object LiveMemory {
                     val sec = if (e.isNull("sec")) null else e.getInt("sec")
                     RouteEta(e.getString("no"), e.str("ty"), sec?.let(HomeText::shortEta), sec)
                 },
+                o.str("tw"),
             )
         }
         js.getLong("t") to LiveState.Ready(stops, js.getString("at"))
@@ -185,6 +187,10 @@ internal fun LiveArrivalsCard(
                     .distinctBy { it.first.nodeId }
                     .take(2)
             }
+            // 정류장 방면: 앱 안 노선 정류장 순서에서 다음 정류장 (길 건너 같은 이름 정류장을 구별, 사용자 요청 2026-12-17)
+            val towards = withContext(Dispatchers.IO) {
+                near.mapNotNull { (s, _) -> db.nextStopName(s.nodeId)?.takeIf { it.isNotBlank() && it != s.name }?.let { s.nodeId to it } }.toMap()
+            }
             if (near.isEmpty()) {
                 value = LiveState.Ready(emptyList(), clockNow())
                 delay(45_000L)
@@ -201,7 +207,7 @@ internal fun LiveArrivalsCard(
             // 받은 정류장부터 바로 그림 (예전엔 두 곳을 다 받을 때까지 회색 막대만 보였음). 아직 못 받은 곳은 지난번 것
             fun show() {
                 val s = LiveState.Ready(
-                    near.map { (s, meters) -> LiveStopRow(s, meters.toInt(), got[s.nodeId] ?: before[s.nodeId].orEmpty()) },
+                    near.map { (s, meters) -> LiveStopRow(s, meters.toInt(), got[s.nodeId] ?: before[s.nodeId].orEmpty(), towards[s.nodeId]) },
                     clockNow(),
                 )
                 value = s
@@ -254,7 +260,7 @@ private fun LiveCard(
             BoardUpdated("15초마다 갱신")
             Spacer(Modifier.weight(1f))
             BoardLink("새로고침", onRetry)
-            BoardLink("모두 보기", onShowMap)
+            // 「모두 보기」는 지도 화면을 여는 버튼이었는데, 이 카드가 이미 지도 화면(홈) 안에 있어 눌러도 아무 일이 없었음 → 뺌 (2026-12-17)
         }
     }
     LiveBoard(
@@ -332,7 +338,7 @@ private fun LiveRow(st: LiveStopRow, route: RouteEta, live: Color, onStop: (BusS
                 )
                 val where = if (st.meters >= 1000) "%.1fkm".format(st.meters / 1000.0) else "${st.meters}m"
                 Text(
-                    listOfNotNull(where, st.stop.nodeNo).joinToString(" · "),
+                    listOfNotNull(st.towards?.let { "$it 방면" }, where, st.stop.nodeNo).joinToString(" · "),
                     fontSize = 12.sp,
                     color = BoardColor.Muted,
                     maxLines = 1,

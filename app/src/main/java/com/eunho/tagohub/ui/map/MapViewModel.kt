@@ -2367,6 +2367,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         panel.value = MapPanel.Route
     }
 
+    /**
+     * 홈 탭을 다시 누름: 열린 노선·정류장·역·열차·길찾기 패널과 장소 카드를 모두 닫고 첫 화면으로
+     * (사용자 신고 2026-12-17: 노선 목록에서 홈을 눌러도 안 꺼졌음). 노선 → 정류장처럼 겹쳐 열린 것도 다 닫음
+     */
+    fun closeAllPanels() {
+        repeat(8) { if (panel.value != MapPanel.None) closePanel() }
+        closePick()
+    }
+
     fun closePanel() {
         val closingPickedMapFeature = panel.value == MapPanel.Stop || panel.value == MapPanel.Station
         when (panel.value) {
