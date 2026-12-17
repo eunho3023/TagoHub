@@ -1,6 +1,8 @@
-// 길찾기 (카카오): 장소 찾기는 공공기관 /w/pub/place (2026-12-01부터 카카오 예비 없음), 대중교통 /w/kakao/transit, 자동차 /w/kakao/car(카카오모빌리티), 도보·자전거 /w/kakao/walk·bicycle.
+// 길찾기: 장소 찾기는 공공기관 /w/pub/place (2026-12-01부터 카카오 예비 없음), 대중교통 /w/kakao/transit, 자동차 /w/kakao/car(카카오모빌리티),
+// 도보·자전거는 공공 도로중심선으로 브라우저에서 직접 (walkroute.js, 2026-12-18). 거기서 못 찾은 구간만 카카오 /w/kakao/walk·bicycle.
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
-import { getText, esc, distText, onReturn, tryLater } from "./core.js";
+import { getText, esc, distText, onReturn, tryLater, BASE } from "./core.js";
+import { findRide } from "./walkroute.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -75,6 +77,8 @@ function joinRoutes(parts) {
 
 /** 도보·자전거 한 구간 {sec, m, pts} (못 찾으면 null) */
 async function rideLeg(kind, a, b) {
+  const pub = await findRide([a.lat, a.lng], [b.lat, b.lng], kind, BASE).catch(() => null);
+  if (pub) return { ...pub, src: "pub" };
   const body = JSON.parse(await getText("w/kakao/" + kind, { sx: a.lng, sy: a.lat, ex: b.lng, ey: b.lat }));
   const r = body.route || {}, p = r.properties || {}, pts = [];
   for (const leg of r.legs || []) for (const st of leg.steps || []) for (const xy of st.path?.points || []) {
@@ -87,7 +91,7 @@ async function rideLeg(kind, a, b) {
 async function ride(kind) {
   const legs = await Promise.all(legsOf().map(([a, b]) => rideLeg(kind, a, b)));
   if (legs.some((x) => !x)) return { none: true };
-  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts) };
+  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), pub: legs.every((x) => x.src === "pub") };
 }
 /** 자동차 (카카오모빌리티, 경유지는 한 번에): {sec, m, toll, taxi, pts} */
 async function car() {
@@ -271,7 +275,7 @@ export function directionsScreen(root, p, ctx) {
     }
     const extra = dir.mode === "car" ? [o.toll ? "통행료 " + won(o.toll) : null, o.taxi ? "택시 약 " + won(o.taxi) : null].filter(Boolean).join(" · ") : "";
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>` +
-      note(dir.mode === "car" ? "카카오모빌리티 자동차 길찾기 결과예요 (지금 길 막힘 반영)" : `카카오 ${name} 길찾기 결과예요`) + `</div>`;
+      note(dir.mode === "car" ? "카카오모빌리티 자동차 길찾기 결과예요 (지금 길 막힘 반영)" : (o.pub ? `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요` : `카카오 ${name} 길찾기 결과예요`)) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
     MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }]);
     MapView.dots(endDots());

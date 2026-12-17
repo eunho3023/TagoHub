@@ -1,0 +1,81 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { decodeTile, tilesFor, route, SPEED } from "../site/js/walkroute.js";
+
+// pipeline/build_walk_tiles.py encode_link 와 같은 방법으로 칸 파일 만들기
+function encodeTile(links, ty, tx) {
+  const out = [0x57, 0x4b, 0x31];
+  const n = links.length;
+  out.push(n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255);
+  const uv = (v) => { while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v = Math.floor(v / 128); } out.push(v); };
+  const zz = (v) => uv(v >= 0 ? v * 2 : -v * 2 - 1);
+  for (const { flag = 0, pts } of links) {
+    uv(pts.length); out.push(flag);
+    let py = ty * 5000, px = tx * 5000;
+    for (const [la, ln] of pts) { const a = Math.round(la * 1e5), b = Math.round(ln * 1e5); zz(a - py); zz(b - px); py = a; px = b; }
+  }
+  return new Uint8Array(out).buffer;
+}
+
+// 격자 길: 가로 두 줄(위도 36.500, 36.502), 세로 세 줄(경도 127.300, 127.302, 127.304)
+const Y0 = 36.5, Y1 = 36.502, X = [127.3, 127.302, 127.304];
+const grid = [
+  { pts: [[Y0, X[0]], [Y0, X[1]]] }, { pts: [[Y0, X[1]], [Y0, X[2]]] },
+  { pts: [[Y1, X[0]], [Y1, X[1]]] }, { pts: [[Y1, X[1]], [Y1, X[2]]] },
+  { pts: [[Y0, X[0]], [Y1, X[0]]] }, { pts: [[Y0, X[1]], [Y1, X[1]]] }, { pts: [[Y0, X[2]], [Y1, X[2]]] },
+];
+
+test("칸 파일 풀기: 좌표와 표시가 그대로", () => {
+  const links = decodeTile(encodeTile([{ flag: 1, pts: [[36.50001, 127.30002], [36.49999, 127.31]] }], 730, 2546), 730, 2546);
+  assert.equal(links.length, 1);
+  assert.equal(links[0].flag, 1);
+  assert.deepEqual(links[0].pts, [[36.50001, 127.30002], [36.49999, 127.31]]);
+  assert.deepEqual(decodeTile(new TextEncoder().encode("<html>").buffer, 0, 0), []);   // 없는 칸 (index.html)
+});
+
+test("길찾기: 교차점에서 갈아타 가장 짧은 길, 시간은 걷기 시속 4km", () => {
+  const links = decodeTile(encodeTile(grid, 730, 2546), 730, 2546);
+  const a = [Y0 + 0.0001, X[0]], b = [Y1, X[2] - 0.0001];
+  const r = route(links, a, b, "walk");
+  assert.ok(r);
+  // 가로 2칸(약 352m) + 세로 1칸(약 222m) 안팎
+  assert.ok(r.m > 520 && r.m < 620, String(r.m));
+  assert.deepEqual(r.pts[0], a);
+  assert.deepEqual(r.pts[r.pts.length - 1], b);
+  assert.equal(r.sec, Math.round(r.m / SPEED.walk));
+});
+
+test("길찾기: 같은 길 위 두 점은 그 길을 따라 바로", () => {
+  const links = decodeTile(encodeTile(grid, 730, 2546), 730, 2546);
+  const r = route(links, [Y0, 127.3005], [Y0, 127.3015], "walk");
+  assert.ok(r.m > 85 && r.m < 92, String(r.m));
+  assert.ok(r.pts.every((p) => p[0] === Y0));
+});
+
+test("자전거는 좁은 길을 조금 돌아서라도 피함", () => {
+  // 가운데 세로 길은 좁은 길, 20m 옆에 넓은 세로 길 → 걷기는 좁은 길로 바로, 자전거는 넓은 길로
+  const W = X[1] + 0.0002;
+  const links = decodeTile(encodeTile([
+    { pts: [[Y0, X[1]], [Y0, W]] }, { pts: [[Y1, X[1]], [Y1, W]] },
+    { flag: 1, pts: [[Y0, X[1]], [Y1, X[1]]] }, { pts: [[Y0, W], [Y1, W]] },
+  ], 730, 2546), 730, 2546);
+  const a = [Y0, X[1]], b = [Y1, X[1]];
+  const walk = route(links, a, b, "walk"), bike = route(links, a, b, "bicycle");
+  assert.ok(!walk.pts.some((p) => Math.abs(p[1] - W) < 1e-7));
+  assert.ok(bike.pts.some((p) => Math.abs(p[1] - W) < 1e-7));
+  assert.ok(bike.m > walk.m);
+});
+
+test("이어지지 않은 길이나 300m 넘게 떨어진 곳은 못 찾음", () => {
+  const links = decodeTile(encodeTile([{ pts: [[Y0, X[0]], [Y0, X[1]]] }, { pts: [[Y1, X[2]], [Y1, 127.306]] }], 730, 2546), 730, 2546);
+  assert.equal(route(links, [Y0, X[0]], [Y1, 127.305], "walk"), null);
+  assert.equal(route(links, [Y0, X[0]], [36.6, 127.3], "walk"), null);
+});
+
+test("받을 칸: 출발·도착 둘레 띠만", () => {
+  const t = tilesFor([36.5, 127.3], [36.5, 127.31]);
+  assert.ok(t.some(([y, x]) => y === 730 && x === 2546));
+  assert.ok(t.length <= 9, String(t.length));
+  const far = tilesFor([36.0, 127.0], [36.3, 127.3]);
+  assert.ok(far.length < 60, String(far.length));   // 네모 전체(약 10×9칸)가 아니라 띠
+});
