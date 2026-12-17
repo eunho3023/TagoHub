@@ -198,7 +198,7 @@ test("상권·건물 요청 모양: 좌표·건물관리번호만, 잘못된 값
   assert.equal(pubRequest("/w/pub/zone", "?lat=37.49791&lng=127.02762").cacheKey, "zone?lat=37.4980&lng=127.0275");
   assert.equal(pubRequest("/w/pub/zone", "?lat=abc&lng=127"), null);
   assert.equal(pubRequest("/w/pub/building", "?key=1165010800113180008019994").cacheKey, "bldg2?key=1165010800113180008019994");
-  assert.equal(pubRequest("/w/pub/here", "?lat=37.5671485&lng=126.9787201").cacheKey, "here2?lat=37.56715&lng=126.97872");
+  assert.equal(pubRequest("/w/pub/here", "?lat=37.5671485&lng=126.9787201").cacheKey, "here3?lat=37.56715&lng=126.97872");
   assert.equal(pubRequest("/w/pub/here", "?lat=x&lng=1"), null);
   assert.equal(pubRequest("/w/pub/bldgs", "?lat=37.4979&lng=127.0276").cacheKey, "bldgs?lat=37.498&lng=127.028");
   assert.equal(pubRequest("/w/pub/building", "?key=../x"), null);
@@ -414,10 +414,11 @@ test("그 주소에 있는 곳: 같은 도로명주소의 브이월드 장소만
     it("전라북도교육청", "공공기관 > 시도교육청", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
     it("전북특별자치도교육청어린이집", "교육 > 직장어린이집", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
     it("민방위대피소", "민방위대피소", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
+    it("에이마트", "쇼핑 > 통신판매업", "전북특별자치도 전주시 완산구 효자동2가 홍산로 111"),
     it("동암고교", "교육부", "전북특별자치도 전주시 완산구 효자동2가 소태정4길 1"),
   ], "전북특별자치도 전주시 완산구 홍산로 111");
   assert.equal(r.main, "전라북도교육청");
-  assert.deepEqual(r.list.map((x) => x.name), ["전라북도교육청", "전북특별자치도교육청어린이집"]);
+  assert.deepEqual(r.list.map((x) => x.name), ["전라북도교육청", "에이마트", "전북특별자치도교육청어린이집"]);
   assert.equal(roadKey("전북특별자치도 전주시 완산구 홍산로 111 (효자동2가)"), "홍산로 111");
 });
 
