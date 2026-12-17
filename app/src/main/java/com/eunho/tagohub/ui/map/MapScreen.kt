@@ -70,7 +70,6 @@ import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.EvStation
-import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Hotel
@@ -626,8 +625,7 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("parking"), "주차장", Icons.Filled.LocalParking),
         // 전기차 충전소(한국전력): 지금 충전 가능한 대수
         MapLayerOption(listOf("ev"), "전기차 충전", Icons.Filled.EvStation),
-        // 건물 가게(상가정보): 많이 확대했을 때 건물마다 가게 수, 누르면 층별 목록
-        MapLayerOption(listOf(com.eunho.tagohub.data.BuildingShops.LAYER), "건물 가게", Icons.Filled.Store),
+        // 「건물 가게」 레이어는 뺌 (2026-12-17): 위치를 누르면 나오는 「이 건물 가게」 목록과 겹침
         // 편의시설 (표준데이터, data/Amenity.kt): 공중화장실, 교통약자(전동휠체어 충전기·이동지원센터 예약 전화), 졸음쉼터, 환승센터
         MapLayerOption(listOf("amenity_toilet"), "화장실", Icons.Filled.Wc),
         MapLayerOption(listOf("amenity_wheel", "amenity_mobility"), "교통약자", Icons.Filled.Accessible),
