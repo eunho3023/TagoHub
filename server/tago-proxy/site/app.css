@@ -308,6 +308,10 @@ textarea:focus { border-color: var(--primary); }
 /* 정류장 시간표: 시간대 줄 안의 시각·노선 */
 .ttimes { display: flex; flex-wrap: wrap; gap: 6px 12px; margin-top: 4px; }
 .tt { white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+/* 하루만 기록된 지난 운행 시각: 흐리게, 시각에 점선 밑줄 */
+.tt.once { opacity: .45; }
+.tt.once > b { font-weight: 500; text-decoration: underline dotted; text-underline-offset: 3px; }
+.tt.once.muted { opacity: .25; }
 
 /* ── 홈 실시간 도착 카드 ── */
 .livesec { padding: 14px 16px 0; }
