@@ -1018,6 +1018,37 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         return nearbyPlaces(code, lat, lng).sortedBy { it.distance ?: Int.MAX_VALUE }
     }
 
+    /**
+     * 홈 지도 위 분류 단추 (카카오맵·네이버 지도처럼): 누르면 지도 가운데 둘레 그 분류 장소를 가까운 순으로
+     * 아래 목록과 지도 점(가까운 15곳은 이름표)에 보여 줌. 같은 단추를 다시 누르거나 null 이면 끔
+     */
+    val chip = MutableStateFlow<String?>(null)
+    /** 분류 단추 결과 (null: 찾는 중) */
+    val chipPlaces = MutableStateFlow<List<com.eunho.tagohub.data.Place2>?>(null)
+    private var chipJob: kotlinx.coroutines.Job? = null
+
+    fun pickChip(code: String?, glyph: String = "") {
+        chipJob?.cancel()
+        chip.value = code
+        chipPlaces.value = null
+        canvas?.setPlaceMarks(emptyList())
+        if (code == null) return
+        val (lat, lng) = lastView?.let { it.first to it.second } ?: me ?: run { chipPlaces.value = emptyList(); return }
+        chipJob = viewModelScope.launch {
+            val list = runCatching { nearbyPlaces(code, lat, lng) }.getOrDefault(emptyList())
+                .map { p -> if (p.distance != null) p else p.copy(distance = com.eunho.tagohub.core.Geo.meters(lat, lng, p.lat, p.lng).toInt()) }
+                .sortedBy { it.distance ?: Int.MAX_VALUE }.take(CHIP_MAX)
+            if (chip.value != code) return@launch
+            chipPlaces.value = list
+            canvas?.setPlaceMarks(list.mapIndexed { i, p -> PlaceMark(i.toString(), p.name, glyph, p.lat, p.lng, i < CHIP_LABELS) })
+        }
+    }
+
+    /** 분류 단추 결과 점을 누름 → 그 곳 카드 */
+    fun onPlaceMarkTap(key: String) {
+        chipPlaces.value?.getOrNull(key.toIntOrNull() ?: return)?.let { pickPlace(it) }
+    }
+
     /** 검색 결과의 장소를 누름 → 지도 이동 + 출발·경유·도착·정보 카드 */
     /** 지도가 만들어지기 전에 고른 곳 (지도가 뜨면 그리로 이동) */
     private var pendingFocus: Pair<Double, Double>? = null
@@ -3882,6 +3913,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        /** 분류 단추 목록 최대 수와 이름표 붙이는 수 (웹 chips.js 와 같음) */
+        const val CHIP_MAX = 45
+        const val CHIP_LABELS = 15
         /** 노선 모양 고치기: 점 줄이기 기준(m). 작을수록 점이 많고 섬세함 */
         const val EDIT_TOL_M = 2.0
         /** 지하철 열차 모형을 선로에서 비켜 놓는 거리(m) */

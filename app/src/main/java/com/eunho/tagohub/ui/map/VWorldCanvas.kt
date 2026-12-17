@@ -95,6 +95,7 @@ class VWorldCanvas(
     private val routePinLayer = FolderOverlay()
     private val tripMarkLayer = FolderOverlay()
     private val markLayer = FolderOverlay()     // 신호등·돌발·CCTV·도로 정보
+    private val placeLayer = FolderOverlay()    // 분류 단추(음식점·카페 …) 결과
     private val vehicleLayer = FolderOverlay()
     private val pinLayer = FolderOverlay()
     private val calloutLayer = FolderOverlay()
@@ -175,7 +176,7 @@ class VWorldCanvas(
             }
         }))
         listOf(itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
-            markLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
+            markLayer, placeLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
         // 지도 출처 (브이월드 이용약관: 오픈플랫폼으로 만든 것임을 표기, 키가 없을 때 OpenStreetMap 도 출처 표시 필요). 지도 그림 출처를 오른쪽 아래에
         mapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
         mapView.addMapListener(object : MapListener {
@@ -458,6 +459,19 @@ class VWorldCanvas(
     override fun setTrafficLights(list: List<com.eunho.tagohub.data.TrafficLightPoint>) { if (trafficLights != list) { trafficLights = list; drawMarks() } }
     override fun setLiveSignals(list: List<LiveSignalPin>) { if (liveSignals != list) { liveSignals = list; drawMarks() } }
 
+    override fun setPlaceMarks(list: List<PlaceMark>) {
+        placeLayer.clearAll()
+        // 이름표를 먼저 깔고 점을 위에 (점이 가려지지 않게). 가까운 것이 위로 오게 먼 것부터
+        list.asReversed().forEach { p ->
+            val at = LatLng(p.lat, p.lng)
+            if (p.label) placeLayer.add(marker(at, drawable("placeTag:${p.name}") { icons.routeTag(p.name, PLACE_RED) }, 0.5f, -0.35f) { vm.onPlaceMarkTap(p.key) })
+        }
+        list.asReversed().forEach { p ->
+            placeLayer.add(marker(LatLng(p.lat, p.lng), drawable("placeDot:${p.glyph}") { icons.letterBadge(PLACE_RED, p.glyph) }) { vm.onPlaceMarkTap(p.key) })
+        }
+        mapView.invalidate()
+    }
+
     override fun setOverlays(ids: Set<String>) {
         if (overlays == ids) return
         overlays = ids
@@ -465,6 +479,7 @@ class VWorldCanvas(
     }
 
     private val AMBER = 0xFFFFC107.toInt()
+    private val PLACE_RED = 0xFFE5483F.toInt()
 
     /** 눌렀을 때 말풍선 → 말풍선을 누르면 자세히 (카카오맵과 같게) */
     private var callout: Marker? = null
