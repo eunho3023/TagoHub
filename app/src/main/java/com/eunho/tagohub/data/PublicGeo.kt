@@ -166,8 +166,10 @@ object PublicGeo {
         }
 
     /** 장소 이름 검색 (null: 서버에 못 물음) */
-    suspend fun places(q: String, near: LatLng?): List<Place2>? =
-        get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString())?.let { parsePlaces(it) }
+    suspend fun places(q: String, near: LatLng?, r: Double? = null): List<Place2>? =
+        get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString(),
+            // r(km): 지도 가운데 둘레 그 반경 안만 (「현 지도에서 검색」, 서버가 0.5~20 으로 자름)
+            "r" to r?.let { "%.1f".format(java.util.Locale.ROOT, it) })?.let { parsePlaces(it) }
 
     /** AI 장소 검색 결과: 찾은 곳, 검색어와 설명, ai=false 면 AI 없이 꾸밈말만 빼고 찾음, 실패면 error (busy·fail) */
     data class AiPlaces(val places: List<Place2>, val queries: List<String>, val explain: String?, val error: String? = null, val ai: Boolean = true)

@@ -464,10 +464,10 @@ class VWorldCanvas(
         // 이름표를 먼저 깔고 점을 위에 (점이 가려지지 않게). 가까운 것이 위로 오게 먼 것부터
         list.asReversed().forEach { p ->
             val at = LatLng(p.lat, p.lng)
-            if (p.label) placeLayer.add(marker(at, drawable("placeTag:${p.name}") { icons.routeTag(p.name, PLACE_RED) }, 0.5f, -0.35f) { vm.onPlaceMarkTap(p.key) })
+            if (p.label) placeLayer.add(marker(at, drawable("placeTag:${p.name}:${p.color}") { icons.routeTag(p.name, p.color) }, 0.5f, -0.35f) { vm.onPlaceMarkTap(p.key) })
         }
         list.asReversed().forEach { p ->
-            placeLayer.add(marker(LatLng(p.lat, p.lng), drawable("placeDot:${p.glyph}") { icons.letterBadge(PLACE_RED, p.glyph) }) { vm.onPlaceMarkTap(p.key) })
+            placeLayer.add(marker(LatLng(p.lat, p.lng), drawable("placeDot:${p.glyph}:${p.color}") { icons.letterBadge(p.color, p.glyph) }) { vm.onPlaceMarkTap(p.key) })
         }
         mapView.invalidate()
     }
@@ -479,7 +479,6 @@ class VWorldCanvas(
     }
 
     private val AMBER = 0xFFFFC107.toInt()
-    private val PLACE_RED = 0xFFE5483F.toInt()
 
     /** 눌렀을 때 말풍선 → 말풍선을 누르면 자세히 (카카오맵과 같게) */
     private var callout: Marker? = null

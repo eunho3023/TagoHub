@@ -1029,6 +1029,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pickChip(code: String?, glyph: String = "") {
         chipJob?.cancel()
+        if (code != null && searchView.value != null) closeSearch()
         chip.value = code
         chipPlaces.value = null
         canvas?.setPlaceMarks(emptyList())
@@ -1040,13 +1041,140 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 .sortedBy { it.distance ?: Int.MAX_VALUE }.take(CHIP_MAX)
             if (chip.value != code) return@launch
             chipPlaces.value = list
-            canvas?.setPlaceMarks(list.mapIndexed { i, p -> PlaceMark(i.toString(), p.name, glyph, p.lat, p.lng, i < CHIP_LABELS) })
+            canvas?.setPlaceMarks(list.mapIndexed { i, p -> PlaceMark("c:$i", p.name, glyph, p.lat, p.lng, i < CHIP_LABELS) })
         }
     }
 
-    /** 분류 단추 결과 점을 누름 → 그 곳 카드 */
+    /** 분류 단추·검색 결과 점을 누름 → 그 곳 카드 (c: 분류 단추, p: 검색 장소, s: 검색 정류장·역) */
     fun onPlaceMarkTap(key: String) {
-        chipPlaces.value?.getOrNull(key.toIntOrNull() ?: return)?.let { pickPlace(it) }
+        val i = key.substringAfter(':').toIntOrNull() ?: return
+        when (key.substringBefore(':')) {
+            "c" -> chipPlaces.value?.getOrNull(i)?.let { pickPlace(it) }
+            "p" -> searchPlacesFound.value?.getOrNull(i)?.let { pickPlace(it) }
+            "s" -> searchStopRows().getOrNull(i)?.let { openSearchStop(it) }
+        }
+    }
+
+    // ───── 검색 결과 (카카오맵·네이버 지도처럼): 검색하면 지도 위 아래 칸에 장소·노선·정류장 탭, 지도에 핀 ─────
+
+    /** 검색 결과 보기: 검색어와 그때 지도 가운데 (거리와 가까운 순의 기준) */
+    data class SearchView(val q: String, val lat: Double, val lng: Double)
+    val searchView = MutableStateFlow<SearchView?>(null)
+    /** 0 장소 · 1 노선 · 2 정류장 */
+    val searchTab = MutableStateFlow(0)
+    /** 검색 장소 (null: 찾는 중), 지도 가운데에서 가까운 순 */
+    val searchPlacesFound = MutableStateFlow<List<com.eunho.tagohub.data.Place2>?>(null)
+    private var searchPlaceJob: kotlinx.coroutines.Job? = null
+    /** 지금 [busResult] 가 어느 검색어 것인지 (검색 화면에서 다른 말을 쳤다가 닫으면 결과 보기 검색어로 다시) */
+    var busQuery: String? = null
+        private set
+    /** 탭마다 지도를 한 번만 결과에 맞춤 (그 뒤엔 사용자가 옮긴 지도를 그대로) */
+    private val searchFitted = HashSet<String>()
+
+    /** 지도 가운데 (지도를 아직 못 열었으면 내 위치) */
+    fun viewCenter(): Pair<Double, Double>? = lastView?.let { it.first to it.second } ?: me
+
+    /** 정류장 탭 한 줄: 버스 정류장 또는 지하철역, 지도 가운데에서 거리(m) */
+    sealed class StopRow(val name: String, val lat: Double, val lng: Double, val dist: Int) {
+        class Stop(val stop: BusStop, lat: Double, lng: Double, dist: Int) : StopRow(stop.name, lat, lng, dist)
+        class Station(val group: StationGroup, dist: Int) : StopRow(group.name, group.lat, group.lng, dist)
+    }
+
+    /** 정류장 탭: 이름이 맞는 정류장(앱 안 전국 목록)과 지하철역을 지도 가운데에서 가까운 순으로 */
+    fun searchStopRows(): List<StopRow> {
+        val v = searchView.value ?: return emptyList()
+        val stops = ((busResult.value as? Load.Ok)?.value?.stops.takeIf { busQuery == v.q }).orEmpty().mapNotNull { s ->
+            val la = s.lat ?: return@mapNotNull null
+            val ln = s.lng ?: return@mapNotNull null
+            StopRow.Stop(s, la, ln, com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, la, ln).toInt())
+        }
+        val stations = searchStations(v.q, 10).map { StopRow.Station(it, com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, it.lat, it.lng).toInt()) }
+        return (stations + stops).sortedBy { it.dist }.take(SEARCH_STOP_MAX)
+    }
+
+    /** 검색 결과 보기를 엶 (검색 화면에서 키보드 검색 또는 「검색 결과 보기」) */
+    fun openSearch(q: String) {
+        val k = q.trim()
+        if (k.isEmpty()) return
+        if (chip.value != null) pickChip(null)
+        val (lat, lng) = viewCenter() ?: (36.5 to 127.8)
+        searchView.value = SearchView(k, lat, lng)
+        searchFitted.clear()
+        searchBus(k)
+        loadSearchPlaces(null)
+    }
+
+    /** 결과 보기를 닫음 (✕·뒤로 가기·홈이 아닌 지도로 감) */
+    fun closeSearch() {
+        searchPlaceJob?.cancel()
+        searchView.value = null
+        searchPlacesFound.value = null
+        searchTab.value = 0
+        clearBusSearch()
+        canvas?.setPlaceMarks(emptyList())
+    }
+
+    /** 「현 지도에서 검색」: 지금 지도 가운데로 기준을 옮기고, 보이는 범위(반 대각선, 0.5~20km) 안 장소를 다시 */
+    fun searchHere() {
+        val v = searchView.value ?: return
+        val (lat, lng) = viewCenter() ?: return
+        val r = lastBox?.let { b -> com.eunho.tagohub.core.Geo.meters(b[0], b[1], b[2], b[3]) / 2000.0 }?.coerceIn(0.5, 20.0)
+        searchView.value = v.copy(lat = lat, lng = lng)
+        searchFitted.add("p")   // 사용자가 맞춘 지도를 그대로 둠
+        loadSearchPlaces(r)
+    }
+
+    private fun loadSearchPlaces(r: Double?) {
+        val v = searchView.value ?: return
+        searchPlaceJob?.cancel()
+        searchPlacesFound.value = null
+        pushSearchMarks()
+        searchPlaceJob = viewModelScope.launch {
+            val near = LatLng(v.lat, v.lng)
+            val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.KakaoExtra.address(v.q) }.getOrDefault(emptyList()) else emptyList()
+            val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r) }.getOrNull().orEmpty()
+            val list = (addr + found)
+                // 정류장은 정류장 탭에 (장소 목록에서 뺌)
+                .filterNot { p -> p.category?.let { it.contains("정류장") || it.contains("승강장") } == true }
+                .map { p -> p.copy(distance = com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, p.lat, p.lng).toInt()) }
+                .sortedBy { it.distance }
+            if (searchView.value?.q != v.q) return@launch
+            searchPlacesFound.value = list
+            pushSearchMarks()
+        }
+    }
+
+    /** 고른 탭의 결과를 지도 점으로 (장소: 빨강 15곳·이름표 10곳, 정류장: 파랑 30곳·이름표 10곳, 노선: 점 없음) */
+    fun pushSearchMarks() {
+        val v = searchView.value ?: return
+        val marks = when (searchTab.value) {
+            0 -> searchPlacesFound.value.orEmpty().take(15).mapIndexed { i, p -> PlaceMark("p:$i", p.name, "${i + 1}", p.lat, p.lng, i < 10) }
+            2 -> searchStopRows().take(30).mapIndexed { i, s ->
+                val station = s is StopRow.Station
+                PlaceMark("s:$i", s.name, if (station) "역" else "정", s.lat, s.lng, i < 10, if (station) 0xFF6A3FC8.toInt() else 0xFF2F6FED.toInt())
+            }
+            else -> emptyList()
+        }
+        canvas?.setPlaceMarks(marks)
+        val tabKey = "${searchTab.value}"
+        if (marks.isEmpty() || tabKey in searchFitted) return
+        searchFitted.add(tabKey)
+        // 15km 안 결과에만 맞춤 (멀리 떨어진 같은 이름 하나 때문에 너무 넓어지지 않게)
+        val near = marks.filter { com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, it.lat, it.lng) < 15_000 }.ifEmpty { marks.take(1) }.take(15)
+        if (near.size == 1) { canvas?.moveTo(near[0].lat, near[0].lng, 16.0); canvas?.centerOn(near[0].lat, near[0].lng, 0.45f); return }
+        // 아래 45% 는 결과 칸, 위는 검색창·분류 단추가 가리므로 상자를 위아래로 늘려 점이 보이는 칸에 오게
+        val s = near.minOf { it.lat }; val n = near.maxOf { it.lat }
+        val span = (n - s).coerceAtLeast(0.002)
+        canvas?.fitTo(near.map { LatLng(it.lat, it.lng) } + LatLng(s - span * 0.95, near[0].lng) + LatLng(n + span * 0.3, near[0].lng))
+    }
+
+    fun pickSearchTab(t: Int) { searchTab.value = t; pushSearchMarks() }
+
+    fun openSearchStop(r: StopRow) {
+        when (r) {
+            is StopRow.Stop -> pickStop(r.stop)
+            is StopRow.Station -> focusStation(r.group)
+        }
     }
 
     /** 검색 결과의 장소를 누름 → 지도 이동 + 출발·경유·도착·정보 카드 */
@@ -2134,6 +2262,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val k = q.trim()
         if (k.isEmpty()) return
         busSearchJob?.cancel()
+        busQuery = k
         busSearchJob = viewModelScope.launch {
             busResult.value = Load.Loading
             val here = (autoCity.value ?: busCity.value)?.code
@@ -2212,6 +2341,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearBusSearch() {
+        busQuery = null
         busSearchJob?.cancel()
         busProgress.value = null
         busResult.value = Load.Idle
@@ -3916,6 +4046,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         /** 분류 단추 목록 최대 수와 이름표 붙이는 수 (웹 chips.js 와 같음) */
         const val CHIP_MAX = 45
         const val CHIP_LABELS = 15
+        const val SEARCH_STOP_MAX = 60
         /** 노선 모양 고치기: 점 줄이기 기준(m). 작을수록 점이 많고 섬세함 */
         const val EDIT_TOL_M = 2.0
         /** 지하철 열차 모형을 선로에서 비켜 놓는 거리(m) */
