@@ -117,8 +117,7 @@ sealed class BusDest {
         internal var lastServer: List<BusArrival>? = null
 
         /**
-         * 도착정보 위에 띄울 안내: 새로고침이 실패해 이전 정보를 보여주는 중이거나, 서버가 준 정보가 직전과 똑같을 때.
-         * (정상이면 null) — "초만 움직이고 위치가 안 바뀐다" 같은 경우에 왜 그런지 화면에서 알 수 있게
+         * 도착정보 위에 띄울 안내: 새로고침이 실패해 이전 정보를 보여주는 중일 때. (정상이면 null)
          */
         val note = MutableStateFlow<String?>(null)
 
@@ -480,12 +479,11 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
     var applyFixed: (suspend () -> Unit)? = null
     when (arr) {
         is TagoResult.Success -> {
-            // 서버가 직전과 똑같은 정보를 주면(버스 위치는 30~60초마다 바뀜) 그렇다고 알림
-            val unchanged = d.lastServer != null && arr.data == d.lastServer
+            // 서버가 직전과 똑같은 정보를 줘도 따로 알리지 않음 (예전 "정보가 직전과 같아요" 안내는 사용자 요청으로 뺌, 2026-12-17)
             val prevServer = d.lastServer
             d.lastServer = arr.data
             d.checked.value = LocalTime.now()
-            d.note.value = if (unchanged && arr.data.isNotEmpty()) "정보가 직전과 같아요 · 버스 위치는 30~60초마다 바뀌어요" else null
+            d.note.value = null
             if (arr.data.isNotEmpty() || d.emptyStreak >= 1 || d.lastArrivals.isNullOrEmpty()) {
                 // 받은 남은 시간·정류장 수를 그대로 (옛 TAGO 교통 앱처럼). 예전엔 늘어난 값을 3분까지 무시하고 줄어든 값을 유지했는데,
                 // 버스가 신호·정체로 늦어져도 화면은 계속 줄어 실제보다 빨리 온다고 나왔음 (2026-12-07 사용자: 옛 앱이 더 정확).
