@@ -818,6 +818,8 @@ export function routeScreen(root, p, ctx) {
   const start = async () => {
     let failed = false;
     try { r = await B.route(p.id, p.city); } catch (e) { r = null; failed = true; }
+    // 정류장 사이 실제 소요시간 (다가오는 버스 "N분 후"). 기다리지 않고 받는 대로 다음 새로고침부터
+    if (r) B.withSegs(r, p.id).catch(() => {});
     // 자료 조각에 없는 노선은 번호·종류를 정류장 화면에서 넘겨받음
     if (r && r.no === "노선" && p.no) { r.no = p.no; if (!r.type && p.type) r.type = p.type; }
     if (!alive) return;

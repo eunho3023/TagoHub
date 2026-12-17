@@ -1585,7 +1585,7 @@ private fun StopTimetable(vm: MapViewModel, state: Load<List<RouteTimes>>, nodeI
                 // 이 노선은 앱이 실제로 본 정류장 사이 통행시간으로 계산했는지
                 if (cur.measured) {
                     Text(
-                        "지난 운행에서 잰 정류장 사이 소요시간을 반영했어요.",
+                        "버스들의 실제 운행 기록으로 잰 정류장 사이 소요시간을 반영했어요.",
                         Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

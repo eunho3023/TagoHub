@@ -461,3 +461,20 @@ test("TAGO 버스에 초정밀 버스 좌표·속도를 번호판 끝 4자리로
   assert.equal(out[1].lat, 2);
   assert.equal(out[2].lat, 3);
 });
+
+test("시간표 걸리는 분: 실제 운행 기록으로 잰 구간은 그 시간, 없는 구간은 거리 어림 (앱과 같은 식)", async () => {
+  const { offsetMinutes, segMinutes, segMap, cumMinutes } = await import("../site/js/busdata.js");
+  const stops = [
+    { id: "N1", lat: 35.8000, lng: 127.1000 },
+    { id: "N2", lat: 35.8054, lng: 127.1000 },   // 약 600m → 2분 + 0.3분
+    { id: "N3", lat: 35.8108, lng: 127.1000 },
+  ];
+  const ids = new Set(["N3"]);
+  const est = offsetMinutes(stops, ids);
+  assert.ok(Math.abs(est - 2 * (600 / 300 + 0.3)) < 0.05, String(est));
+  Object.defineProperty(stops, "segs", { value: segMap({ segs: [["N1", "N2", 180, 5]] }), enumerable: false });
+  assert.equal(segMinutes(stops, 0), 3);
+  assert.ok(Math.abs(offsetMinutes(stops, ids) - (3 + 600 / 300 + 0.3)) < 0.05);
+  assert.equal(cumMinutes(stops)[1], 3);
+  assert.equal(segMap({ segs: [["a", "b", null], "x"] }).size, 0);
+});

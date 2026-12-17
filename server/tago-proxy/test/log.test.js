@@ -100,3 +100,39 @@ test("바로 앞 버스 위치는 D1 에 (예약 작업이 다른 지역 서버�
   assert.equal(written[0].a[1], "JUB2");
   assert.ok(!rows.get("JUB305001").includes("1234"));
 });
+
+import { segTimes, handleSegs } from "../src/log.js";
+test("정류장 사이 실제 소요시간: 같은 버스가 A 에 온 때부터 B 에 온 때까지 (서 있는 동안은 온 시각을 이어 받음)", async () => {
+  const store = new Map();
+  const cache = { match: async (k) => (store.has(k.url) ? new Response(store.get(k.url)) : undefined), put: async (k, r) => { store.set(k.url, await r.text()); } };
+  const segRows = [];
+  const db = { prepare: (sql) => ({ bind: (...a) => ({ sql, a }), run: async () => {} }), batch: async (s) => { segRows.push(...s.filter((x) => x.sql.includes("seg_time"))); } };
+  const xml = (ord, node) => `<items><item><vehicleno>대구70자1234</vehicleno><nodeord>${ord}</nodeord><nodeid>${node}</nodeid></item></items>`;
+  const t0 = 1_800_000_000_000, R = "DGB3000402001";
+  await hitsFromBusLc(db, cache, R, xml(10, "N10"), t0);                 // 처음 봄: 10번에 언제 왔는지 모름
+  await hitsFromBusLc(db, cache, R, xml(11, "N11"), t0 + 60000);         // 11번에 옴 (10→11 은 못 잼)
+  assert.equal(segRows.length, 0);
+  await hitsFromBusLc(db, cache, R, xml(11, "N11"), t0 + 120000);        // 그대로 서 있음
+  await hitsFromBusLc(db, cache, R, xml(12, "N12"), t0 + 180000);        // 11→12: 120초
+  assert.equal(segRows.length, 1);
+  assert.deepEqual(segRows[0].a.slice(0, 4), [R, "N11", "N12", 120]);
+  // 두 정류장을 건너뛰면 노선 순서를 알 때만 반씩
+  const ords = new Map([[13, "N13"]]);
+  assert.deepEqual(segTimes([12, "N12", t0], [14, "N14", null], 2, t0 + 200000, ords), [["N12", "N13", 100], ["N13", "N14", 100]]);
+  assert.deepEqual(segTimes([12, "N12", t0], [14, "N14", null], 2, t0 + 200000, null), []);
+  // 기점에서 떠난 것(출발 전 기다림), 온 때를 모름, 너무 짧거나 긴 것은 버림
+  assert.deepEqual(segTimes([1, "N1", t0], [2, "N2", null], 1, t0 + 60000, null), []);
+  assert.deepEqual(segTimes([5, "N5", null], [6, "N6", null], 1, t0 + 60000, null), []);
+  assert.deepEqual(segTimes([5, "N5", t0], [6, "N6", null], 1, t0 + 5000, null), []);
+  assert.deepEqual(segTimes([5, "N5", t0], [6, "N6", null], 1, t0 + 700000, null), []);
+});
+
+test("/w/log/segs: 3번 넘게 잰 정류장 쌍만, 1시간 저장", async () => {
+  let asked;
+  const env = { DB: { prepare: (sql) => ({ run: async () => {}, bind: (...a) => ({ all: async () => { asked = { sql, a }; return { results: [{ a: "N11", b: "N12", sec: 119.6, n: 7.2 }] }; } }) }) } };
+  const res = await handleSegs(new URL("https://x/w/log/segs?route=DGB3000402001"), env);
+  assert.deepEqual(await res.json(), { segs: [["N11", "N12", 120, 7]] });
+  assert.match(res.headers.get("Cache-Control"), /max-age=3600/);
+  assert.deepEqual(asked.a, ["DGB3000402001", 3]);
+  assert.equal((await handleSegs(new URL("https://x/w/log/segs?route=<x>"), env)).status, 400);
+});

@@ -4,6 +4,7 @@ import com.eunho.tagohub.data.EditPath
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.RouteStop
 import com.eunho.tagohub.data.RouteTravel
+import com.eunho.tagohub.data.SharedSegTimes
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -60,5 +61,21 @@ class MapEditsTest {
         val stops2 = listOf(stops[0], stops[2].copy(ord = 2))
         val m = RouteTravel.webMeters(35.8, 127.1, 35.8, 127.11)
         assertEquals(m / 300.0 + 0.3, RouteTravel.timetableFn(stops2)(1, 2), 1e-9)
+    }
+
+    /** 서버가 실제 운행 기록으로 잰 정류장 사이 시간이 있으면 그 구간만 그것으로 (웹 busdata.js segMinutes 와 같음) */
+    @Test fun timetableTravelUsesMeasuredSegments() {
+        val stops = listOf(
+            RouteStop("A", "A", null, 1, null, 35.8, 127.1),
+            RouteStop("B", "B", null, 2, null, null, null),
+            RouteStop("C", "C", null, 3, null, 35.8, 127.11),
+        )
+        val segs = SharedSegTimes.parse("""{"segs":[["A","B",180,5],["x","y","bad",1]]}""")
+        assertEquals(mapOf("A|B" to 180.0), segs)
+        val f = RouteTravel.timetableFn(stops, segs)
+        assertEquals(3.0 + 0.3, f(1, 3), 1e-9)
+        org.junit.Assert.assertTrue(RouteTravel.measuredBefore(stops, segs, 3))
+        org.junit.Assert.assertFalse(RouteTravel.measuredBefore(stops, segs, 1))
+        org.junit.Assert.assertFalse(RouteTravel.measuredBefore(stops, emptyMap(), 3))
     }
 }

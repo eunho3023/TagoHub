@@ -2497,10 +2497,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     val line = TripPlanner.Line(id, routes[id]?.first ?: id, stops)
                     val seqs = stops.filter { it.nodeId == d.stop.nodeId }.map { it.ord }
                     val starts = JeonjuTimetable.startsFor(day, courses, schedule)
-                    // 이 정류장까지 오는 시간: 웹 버전과 같은 거리 어림 (앱·웹 시간표 시각을 같게)
-                    val mins = RouteTravel.timetableFn(stops)
+                    // 이 정류장까지 오는 시간: 실제 운행 기록으로 잰 정류장 사이 시간, 없는 구간은 거리 어림 (웹과 같은 계산)
+                    val segs = com.eunho.tagohub.data.SharedSegTimes.fetch(id)
+                    val mins = RouteTravel.timetableFn(stops, segs)
                     val times = JeonjuTimetable.stopTimes(starts, seqs, mins)
-                    val measured = false
+                    val measured = seqs.any { RouteTravel.measuredBefore(stops, segs, it) }
                     RouteTimes(
                         id, routes[id]?.first ?: id, routes[id]?.second, times, ends[id]?.first, ends[id]?.second,
                         cityCode = "35010", measured = measured,
@@ -2549,9 +2550,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val ids = setOf(d.stop.nodeId) + d.others.value.map { it.nodeId }
         val seqs = stops.filter { it.nodeId in ids }.map { it.ord }
         if (seqs.isEmpty()) return item.copy(loaded = true)
-        // 정류장 사이 소요시간: 웹 버전과 같은 거리 어림 (폰마다 다른 실측 구간 시간은 시간표에 섞지 않음 → 앱·웹 시각이 같음)
-        val mins = RouteTravel.timetableFn(stops)
-        val measured = false
+        // 정류장 사이 소요시간: 서버가 실제 운행 기록으로 잰 시간, 없는 구간은 거리 어림 (웹과 같은 계산 → 앱·웹 시각이 같음)
+        val segs = com.eunho.tagohub.data.SharedSegTimes.fetch(item.routeId)
+        val mins = RouteTravel.timetableFn(stops, segs)
+        val measured = seqs.any { RouteTravel.measuredBefore(stops, segs, it) }
         // 지자체 버스정보시스템 공식 배차시간표 (울산·천안·창원·대구·제주·진주·구미, 중계 서버) — 있으면 그것을 먼저
         com.eunho.tagohub.data.CityTimetable.fetch(item.routeId, item.routeNo)?.let { deps ->
             val times = com.eunho.tagohub.data.CityTimetable.stopTimes(deps, day, stops, seqs, info?.endName ?: item.endName, mins)

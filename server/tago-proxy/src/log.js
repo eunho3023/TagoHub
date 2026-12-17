@@ -95,6 +95,53 @@ export async function handleWebLog(url, env) {
   return new Response(JSON.stringify({ routes }), { headers: { ...WEB_HEAD, "Cache-Control": "public, max-age=300" } });
 }
 
+// ── 정류장 사이 실제 소요시간 (2026-12-17) ──
+// 같은 버스가 정류장 A 에 온 때부터 다음 정류장 B 에 온 때까지 걸린 시간(초)을 노선·정류장 쌍마다 평균 (최근 50번 무게).
+// 시간표의 "기점에서 이 정류장까지 걸리는 시간"을 거리 어림 대신 이것으로 (앱 RouteTravel.timetableFn, 웹 busdata.js offsetMinutes)
+export const SEG_MIN_SEC = 10, SEG_MAX_SEC = 600, SEG_KEEP = 50, SEG_MIN_N = 3;
+let segReady = false;
+async function ensureSegs(db) {
+  if (segReady) return;
+  await db.prepare("CREATE TABLE IF NOT EXISTS seg_time (route_id TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, n REAL NOT NULL, sec REAL NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (route_id, a, b)) WITHOUT ROWID").run();
+  segReady = true;
+}
+
+/**
+ * 버스 하나가 정류장 p → c 로 옮겨 감 ([순번, 정류장, 온 시각]): 걸린 시간을 건너뛴 정류장 수로 나눠 정류장 쌍마다 [a, b, 초].
+ * 앞 정류장에 온 때를 모르면(처음 본 버스), 기점(1번)에서 떠난 것(출발 전 기다림이 섞임), 너무 짧거나 길면 버림.
+ * 건너뛴 사이 정류장은 노선 순서를 알 때만
+ */
+export function segTimes(p, c, step, nowMs, ordToNode) {
+  if (p[2] == null || p[0] <= 1) return [];
+  const per = (nowMs - p[2]) / 1000 / step;
+  if (!(per >= SEG_MIN_SEC && per <= SEG_MAX_SEC)) return [];
+  const nodes = [p[1]];
+  for (let k = 1; k < step; k++) nodes.push(ordToNode && ordToNode.get(p[0] + k));
+  nodes.push(c[1]);
+  if (nodes.some((n) => !n || !ID.test(n))) return [];
+  return nodes.slice(1).map((b, i) => [nodes[i], b, per]);
+}
+
+async function saveSegs(db, routeId, segs, nowMs) {
+  await ensureSegs(db);
+  const stmt = db.prepare(
+    `INSERT INTO seg_time (route_id, a, b, n, sec, at) VALUES (?, ?, ?, 1, ?, ?) ON CONFLICT(route_id, a, b) DO UPDATE SET
+     sec = (sec * MIN(n, ${SEG_KEEP - 1}) + excluded.sec) / (MIN(n, ${SEG_KEEP - 1}) + 1), n = MIN(n, ${SEG_KEEP - 1}) + 1, at = excluded.at`,
+  );
+  await db.batch(segs.map(([a, b, s]) => stmt.bind(routeId, a, b, Math.round(s), Math.floor(nowMs / 1000))));
+}
+
+/** GET /w/log/segs?route=노선 → {segs: [[정류장 a, 다음 정류장 b, 평균 초, 잰 횟수], …]} (3번 넘게 잰 것만). 1시간 저장 */
+export async function handleSegs(url, env) {
+  const route = url.searchParams.get("route") || "";
+  if (!ID.test(route)) return new Response(JSON.stringify({ error: "bad id" }), { status: 400, headers: WEB_HEAD });
+  if (!env.DB) return new Response(JSON.stringify({ segs: [] }), { headers: WEB_HEAD });
+  await ensureSegs(env.DB);
+  const rows = await env.DB.prepare("SELECT a, b, sec, n FROM seg_time WHERE route_id = ? AND n >= ? LIMIT 2000").bind(route, SEG_MIN_N).all();
+  const segs = (rows.results || []).map((r) => [r.a, r.b, Math.round(r.sec), Math.round(r.n)]);
+  return new Response(JSON.stringify({ segs }), { headers: { ...WEB_HEAD, "Cache-Control": "public, max-age=3600" } });
+}
+
 /** 차량 번호 대신 쓰는 짧은 값 (같은 노선 안에서 같은 차인지만 알면 됨, 번호는 저장하지 않음) */
 function vehKey(routeId, v) {
   let h = 0x811c9dc5;
@@ -138,19 +185,24 @@ export async function hitsFromBusLc(db, cache, routeId, xml, nowMs = Date.now(),
   const cur = {};
   for (const m of String(xml).matchAll(/<item>([\s\S]*?)<\/item>/g)) {
     const v = tag(m[1], "vehicleno"), ord = parseInt(tag(m[1], "nodeord"), 10), node = tag(m[1], "nodeid");
-    if (v && Number.isFinite(ord) && node && ID.test(node)) cur[vehKey(routeId, v)] = [ord, node];
+    // [순번, 정류장, 그 정류장에 온 시각(모르면 null)]
+    if (v && Number.isFinite(ord) && node && ID.test(node)) cur[vehKey(routeId, v)] = [ord, node, null];
   }
   const key = new Request(`https://cache.tagohub/prevpos/${routeId}`);
   const prevRes = await cache.match(key);
   const prev = prevRes ? await prevRes.json().catch(() => null) : null;
-  await cache.put(key, new Response(JSON.stringify({ at: nowMs, cur }), { headers: { "Cache-Control": "max-age=300" } }));
-  if (!prev || nowMs - prev.at > 4 * 60000 || nowMs <= prev.at) return 0;
-  const out = new Map();
-  for (const [v, [ord, node]] of Object.entries(cur)) {
-    const p = prev.cur?.[v];
+  const fresh = prev && nowMs - prev.at <= 4 * 60000 && nowMs > prev.at;
+  const out = new Map(), segs = [];
+  for (const [v, c] of Object.entries(cur)) {
+    const p = fresh ? prev.cur?.[v] : null;
     if (!p) continue;
+    const [ord, node] = c;
     const step = ord - p[0];
+    // 그대로 서 있으면 온 시각을 이어 받음 (다음에 옮겨 가면 걸린 시간을 잼)
+    if (step === 0) { c[2] = p[2] ?? null; continue; }
     if (step < 1 || step > 6) continue;
+    c[2] = nowMs;
+    segs.push(...segTimes(p, c, step, nowMs, ordToNode));
     // 지금 정류장은 지금 도착. 노선 정류장 순서를 알면(순번이 맞을 때만) 사이 정류장도 두 응답 사이 시각을 나눠 매김
     const known = ordToNode && ordToNode.get(ord) === node;
     for (let k = known ? 1 : step; k <= step; k++) {
@@ -160,6 +212,8 @@ export async function hitsFromBusLc(db, cache, routeId, xml, nowMs = Date.now(),
       out.set(n + "|" + Math.floor(at / 60000), [n, Math.floor(at / 60000)]);
     }
   }
+  await cache.put(key, new Response(JSON.stringify({ at: nowMs, cur }), { headers: { "Cache-Control": "max-age=300" } }));
+  if (segs.length) await saveSegs(db, routeId, segs, nowMs).catch(() => {});
   if (!out.size) return 0;
   await ensureTable(db);
   const stmt = db.prepare("INSERT OR IGNORE INTO hits (route_id, node_id, minute) VALUES (?, ?, ?)");
