@@ -197,4 +197,17 @@ class ShapeTest {
         val visit = (0..26).map { n -> val x = n * 15.0; at(x, if (x in 180.0..240.0) hump[Math.round((x - 180) / 15).toInt()] else 0.0) }
         assertTrue(Shapes.straighten(visit, listOf(at(210.0, 18.0) to "임실터미널")).any { yOf(it) > 10 })
     }
+    /** 노선 선은 첫 정류장 ~ 끝 정류장 사이만 (기종점을 지나 더 그리지 않음, 웹 roadline.js trimToStops 와 같음) */
+    @Test
+    fun trimToStops_cutsBeyondTerminals() {
+        val line = listOf(LatLng(35.8, 127.1000), LatLng(35.8, 127.1020), LatLng(35.8, 127.1040))
+        val out = Shapes.trimToStops(line, LatLng(35.8001, 127.1010), LatLng(35.8001, 127.1030))
+        assertEquals(3, out.size)
+        assertTrue(abs(out.first().lng - 127.1010) < 1e-9 && abs(out.last().lng - 127.1030) < 1e-9)
+        // 순환: 첫·끝 정류장이 같은 자리여도 선이 그대로
+        val loop = listOf(LatLng(35.8, 127.1000), LatLng(35.8, 127.1020), LatLng(35.802, 127.1020), LatLng(35.802, 127.1000), LatLng(35.8, 127.1000))
+        assertEquals(5, Shapes.trimToStops(loop, LatLng(35.8, 127.1000), LatLng(35.8, 127.1000)).size)
+        // 정류장이 선에서 멀면 그대로
+        assertEquals(line, Shapes.trimToStops(line, LatLng(35.81, 127.1010), LatLng(35.8001, 127.1030)))
+    }
 }
