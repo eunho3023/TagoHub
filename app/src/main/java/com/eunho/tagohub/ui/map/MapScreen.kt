@@ -1498,6 +1498,9 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
     }
 }
 
+/** 정류장 시간표 화면(계획 시각·지난 운행 기록)을 다시 그리는 간격 (사용자 요청 15초, 2026-12-17) */
+private const val STOP_TIMETABLE_REFRESH_MS = 15_000L
+
 /** 정류장 예상 시간표: 요일 → 노선 → 이 정류장에 서는 예상 시각 (다음 차 강조) */
 @Composable
 private fun StopTimetable(vm: MapViewModel, state: Load<List<RouteTimes>>, nodeId: String) {
@@ -1619,7 +1622,7 @@ private fun StopTimetable(vm: MapViewModel, state: Load<List<RouteTimes>>, nodeI
                     while (true) {
                         val time = LocalTime.now()
                         value = time.hour * 60 + time.minute
-                        delay(30_000L)
+                        delay(STOP_TIMETABLE_REFRESH_MS)
                     }
                 }
                 val next = if (today) cur.minutes.firstOrNull { it >= now } else null
@@ -3287,8 +3290,14 @@ private fun ObservedTimetable(routeId: String, nodeId: String, color: Color) {
         // 이 폰의 기록을 먼저 보여주고, 서버에 모인 다른 사용자들의 기록이 오면 합침
         val local = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.eunho.tagohub.data.ArrivalLog.read(routeId) }
         value = local
-        val remote = com.eunho.tagohub.data.SharedArrivalLog.fetch(routeId, nodeId)
-        if (remote.isNotEmpty()) value = com.eunho.tagohub.data.SharedArrivalLog.merge(local, remote)
+        // 열어 둔 동안 15초마다 다시 (그사이 다른 사용자·이 폰이 본 도착이 더해짐). 못 받으면 보던 것 그대로
+        while (true) {
+            val mine = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.eunho.tagohub.data.ArrivalLog.read(routeId) }
+            val remote = com.eunho.tagohub.data.SharedArrivalLog.fetch(routeId, nodeId)
+            if (remote.isNotEmpty()) value = com.eunho.tagohub.data.SharedArrivalLog.merge(mine, remote)
+            else if (mine.size > value.size) value = mine
+            delay(STOP_TIMETABLE_REFRESH_MS)
+        }
     }
     val table = remember(hits, nodeId, day) { com.eunho.tagohub.data.ArrivalLog.table(hits, nodeId, day) }
     Column(Modifier.fillMaxSize()) {
