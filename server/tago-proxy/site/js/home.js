@@ -34,6 +34,9 @@ function homeStops(now = Date.now()) {
   return byTime([...fav, ...extra], u, now);
 }
 
+/** 아래 「홈」을 누름: 검색어를 지우고 처음 홈으로 (사용자 요청 2026-12-17 "홈 버튼 누르면 홈으로") */
+export function reset() { st.q = ""; }
+
 export function render(root, _p, ctx) {
   let alive = true;
   root.innerHTML = `<div class="homecard">

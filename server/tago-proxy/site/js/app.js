@@ -6,6 +6,7 @@ import { go, isWide, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
 import { hereStores, shopsHtml } from "./stores.js";
+import { nearbyAround, nearbyHtml, NEARBY_KINDS } from "./nearby.js";
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
@@ -82,7 +83,12 @@ let sideCleanup = null;
 let sideFocused = false;
 
 function drawNav() {
-  nav.innerHTML = TABS.map((t) => `<button class="nav-b ${t.id === lastTab ? "on" : ""}" ${act(() => { location.hash = "#/" + t.id; })}>
+  // 이미 그 탭이면 해시가 그대로라 아무 일도 없었음: 홈에서 검색 결과를 보다가 「홈」을 눌러도 홈으로 안 돌아감 (2026-12-17) → 직접 다시 그림
+  nav.innerHTML = TABS.map((t) => `<button class="nav-b ${t.id === lastTab ? "on" : ""}" ${act(() => {
+    if (t.id === "") home.reset();
+    const want = "#/" + t.id;
+    if (location.hash === want || (t.id === "" && !location.hash)) show(); else location.hash = want;
+  })}>
     <span class="pill">${icon(t.icon, 22)}</span><span>${t.label}</span></button>`).join("");
 }
 
@@ -483,11 +489,14 @@ MapView.onContext((ll) => {
   // 학원·유치원도 들어 있어 "가게" 대신 "입주"로 씀 (2026-12-17 사용자)
   let here = null;
   const shops = hereStores(place.lat, place.lng).then((r) => { here = r; });
+  // 주변 주유소·주차장·공중화장실·휴게소 (지도 탭 레이어에서 옮겨 옴, 2026-12-17): 받는 대로 주소 아래에
+  const near = {};
+  nearbyAround(place.lat, place.lng, (kind, found) => { near[kind] = found; fill(); });
   const fill = () => {
     if (my !== pickSeq) return;
     const list = here && !here.none ? here.places || [] : [];
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
-    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>${shopsHtml(list, title)}</div>` +
+    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>${shopsHtml(list, title)}${Object.keys(NEARBY_KINDS).map((k) => nearbyHtml(k, near[k])).join("")}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;
