@@ -479,13 +479,14 @@ MapView.onContext((ll) => {
     if (w.name) place.name = w.name; else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
   }).catch(() => {});
-  // 누른 자리가 건물이면 그 안 가게를 층별로 (상가정보, 2026-12-16). 펼침 상자라 카드는 그대로 작게
+  // 누른 자리가 건물이면 그 안에 입주한 곳(가게·학원·병원 등)을 층별로 (상가정보, 2026-12-16). 펼침 상자라 카드는 그대로 작게
+  // 학원·유치원도 들어 있어 "가게" 대신 "입주"로 씀 (2026-12-17 사용자)
   let here = null;
   const shops = hereStores(place.lat, place.lng).then((r) => { here = r; });
   const fill = () => {
     if (my !== pickSeq) return;
     const list = here && !here.none ? here.places || [] : [];
-    const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}가게 ${list.length}곳` : "";
+    const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
     pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {

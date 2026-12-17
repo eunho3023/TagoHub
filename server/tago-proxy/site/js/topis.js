@@ -13,7 +13,6 @@ import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments } fro
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
-import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard, BLDG_ZOOM, buildingsAt, bldgDots, bldgCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
 import { intersections as sigAll, loadPlan, planLines, SIGNAL_REGIONS } from "./sigplan.js";
 import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
@@ -35,9 +34,8 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
-  // 주변 가게 (소상공인 상가정보): 많이 확대했을 때 지도 가운데 근처 15곳
-  ...Object.entries(STORE_KINDS).map(([k, v]) => ["st:" + k, v.name, "상가정보 · 지도 가운데 근처"]),
-  // 「건물 가게」 레이어(건물마다 가게 수 점)는 뺌 (2026-12-17 사용자): 위치를 누르면 나오는 「이 건물 가게」 목록과 겹치고 지도가 복잡해짐
+  // 편의점·카페·음식점·약국·병원 레이어(상가정보)와 「건물 가게」 레이어는 뺌 (2026-12-17 사용자):
+  // 위치를 누르면 그 건물 안 장소가 다 나오고, 분류 찾기는 검색으로 됨
   ...Object.keys(PLACE_KINDS).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
 /**
  * 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬).
@@ -197,8 +195,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
-  const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
-  let bldgs = [], bldgSeq = 0;
+  const places = {}, placeSeq = {};
   const speeds = new Map(); // 링크 id → [km/h, 초]
   const groupAt = new Map(); // 묶음 번호 → 받은 때 (받는 중이면 -1)
   const btn = document.createElement("button");
@@ -267,17 +264,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     if (L("gas") && b && MapView.zoom() >= GAS_ZOOM) {
       const seq = ++gasSeq;
       gasIn(b).then((v) => { if (seq !== gasSeq) return; gases = v; if (alive) onChange(); }).catch(() => {});
-    }
-    // 주변 가게(상가정보): 지도 가운데 칸마다 한 번. 늦게 온 옛 화면 것은 버림
-    for (const kind of Object.keys(STORE_KINDS)) {
-      if (!L("st:" + kind) || !b || MapView.zoom() < STORE_ZOOM) continue;
-      const seq = storeSeq[kind] = (storeSeq[kind] || 0) + 1;
-      storesAt(kind, b).then((v) => { if (seq !== storeSeq[kind]) return; stores[kind] = v; if (alive) onChange(); }).catch(() => {});
-    }
-    // 건물 가게: 화면에 걸친 칸마다 한 번 (가게를 건물마다 하나로)
-    if (L("bd") && b && MapView.zoom() >= BLDG_ZOOM) {
-      const seq = ++bldgSeq;
-      buildingsAt(b).then((v) => { if (seq !== bldgSeq) return; bldgs = v; if (alive) onChange(); }).catch(() => {});
     }
     // 편의시설: 주차장과 같은 방식, 종류마다 보이기 시작하는 확대가 다름
     for (const [kind, k] of Object.entries(PLACE_KINDS)) {
@@ -541,8 +527,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (!on || !b) return [];
       const out = L("traffic") && inSeoul(b) ? acc.map((a) => ({ id: "acc:" + a.id, lat: a.lat, lng: a.lng, color: RED, ring: "#fff", r: 7 })) : [];
       for (const [kind, k] of Object.entries(PLACE_KINDS)) if (L("pl:" + kind) && MapView.zoom() >= k.zoom) out.push(...placeDots(places[kind] || [], b));
-      if (MapView.zoom() >= STORE_ZOOM) for (const kind of Object.keys(STORE_KINDS)) if (L("st:" + kind)) out.push(...storeDots(stores[kind]));
-      if (L("bd") && MapView.zoom() >= BLDG_ZOOM) out.push(...bldgDots(bldgs, b));
       if (L("park") && MapView.zoom() >= PARKING_ZOOM) out.push(...parkingDots(parks, b));
       if (L("gas") && MapView.zoom() >= GAS_ZOOM) out.push(...gasDots(gases, b));
       if (L("rest") && MapView.zoom() >= REST_ZOOM) out.push(...restDots(rests, b));
@@ -661,14 +645,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (id.startsWith("rest:")) {
         const x = rests.find((v) => "rest:" + v.id === id);
         return x ? restCard(x, fill) : null;
-      }
-      if (id.startsWith("bd:")) {
-        const x = bldgs.find((v) => "bd:" + v.bldg === id);
-        return x ? bldgCard(x, fill) : null;
-      }
-      if (id.startsWith("st:")) {
-        const x = (stores[id.slice(3).split(":")[0]] || []).find((v) => "st:" + v.id === id);
-        return x ? storeCard(x, fill) : null;
       }
       if (id.startsWith("gas:")) {
         const x = gases.find((v) => "gas:" + v.id === id);

@@ -54,7 +54,7 @@ fun ShopFloorList(shops: List<PublicGeo.Shop>) {
 }
 
 /**
- * 장소 카드: 누른 자리가 건물이면 "○○빌딩 가게 N곳" (누르면 층별로 펼침). 건물 밖이거나 가게가 없으면 아무것도 안 그림
+ * 장소 카드: 누른 자리가 건물이면 "○○빌딩 입주 N곳" (누르면 층별로 펼침. 학원·유치원도 있어 "가게" 대신 "입주", 2026-12-17). 건물 밖이거나 가게가 없으면 아무것도 안 그림
  */
 @Composable
 fun PlaceBuildingShops(lat: Double, lng: Double) {
@@ -65,7 +65,7 @@ fun PlaceBuildingShops(lat: Double, lng: Double) {
     Column(Modifier.padding(top = 4.dp, end = 10.dp)) {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "${h.building ?: "이 건물"} 가게 ${h.shops.size}곳",
+                "${h.building ?: "이 건물"} 입주 ${h.shops.size}곳",
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary,
             )
@@ -87,14 +87,14 @@ fun BuildingShopsDialog(feature: ItsRoadFeature, onDismiss: () -> Unit) {
         title = { Text(feature.title, fontWeight = FontWeight.Bold) },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                feature.details.lines().firstOrNull()?.takeIf { it.isNotBlank() && !it.startsWith("가게 ") }?.let {
+                feature.details.lines().firstOrNull()?.takeIf { it.isNotBlank() && !it.startsWith("입주 ") }?.let {
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 when (val s = shops) {
-                    null -> Text("가게를 불러오는 중...", style = MaterialTheme.typography.bodyMedium)
+                    null -> Text("입주한 곳을 불러오는 중...", style = MaterialTheme.typography.bodyMedium)
                     else -> if (s.isEmpty()) Text(feature.details.lines().last(), style = MaterialTheme.typography.bodyMedium)
                     else {
-                        Text("가게 ${s.size}곳", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("입주 ${s.size}곳", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                         ShopFloorList(s)
                     }
                 }
