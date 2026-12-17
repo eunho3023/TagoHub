@@ -25,6 +25,20 @@ test("고침 검사: 종류·id·좌표 범위", () => {
   assert.equal(clean("station", "2호선:0222:강남", [37.4979, 127.0276]), "[37.4979,127.0276]");
 });
 
+test("배치도 고침: [정류장 id, 칸, 줄] 목록", () => {
+  assert.equal(clean("layout", "JJB10001", [["S1", 0, 0], ["S2", 3, 1]]), '[["S1",0,0],["S2",3,1]]');
+  assert.equal(clean("layout", "JJB10001", null), "");                              // 원래대로
+  assert.equal(clean("layout", "JJB10001", [["S1", 0, 0]]), null);                  // 정류장 하나
+  assert.equal(clean("layout", "JJB10001", [["S1", 0, 0], ["S1", 1, 0]]), null);    // 같은 정류장 두 번
+  assert.equal(clean("layout", "JJB10001", [["S1", 0, 0], ["S2", 1.5, 0]]), null);  // 칸은 정수
+  assert.equal(clean("layout", "JJB10001", [["S1", -1, 0], ["S2", 1, 0]]), null);   // 음수
+  assert.equal(clean("layout", "JJB10001", [["S1", 16, 0], ["S2", 1, 0]]), null);   // 칸 상한
+  assert.equal(clean("layout", "JJB10001", [["a;drop", 0, 0], ["S2", 1, 0]]), null);
+  assert.equal(clean("layout", "JJB10001", [[35.8, 127.1], [35.81, 127.12]]), null); // 좌표 모양이 아님
+  assert.equal(clean("layout", "JJB10001", Array.from({ length: 601 }, (_, i) => ["S" + i, i % 4, Math.floor(i / 4)])), null);
+  assert.deepEqual(bundle([{ kind: "layout", id: "R1", data: '[["S1",0,0],["S2",1,0]]', at: 4 }]).layout.R1, [["S1", 0, 0], ["S2", 1, 0]]);
+});
+
 test("선 고침은 폴리라인으로 저장해 그대로 돌려받음", () => {
   const poly = clean("bus", "R1", [[35.8, 127.1], [35.81, 127.12], [35.82, 127.13]]);
   assert.deepEqual(points(poly), [[35.8, 127.1], [35.81, 127.12], [35.82, 127.13]]);

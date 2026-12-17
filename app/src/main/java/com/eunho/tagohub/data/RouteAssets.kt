@@ -93,8 +93,36 @@ object RouteDiagram {
             Cell(id, (if (row % 2 == 0) col else perRow - 1 - col).toFloat(), row.toFloat())
         }
 
-    /** 서울시 배치가 정류장 80% 이상을 덮으면 그것을 (0~1 칸 단위로 맞춰) 쓰고, 아니면 지그재그 */
-    fun layout(routeId: String, nodeIds: List<String>, officialLayouts: Map<String, Map<String, Pair<Int, Int>>>, perRow: Int = 4): List<Cell> {
+    /**
+     * 손으로 고친 배치도([MapEdits.layout], 칸·줄 번호)로 놓기. 노선 정류장이 그 뒤 바뀌었으면
+     * 고친 칸이 없는 정류장은 맨 아래 줄 다음부터 ㄹ자로 이어 놓음 (정류장 수와 칸 수가 늘 같게).
+     * 고친 칸이 정류장 절반도 안 덮으면(노선이 크게 바뀜) null → 원래 배치
+     */
+    fun fromEdit(nodeIds: List<String>, edit: Map<String, Pair<Int, Int>>, perRow: Int = 4): List<Cell>? {
+        if (nodeIds.isEmpty() || nodeIds.count { it in edit } * 2 < nodeIds.size) return null
+        val maxY = nodeIds.mapNotNull { edit[it]?.second }.maxOrNull() ?: 0
+        var extra = 0
+        return nodeIds.map { id ->
+            val p = edit[id]
+            if (p != null) Cell(id, p.first.coerceIn(0, perRow - 1).toFloat(), p.second.toFloat())
+            else {
+                val row = extra / perRow
+                val col = extra % perRow
+                extra++
+                Cell(id, (if (row % 2 == 0) col else perRow - 1 - col).toFloat(), (maxY + 1 + row).toFloat())
+            }
+        }
+    }
+
+    /** 배치도 칸 → 고침으로 저장할 (정류장 id, 칸, 줄). 칸은 가장 가까운 정수로 */
+    fun toEdit(cells: List<Cell>): List<Triple<String, Int, Int>> =
+        cells.map { Triple(it.nodeId, Math.round(it.x), Math.round(it.y)) }
+
+    /**
+     * 손으로 고친 배치([edited])가 있으면 그것, 서울시 배치가 정류장 80% 이상을 덮으면 그것을 (0~1 칸 단위로 맞춰) 쓰고, 아니면 지그재그
+     */
+    fun layout(routeId: String, nodeIds: List<String>, officialLayouts: Map<String, Map<String, Pair<Int, Int>>>, perRow: Int = 4, edited: Map<String, Pair<Int, Int>>? = null): List<Cell> {
+        edited?.let { e -> fromEdit(nodeIds, e, perRow)?.let { return it } }
         val off = officialLayouts[routeId.removePrefix("SEB")]
         val ids = nodeIds.map { it.removePrefix("SEB") }
         if (off != null && ids.isNotEmpty() && ids.count { it in off } >= ids.size * 0.8) {
