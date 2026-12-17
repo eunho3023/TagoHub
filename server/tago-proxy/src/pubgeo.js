@@ -253,6 +253,9 @@ const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) r
 
 const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅크", SOL: "S-OIL", RTE: "알뜰주유소", RTX: "고속도로 알뜰", NHO: "농협 알뜰", ETC: "자가상표", E1G: "E1", SKG: "SK가스" };
 /** 오피넷 반경 검색 → [{id, name, brand, price 휘발유 원, lat, lng, dist m}] (가까운 순) */
+/** 좌표 → 주소에서 브이월드를 기다리는 시간. 넘으면 SGIS 주소 (보통 브이월드는 1초 안) */
+export const WHERE_WAIT_MS = 2500;
+
 /** SGIS 접근 토큰 (몇 시간 쓸 수 있음. 워커가 살아 있는 동안 같이 씀) */
 let sgisToken = null;
 export function resetSgisToken() { sgisToken = null; }
@@ -362,13 +365,31 @@ export function pubRequest(pathname, search) {
       // where3: 학교 둘레를 눌러도 학교라 하던 답(where2)을 쓰지 않게 (2026-12-08)
       cacheKey: `where3?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
+        // 브이월드가 안 되거나(국내 중계가 멈추면 HTTP 520) 늦으면(중계가 반쯤 고장 나면 20초 넘게) 통계청 SGIS 주소.
+        // 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로 (2026-12-17)
+        const sgisOn = !!(env.SGIS_KEY && env.SGIS_SECRET);
+        const vw = Promise.resolve().then(() => get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY)));
+        vw.catch(() => {});
+        let sgis = null;
+        const bySgis = async () => {
+          sgis = sgis || (sgisOn ? sgisLookup(env, get, la, lo).catch(() => null) : Promise.resolve(null));
+          const s = await sgis;
+          return s && s.name ? { ...s, short: true } : null;
+        };
         let body;
         try {
-          body = await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY));
+          const slow = {};
+          let timer;
+          body = sgisOn ? await Promise.race([vw, new Promise((r) => { timer = setTimeout(() => r(slow), +env.WHERE_WAIT_MS || WHERE_WAIT_MS); })]) : await vw;
+          clearTimeout(timer);
+          if (body === slow) {
+            const s = await bySgis();
+            if (s) return s;
+            body = await vw;
+          }
         } catch (e) {
-          // 브이월드가 안 됨(국내 중계가 멈추면 HTTP 520) → 통계청 SGIS 주소. 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로
-          const s = env.SGIS_KEY && env.SGIS_SECRET ? await sgisLookup(env, get, la, lo).catch(() => null) : null;
-          if (s && s.name) return { ...s, short: true };
+          const s = await bySgis();
+          if (s) return s;
           throw e;
         }
         const w = vworldWhere(body) || { name: null, road: null, parcel: null, legal: null, region: null };

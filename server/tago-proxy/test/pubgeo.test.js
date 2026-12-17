@@ -377,3 +377,22 @@ test("/w/pub/where: 브이월드가 안 되면 통계청 SGIS 주소 (5분만 �
   // SGIS 키가 없으면 예전처럼 오류
   await assert.rejects(job.run({ VWORLD_KEY: "k" }, get), /520/);
 });
+
+test("/w/pub/where: 브이월드가 늦으면 기다리지 않고 SGIS 주소, 늦은 브이월드가 실패해도 괜찮음", async () => {
+  const { resetSgisToken } = await import("../src/pubgeo.js");
+  resetSgisToken();
+  const road = { errCd: 0, result: [{ sido_nm: "전북특별자치도", sgg_nm: "전주시 완산구", full_addr: "전북특별자치도 전주시 완산구 효자로 225" }] };
+  let fail;
+  const get = (u) => {
+    if (u.includes("vworld")) return new Promise((_, no) => { fail = () => no(new Error("HTTP 520")); });
+    if (u.includes("/auth/")) return Promise.resolve({ errCd: 0, result: { accessToken: "t", accessTimeout: String(Date.now() + 3600000) } });
+    return Promise.resolve(u.includes("addr_type=10") ? road : { errCd: -100 });
+  };
+  const t0 = Date.now();
+  const w = await pubRequest("/w/pub/where", "?lat=35.82031&lng=127.11052").run({ VWORLD_KEY: "k", SGIS_KEY: "a", SGIS_SECRET: "b", WHERE_WAIT_MS: "30" }, get);
+  assert.ok(Date.now() - t0 < 1000);
+  assert.equal(w.name, "전북특별자치도 전주시 완산구 효자로 225");
+  assert.equal(w.short, true);
+  fail();
+  await new Promise((r) => setTimeout(r, 10));
+});
