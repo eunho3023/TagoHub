@@ -12,6 +12,7 @@
   cities.json                   : names {시군 코드: 이름}, alias {TS… 시군: TAGO 도시코드}
   shapes/{0~1023}.json          : 노선 실제 경로 {노선 id: polyline(정밀도 5)} (경기 GBIS 경로이력, 서울 TBIS 경유노드 — 앱과 같은 자료)
   routes_by_no.json             : {시군 코드: {노선 번호: [노선 id...]}} (경기 GBIS 노선은 "GG" 아래, 노선 번호 검색용)
+  sweep.json                    : [[노선 id, TAGO 도시코드], …] TAGO 실시간 위치가 되는 전국 노선 (서버가 돌아가며 운행 기록을 모음, src/poll.js)
   files/*                       : 앱 assets 의 다른 자료 파일 (열차 시간표, 지하철역 등) 그대로
   manifest.json                 : 만든 때, DB 버전, 파일 수
 
@@ -238,6 +239,10 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         groups[bucket(rid)][rid] = {"no": no, "start": start, "end": end, "city": city, "region": region, "rtype": rtype,
                                     "realtime": rt, "info": info.get(rid), "stops": stops_of.get(rid, [])}
         by_no[city][no].append(rid)
+    # 서버가 전국 노선을 돌아가며 버스 위치를 물어 운행 기록을 모을 목록: 여러 지역이 고루 섞이게 노선 id 묶음 순서로 (2026-12-17)
+    sweep = sorted(([rid, r["city"]] for g in groups.values() for rid, r in g.items()
+                    if r["realtime"] == "tago" and str(r["city"] or "").isdigit() and len(r["stops"]) >= 2),
+                   key=lambda x: (bucket(x[0]), x[0]))
     sums = defaultdict(dict)
     for b, g in groups.items():
         dump(out / "routes" / f"{b}.json", g)
@@ -279,6 +284,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     # 첫 화면이 바로 받는 작은 파일(이름·대응표)과 노선 번호 찾기용 큰 파일을 나눔
     dump(out / "cities.json", {"names": cities, "alias": alias})
     dump(out / "routes_by_no.json", by_no)
+    dump(out / "sweep.json", sweep)
 
     copied = 0
     if assets.exists():

@@ -73,3 +73,48 @@ test("날짜별 숫자는 7일 지난 것만 지움 (cron:last 는 그대로)", 
   await pruneMeta(db, Date.UTC(2026, 10, 23, 3));   // 한국 11/23 12시 → 11/16 이전 지움
   assert.deepEqual(mem.prepare("SELECT k FROM poll_meta ORDER BY k").all().map((r) => r.k), ["bad:2026-11-17", "cron:last", "day:2026-11-23", "ok:2026-11-16"]);
 });
+
+import { sweepRun, resetSweepList, SWEEP_GROUP, SWEEP_ROUNDS } from "../src/poll.js";
+test("전국 노선 돌기: 6개씩 2분 간격 5번 보고 다음 6개, 하루 한도·기관 한도면 멈춤, 날이 바뀌면 다시", async () => {
+  globalThis.caches = { default: memCache() };
+  resetSweepList();
+  const list = Array.from({ length: 14 }, (_, i) => ["R" + i, "22"]);
+  const state = new Map();
+  const db = {
+    prepare: (sql) => ({
+      run: async () => {},
+      bind: (...a) => ({
+        first: async () => (sql.startsWith("SELECT v FROM sweep_state") ? (state.has(a[0]) ? { v: state.get(a[0]) } : null) : null),
+        all: async () => ({ results: [] }),
+        run: async () => { if (sql.startsWith("INSERT INTO sweep_state")) state.set(a[0], a[1]); },
+      }),
+    }),
+    batch: async () => {},
+  };
+  const asked = [];
+  let quota = false;
+  const fetcher = async (u) => { asked.push(new URL(u).searchParams.get("routeId")); return new Response(quota ? "<resultCode>22</resultCode>LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR" : xml(5, "N5")); };
+  const env = { DB: db, DATA_GO_KR_KEY: "k", ASSETS: { fetch: async (req) => new Response(req.url.endsWith("/data/sweep.json") ? JSON.stringify(list) : "{}", { status: req.url.endsWith("/data/sweep.json") ? 200 : 404 }) } };
+  const t0 = 1_800_000_000_000;
+  // 1분마다 부름: 묶음 6개를 3개씩 번갈아 → 노선마다 2분 간격
+  for (let m = 0; m < 2 * SWEEP_ROUNDS; m++) await sweepRun(env, fetcher, t0 + m * 60000, "2026-12-17");
+  assert.equal(asked.length, SWEEP_GROUP * SWEEP_ROUNDS);
+  assert.deepEqual([...new Set(asked)].sort(), ["R0", "R1", "R2", "R3", "R4", "R5"]);
+  // 다음 묶음
+  const r = await sweepRun(env, fetcher, t0 + 12 * 60000, "2026-12-17");
+  assert.equal(r.pos, 12);
+  assert.ok(asked.slice(-3).every((id) => ["R6", "R7", "R8"].includes(id)));
+  // 하루 한도
+  const lim = await sweepRun({ ...env, SWEEP_PER_DAY: "3" }, fetcher, t0 + 20 * 60000, "2026-12-17");
+  assert.equal(lim.skip, "daily limit");
+  // 기관 하루 한도: 그날은 멈춤, 다음 날 다시
+  quota = true;
+  await sweepRun(env, fetcher, t0 + 30 * 60000, "2026-12-17");
+  const n = asked.length;
+  assert.equal((await sweepRun(env, fetcher, t0 + 40 * 60000, "2026-12-17")).skip, "quota");
+  assert.equal(asked.length, n);
+  quota = false;
+  assert.ok((await sweepRun(env, fetcher, t0 + 86400000, "2026-12-18")).asked > 0);
+  // 끄기
+  assert.equal((await sweepRun({ ...env, SWEEP_PER_DAY: "0" }, fetcher, t0, "2026-12-18")).skip, "off");
+});

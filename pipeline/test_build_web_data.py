@@ -72,6 +72,8 @@ def test_build_small_db():
         assert c["names"] == {"35010": "전주"}
         # 노선 번호 검색: 경기 노선은 "GG" 아래 (routes 표에 있는 R1 은 경기에 다시 넣지 않음)
         assert json.loads((out / "routes_by_no.json").read_text(encoding="utf-8")) == {"35010": {"104": ["R1"]}, "GG": {"3000": ["GGB200000085"]}}
+        # 전국 노선 돌기 목록: TAGO 실시간 노선만 (경기 GBIS 노선은 빠짐)
+        assert json.loads((out / "sweep.json").read_text(encoding="utf-8")) == [["R1", "35010"]]
         # 정류장 번호 검색: 앞 세 자리 조각 (숨긴 SEB3 은 빠짐)
         assert [r[0] for r in json.loads((out / "nos/304.json").read_text(encoding="utf-8"))] == ["S1", "S2"]
         assert bw.no_key("23288") == "232" and bw.no_key("12") is None and bw.no_key("A123") is None

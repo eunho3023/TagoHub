@@ -2,6 +2,8 @@
 // 사람들이 연 노선(관심도)을 골라, 예약 작업이 2분 간격으로 TAGO 노선별 버스 위치를 물어
 // 정류장을 옮겨 간 버스의 통과 시각을 저장 (src/log.js hitsFromBusLc). 노선 모양용 GPS 칸도 같이 (src/gps.js).
 // 공공데이터 하루 사용량을 지키려고 하루 POLL_PER_DAY(기본 3,000)번까지만, 오전 5시~자정(한국 시각)에만 물음.
+// 전국 노선 돌기(2026-12-17, 사용자 요청): 아무도 안 보는 노선도 기록이 쌓이게, 자료 조각 sweep.json(TAGO 실시간 노선 1만 8천여 개)을
+// 6개씩 10분(2분 간격 5번) 보고 다음 6개로. 하루 SWEEP_PER_DAY(기본 2,000)번까지(D1 하루 쓰기·기관 하루 한도를 넉넉히 남김), 기관이 하루 한도를 넘었다고 하면 그날은 멈춤.
 
 import { upstreamUrl, webRequest, cacheable } from "./proxy.js";
 import { hitsFromBusLc, prevStore } from "./log.js";
@@ -10,6 +12,7 @@ import { bucket } from "./shape.js";
 import { noteUse, pruneUse } from "./usage.js";
 
 const PER_DAY = 3000, PER_RUN = 3, ACTIVE = 6, GAP_MS = 2 * 60000, KEEP_MS = 7 * 86400000;
+export const SWEEP_PER_DAY = 2000, SWEEP_GROUP = 6, SWEEP_ROUNDS = 5;
 const ID = /^[A-Za-z0-9_-]{1,32}$/;
 let ready = false;
 
@@ -19,6 +22,7 @@ async function ensure(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS poll_meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID").run();
   // 관심도 높은 순으로 몇 개만 볼 때 표 전체(1,800줄)를 훑지 않게. 예전엔 매분 이 질의 하나가 하루 D1 읽기 190만 줄 (2026-12-02, 한도 500만)
   await db.prepare("CREATE INDEX IF NOT EXISTS route_interest_score ON route_interest (score DESC)").run();
+  await db.prepare("CREATE TABLE IF NOT EXISTS sweep_state (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID").run();
   ready = true;
 }
 
@@ -84,7 +88,14 @@ export async function pollStatus(env, nowMs = Date.now()) {
   const top = ((await db.prepare("SELECT route_id, city, score, polled FROM route_interest ORDER BY score DESC LIMIT ?").bind(ACTIVE).all()).results || [])
     .map((r) => ({ route: r.route_id, city: r.city, score: Math.round(r.score * 10) / 10, polledAgoS: r.polled ? Math.round((nowMs - r.polled) / 1000) : null }));
   const why = Object.fromEntries(((await db.prepare("SELECT k, v FROM poll_meta WHERE k LIKE ?").bind(`why:${day}:%`).all()).results || []).map((r) => [r.k.split(":")[2], r.v]));
-  return { db: true, key: !!env.DATA_GO_KR_KEY, why, cronAgoS: meta.cron ? Math.round((nowMs - meta.cron) / 1000) : null, today: { polled: meta.day || 0, ok: meta.ok || 0, hits: meta.hits || 0, bad: meta.bad || 0, err: meta.err || 0 }, top };
+  let sweep = null;
+  try {
+    const row = await db.prepare("SELECT v FROM sweep_state WHERE k = ?").bind("state").first();
+    const st = row ? JSON.parse(row.v) : null;
+    const total = (await loadSweep(env).catch(() => [])).length;
+    if (st) sweep = { pos: st.pos, total, laps: st.laps || 0, today: st.day === day ? st.used : 0, stop: st.day === day ? st.stop : null, group: (st.group || []).map((g) => [g.id, g.n]) };
+  } catch (_) { sweep = null; }
+  return { db: true, key: !!env.DATA_GO_KR_KEY, why, sweep, cronAgoS: meta.cron ? Math.round((nowMs - meta.cron) / 1000) : null, today: { polled: meta.day || 0, ok: meta.ok || 0, hits: meta.hits || 0, bad: meta.bad || 0, err: meta.err || 0 }, top };
 }
 
 /** 예약 작업 (1분마다): 관심 노선 중 2분 넘게 안 물은 것 3개까지 물어 기록. {polled, left} 또는 쉬는 까닭 */
@@ -105,28 +116,96 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
   if (hour < 5) return { skip: "night" };
   const limit = +env.POLL_PER_DAY > 0 ? +env.POLL_PER_DAY : PER_DAY;
   const used = (await db.prepare("SELECT v FROM poll_meta WHERE k = ?").bind("day:" + day).first())?.v || 0;
-  if (used >= limit) return { skip: "daily limit", used };
+  // 관심 노선 몫을 다 써도 전국 노선 돌기는 따로 셈
+  if (used >= limit) return { skip: "daily limit", used, sweep: await sweepRun(env, fetcher, nowMs, day).catch(() => null) };
   const rows = await db.prepare("SELECT route_id, city, polled FROM route_interest WHERE at > ? ORDER BY score DESC LIMIT ?").bind(nowMs - KEEP_MS, ACTIVE).all();
   const due = (rows.results || []).filter((r) => nowMs - r.polled >= GAP_MS - 10000).sort((a, b) => a.polled - b.polled).slice(0, Math.min(PER_RUN, limit - used));
   let n = 0;
   for (const r of due) {
-    const w = webRequest("/w/dg/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList", `?cityCode=${r.city}&routeId=${encodeURIComponent(r.route_id)}`);
-    if (!w) continue;
-    n++;
     // 묻기 전에 바로 셈: 예전엔 끝에 한꺼번에 세서, 요청이 매달려 작업이 끊기면 빠졌음 (실패 340 > 물은 수 186, 2026-11-23)
-    await bump(db, "day:" + day, 1);
-    await noteUse(db, w.path, "cron", nowMs, true).catch(() => false);
-    try {
-      const res = await fetcher(upstreamUrl(w.path, w.search, env.DATA_GO_KR_KEY), { headers: { Accept: "application/xml" } });
-      const body = await res.text();
-      if (cacheable(res.status, body)) {
-        const got = await hitsFromBusLc(db, prevStore(db), r.route_id, body, nowMs, await ordMap(env, r.route_id));
-        await bump(db, "ok:" + day, 1);
-        if (got) await bump(db, "hits:" + day, got);
-        await recordGps(db, r.route_id, r.city, body).catch(() => 0);
-      } else { await bump(db, "bad:" + day, 1); await bump(db, `why:${day}:${badWhy(res.status, body)}`, 1); }
-    } catch (_) { await bump(db, "err:" + day, 1); }
+    if (!(await pollRoute(env, fetcher, r.route_id, r.city, nowMs, day, () => bump(db, "day:" + day, 1), "cron")).asked) continue;
+    n++;
     await db.prepare("UPDATE route_interest SET polled = ? WHERE route_id = ?").bind(nowMs, r.route_id).run();
   }
-  return { polled: n, used: used + n };
+  const sweep = await sweepRun(env, fetcher, nowMs, day).catch(() => null);
+  return { polled: n, used: used + n, sweep };
+}
+
+/**
+ * 노선 하나의 버스 위치를 물어 통과 기록·정류장 사이 시간·GPS 칸을 쌓음. count 는 묻기 직전에 부름 (하루 센 수).
+ * {asked, why}: why 는 실패 까닭 (badWhy) 또는 null
+ */
+async function pollRoute(env, fetcher, routeId, city, nowMs, day, count, src) {
+  const db = env.DB;
+  const w = webRequest("/w/dg/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList", `?cityCode=${city}&routeId=${encodeURIComponent(routeId)}`);
+  if (!w) return { asked: false, why: null };
+  await count();
+  await noteUse(db, w.path, src, nowMs, true).catch(() => false);
+  try {
+    const res = await fetcher(upstreamUrl(w.path, w.search, env.DATA_GO_KR_KEY), { headers: { Accept: "application/xml" } });
+    const body = await res.text();
+    if (cacheable(res.status, body)) {
+      const got = await hitsFromBusLc(db, prevStore(db), routeId, body, nowMs, await ordMap(env, routeId));
+      await bump(db, "ok:" + day, 1);
+      if (got) await bump(db, "hits:" + day, got);
+      await recordGps(db, routeId, city, body).catch(() => 0);
+      return { asked: true, why: null };
+    }
+    const why = badWhy(res.status, body);
+    await bump(db, "bad:" + day, 1);
+    await bump(db, `why:${day}:${why}`, 1);
+    return { asked: true, why };
+  } catch (_) {
+    await bump(db, "err:" + day, 1);
+    return { asked: true, why: "err" };
+  }
+}
+
+/** 전국 노선 목록 (자료 조각 sweep.json, 배포마다 같음) — 워커가 살아 있는 동안 한 번만 읽음 */
+let sweepList = null;
+async function loadSweep(env) {
+  if (sweepList) return sweepList;
+  if (!env.ASSETS) return [];
+  const r = await env.ASSETS.fetch(new Request("https://assets.local/data/sweep.json"));
+  if (!r.ok) return [];
+  const list = (await r.json()).filter((x) => Array.isArray(x) && ID.test(String(x[0])) && /^\d{1,6}$/.test(String(x[1])));
+  sweepList = list;
+  return list;
+}
+export function resetSweepList() { sweepList = null; }
+
+/**
+ * 전국 노선 돌기 한 번 (1분마다): 지금 묶음(6개) 중 2분 넘게 안 물은 노선을 3개까지 물음. 묶음을 SWEEP_ROUNDS 번씩 다 물었으면 다음 6개.
+ * 상태(목록 위치·묶음·오늘 센 수·멈춤)는 sweep_state 한 줄. 하루 SWEEP_PER_DAY 번, 기관이 하루 한도(quota)라고 하면 그날은 멈춤
+ */
+export async function sweepRun(env, fetcher, nowMs, day) {
+  const db = env.DB;
+  const raw = env.SWEEP_PER_DAY;
+  const limit = raw != null && raw !== "" && Number.isFinite(+raw) ? +raw : SWEEP_PER_DAY;
+  if (!limit) return { skip: "off" };
+  const list = await loadSweep(env);
+  if (!list.length) return { skip: "no list" };
+  const row = await db.prepare("SELECT v FROM sweep_state WHERE k = ?").bind("state").first();
+  let st = null;
+  try { st = row ? JSON.parse(row.v) : null; } catch (_) { st = null; }
+  if (!st || typeof st.pos !== "number") st = { pos: 0, group: [], day, used: 0, stop: null, laps: 0 };
+  if (st.day !== day) { st.day = day; st.used = 0; st.stop = null; }
+  if (st.stop || st.used >= limit) return { skip: st.stop || "daily limit", used: st.used };
+  if (!st.group.length || st.group.every((g) => g.n >= SWEEP_ROUNDS)) {
+    if (st.pos >= list.length) { st.pos = 0; st.laps = (st.laps || 0) + 1; }
+    st.group = list.slice(st.pos, st.pos + SWEEP_GROUP).map(([id, city]) => ({ id, city: String(city), n: 0, at: 0 }));
+    st.pos += st.group.length;
+  }
+  const due = st.group.filter((g) => g.n < SWEEP_ROUNDS && nowMs - g.at >= GAP_MS - 10000).sort((a, b) => a.at - b.at).slice(0, Math.min(PER_RUN, limit - st.used));
+  let asked = 0;
+  for (const g of due) {
+    const r = await pollRoute(env, fetcher, g.id, g.city, nowMs, day, async () => { st.used++; }, "sweep");
+    g.n++;
+    g.at = nowMs;
+    if (r.asked) asked++;
+    // 기관 하루 한도: 오늘은 그만 (다른 기능 — 사람들이 보는 도착·위치 — 몫을 남김)
+    if (r.why === "quota") { st.stop = "quota"; break; }
+  }
+  await db.prepare("INSERT INTO sweep_state (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind("state", JSON.stringify(st)).run();
+  return { asked, used: st.used, pos: st.pos, total: list.length };
 }
