@@ -366,15 +366,19 @@ export function applySegFixes(line, stops = [], fixes = SEG_FIXES) {
 export function tidyRoad(line, stops = []) {
   if (!line || line.length < 2) return line;
   const out = roundCorners(straighten(despike(applySegFixes(line, stops), stops), stops));
-  return stops.length >= 2 ? trimToStops(out, stops[0], stops[stops.length - 1]) : out;
+  return stops.length >= 2 ? trimToStops(out, stops[0], stops[stops.length - 1], 100, stops) : out;
 }
 
 /**
  * 노선 선을 첫 정류장 ~ 끝 정류장 사이로 자름 (기종점 정류장을 지나 차고지 쪽으로 더 그려지던 선, 2026-12-17 사용자 지적).
  * 첫 정류장은 앞에서부터, 끝 정류장은 뒤에서부터 처음 maxM 안에 드는 곳(그 둘레에서 가장 가까운 선분)에 붙여 자름 —
- * 순환 노선처럼 첫·끝 정류장이 같은 자리여도 앞뒤를 헷갈리지 않음. 못 찾거나 순서가 어긋나면 그대로. 앱 Shapes.trimToStops 와 같음
+ * 순환 노선처럼 첫·끝 정류장이 같은 자리여도 앞뒤를 헷갈리지 않음. 순서가 어긋나면 그대로. 앱 Shapes.trimToStops 와 같음.
+ * 한쪽 끝만 찾으면 그쪽만 자름 (예전엔 둘 다 그대로 → 전주 20·21·165번 등 82개 노선이 회차지·차고지까지 그려졌음, 2026-12-17 전국 검사).
+ * maxM 100: 정류장 좌표가 길에서 60~100m 떨어진 곳(전주 이서회차지 92m, 우석대종점 68m)도 자름. 정류장 90% 가 100m 안이면 맞는 모양으로 보는 기준(fitsStops)과 같음.
+ * [stops] 를 주면 자른 선이 원래 선 곁에 있던 정류장의 90% 이상을 지날 때만 자름 (시작점이 고리 중간인 순환 노선은
+ * 첫·끝 정류장 사이만 남기면 노선 대부분이 사라짐: 전주 49번)
  */
-export function trimToStops(line, first, last, maxM = 60) {
+export function trimToStops(line, first, last, maxM = 100, stops = null) {
   if (!line || line.length < 2 || !first || !last) return line;
   const foot = (i, p) => {
     const a = line[i], b = line[i + 1];
@@ -389,10 +393,26 @@ export function trimToStops(line, first, last, maxM = 60) {
   for (let i = 0; i < n; i++) if (foot(i, first).d <= maxM) { a = i; break; }
   let b = -1;
   for (let i = n - 1; i >= 0; i--) if (foot(i, last).d <= maxM) { b = i; break; }
-  if (a < 0 || b < 0) return line;
-  while (a + 1 < n && foot(a + 1, first).d < foot(a, first).d) a++;
-  while (b - 1 >= 0 && foot(b - 1, last).d < foot(b, last).d) b--;
+  if (a < 0 && b < 0) return line;
+  const near = (l, p) => {
+    const kx = 111320 * Math.cos((p[0] * Math.PI) / 180), ky = 110540;
+    for (let i = 0; i < l.length - 1; i++) {
+      const ax = (l[i][1] - p[1]) * kx, ay = (l[i][0] - p[0]) * ky, bx = (l[i + 1][1] - p[1]) * kx, by = (l[i + 1][0] - p[0]) * ky;
+      const dx = bx - ax, dy = by - ay, q = dx * dx + dy * dy, t = q ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / q)) : 0;
+      if (Math.hypot(ax + t * dx, ay + t * dy) <= maxM) return true;
+    }
+    return false;
+  };
+  const keep = (out) => {
+    if (!stops || stops.length < 3) return out;
+    const had = stops.filter((p) => near(line, p));
+    return had.filter((p) => near(out, p)).length >= had.length * 0.9 ? out : line;
+  };
+  if (a >= 0) while (a + 1 < n && foot(a + 1, first).d < foot(a, first).d) a++;
+  if (b >= 0) while (b - 1 >= 0 && foot(b - 1, last).d < foot(b, last).d) b--;
+  if (a < 0) return keep([...line.slice(0, b + 1), foot(b, last).pt]);
+  if (b < 0) return keep([foot(a, first).pt, ...line.slice(a + 1)]);
   const fa = foot(a, first), fb = foot(b, last);
   if (b < a || (a === b && fb.t <= fa.t)) return line;
-  return [fa.pt, ...line.slice(a + 1, b + 1), fb.pt];
+  return keep([fa.pt, ...line.slice(a + 1, b + 1), fb.pt]);
 }

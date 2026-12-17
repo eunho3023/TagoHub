@@ -3906,7 +3906,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val t = RouteDirections.splitIndex(all, d.routeNo)
         // 노선 선은 첫 정류장 ~ 끝 정류장 사이만 (기종점을 지나 차고지 쪽으로 더 그려지지 않게)
         val shape = d.shape.value?.takeIf { it.size >= 2 }?.let { s ->
-            if (all.size >= 2) Shapes.trimToStops(s, LatLng(all.first().lat!!, all.first().lng!!), LatLng(all.last().lat!!, all.last().lng!!)) else s
+            if (all.size >= 2) Shapes.trimToStops(s, LatLng(all.first().lat!!, all.first().lng!!), LatLng(all.last().lat!!, all.last().lng!!), stops = all.map { LatLng(it.lat!!, it.lng!!) }) else s
         }
         val base = shape ?: all.map { LatLng(it.lat!!, it.lng!!) }
         val parts = if (t != null && base.size >= 2) {
