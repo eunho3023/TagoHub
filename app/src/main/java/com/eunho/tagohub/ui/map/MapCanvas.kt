@@ -20,6 +20,9 @@ data class ItsCctvPin(val id: String, val title: String, val lat: Double, val ln
 
 /** 실시간 신호가 오는 교차로(서울·울산), 또는 [plan] 이면 신호 운영계획만 있는 교차로(인천·대구) */
 data class LiveSignalPin(val id: String, val name: String, val lat: Double, val lng: Double, val plan: Boolean = false)
+/** 분류 단추(음식점·카페 …) 결과 점. [label] 이면 이름표도 (가까운 15곳) */
+data class PlaceMark(val key: String, val name: String, val glyph: String, val lat: Double, val lng: Double, val label: Boolean)
+
 data class ItsRoadFeaturePin(val id: String, val layer: String, val title: String, val lat: Double, val lng: Double, val path: List<LatLng>? = null)
 /**
  * 움직이는 차량. path 위에서 startFrac(지금) → endFrac 까지 durationMs 동안 이동한다.
@@ -76,6 +79,8 @@ interface MapCanvas {
     /** 실시간 신호가 오는 교차로 (울산, 눌러서 신호 상태를 봄) */
     fun setLiveSignals(list: List<LiveSignalPin>) {}
     fun setItsRoadFeatures(list: List<ItsRoadFeaturePin>) {}
+    /** 분류 단추 결과 점 (빈 목록이면 지움) */
+    fun setPlaceMarks(list: List<PlaceMark>) {}
     fun setTrains(list: List<VehiclePin>)
     fun selectStation(id: String?)
     fun selectTrain(id: String?)

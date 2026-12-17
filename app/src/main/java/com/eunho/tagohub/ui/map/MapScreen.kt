@@ -358,6 +358,10 @@ fun MapScreen(
     BackHandler(enabled = panel != MapPanel.None) { vm.closePanel() }
     // 장소 카드가 열려 있으면 뒤로 가기로 먼저 닫음 (앱 종료 묻기보다 먼저)
     val pickedOpen by vm.picked.collectAsStateWithLifecycle()
+    // 분류 단추(홈 지도 음식점·카페 …): 뒤로 가기로 끔. 홈이 아닌 지도로 가면 끔 (점·목록이 남지 않게)
+    val chipOn by vm.chip.collectAsStateWithLifecycle()
+    BackHandler(enabled = chipOn != null && pickedOpen == null && panel == MapPanel.None) { vm.pickChip(null) }
+    LaunchedEffect(homeTop == null) { if (homeTop == null && vm.chip.value != null) vm.pickChip(null) }
     BackHandler(enabled = pickedOpen != null) { vm.closePick() }
     // 경로 안내 중에는 검색창·하단 패널을 숨기고 안내 화면만 보여줌
     val guiding by com.eunho.tagohub.guidance.DriveGuidance.active.collectAsStateWithLifecycle()
@@ -429,7 +433,11 @@ fun MapScreen(
                 .padding(start = 12.dp, end = 12.dp, top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (homeTop != null) homeTop()
+            if (homeTop != null) {
+                homeTop()
+                // 검색창 바로 밑 분류 단추 (카카오맵·네이버 지도처럼, 웹 홈 지도와 같음)
+                com.eunho.tagohub.ui.home.MapChipRow(vm)
+            }
             else when (mapMode) {
                 MapMode.Subway -> StationSearch(vm)
                 MapMode.Bus -> BusSearchBar(vm)
@@ -533,7 +541,10 @@ fun MapScreen(
                 }
                 MapPanel.Train -> trainView?.let { TrainPanel(vm, it, hasStation = station != null) }
                 MapPanel.Plan -> PlannerPanel(vm)
-                MapPanel.None -> if (pickedPlace == null) homeSheet?.invoke(screenH)
+                MapPanel.None -> if (pickedPlace == null) {
+                    if (chipOn != null && homeSheet != null) com.eunho.tagohub.ui.home.MapChipSheet(vm, screenH)
+                    else homeSheet?.invoke(screenH)
+                }
             }
         }
       }

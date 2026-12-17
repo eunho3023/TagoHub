@@ -149,9 +149,9 @@ object PublicGeo {
     /** 상가정보로 찾는 분류 단추 (카카오 분류 코드): 편의점·카페·음식점·약국·병원 */
     val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8")
 
-    /** 주변 상가 1.5km 안 가까운 15곳 (null: 서버에 못 물음) */
+    /** 주변 상가 1.5km 안 가까운 45곳 (분류 단추 목록, 웹과 같음. null: 서버에 못 물음) */
     suspend fun stores(code: String, lat: Double, lng: Double): List<Place2>? =
-        get("store", "cat" to code, "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng))
+        get("store", "cat" to code, "n" to "45", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng))
             ?.let { parsePlaces(it) }
 
     /** 주유소 목록 → [Place2] (분류 칸에 상표·휘발유 값) */
