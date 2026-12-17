@@ -5,7 +5,7 @@ import { go, isWide } from "./nav.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import * as B from "./busdata.js";
 import { remember } from "./bus.js";
-import { startDirections } from "./places.js";
+import { startDirections, searchPlaces } from "./places.js";
 import { latestNotice } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
@@ -38,7 +38,7 @@ export function render(root, _p, ctx) {
   let alive = true;
   root.innerHTML = `<div class="homecard">
       <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div></div>
-      <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="정류장 이름·번호, 버스·지하철 노선" value="${esc(st.q)}" autocomplete="off"></label>
+      <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="장소, 정류장 이름·번호, 버스·지하철 노선" value="${esc(st.q)}" autocomplete="off"></label>
     </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div>` : ""}<div id="body"></div>`;
   const body = root.querySelector("#body");
   const mapSlot = root.querySelector(".home-map");
@@ -64,12 +64,24 @@ export function render(root, _p, ctx) {
         <span class="badge" style="background:${L.color}">${esc(L.name.slice(0, 8))}</span><b class="grow">${esc(L.name)}</b></button>`).join("")}</div>` : "";
       const routeHtml = routes.length ? sectionHead("버스 노선") + `<div class="list">${routes.map((x) => `<button class="row" ${act(() => { st.q = ""; go("route", x.id, { city: x.city, no: x.no, type: x.type }); })}>
         <span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
-      const stopHtml = r.length ? ((lines.length || routes.length) ? sectionHead("정류장") : "") + `<div class="list" id="homestops">${r.map((s) => { remember(s); return `<button class="row" ${act(() => { st.q = ""; go("stop", s.id, { lat: s.lat, lng: s.lng }); })}>
+      const stopHtml = r.length ? sectionHead("정류장") + `<div class="list" id="homestops">${r.map((s) => { remember(s); return `<button class="row" ${act(() => { st.q = ""; go("stop", s.id, { lat: s.lat, lng: s.lng }); })}>
         ${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small>${s.no ? "정류장 번호 " + esc(s.no) : ""}</small></span></button>`; }).join("")}</div>` : "";
       // AI 장소 검색 (사용자 요청 2026-12-17): "조용한 카페"처럼 말로 찾기. 누를 때만 서버(/w/ai/place → Cloudflare Workers AI)에 물음
       const aiHtml = `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(st.q.trim())}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
-      body.innerHTML = (lineHtml + routeHtml + stopHtml || note("찾는 정류장·노선이 없어요")) + aiHtml;
+      // 장소 (사용자 요청 2026-12-17 "검색창에 위치 검색이 안 됨"): 길찾기와 같은 공공 장소 검색(/w/pub/place), 지금 보는 지도 가운데 근처 먼저.
+      // 정류장·노선은 바로 그리고 장소는 받는 대로 정류장 목록 위에 채움 (정류장 목록이 길어도 장소가 묻히지 않게)
+      const any = !!(lineHtml || routeHtml || stopHtml);
+      body.innerHTML = lineHtml + routeHtml + `<div id="homeplaces">${any ? "" : note("찾는 중...")}</div>` + stopHtml + aiHtml;
       body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(st.q.trim(), my));
+      const c = MapView.center();
+      searchPlaces(st.q, c ? { lat: c[0], lng: c[1] } : null).catch(() => []).then((ps) => {
+        const box = body.querySelector("#homeplaces");
+        if (my !== seq || !alive || !box) return;
+        if (!ps.length) { box.innerHTML = any ? "" : note("찾는 장소·정류장·노선이 없어요"); return; }
+        const top = ps.slice(0, 5);   // 다섯 곳만: "대전역"처럼 정류장을 찾을 때 정류장 목록이 너무 밀리지 않게
+        box.innerHTML = sectionHead("장소") + `<div class="list">${top.map((pl, i) => `<button class="row" data-pi="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>`;
+        box.querySelectorAll("button[data-pi]").forEach((b) => b.addEventListener("click", () => { st.q = ""; startDirections(top[+b.dataset.pi]); }));
+      });
       // 서는 노선 번호 몇 개(위 12개)와 어느 방면인지(지나는 노선의 다음 정류장, 위 15개): 비슷한 이름이 많을 때 고르기 쉽게
       const smalls = body.querySelectorAll("#homestops .row small");
       const info = r.map(() => ({ n: null, t: null }));
