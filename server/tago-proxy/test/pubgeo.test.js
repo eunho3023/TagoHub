@@ -396,3 +396,14 @@ test("/w/pub/where: 브이월드가 늦으면 기다리지 않고 SGIS 주소, �
   fail();
   await new Promise((r) => setTimeout(r, 10));
 });
+
+test("장소: 지도 가운데가 있으면 둘레 20km 도 같이 찾아 가까운 곳이 먼저 (전국에 많은 이름)", async () => {
+  const f = async (u) => {
+    const near = new URL(String(u)).searchParams.has("bbox");
+    const body = near ? vw([item("롯데하이마트 둔산점", "가전", 127.38, 36.35)]) : vw([item("하이마트 울산점", "가전", 129.3, 35.5), item("하이마트 군산점", "가전", 126.7, 35.97)]);
+    return new Response(JSON.stringify(body), { status: 200 });
+  };
+  const j = await (await handlePub(new Request("https://x/"), new URL("https://x/w/pub/place?q=하이마트&x=127.385&y=36.351"), { VWORLD_KEY: "vk" }, ctx, { fetcher: f })).json();
+  assert.equal(j.places[0].name, "롯데하이마트 둔산점");
+  assert.equal(j.places.length, 3);
+});

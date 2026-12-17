@@ -106,12 +106,13 @@ export function vworldPlaces(body, query, near, { transit = true } = {}) {
     if (!transit && isTransit) continue;
     out.push({ name, address: a.road || a.parcel || null, lat, lng, category, transit: isTransit });
   }
-  const rank = (p) => {
-    const n = p.name.replace(/\s+/g, "");
-    return (n === q ? 0 : n.startsWith(q) ? 1 : 2) * 2 + (p.transit ? 0 : 1);
-  };
   const dist = (p) => (near ? meters(p.lat, p.lng, near[0], near[1]) : 0);
-  return out.map((p, i) => ({ p, i, r: rank(p), d: dist(p) }))
+  // 이름이 꼭 맞는 곳 → (지도 가운데가 있으면) 20km 안 → 이름이 검색어로 시작 → 나머지. 멀리 있는 "하이마트 군산점"보다 가까운 "롯데하이마트 둔산점" (2026-12-17)
+  const rank = (p, d) => {
+    const n = p.name.replace(/\s+/g, "");
+    return (n === q ? 0 : near && d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (p.transit ? 0 : 1);
+  };
+  return out.map((p, i) => { const d = dist(p); return { p, i, r: rank(p, d), d }; })
     .sort((x, y) => x.r - y.r || (near ? x.d - y.d : x.i - y.i))
     .map(({ p }) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, category: p.category }));
 }
@@ -342,18 +343,21 @@ export function pubRequest(pathname, search) {
     const r = +p.get("r");
     const box = at && r >= 0.5 && r <= 20 ? boxAround(at[0], at[1], r) : null;
     return {
-      cacheKey: "place?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
+      cacheKey: "place2?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get) {
         let failed = null;
-        const ask = (query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(box ? { bbox: box } : {}) }, env.VWORLD_KEY))
+        const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))
           .catch((e) => { failed = String((e && e.message) || e).slice(0, 60); return null; });
-        const body = await ask(q);
+        // 지도 가운데가 있으면 그 둘레 20km 도 같이 찾음: 전국에 많은 이름("하이마트")은 전국 30곳에 가까운 곳이 안 들어 있었음 (2026-12-17)
+        const [body, around] = await Promise.all([ask(q), at && !box ? ask(q, boxAround(at[0], at[1], 20)) : null]);
         // 브이월드가 답을 못 함(오류) → 빈 결과는 5분만 저장 (브이월드가 돌아오면 바로). 까닭(HTTP 상태 등)을 함께
         if (!body) return { src: "vworld", places: [], vwerr: failed, short: true };
         const err = vwError(body);
         if (err) return { src: "vworld", places: [], vwerr: err, short: true };
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
-        let places = vworldPlaces(body, q, at).slice(0, 15);
+        // 둘레 결과를 앞에 두고 합쳐 정리 (이름이 꼭 맞는 곳이 먼저, 그다음 가까운 순)
+        const both = vwItems(around).length ? { response: { status: "OK", result: { items: [...vwItems(around), ...vwItems(body)] } } } : body;
+        let places = vworldPlaces(both, q, at).slice(0, 15);
         // 띄어 쓴 검색어("스타벅스 강남")를 못 찾음 → 붙여서, 그래도 없으면 가장 긴 낱말로 찾아 나머지 낱말이 든 곳만 (카카오 대신, 2026-12-01)
         for (const again of retryQueries(q)) {
           if (places.length) break;
