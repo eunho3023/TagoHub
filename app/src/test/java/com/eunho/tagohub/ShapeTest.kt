@@ -207,7 +207,18 @@ class ShapeTest {
         // 순환: 첫·끝 정류장이 같은 자리여도 선이 그대로
         val loop = listOf(LatLng(35.8, 127.1000), LatLng(35.8, 127.1020), LatLng(35.802, 127.1020), LatLng(35.802, 127.1000), LatLng(35.8, 127.1000))
         assertEquals(5, Shapes.trimToStops(loop, LatLng(35.8, 127.1000), LatLng(35.8, 127.1000)).size)
-        // 정류장이 선에서 멀면 그대로
-        assertEquals(line, Shapes.trimToStops(line, LatLng(35.81, 127.1010), LatLng(35.8001, 127.1030)))
+        // 첫 정류장이 선에서 멀면(1km) 끝만 자름
+        val one = Shapes.trimToStops(line, LatLng(35.81, 127.1010), LatLng(35.8001, 127.1030))
+        assertEquals(127.1000, one.first().lng, 1e-9)
+        assertEquals(127.1030, one.last().lng, 1e-9)
+        // 둘 다 멀면 그대로
+        assertEquals(line, Shapes.trimToStops(line, LatLng(35.81, 127.1010), LatLng(35.81, 127.1030)))
+        // 정류장이 길에서 90m 떨어져 있어도 자름
+        assertEquals(127.1030, Shapes.trimToStops(line, LatLng(35.8001, 127.1010), LatLng(35.8008, 127.1030)).last().lng, 1e-9)
+        // 시작점이 고리 중간인 순환 노선: 정류장 대부분이 빠지면 그대로 (전주 49번)
+        val ring = listOf(LatLng(35.804, 127.104), LatLng(35.804, 127.100), LatLng(35.8, 127.100), LatLng(35.8, 127.102), LatLng(35.7995, 127.102), LatLng(35.8, 127.1021), LatLng(35.8, 127.104), LatLng(35.804, 127.104))
+        val ringStops = listOf(LatLng(35.7995, 127.102), LatLng(35.802, 127.104), LatLng(35.804, 127.102), LatLng(35.802, 127.100), LatLng(35.7995, 127.102))
+        assertEquals(ring, Shapes.trimToStops(ring, ringStops[0], ringStops[4], stops = ringStops))
+        assertTrue(Shapes.trimToStops(ring, ringStops[0], ringStops[4]).size < ring.size)
     }
 }
