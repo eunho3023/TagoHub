@@ -80,19 +80,26 @@ export async function handleLog(request, url, env, ctx) {
 // ── 웹 버전 (토큰 없음) ──
 const WEB_HEAD = { "Access-Control-Allow-Origin": "*", "Content-Type": "application/json; charset=utf-8" };
 
-/** GET /w/log/stop?node=A&node=B (같은 자리 정류장 4개까지) → {routes: {노선 id: [분...]}} 최근 6주. 5분 저장 */
+/**
+ * GET /w/log/stop?node=A&node=B (같은 자리 정류장 4개까지)[&route=R1&route=R2 …(60개까지)] → {routes: {노선 id: [분...]}} 최근 6주.
+ * 노선을 주면 기본 키(노선·정류장·분)로 그 노선만 찾아 가벼움 (전주 정류장 하나 314줄). 안 주면 표 전체를 훑음(30만 줄)이라
+ * 5분 저장, 노선을 주면 15초마다 새로 볼 수 있게 10초 저장 (웹 시간표 15초 새로고침, 2026-12-17)
+ */
 export async function handleWebLog(url, env) {
   if (!env.DB) return new Response(JSON.stringify({ routes: {} }), { headers: WEB_HEAD });
   const nodes = [...new Set(url.searchParams.getAll("node"))].filter((n) => ID.test(n)).slice(0, 4);
   if (!nodes.length) return new Response(JSON.stringify({ error: "bad id" }), { status: 400, headers: WEB_HEAD });
+  const want = [...new Set(url.searchParams.getAll("route"))].filter((n) => ID.test(n)).slice(0, 60);
   await ensureTable(env.DB);
   const oldest = Math.floor(Date.now() / 60000) - KEEP_DAYS * 1440;
-  const rows = await env.DB.prepare(
-    `SELECT route_id, minute FROM hits WHERE node_id IN (${nodes.map(() => "?").join(",")}) AND minute >= ? ORDER BY minute LIMIT 20000`,
-  ).bind(...nodes, oldest).all();
+  const q = (xs) => xs.map(() => "?").join(",");
+  const rows = await env.DB.prepare(want.length
+    ? `SELECT route_id, minute FROM hits WHERE route_id IN (${q(want)}) AND node_id IN (${q(nodes)}) AND minute >= ? ORDER BY minute LIMIT 20000`
+    : `SELECT route_id, minute FROM hits WHERE node_id IN (${q(nodes)}) AND minute >= ? ORDER BY minute LIMIT 20000`,
+  ).bind(...want, ...nodes, oldest).all();
   const routes = {};
   for (const r of rows.results || []) (routes[r.route_id] ||= []).push(r.minute);
-  return new Response(JSON.stringify({ routes }), { headers: { ...WEB_HEAD, "Cache-Control": "public, max-age=300" } });
+  return new Response(JSON.stringify({ routes }), { headers: { ...WEB_HEAD, "Cache-Control": "public, max-age=" + (want.length ? 10 : 300) } });
 }
 
 // ── 정류장 사이 실제 소요시간 (2026-12-17) ──

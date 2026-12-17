@@ -486,8 +486,23 @@ export function stopTable(root, p) {
       return `<span class="tt ${today && r.m < nowMin ? "muted" : ""}" title="${esc(r.sum && r.sum.fixed ? "고친 시간표 출발 시각 + 이 정류장까지 걸리는 시간" : tip)}"><b>${r.sum && r.sum.fixed ? "✎" : r.est && !r.sum.deps ? "~" : ""}${hhmm(r.m)}</b> <span class="badge" style="background:${busColor(r.s.type)}">${esc(r.s.no)}</span></span>`;
     }).join(" ")}</span></div>`).join("")}</div>`;
     root.innerHTML = html;
-    if (today) root.querySelector(`.tt:not(.muted)`)?.scrollIntoView({ block: "center" });
+    // 지금 시각 쪽으로 옮기는 건 요일·탭을 바꿨을 때만 (15초 새로고침 때마다 보던 자리에서 튀지 않게)
+    const at = view + day;
+    if (today && scrolledAt !== at) root.querySelector(`.tt:not(.muted)`)?.scrollIntoView({ block: "center" });
+    scrolledAt = at;
   };
+  let scrolledAt = null;
+  // 15초마다 새로고침 (사용자 요청 2026-12-17): 지난 운행 기록을 다시 받고, 계획 시각은 지난 시각 흐리게를 다시 그림.
+  // 다른 탭·앱을 보는 동안은 쉼, 고치는 중에는 다시 그리지 않음
+  const tick = setInterval(async () => {
+    if (!alive || document.hidden || !stop || !sums || fixing) return;
+    if (view === "log") {
+      const l = await B.stopLog(stop, sums.map((s) => s.id), true).catch(() => null);
+      if (!alive) return;
+      if (l) { log = l; failed = false; }
+    }
+    if (!fixing) draw();
+  }, 15000);
   (async () => {
     draw();
     if (!stop && p.lat) stop = await B.stopAt(p.id, +p.lat, +p.lng).catch(() => null);
@@ -500,7 +515,9 @@ export function stopTable(root, p) {
       draw();
       Promise.all(v.filter((rt) => !plans.has(rt.id)).map((rt) => B.plannedFor(stop, rt).then((x) => { if (x) plans.set(rt.id, x); }).catch(() => null))).then(draw);
     };
-    const [l, s] = await Promise.all([B.stopLog(stop).catch(() => null), B.stopRoutes(stop, { onNewer }).catch(() => [])]);
+    // 노선 목록을 먼저 받고 그 노선들로 기록을 물음 (서버가 표 전체를 훑지 않게)
+    const s = await B.stopRoutes(stop, { onNewer }).catch(() => []);
+    const l = await B.stopLog(stop, s.map((x) => x.id)).catch(() => null);
     if (l == null) failed = true;
     log = l || {}; sums = s;
     draw();
@@ -508,7 +525,7 @@ export function stopTable(root, p) {
     await Promise.all(sums.map((rt) => B.plannedFor(stop, rt).then((x) => { if (x) plans.set(rt.id, x); }).catch(() => null)));
     draw();
   })();
-  return () => { alive = false; };
+  return () => { alive = false; clearInterval(tick); };
 }
 
 // ── 노선 화면 ──

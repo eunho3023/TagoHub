@@ -136,3 +136,16 @@ test("/w/log/segs: 3번 넘게 잰 정류장 쌍만, 1시간 저장", async () =
   assert.deepEqual(asked.a, ["DGB3000402001", 3]);
   assert.equal((await handleSegs(new URL("https://x/w/log/segs?route=<x>"), env)).status, 400);
 });
+
+test("웹 정류장 기록 읽기: 노선을 주면 기본 키로 그 노선만 찾고(표 전체를 안 훑음) 10초 저장, 안 주면 예전처럼 5분", async () => {
+  let asked;
+  const db = { prepare: (sql) => ({ run: async () => {}, bind: (...a) => ({ all: async () => { asked = { sql, a }; return { results: [{ route_id: "R1", minute: 10 }] }; } }) }) };
+  const r = await handleWebLog(new URL("https://x/w/log/stop?node=N1&route=R1&route=R2&route=bad%20id&t=5"), { DB: db });
+  assert.deepEqual((await r.json()).routes, { R1: [10] });
+  assert.match(asked.sql, /route_id IN \(\?,\?\) AND node_id IN \(\?\)/);
+  assert.deepEqual(asked.a.slice(0, 3), ["R1", "R2", "N1"]);
+  assert.match(r.headers.get("Cache-Control"), /max-age=10$/);
+  const old = await handleWebLog(new URL("https://x/w/log/stop?node=N1"), { DB: db });
+  assert.doesNotMatch(asked.sql, /route_id IN/);
+  assert.match(old.headers.get("Cache-Control"), /max-age=300$/);
+});

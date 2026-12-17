@@ -1070,10 +1070,15 @@ export function routeInfo(id, city) {
 }
 
 // ── 정류장 시간표 (지난 운행 기록: 앱·웹이 본 버스가 이 정류장에 도착한 시각, 최근 6주) ──
-/** 이 정류장(같은 자리 정류장 포함)의 기록 {노선 id: [분(1970년부터)...]} */
-export async function stopLog(stop) {
+/**
+ * 이 정류장(같은 자리 정류장 포함)의 기록 {노선 id: [분(1970년부터)...]}.
+ * routeIds(이 정류장 노선)를 주면 서버가 그 노선만 찾아 가볍고, fresh 면 브라우저 저장을 건너뜀 (15초 새로고침)
+ */
+export async function stopLog(stop, routeIds = null, fresh = false) {
   const ids = [stop, ...(await sameSpot(stop))].map((s) => s.id).slice(0, 4);
-  return (await getJson("w/log/stop?" + ids.map((i) => "node=" + encodeURIComponent(i)).join("&"))).routes || {};
+  const rs = [...new Set((routeIds || []).flatMap((r) => [r, currentId(r), legacyId(r)]))].slice(0, 60);
+  const qs = [...ids.map((i) => "node=" + encodeURIComponent(i)), ...rs.map((r) => "route=" + encodeURIComponent(r)), ...(fresh ? ["t=" + Math.floor(Date.now() / 15000)] : [])];
+  return (await getJson("w/log/stop?" + qs.join("&"))).routes || {};
 }
 const KST_MIN = 9 * 60, CLUSTER_MIN = 5, SAME_PASS_MIN = 3;
 /** 1970년부터 날 수 → 요일 (월 1 … 일 7). 1970-01-01 은 목요일 */
