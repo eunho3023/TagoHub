@@ -130,7 +130,8 @@ fun SearchPage(
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
-    var query by rememberSaveable { mutableStateOf("") }
+    // 검색 결과 보기 중에 다시 열면 그 검색어부터
+    var query by rememberSaveable { mutableStateOf(vm.searchView.value?.q.orEmpty()) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var tab by rememberSaveable { mutableStateOf(RecentTab.All) }
     val focus = remember { FocusRequester() }
@@ -164,17 +165,39 @@ fun SearchPage(
                 SearchBox(
                     query, { query = it; if (it.isNotEmpty()) category = null }, "장소·주소·버스·지하철 검색",
                     Modifier.weight(1f),
+                    // 키보드 검색: 검색 화면을 닫고 지도 위 결과 보기 (장소·노선·정류장 탭, 지도 핀)
                     onSearch = {
                         if (query.isNotBlank()) {
                             RecentItems.add(RecentItem.query(query, now()))
-                            vm.searchBus(query)
+                            SearchHistory.add(query)
+                            vm.openSearch(query)
+                            onClose()
                         }
                     },
                     focusRequester = focus,
                 )
             }
             if (query.isNotBlank()) {
-                LazyColumn(Modifier.fillMaxSize()) { item { SearchResults(vm, SearchScope.All, query, picked) } }
+                LazyColumn(Modifier.fillMaxSize()) {
+                    // 맨 위: 「검색어」 검색 결과 보기 (카카오맵·네이버 지도처럼 지도에서 탭·핀으로)
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                RecentItems.add(RecentItem.query(query, now())); SearchHistory.add(query)
+                                vm.openSearch(query); onClose()
+                            }.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(10.dp))
+                            Text("「${query.trim()}」 검색 결과 보기", Modifier.weight(1f), fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("지도에서", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    item { SearchResults(vm, SearchScope.All, query, picked) }
+                }
                 return@Column
             }
             CategoryRow(category) { category = if (category == it) null else it }

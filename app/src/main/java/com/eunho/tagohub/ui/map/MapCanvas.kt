@@ -21,7 +21,7 @@ data class ItsCctvPin(val id: String, val title: String, val lat: Double, val ln
 /** 실시간 신호가 오는 교차로(서울·울산), 또는 [plan] 이면 신호 운영계획만 있는 교차로(인천·대구) */
 data class LiveSignalPin(val id: String, val name: String, val lat: Double, val lng: Double, val plan: Boolean = false)
 /** 분류 단추(음식점·카페 …) 결과 점. [label] 이면 이름표도 (가까운 15곳) */
-data class PlaceMark(val key: String, val name: String, val glyph: String, val lat: Double, val lng: Double, val label: Boolean)
+data class PlaceMark(val key: String, val name: String, val glyph: String, val lat: Double, val lng: Double, val label: Boolean, val color: Int = 0xFFE5483F.toInt())
 
 data class ItsRoadFeaturePin(val id: String, val layer: String, val title: String, val lat: Double, val lng: Double, val path: List<LatLng>? = null)
 /**

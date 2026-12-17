@@ -150,7 +150,18 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
         settled = query
         if (scope != SearchScope.Subway && !query.any(Char::isDigit)) vm.searchBus(query)
     }
-    DisposableEffect(Unit) { onDispose { vm.clearBusSearch() } }
+    // 검색 결과 보기(지도 위 탭)로 넘어가면 그 검색은 그대로 둠. 다른 말을 쳤다가 닫았으면 결과 보기 검색어로 다시
+    DisposableEffect(Unit) {
+        onDispose {
+            val v = vm.searchView.value
+            if (v == null) vm.clearBusSearch() else if (vm.busQuery != v.q) vm.searchBus(v.q)
+        }
+    }
+    // 거리(지도 가운데에서): 장소·정류장 줄에 "1.2km", 정류장은 가까운 순
+    val center = remember { vm.viewCenter() }
+    fun far(lat: Double?, lng: Double?): Int? = if (center == null || lat == null || lng == null) null
+        else com.eunho.tagohub.core.Geo.meters(center.first, center.second, lat, lng).toInt()
+    fun farText(m: Int?): String? = m?.let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" }
 
     Column(Modifier.fillMaxWidth()) {
         progress?.let { (done, total) ->
@@ -176,7 +187,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                     Column(Modifier.weight(1f)) {
                         Text(pl.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                         Text(
-                            listOfNotNull(pl.category, pl.address).joinToString(" · "),
+                            listOfNotNull(farText(far(pl.lat, pl.lng)), pl.category, pl.address).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -215,9 +226,10 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                     }
                     if (r.value.stops.isNotEmpty()) {
                         SectionHeader("정류장 ${r.value.stops.size}")
-                        r.value.stops.take(30).forEach { st ->
+                        val near = remember(r.value.stops) { r.value.stops.sortedBy { far(it.lat, it.lng) ?: Int.MAX_VALUE } }
+                        near.take(30).forEach { st ->
                             val dir by produceState<String?>(null, st.nodeId) { value = vm.stopDirection(st.nodeId)?.let { "$it 방면" } }
-                            StopListRow(st, dir, names[st.cityCode], vm.stopNumbers(st)) { actions.onStop(st) }
+                            StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) }
                         }
                     }
                     r.value.warning?.let { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
