@@ -364,5 +364,35 @@ export function applySegFixes(line, stops = [], fixes = SEG_FIXES) {
 
 /** 그리기 전 다듬기 (정류장 사이 길 고치기를 끼우고, 골목 들르기 없애고, 곧은 길 펴고, 모서리 둥글게). [stops]: 노선 정류장 [[위도, 경도, 이름, id]...] */
 export function tidyRoad(line, stops = []) {
-  return line && line.length >= 2 ? roundCorners(straighten(despike(applySegFixes(line, stops), stops), stops)) : line;
+  if (!line || line.length < 2) return line;
+  const out = roundCorners(straighten(despike(applySegFixes(line, stops), stops), stops));
+  return stops.length >= 2 ? trimToStops(out, stops[0], stops[stops.length - 1]) : out;
+}
+
+/**
+ * 노선 선을 첫 정류장 ~ 끝 정류장 사이로 자름 (기종점 정류장을 지나 차고지 쪽으로 더 그려지던 선, 2026-12-17 사용자 지적).
+ * 첫 정류장은 앞에서부터, 끝 정류장은 뒤에서부터 처음 maxM 안에 드는 곳(그 둘레에서 가장 가까운 선분)에 붙여 자름 —
+ * 순환 노선처럼 첫·끝 정류장이 같은 자리여도 앞뒤를 헷갈리지 않음. 못 찾거나 순서가 어긋나면 그대로. 앱 Shapes.trimToStops 와 같음
+ */
+export function trimToStops(line, first, last, maxM = 60) {
+  if (!line || line.length < 2 || !first || !last) return line;
+  const foot = (i, p) => {
+    const a = line[i], b = line[i + 1];
+    const kx = 111320 * Math.cos((p[0] * Math.PI) / 180), ky = 110540;
+    const ax = (a[1] - p[1]) * kx, ay = (a[0] - p[0]) * ky, bx = (b[1] - p[1]) * kx, by = (b[0] - p[0]) * ky;
+    const dx = bx - ax, dy = by - ay, l = dx * dx + dy * dy;
+    const t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+    return { pt: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], d: Math.hypot(ax + t * dx, ay + t * dy), t };
+  };
+  const n = line.length - 1;
+  let a = -1;
+  for (let i = 0; i < n; i++) if (foot(i, first).d <= maxM) { a = i; break; }
+  let b = -1;
+  for (let i = n - 1; i >= 0; i--) if (foot(i, last).d <= maxM) { b = i; break; }
+  if (a < 0 || b < 0) return line;
+  while (a + 1 < n && foot(a + 1, first).d < foot(a, first).d) a++;
+  while (b - 1 >= 0 && foot(b - 1, last).d < foot(b, last).d) b--;
+  const fa = foot(a, first), fb = foot(b, last);
+  if (b < a || (a === b && fb.t <= fa.t)) return line;
+  return [fa.pt, ...line.slice(a + 1, b + 1), fb.pt];
 }

@@ -3904,7 +3904,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val all = located(d)
         val t = RouteDirections.splitIndex(all, d.routeNo)
-        val base = d.shape.value?.takeIf { it.size >= 2 } ?: all.map { LatLng(it.lat!!, it.lng!!) }
+        // 노선 선은 첫 정류장 ~ 끝 정류장 사이만 (기종점을 지나 차고지 쪽으로 더 그려지지 않게)
+        val shape = d.shape.value?.takeIf { it.size >= 2 }?.let { s ->
+            if (all.size >= 2) Shapes.trimToStops(s, LatLng(all.first().lat!!, all.first().lng!!), LatLng(all.last().lat!!, all.last().lng!!)) else s
+        }
+        val base = shape ?: all.map { LatLng(it.lat!!, it.lng!!) }
         val parts = if (t != null && base.size >= 2) {
             val idx = Shapes.stopIndices(base, all.map { LatLng(it.lat!!, it.lng!!) })
             val k = idx[t]
@@ -3914,7 +3918,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             busRouteColor(d.routeType).toArgb(),
             // part: 회차점까지는 0(앞 선), 그 뒤는 1(뒤 선) — 점을 자기 방향 선 위에 붙이는 데 씀
             all.mapIndexed { i, s -> RoutePin(s.nodeId, s.name, s.lat!!, s.lng!!, s.nodeId == d.focusNodeId, if (t != null && i > t) 1 else 0, fixed = com.eunho.tagohub.data.MapEdits.stop(s.nodeId) != null) },
-            d.shape.value,
+            shape,
             parts,
             // 패널에서 고른 방향은 진하게, 반대 방향은 흐리게
             if (parts != null) d.dir.value else null,

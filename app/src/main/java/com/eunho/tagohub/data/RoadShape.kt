@@ -527,6 +527,36 @@ object Shapes {
     }
 
     /**
+     * 노선 선을 첫 정류장 ~ 끝 정류장 사이로 자름 (기종점 정류장을 지나 차고지 쪽으로 더 그려지던 선, 2026-12-17 사용자 지적).
+     * 첫 정류장은 앞에서부터, 끝 정류장은 뒤에서부터 처음 [maxM] 안에 드는 곳(그 둘레에서 가장 가까운 선분)에 붙여 자름 —
+     * 순환 노선처럼 첫·끝 정류장이 같은 자리여도 앞뒤를 헷갈리지 않음. 못 찾거나 순서가 어긋나면 그대로
+     */
+    fun trimToStops(line: List<LatLng>, first: LatLng, last: LatLng, maxM: Double = 60.0): List<LatLng> {
+        if (line.size < 2) return line
+        // 선분 i 위에서 p 에 가장 가까운 점과 거리, 선분 안 위치(0~1)
+        fun foot(i: Int, p: LatLng): Triple<LatLng, Double, Double> {
+            val a = line[i]; val b = line[i + 1]
+            val kx = 111_320.0 * Math.cos(Math.toRadians(p.lat)); val ky = 110_540.0
+            val ax = (a.lng - p.lng) * kx; val ay = (a.lat - p.lat) * ky; val bx = (b.lng - p.lng) * kx; val by = (b.lat - p.lat) * ky
+            val dx = bx - ax; val dy = by - ay; val l = dx * dx + dy * dy
+            val t = if (l > 0) (-(ax * dx + ay * dy) / l).coerceIn(0.0, 1.0) else 0.0
+            return Triple(LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t), Math.hypot(ax + t * dx, ay + t * dy), t)
+        }
+        // 첫 정류장: 앞에서부터 처음 maxM 안에 드는 선분, 그 뒤로 더 가까워지면 거기까지
+        var a = (0 until line.lastIndex).firstOrNull { foot(it, first).second <= maxM } ?: return line
+        while (a + 1 < line.lastIndex && foot(a + 1, first).second < foot(a, first).second) a++
+        var b = (line.lastIndex - 1 downTo 0).firstOrNull { foot(it, last).second <= maxM } ?: return line
+        while (b - 1 >= 0 && foot(b - 1, last).second < foot(b, last).second) b--
+        val fa = foot(a, first); val fb = foot(b, last)
+        if (b < a || (a == b && fb.third <= fa.third)) return line
+        val out = ArrayList<LatLng>(b - a + 3)
+        out += fa.first
+        for (i in a + 1..b) out += line[i]
+        out += fb.first
+        return out
+    }
+
+    /**
      * 노선 모양에서 두 정류장 사이 구간만 잘라내기 (카카오 경로를 못 받은 구간을 지역 공식 모양으로 채울 때).
      * 두 정류장이 모양 곁(maxM 안)에 있고 순서가 맞아야 함. 아니면 null.
      */

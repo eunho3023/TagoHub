@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { despike, roundCorners, tidyRoad, straighten } from "../site/js/roadline.js";
+import { despike, roundCorners, tidyRoad, straighten, trimToStops } from "../site/js/roadline.js";
 
 // 큰길: 서쪽에서 동쪽으로 (a → b → c)
 const a = [35.80, 127.10], b = [35.80, 127.1010], c = [35.80, 127.1020], e = [35.80, 127.1035];
@@ -125,4 +125,17 @@ test("곧은 길 펴기: 시골길의 완만한 굽이·회전교차로·터미�
   const visit = [];
   for (let x = 0; x <= 400; x += 15) visit.push(at(x, x >= 180 && x <= 240 ? [0, 8, 12, 8, 0][Math.round((x - 180) / 15)] : 0));
   assert.ok(straighten(visit, [[...at(210, 18), "임실터미널"]]).some((p) => yOf(p) > 10));
+});
+
+test("노선 선은 첫 정류장 ~ 끝 정류장 사이만 (기종점을 지나 차고지 쪽으로 더 그리지 않음, 앱 Shapes.trimToStops 와 같음)", () => {
+  // 서→동 직선 1km 남짓, 정류장은 가운데 두 곳 (127.1010, 127.1030)
+  const line = [[35.8, 127.1000], [35.8, 127.1020], [35.8, 127.1040]];
+  const out = trimToStops(line, [35.8001, 127.1010], [35.8001, 127.1030]);
+  assert.equal(out.length, 3);
+  assert.ok(Math.abs(out[0][1] - 127.1010) < 1e-9 && Math.abs(out[2][1] - 127.1030) < 1e-9);
+  // 순환(첫·끝 정류장이 같은 자리): 처음과 끝을 각각 앞·뒤에서 찾아 선이 그대로 남음
+  const loop = [[35.8, 127.1000], [35.8, 127.1020], [35.802, 127.1020], [35.802, 127.1000], [35.8, 127.1000]];
+  assert.equal(trimToStops(loop, [35.8, 127.1000], [35.8, 127.1000]).length, 5);
+  // 정류장이 선에서 멀면 그대로
+  assert.deepEqual(trimToStops(line, [35.81, 127.1010], [35.8001, 127.1030]), line);
 });
