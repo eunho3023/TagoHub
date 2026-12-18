@@ -83,7 +83,12 @@ class JeonjuRepository(private val api: JeonjuApi) {
     private suspend fun rows(call: suspend () -> String): List<Row> = gate.withPermit { JeonjuXml.parse(call()) }
 
     suspend fun arrivals(stopTagoId: String) = run {
-        rows { api.arrivals(Jeonju.std(stopTagoId)) }.map(JeonjuMappers::arrival).sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
+        val now = System.currentTimeMillis()
+        rows { api.arrivals(Jeonju.std(stopTagoId)) }.map { r ->
+            val a = JeonjuMappers.arrival(r)
+            val bus = r.str("bidNo")
+            a.copy(arrSeconds = JeonjuClock.hold(if (bus == null) null else "$stopTagoId|$bus", a.prevStops, a.arrSeconds, now))
+        }.sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
     }
 
     /** 노선 정류장 + 버스 위치 (매번 새로). 정류장 목록만 필요하면 [routeStopRows] */

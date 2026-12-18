@@ -325,3 +325,30 @@ object TripPlanner {
             .take(n)
     }
 }
+
+/**
+ * 전주 도착 시간을 이어 셈 (2026-12-18 사용자: 앱에서 이미 도착한 버스가 "1분 28초"). 전주시 RTime 은 버스가 정류장을 옮길 때만 바뀜
+ * (62번 "남부시장 · 1정류장 전 · 153초"가 1분 40초 넘게 그대로였다가 목록에서 빠짐). 정류장 화면은 새로 받으면 서버 값부터 그리고
+ * ([ArrivalSmoothing.bus] 는 그 뒤에 맞춤), 홈·즐겨찾기는 이어 세는 것이 없어 숫자가 줄지 않았음.
+ * 같은 버스(bidNo)가 남은 정류장·RTime 이 그대로면 처음 본 때부터 지난 초를 뺌. 0 아래로도 셈 (떠난 버스는 목록 규칙이 뺌).
+ * 웹 busdata.js holdClock 과 같음
+ */
+object JeonjuClock {
+    private data class Seen(val stops: Int?, val sec: Int, val at: Long)
+    private val seen = HashMap<String, Seen>()
+
+    @Synchronized
+    fun hold(key: String?, stops: Int?, sec: Int?, now: Long): Int? {
+        if (key == null || sec == null) return sec
+        val v = seen[key]
+        if (v == null || v.stops != stops || v.sec != sec) {
+            if (seen.size > 2000) seen.entries.removeAll { now - it.value.at > 1_800_000 }
+            seen[key] = Seen(stops, sec, now)
+            return sec
+        }
+        return sec - ((now - v.at) / 1000).toInt()
+    }
+
+    @Synchronized
+    fun clear() = seen.clear()
+}
