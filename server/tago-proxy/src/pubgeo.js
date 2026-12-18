@@ -738,9 +738,10 @@ export function storesMatching(stores, query) {
  * - 한 쪽을 300곳으로 작게, 3쪽씩 차례로 (한꺼번에 부르면 공공데이터포털이 429)
  * - 받은 쪽은 쪽마다 하루 저장 → 검색할수록 그 동네 저장분이 쌓여 빨라짐
  * - 8초 안에 받은 것으로 먼저 답하고, 나머지 쪽은 뒤에서(ctx.waitUntil) 이어 받음
+ * 쪽은 가게 번호(등록 순)로 나뉘어 최근 등록한 가게(강남역 스타벅스 14곳)가 맨 뒤 쪽에 있음 → 쪽 수 상한을 반경 안 전부가 들어가게 (강남역 500m 7,140곳)
  * 다이소·맥도날드처럼 상가정보에 아예 없는 가게는 못 찾음 (홍대 1km 안 0곳)
  */
-const NAME_RADII = [500, 1000], NAME_ROWS = 300, NAME_PAGES = { 500: 20, 1000: 30 }, AREA_GRID = 0.003, AREA_TTL = 86400, NAME_BUDGET_MS = 8000;
+const NAME_RADII = [500, 1000], NAME_ROWS = 300, NAME_PAGES = { 500: 40, 1000: 60 }, AREA_GRID = 0.003, AREA_TTL = 86400, NAME_BUDGET_MS = 8000;
 export async function storesByName(env, get, q, at, ctx = null, budgetMs = NAME_BUDGET_MS) {
   const end = Date.now() + budgetMs;
   let found = [], seen = "";
