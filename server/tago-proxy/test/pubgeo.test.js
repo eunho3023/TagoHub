@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, storesMatching, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, storesMatching, pagesInTurn, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -442,4 +442,23 @@ test("상가정보 이름 찾기: 앞이 맞는 이름 먼저, 그다음 가까�
   const stores = [{ name: "더스타벅스", dist: 10 }, { name: "스타벅스 B점", dist: 300 }, { name: "스타벅스 A점", dist: 100 }, { name: "이디야", dist: 5 }];
   assert.deepEqual(storesMatching(stores, "스타벅스").map((p) => p.name), ["스타벅스 A점", "스타벅스 B점", "더스타벅스"]);
   assert.deepEqual(storesMatching(stores, " "), []);
+});
+
+test("상가정보 여러 쪽: 3쪽씩 차례로, 실패한 쪽은 한 번 더 (한꺼번에 부르면 429)", async () => {
+  let live = 0, peak = 0;
+  const tried = {};
+  const page = async (n) => {
+    tried[n] = (tried[n] || 0) + 1;
+    live++; peak = Math.max(peak, live);
+    await new Promise((ok) => setTimeout(ok, 5));
+    live--;
+    if (n === 4 && tried[n] === 1) throw new Error("HTTP 429");
+    if (n === 6) throw new Error("HTTP 500");
+    return { n };
+  };
+  const out = await pagesInTurn(page, 6, { wait: 1 });
+  assert.equal(peak <= 3, true);
+  assert.deepEqual(out.map((b) => b && b.n), [2, 3, 4, 5, null, 7]);
+  assert.equal(tried[4], 2);
+  assert.deepEqual(await pagesInTurn(page, 0), []);
 });
