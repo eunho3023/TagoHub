@@ -275,6 +275,15 @@ if (Test-Path (Join-Path $car '2')) {
     Copy-Item $car -Destination (Join-Path $dist 'data') -Recurse -Force
     Write-Host "  자동차 도로망 조각 $(@(Get-ChildItem $car -File -Recurse).Count)개 같이 올림"
 }
+# 대중교통 길찾기 노선망 조각 (국가교통DB 전국 GTFS, pipeline/build_transit.py parse·write → pipeline/cache/transit/tiles, 72개).
+# 없으면 웹이 카카오 대중교통으로 찾음
+$transit = Join-Path $PSScriptRoot '..\..\pipeline\cache\transit\tiles'
+if (Test-Path (Join-Path $transit 'index.json')) {
+    $to = Join-Path $dist 'data\transit'
+    New-Item -ItemType Directory $to -Force | Out-Null
+    Copy-Item (Join-Path $transit '*.json') -Destination $to -Force
+    Write-Host "  대중교통 노선망 조각 $(@(Get-ChildItem $to -File).Count)개 같이 올림"
+}
 # 고속도로 소통 링크 모양 (국가교통정보센터 소통을 칠할 고속국도·도시고속 링크, pipeline/build_ex_links.py → pipeline/cache/ex_links.json)
 $exLinks = Join-Path $PSScriptRoot '..\..\pipeline\cache\ex_links.json'
 if (Test-Path $exLinks) {
