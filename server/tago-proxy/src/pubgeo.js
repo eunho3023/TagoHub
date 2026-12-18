@@ -389,7 +389,8 @@ export function pubRequest(pathname, search) {
         if (!body || vwError(body)) {
           if (flags) await flags.put(downKey, new Response("1", { headers: { "Cache-Control": "public, max-age=300" } })).catch(() => {});
           const places = early ? await early : canName ? await byName() : [];
-          return { src: places.length ? "sdsc" : "vworld", places, vwerr: err, ...(serr ? { serr } : {}), short: true };
+          // 상가정보 저장분은 검색할수록 쌓이므로 결과는 1분만 저장
+          return { src: places.length ? "sdsc" : "vworld", places: [...places], vwerr: err, ...(serr ? { serr } : {}), ...(places.seen ? { sseen: places.seen } : {}), short: canName ? 60 : true };
         }
         if (down && flags) await flags.delete(downKey).catch(() => {});
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
@@ -742,7 +743,7 @@ export function storesMatching(stores, query) {
 const NAME_RADII = [500, 1000], NAME_ROWS = 300, NAME_PAGES = { 500: 20, 1000: 30 }, AREA_GRID = 0.003, AREA_TTL = 86400, NAME_BUDGET_MS = 8000;
 export async function storesByName(env, get, q, at, ctx = null, budgetMs = NAME_BUDGET_MS) {
   const end = Date.now() + budgetMs;
-  let found = [];
+  let found = [], seen = "";
   for (const r of NAME_RADII) {
     const left = end - Date.now();
     if (left <= 0) break;
@@ -750,10 +751,14 @@ export async function storesByName(env, get, q, at, ctx = null, budgetMs = NAME_
     const timer = new Promise((ok) => setTimeout(() => ok(null), left));
     const items = await Promise.race([area.done, timer]);
     if (!items && ctx && ctx.waitUntil) ctx.waitUntil(area.done.catch(() => null));
-    found = storesMatching(sdscStores({ body: { items: items || area.got } }, at[0], at[1]), q);
+    const list = items || area.got;
+    found = storesMatching(sdscStores({ body: { items: list } }, at[0], at[1]), q);
+    seen = `${r}m ${list.length}/${area.got.total || "?"}`;   // 훑은 가게 수/반경 안 전체 (답의 sseen, 덜 받았으면 결과가 모자랄 수 있음)
     if (found.length >= 3 || !items) break;
   }
-  return found.slice(0, 15);
+  const out = found.slice(0, 15);
+  out.seen = seen;
+  return out;
 }
 
 /** 쪽 2..count+1 을 conc 쪽씩 차례로. 실패(429 등)는 잠깐 쉬고 한 번 더, 그래도 안 되면 null */
@@ -787,6 +792,7 @@ async function areaStoresAll(env, get, at, r, got) {
     return p;
   };
   const first = await page(1);
+  got.total = first.total;
   const more = await pagesInTurn(page, Math.max(0, Math.min(NAME_PAGES[r], Math.ceil(first.total / NAME_ROWS)) - 1));
   return [first, ...more].flatMap((p) => (p ? p.items : []));
 }
@@ -812,12 +818,12 @@ export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit
   };
   try {
     const data = await job.run(env, get, ctx);
-    const short = !!data.short;
+    const short = typeof data.short === "number" ? data.short : !!data.short;
     delete data.short;
     // 빈 결과는 짧게 (공공기관이 잠깐 안 될 때 하루 동안 빈 답이 나가지 않게). 서버 저장뿐 아니라 브라우저에 주는 답도
     // (예전엔 브라우저 답에 하루가 붙어 브이월드가 돌아와도 그 브라우저에선 하루 동안 빈 결과였음, 2026-12-02)
     const empty = Array.isArray(data.places) ? !data.places.length : Array.isArray(data.stations) ? !data.stations.length : !data.name && !data.none;
-    const out = new Response(JSON.stringify(data), { headers: { ...HEADERS, "Cache-Control": "public, max-age=" + (short || empty ? 300 : job.ttl), "X-Cache": "MISS" } });
+    const out = new Response(JSON.stringify(data), { headers: { ...HEADERS, "Cache-Control": "public, max-age=" + (typeof short === "number" ? short : short || empty ? 300 : job.ttl), "X-Cache": "MISS" } });
     if (cache) ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
