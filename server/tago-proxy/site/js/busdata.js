@@ -850,15 +850,33 @@ export function jeonjuType(cls, no, start, end) {
   const s = String(start || "").trim();
   return s && s === String(end || "").trim() ? "순환" : "일반";
 }
-/** 전주시 버스정보 정류장 도착 (줄 이름 <list>, RTime 초, RStop 남은 정류장) */
+/**
+ * 전주 도착 시간을 이어 셈 (2026-12-18 사용자 "이미 도착했는데 1분 28초"). 전주시 RTime 은 버스가 정류장을 옮길 때만 바뀜
+ * (62번 "남부시장 · 1정류장 전 · 153초"가 1분 40초 넘게 그대로였다가 목록에서 빠짐). 받을 때마다 그 값부터 다시 세면 줄지 않으니,
+ * 같은 버스(bidNo)가 남은 정류장·RTime 이 그대로면 처음 본 때부터 지난 초를 뺌 (정류장·홈 카드·즐겨찾기 모두).
+ * 0 아래로도 셈: 그대로 다 지나면 passed() 가 뺌 (carryArrivals 와 같은 규칙). 앱은 ArrivalSmoothing.bus 가 같은 일을 함
+ */
+export function holdClock(seen, key, rstop, rtime, now) {
+  if (!key || rtime == null) return rtime;
+  const v = seen.get(key);
+  if (!v || v.rstop !== rstop || v.rtime !== rtime) {
+    if (seen.size > 2000) for (const [k, x] of seen) if (now - x.at > 1800000) seen.delete(k);
+    seen.set(key, { rstop, rtime, at: now });
+    return rtime;
+  }
+  return rtime - Math.floor((now - v.at) / 1000);
+}
+const jeonjuSeen = new Map();
+/** 전주시 버스정보 정류장 도착 (줄 이름 <list>, RTime 초, RStop 남은 정류장, bidNo 버스) */
 async function jeonjuArrivals(id) {
   const x = await getText("w/bus/jeonju/arrival/" + id.slice(3));
+  const now = Date.now();
   return [...new DOMParser().parseFromString(x, "text/xml").getElementsByTagName("list")].map((el) => {
     const r = {};
     for (const c of el.children) r[c.tagName.toLowerCase()] = c.textContent.trim();
     const no = jeonjuNo(r.brtid, r.brtclass);
     return { routeId: "JUB" + (r.brtstdid || ""), routeNo: no, routeType: jeonjuType(r.brtclass, no, ...(r.brtvianame || "").split("->")),
-      vehicleType: r.buslow === "1" ? "저상버스" : null, prevStops: int(r.rstop), arrSeconds: int(r.rtime), city: "35010",
+      vehicleType: r.buslow === "1" ? "저상버스" : null, prevStops: int(r.rstop), arrSeconds: holdClock(jeonjuSeen, r.bidno ? id + "|" + r.bidno : null, int(r.rstop), int(r.rtime), now), city: "35010",
       towards: str((r.brtvianame || "").split("->")[1]), atStop: str(r.viastopname) };
   }).filter((a) => a.routeNo && a.arrSeconds != null);
 }
