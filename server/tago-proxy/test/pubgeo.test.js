@@ -435,7 +435,7 @@ test("장소: 브이월드가 점검·오류면 지도 가운데 둘레 상가�
   const j = await res.json();
   assert.equal(j.src, "sdsc");
   assert.deepEqual(j.places.map((p) => p.name), ["스타벅스 홍대역점", "스타벅스 서교점"]);
-  assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+  assert.equal(res.headers.get("Cache-Control"), "public, max-age=60");
 });
 
 test("상가정보 이름 찾기: 앞이 맞는 이름 먼저, 그다음 가까운 순", () => {
