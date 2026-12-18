@@ -212,6 +212,10 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .brand { display: flex; align-items: center; gap: 10px; }
 .brand b { display: block; font-size: 19px; font-weight: 800; }
 .brand small { font-size: 12px; }
+/* 홈 맨 위 오른쪽 공지 단추: 제목이 길면 말줄임 */
+.notipill { flex: none; display: flex; align-items: center; gap: 6px; max-width: 42%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 12px; cursor: pointer; }
+.notipill b { display: inline; font-size: 12px; font-weight: 700; color: var(--primary); }
+.notipill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .bigsearch { display: flex; align-items: center; gap: 8px; margin-top: 12px; background: var(--sv); border-radius: var(--r-search); padding: 0 12px; color: var(--muted); }
 .bigsearch input { border: 0; background: transparent; padding: 14px 0; }
 .tiles { display: flex; gap: 10px; padding: 18px 16px 0; }

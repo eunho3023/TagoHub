@@ -1,4 +1,4 @@
-// 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 공지.
+// 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장. 공지는 맨 위 로고 줄 오른쪽.
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -41,10 +41,13 @@ export function reset() { st.q = ""; st.done = false; st.tab = null; ChipResults
 export function render(root, _p, ctx) {
   let alive = true;
   root.innerHTML = `<div class="homecard">
-      <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div></div>
+      <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div>
+        <button class="notipill" id="notice" title="공지사항 · 제보"><b>공지</b><span>${esc(latestNotice()?.title || "공지사항")}</span></button></div>
       <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="장소, 정류장 이름·번호, 버스·지하철 노선" value="${esc(st.q)}" autocomplete="off"></label>
     </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div>` : ""}<div id="body"></div>`;
   const body = root.querySelector("#body");
+  // 공지: 홈 맨 위 로고 줄 오른쪽 (사용자 요청 2026-12-18, 전에는 홈 맨 아래)
+  root.querySelector("#notice").addEventListener("click", () => go("notices"));
   const mapSlot = root.querySelector(".home-map");
   let stopMap = null;
   if (mapSlot) { ctx.useMap(mapSlot); stopMap = stopsMap(mapSlot, null); }
@@ -241,8 +244,7 @@ export function render(root, _p, ctx) {
         ${st.nearNote ? `<p class="muted">${esc(st.nearNote)}</p>` : !st.near ? `<p class="muted">"찾기"를 누르면 지금 있는 곳 근처 정류장이 보여요.</p>` : ""}
         ${st.near && st.near.length ? `<div class="card">${st.near.map((s) => { remember(s); return `<button class="crow" ${act(() => go("stop", s.id, { lat: s.lat, lng: s.lng }))}>
             <span class="badge" style="background:var(--primary)">${icon("bus", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${s.no ? "정류장 번호 " + esc(s.no) : ""}</span></button>`; }).join("")}</div>` : ""}
-      </section>
-      <section class="sec"><div class="card"><button class="crow" ${act(() => go("notices"))}><b class="blue">공지</b><span class="grow">${esc(latestNotice()?.title || "공지사항 · 제보")}</span></button></div></section>`;
+      </section>`;
   };
 
   /* ───────── 실시간 도착 카드 ───────── */
