@@ -62,3 +62,6 @@ server/tago-proxy/site/config.js
 
 # wrangler 가 D1 명령 때 만드는 임시 폴더 (어디서 실행했든)
 .wrangler/
+
+# PC판 결과물 (tools/pc/build_pc.ps1)
+/TagoHub-pc/
