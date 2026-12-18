@@ -71,7 +71,7 @@ function snap(links, p) {
 }
 
 /** 이진 힙 (값이 작은 것부터) */
-class Heap {
+export class Heap {
   constructor() { this.k = []; this.v = []; }
   get size() { return this.k.length; }
   push(key, val) {

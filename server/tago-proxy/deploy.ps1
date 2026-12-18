@@ -267,6 +267,14 @@ if (Test-Path $walk) {
     Copy-Item $walk -Destination (Join-Path $dist 'data') -Recurse -Force
     Write-Host "  걷기 도로망 조각 $(@(Get-ChildItem $walk -File).Count)개 같이 올림"
 }
+# 자동차 길찾기 도로망 조각 (국토교통부 표준노드링크, pipeline/build_car_tiles.py → pipeline/cache/car/<층>, 약 4,700개).
+# 없으면 웹·앱이 카카오모빌리티로 찾음
+$car = Join-Path $PSScriptRoot '..\..\pipeline\cache\car'
+if (Test-Path (Join-Path $car '2')) {
+    New-Item -ItemType Directory (Join-Path $dist 'data') -Force | Out-Null
+    Copy-Item $car -Destination (Join-Path $dist 'data') -Recurse -Force
+    Write-Host "  자동차 도로망 조각 $(@(Get-ChildItem $car -File -Recurse).Count)개 같이 올림"
+}
 Copy-Item (Join-Path $pub '_headers') -Destination $dist -Force
 # 표 자료(.tsv·.csv)는 text/plain 으로: Cloudflare 는 tsv·csv 를 압축하지 않아 원래 크기 그대로 나갔음
 # (지하철 열차 metro_trains.tsv 1.7MB → 압축 0.5MB, 기차 시간표 0.34MB → 0.07MB, 2026-12-08). 파일마다 한 줄씩 (Pages 규칙 100개 한도 안)

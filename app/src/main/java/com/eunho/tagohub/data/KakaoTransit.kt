@@ -243,6 +243,8 @@ data class KakaoDriveRoute(
     val taxiWon: Int? = null,
     val guides: List<DriveGuide> = emptyList(),
     val roads: List<DriveRoad> = emptyList(),
+    /** 공공 표준노드링크(CarRouter)로 찾은 길이면 true: 통행료·택시 요금 없음, 시간은 제한속도로 어림 */
+    val publicData: Boolean = false,
 )
 
 object KakaoDrive {

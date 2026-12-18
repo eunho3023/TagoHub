@@ -225,9 +225,9 @@ class TripController(
             listOf(PlanMode.Car, PlanMode.Walk, PlanMode.Bicycle).filter { it in PlanMode.shown && it !in modeMinutes.value }.forEach { m ->
                 launch {
                     val min = when (m) {
-                        PlanMode.Car -> if (!com.eunho.tagohub.data.KakaoExtra.available) null else {
+                        PlanMode.Car -> run {
                             val opt = com.eunho.tagohub.data.DriveOption.Recommend
-                            val r = runCatching { com.eunho.tagohub.data.KakaoExtra.drive(o, dl, opt, vias).second }.getOrNull()
+                            val r = runCatching { com.eunho.tagohub.data.Drive.route(o, dl, opt, vias).second }.getOrNull()
                             val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + vias.joinToString { "${it.lat},${it.lng}" }
                             if (r != null && modeKey == key) {
                                 if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }
@@ -351,15 +351,11 @@ class TripController(
         val d = dest.value ?: return
         val o = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: center()
         rideJob?.cancel()
-        note.value = "카카오 자동차 길찾기"
+        note.value = "자동차 길찾기"
         rideJob = scope.launch {
             ridePlan.value = Load.Loading
             if (o == null) {
                 ridePlan.value = Load.Fail("출발 위치를 확인할 수 없어요. 출발지를 선택해주세요.")
-                return@launch
-            }
-            if (!com.eunho.tagohub.data.KakaoExtra.available) {
-                ridePlan.value = Load.Fail("카카오 REST API 키가 설정되지 않았어요.")
                 return@launch
             }
             val viaLatLngs = allVias().map { LatLng(it.lat, it.lng) }
@@ -368,7 +364,7 @@ class TripController(
             if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }
             val option = driveOption.value
             val cached = driveAlts.value[option]
-            val (status, route) = if (cached != null) "OK" to cached else tracked { com.eunho.tagohub.data.KakaoExtra.drive(o, LatLng(d.lat, d.lng), option, viaLatLngs) }
+            val (status, route) = if (cached != null) "OK" to cached else tracked { com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), option, viaLatLngs) }
             if (route == null) {
                 ridePlan.value = Load.Fail(
                     when {
@@ -384,7 +380,7 @@ class TripController(
             // 다른 옵션의 경로도 뒤에서 받아 카드에 보여 줌
             com.eunho.tagohub.data.DriveOption.entries.filter { it !in driveAlts.value }.forEach { opt ->
                 scope.launch {
-                    val r = com.eunho.tagohub.data.KakaoExtra.drive(o, LatLng(d.lat, d.lng), opt, viaLatLngs).second
+                    val r = com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), opt, viaLatLngs).second
                     if (r != null && driveAltsKey == altsKey) driveAlts.value = driveAlts.value + (opt to r)
                 }
             }
