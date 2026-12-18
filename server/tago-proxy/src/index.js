@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -21,7 +21,7 @@ import { handleAuth } from "./auth.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
 import { noteUse, useReport } from "./usage.js";
-import { upstreamFetch, handleRelay } from "./krrelay.js";
+import { upstreamFetch, handleRelay, relayUrl } from "./krrelay.js";
 import { countingDb, flushReads } from "./d1count.js";
 
 /** 서버 코드가 받는 길 (나머지는 화면·자료 파일). pages/_routes.json 과 같음 */
@@ -423,16 +423,38 @@ async function cachedJson(request, env, ctx, cacheUrl, upstream, ttl, ok, extraH
   return stored;
 }
 
-/** 웹 고속도로 소통: 전국 구간 소통을 받아 검지기별 등급·속도로 줄여 2분 저장 (proxy.js exFlowCompact) */
+/**
+ * 국가교통정보센터 고속도로 링크 속도 (국내 중계 /itsflow, 2026-12-18). 9443 포트라 중계로만. 못 받으면 null.
+ * 중계가 76MB 를 받아 줄이느라 처음엔 20초쯤 걸려 60초까지 기다림 (중계도 2분 저장)
+ */
+async function itsFlow(env) {
+  const u = itsFlowUrl(env.ITS_API_KEY);
+  const base = u && env.RELAY_KEY ? await relayUrl(env).catch(() => null) : null;
+  if (!base) return null;
+  try {
+    const r = await fetch(base + "/itsflow?u=" + encodeURIComponent(u), { headers: { "X-Relay-Key": env.RELAY_KEY }, signal: AbortSignal.timeout(60000) });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && j.s && Object.keys(j.s).length ? { t: j.t || null, s: j.s, src: "its" } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 웹 고속도로 소통 2분 저장: 국가교통정보센터 링크 속도 먼저 (한국도로공사 실시간 소통이 2026-12-08 부터 16건에서 멈춤),
+ * 못 받으면 예전처럼 한국도로공사 구간 소통을 검지기별 등급·속도로 줄여서 (proxy.js exFlowCompact)
+ */
 async function exFlowWeb(env, ctx) {
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   const cache = caches.default, key = new Request("https://cache.tagohub/ex/flow");
   const hit = await cache.match(key);
   if (hit) { const out = new Response(hit.body, hit); out.headers.set("X-Cache", "HIT"); return out; }
-  if (!env.EX_API_KEY) return new Response("server key missing", { status: 500, headers });
+  const its = await itsFlow(env);
+  if (!its && !env.EX_API_KEY) return new Response("server key missing", { status: 500, headers });
   try {
-    const res = await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env);
-    const body = JSON.stringify(exFlowCompact(await res.text()));
+    const body = its ? JSON.stringify(its)
+      : JSON.stringify(exFlowCompact(await (await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env)).text()));
     const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=120", "X-Cache": "MISS" } });
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;

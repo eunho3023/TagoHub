@@ -528,6 +528,15 @@ export function cctvFreshRequest(search, key) {
  * 웹 지도 공사·사고·통제 (/w/its/event): 국가교통정보센터 돌발상황(eventInfo)을 전국 한 번에 (2026-12-09 잰 것 325건,
  * 그중 절반은 고속도로 "빗길 주의"). 9443 포트라 국내 중계로만. 키는 [key] (서버 비밀 값 ITS_API_KEY). 5분 저장
  */
+/**
+ * 고속도로 소통 (2026-12-18): 국가교통정보센터 소통 전국 (39만 줄·76MB) → 국내 중계 /itsflow 가 받아 고속도로 링크 속도만
+ * {t, s: {링크: 시속}} 로 줄여 줌 (relay.mjs compactItsFlow). 키는 [key] (서버 비밀 값 ITS_API_KEY)
+ */
+export function itsFlowUrl(key) {
+  if (!key || !key.trim()) return null;
+  const p = new URLSearchParams({ apiKey: key.trim(), type: "all", drcType: "all", minX: "124", maxX: "132", minY: "33", maxY: "39", getType: "json" });
+  return "https://openapi.its.go.kr:9443/trafficInfo?" + p;
+}
 export function itsEventRequest(key) {
   if (!key || !key.trim()) return null;
   const p = new URLSearchParams({ apiKey: key.trim(), type: "all", eventType: "all", minX: "124", maxX: "132", minY: "33", maxY: "39", getType: "json" });

@@ -80,3 +80,43 @@ test("고속도로 소통 등급: 속도로 매기고, 차가 몇 대 없으면 
   assert.equal(exFlowGrade({ grade: "2" }), 2);       // 속도 없으면 도로공사 등급
   assert.equal(exFlowGrade(row(0, 0, 0, 0)), 0);
 });
+
+// 국가교통정보센터 링크 속도 (2026-12-18)
+const enc = (pts) => {
+  let out = "", pla = 0, pln = 0;
+  for (const [la, ln] of pts) {
+    const a = Math.round(la * 1e5), b = Math.round(ln * 1e5);
+    for (let d of [a - pla, b - pln]) {
+      let v = d < 0 ? ~(d << 1) : d << 1;
+      while (v >= 0x20) { out += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; }
+      out += String.fromCharCode(v + 63);
+    }
+    pla = a; pln = b;
+  }
+  return out;
+};
+
+test("고속도로 소통(ITS): 링크 속도로 색, 같은 등급 이은 링크는 한 선, 자료 없는 링크는 이웃 등급", async () => {
+  const { decodeLinks, linkSegments, speedGrade } = await import("../site/js/exflow.js");
+  assert.deepEqual([speedGrade(95), speedGrade(55), speedGrade(12), speedGrade(0), speedGrade(undefined)], [1, 2, 3, 0, 0]);
+  const links = decodeLinks({ l: [
+    ["1", "A", "B", enc([[37.0, 127.0], [37.01, 127.0]])],
+    ["2", "B", "C", enc([[37.01, 127.0], [37.02, 127.0]])],
+    ["3", "C", "D", enc([[37.02, 127.0], [37.03, 127.0]])],
+    ["4", "D", "E", enc([[37.03, 127.0], [37.04, 127.0]])],
+    ["9", "X", "Y", enc([[38.5, 128.5], [38.51, 128.5]])],
+  ] });
+  assert.equal(links.length, 5);
+  const box = { s: 36.5, n: 37.5, w: 126.5, e: 127.5 };
+  // 1·2 원활, 3 자료 없음(앞 링크 2 가 원활 → 원활), 4 정체
+  const segs = linkSegments(links, { 1: 90, 2: 88, 4: 20 }, box);
+  assert.equal(segs.length, 2);
+  const green = segs.find((s) => s.grade === 1), red = segs.find((s) => s.grade === 3);
+  assert.equal(green.pts.length, 4);
+  assert.deepEqual(green.pts[0], [37.0, 127.0]);
+  assert.deepEqual(green.pts[3], [37.03, 127.0]);
+  assert.equal(red.pts.length, 2);
+  // 자료가 아예 없으면 아무것도 안 그림 (전국 회색 없음), 앞뒤 자료도 없는 링크는 안 그림
+  assert.deepEqual(linkSegments(links, {}, box), []);
+  assert.equal(linkSegments(links, { 1: 90 }, box).length, 1);
+});
