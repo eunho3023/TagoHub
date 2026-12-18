@@ -40,9 +40,27 @@ test("길찾기: 교차점에서 갈아타 가장 짧은 길, 시간은 걷기 �
   assert.ok(r);
   // 가로 2칸(약 352m) + 세로 1칸(약 222m) 안팎
   assert.ok(r.m > 520 && r.m < 620, String(r.m));
+  // 출발·도착 모두 길 위라 길 없는 연결(gaps)이 없음
   assert.deepEqual(r.pts[0], a);
   assert.deepEqual(r.pts[r.pts.length - 1], b);
+  assert.deepEqual(r.gaps, []);
   assert.equal(r.sec, Math.round(r.m / SPEED.walk));
+});
+
+test("길에서 떨어진 출발·도착(운동장 한가운데 등)은 길 위 가장 가까운 곳까지만 pts, 나머지는 gaps", () => {
+  const links = decodeTile(encodeTile(grid, 730, 2546), 730, 2546);
+  // 가로 길 Y0 에서 북쪽으로 약 33m (세로 길들과는 멂)
+  const a = [Y0 + 0.0003, (X[0] + X[1]) / 2], b = [Y0, X[2]];
+  const r = route(links, a, b, "walk");
+  assert.ok(r);
+  const near = (p, q) => Math.abs(p[0] - q[0]) < 1e-7 && Math.abs(p[1] - q[1]) < 1e-7;
+  const foot = [Y0, (X[0] + X[1]) / 2];
+  assert.ok(near(r.pts[0], foot), String(r.pts[0]));
+  assert.equal(r.gaps.length, 1);
+  assert.deepEqual(r.gaps[0][0], a);
+  assert.ok(near(r.gaps[0][1], foot));
+  // 거리에는 길 없는 연결(약 33m)도 넣음: 길 위 약 270m + 33m
+  assert.ok(r.m > 290 && r.m < 320, String(r.m));
 });
 
 test("길찾기: 같은 길 위 두 점은 그 길을 따라 바로", () => {

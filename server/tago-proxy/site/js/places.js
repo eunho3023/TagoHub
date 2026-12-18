@@ -3,6 +3,7 @@
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE } from "./core.js";
 import { findRide } from "./walkroute.js";
+import { addWalks, walkSteps } from "./transitwalk.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -35,14 +36,14 @@ async function transit(from, to) {
     const p = r.properties || {};
     return {
       totalDistance: +p.totalDistance || 0, totalTime: +p.totalTime || 0, transfers: +p.transfers || 0, fare: p.fare?.value != null ? +p.fare.value : null,
-      steps: (r.steps || []).map((s) => {
+      steps: addWalks((r.steps || []).map((s) => {
         const sp = s.properties || {};
         return {
           type: sp.type, guidance: sp.guidance || null, distance: +sp.distance || 0, time: +sp.time || 0,
           stops: (sp.stops || []).map((x) => x.name).filter(Boolean), vehicles: (sp.vehicles || []).map((x) => x.name).filter(Boolean),
           points: (s.path?.points || []).map((xy) => [parseFloat(xy[1]), parseFloat(xy[0])]).filter((p2) => Number.isFinite(p2[0])),
         };
-      }).filter((s) => s.type),
+      }).filter((s) => s.type), from, to),
     };
   });
   return { status: body.status || "INVALID_RESPONSE", routes };
@@ -91,7 +92,7 @@ async function rideLeg(kind, a, b) {
 async function ride(kind) {
   const legs = await Promise.all(legsOf().map(([a, b]) => rideLeg(kind, a, b)));
   if (legs.some((x) => !x)) return { none: true };
-  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), pub: legs.every((x) => x.src === "pub") };
+  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []), pub: legs.every((x) => x.src === "pub") };
 }
 /** 자동차 (카카오모빌리티, 경유지는 한 번에): {sec, m, toll, taxi, pts} */
 async function car() {
@@ -112,6 +113,8 @@ async function car() {
 const MESSAGES = { EQUAL_POINTS: "출발지와 도착지가 같아요", STARTNODES_NULL: "출발지 근처에 대중교통이 없어요", ENDNODES_NULL: "도착지 근처에 대중교통이 없어요", NO_RESULTS: "대중교통 경로를 찾지 못했어요" };
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
+/** 출발·도착 점과 가장 가까운 길 사이(길이 없는 곳): 옅고 가는 점선 */
+const GAP_LINE = (pts) => ({ pts, color: "#9CA3AF", width: 2, dash: true });
 const stepColor = (t) => (t === "BUS" ? "#2E9E5B" : t === "SUBWAY" ? "#3B7DDD" : t === "VIA" ? "#E08A00" : "#9E9E9E");
 const label = (s) => (s.type === "BUS" ? "버스 " + (s.vehicles[0] || s.guidance || "") : s.type === "SUBWAY" ? s.vehicles[0] || s.guidance || "지하철" : s.type === "VIA" ? "경유 " + s.name : `걷기 ${Math.ceil(s.time / 60)}분`);
 
@@ -218,7 +221,11 @@ export function directionsScreen(root, p, ctx) {
         ${note("카카오 대중교통 길찾기 결과예요")}</div>`;
       root.innerHTML = html;
       ctx.useMap(root.querySelector(".map-slot"));
-      MapView.lines(r.steps.filter((s) => s.points.length >= 2).map((s) => ({ pts: s.points, color: stepColor(s.type), width: s.type === "WALKING" ? 3 : 6, dash: s.type === "WALKING" })));
+      MapView.lines([
+        ...r.steps.filter((s) => s.points.length >= 2).map((s) => ({ pts: s.points, color: stepColor(s.type), width: s.type === "WALKING" ? 4 : 6, dash: s.type === "WALKING" })),
+        ...r.steps.flatMap((s) => s.gaps || []).map((g) => GAP_LINE(g)),
+      ]);
+      walkSteps(r, BASE).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
       MapView.dots(endDots());
       MapView.fit([...r.steps.flatMap((s) => s.points), ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
       return;
@@ -277,7 +284,7 @@ export function directionsScreen(root, p, ctx) {
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>` +
       note(dir.mode === "car" ? "카카오모빌리티 자동차 길찾기 결과예요 (지금 길 막힘 반영)" : (o.pub ? `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요` : `카카오 ${name} 길찾기 결과예요`)) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
-    MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }]);
+    MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...(o.gaps || []).map((g) => GAP_LINE(g))]);
     MapView.dots(endDots());
     MapView.fit([...o.pts, ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
   }

@@ -9,7 +9,7 @@ const NARROW_COST = { walk: 1.0, bicycle: 1.3 };
 const SNAP_M = 300;                                                    // 출발·도착에서 이만큼 안의 길에 붙임
 const KX = 88000, KY = 111000;                                         // 위경도 1° ≈ m (한국 위도)
 
-const dist = (a, b) => Math.hypot((a[0] - b[0]) * KY, (a[1] - b[1]) * KX);
+export const dist = (a, b) => Math.hypot((a[0] - b[0]) * KY, (a[1] - b[1]) * KX);
 
 /** 칸 파일 → [{ flag, pts: [[위도, 경도]…] }] (좌표는 1e-5 정수에서 바꾼 값, 끝점이 같은 길은 값이 똑같음) */
 export function decodeTile(buf, ty, tx) {
@@ -150,7 +150,8 @@ export function route(links, a, b, mode = "walk") {
   const chain = [];
   for (let n = T; n !== S; n = prev[n].from) chain.push(prev[n]);
   chain.reverse();
-  const pts = [a];
+  // 길 위만 pts. 출발·도착 점과 가장 가까운 길 사이(학교 운동장·건물 안 등 길이 없는 곳)는 gaps 로 따로 (지도에 옅은 점선)
+  const pts = [sa.at];
   let m = dist(a, sa.at);
   for (const e of chain) {
     const geom = e.back ? e.pts.slice().reverse() : e.pts;
@@ -159,8 +160,9 @@ export function route(links, a, b, mode = "walk") {
   }
   m += dist(sb.at, b);
   const q = pts[pts.length - 1];
-  if (q[0] !== b[0] || q[1] !== b[1]) pts.push(b);
-  return { pts, m: Math.round(m), sec: Math.round(m / SPEED[mode]) };
+  if (q[0] !== sb.at[0] || q[1] !== sb.at[1]) pts.push(sb.at);
+  const gaps = [[a, sa.at], [sb.at, b]].filter(([p, r]) => dist(p, r) >= 1);
+  return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]) };
 }
 
 const tiles = new Map();   // "ty_tx" → Promise<길 목록>

@@ -247,17 +247,18 @@ class TripController(
      * 도보·자전거: 경유지가 있으면 구간마다 찾아 이어 붙임 (경로, 거리 m, 시간 초).
      * 공공 도로중심선(WalkRouter, 2026-12-18)으로 먼저 찾고, 못 찾은 구간(섬·자료 밖)만 카카오
      */
-    private class RideChain(val first: List<LatLng>, val second: Int, val third: Int, val pub: Boolean)
+    private class RideChain(val first: List<LatLng>, val second: Int, val third: Int, val pub: Boolean, val gaps: List<List<LatLng>> = emptyList())
 
     private suspend fun rideChain(o: LatLng, d: LatLng, vias: List<LatLng>, bicycle: Boolean): RideChain? {
         val pts = listOf(o) + vias + d
         var pub = true
+        val gaps = ArrayList<List<LatLng>>()
         val legs = pts.zipWithNext().map { (a, b) ->
-            com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle)?.let { Triple(it.points, it.meters, it.seconds) }
+            com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle)?.let { gaps += it.gaps; Triple(it.points, it.meters, it.seconds) }
                 ?: run { pub = false; if (com.eunho.tagohub.data.KakaoExtra.available) com.eunho.tagohub.data.KakaoExtra.ride(a, b, bicycle) else null }
                 ?: return null
         }
-        return RideChain(legs.flatMap { it.first }, legs.sumOf { it.second }, legs.sumOf { it.third }, pub)
+        return RideChain(legs.flatMap { it.first }, legs.sumOf { it.second }, legs.sumOf { it.third }, pub, gaps)
     }
 
     /** 경로 전체가 보이게 지도를 맞춤 (아래 「전체경로」 버튼) */
@@ -415,7 +416,8 @@ class TripController(
             val path = r.first; val m = r.second; val sec = r.third
             resetTimesIfRouteChanged(o, d)
             modeMinutes.value = modeMinutes.value + ((if (bicycle) PlanMode.Bicycle else PlanMode.Walk) to (sec + 59) / 60)
-            canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) 0xFF2E7D32.toInt() else WALK, !bicycle)),
+            // 출발·도착 점과 가장 가까운 길 사이(운동장·건물 안 등 길이 없는 곳)는 옅은 회색 점선으로 따로
+            canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) 0xFF2E7D32.toInt() else WALK, !bicycle)) + r.gaps.map { TripSegment(it, GAP_GRAY, true) },
                 listOf(TripMark(o.lat, o.lng, "출", MARK_START)) + viaLatLngs.map { TripMark(it.lat, it.lng, "경", MARK_TRANSFER) } + TripMark(d.lat, d.lng, "도", MARK_END))
             canvas()?.fitTo(path)
             ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path, publicData = r.pub))
@@ -753,7 +755,7 @@ class TripController(
     /** 걷는 길: 공공 도로중심선(WalkRouter), 못 찾으면 카카오 도보 경로 (30m 안이거나 둘 다 없으면 직선) */
     private suspend fun walkLine(a: LatLng, b: LatLng): List<LatLng> {
         if (com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng) < 30) return listOf(a, b)
-        com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle = false)?.let { return it.points }
+        com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle = false)?.let { return it.full }
         if (!com.eunho.tagohub.data.KakaoExtra.available) return listOf(a, b)
         return com.eunho.tagohub.data.KakaoExtra.walk(a, b) ?: listOf(a, b)
     }
@@ -798,6 +800,8 @@ class TripController(
     companion object {
         val LEG_COLORS = listOf(0xFF2E8B57.toInt(), 0xFF3D5BAB.toInt())
         val WALK = 0xFF7A8494.toInt()
+        /** 길이 없는 곳(출발·도착 점 ↔ 가장 가까운 길) 연결선: 걷기선보다 옅게 */
+        val GAP_GRAY = 0xFFC4C9D1.toInt()
         val MARK_START = 0xFF1A73E8.toInt()
         val MARK_TRANSFER = 0xFFE08A00.toInt()
         val MARK_END = 0xFFD7262E.toInt()
