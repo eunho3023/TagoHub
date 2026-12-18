@@ -1,0 +1,371 @@
+package com.eunho.tagohub.data
+
+import com.eunho.tagohub.core.MiniJson
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 대중교통 길찾기를 공공 자료로 (2026-12-18 사용자 "대중교통 길찾기 GTFS로 바꿔줘").
+ * 국가교통DB 전국 GTFS 를 pipeline/build_transit.py 가 지역 조각(서버 data/transit/<칸>.json)으로 줄여 둔 것을 받아 폰에서 찾음.
+ * 웹 site/js/transitroute.js 와 같은 규칙: 라운드마다 한 번 더 타는 RAPTOR (최대 4번 타기), 기다림은 배차의 절반(최대 15분),
+ * 첫차 전·막차 뒤 노선은 뺌. 결과는 카카오 대중교통과 같은 꼴([KakaoTransit.Route])이라 [KakaoTransit.toPlan] 으로 앱 경로가 됨.
+ */
+object TransitRouter {
+    const val TILE = 0.5
+    const val BUS = 0; const val EXPRESS = 1; const val AIRPORT = 2; const val SUBWAY = 3
+    const val WALK_MPS = 4000.0 / 3600
+    const val DETOUR = 1.25
+    const val ACCESS_M = 900.0
+    const val TRANSFER_M = 300.0
+    const val MAX_RIDES = 4
+    const val MAX_WAIT_S = 900.0
+    const val UNKNOWN_WAIT_S = 600.0
+    const val TRANSFER_EXTRA_S = 60.0
+    const val MAX_KM = 300.0
+    const val TRANSFER_COST_S = 300
+    const val SOURCE = "공공 자료(국가교통DB 전국 대중교통)"
+
+    private const val KY = 110574.0
+    private const val RAD = Math.PI / 180
+    fun meters(aLat: Double, aLng: Double, bLat: Double, bLng: Double) =
+        hypot((aLat - bLat) * KY, (aLng - bLng) * 111320 * cos((aLat + bLat) / 2 * RAD))
+    private fun walkSec(m: Double) = m * DETOUR / WALK_MPS
+
+    /** 조각 하나 (서버 JSON 그대로): stops [id, 이름, 위도e5, 경도e5], pats [노선ID, 종류, 이름, 긴이름, 배차, 첫차, 막차, [정류장], [구간초]] */
+    class TileData(val stops: List<StopRow>, val pats: List<PatRow>)
+    class StopRow(val id: String, val name: String, val lat: Double, val lng: Double)
+    class PatRow(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val gaps: IntArray)
+
+    class Pat(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val cum: IntArray)
+    class Net(
+        val id: List<String>, val name: List<String>, val lat: DoubleArray, val lng: DoubleArray,
+        val pats: List<Pat>, val at: Array<IntArray>, private val grid: Map<Long, IntArray>,
+    ) {
+        /** 점에서 r(m) 안 정류장 (정류장, 거리m) 가까운 순 */
+        fun near(la: Double, lo: Double, r: Double): List<Pair<Int, Double>> {
+            val out = ArrayList<Pair<Int, Double>>()
+            val dy = ceil(r / KY / G).toInt() + 1
+            val dx = ceil(r / (111320 * cos(la * RAD)) / G).toInt() + 1
+            val cy = floor(la / G).toLong(); val cx = floor(lo / G).toLong()
+            for (y in cy - dy..cy + dy) for (x in cx - dx..cx + dx) {
+                for (i in grid[key(y, x)] ?: continue) {
+                    val m = meters(la, lo, lat[i], lng[i])
+                    if (m <= r) out += i to m
+                }
+            }
+            out.sortBy { it.second }
+            return out
+        }
+        companion object {
+            const val G = 0.003
+            fun key(y: Long, x: Long) = y * 1_000_003L + x
+        }
+    }
+
+    private fun Any?.l(): List<*> = this as? List<*> ?: emptyList<Any?>()
+    private fun Any?.i(): Int = this?.toString()?.toDoubleOrNull()?.toInt() ?: 0
+    private fun Any?.s(): String = this?.toString() ?: ""
+
+    fun parseTile(text: String): TileData? {
+        val root = runCatching { MiniJson.parse(text) }.getOrNull() as? Map<*, *> ?: return null
+        val stops = root["stops"].l().mapNotNull { r ->
+            val a = r.l(); if (a.size < 4) return@mapNotNull null
+            StopRow(a[0].s(), a[1].s(), a[2].i() / 1e5, a[3].i() / 1e5)
+        }
+        val pats = root["pats"].l().mapNotNull { r ->
+            val a = r.l(); if (a.size < 9) return@mapNotNull null
+            PatRow(a[0].s(), a[1].i(), a[2].s(), a[4].i(), a[5].i(), a[6].i(),
+                a[7].l().map { it.i() }.toIntArray(), a[8].l().map { it.i() }.toIntArray())
+        }
+        return TileData(stops, pats)
+    }
+
+    /** 조각들 → 노선망. 같은 정류장·같은 묶음은 한 번만 (조각마다 겹쳐 들어 있음) */
+    fun buildNet(tiles: List<TileData>): Net {
+        val idx = HashMap<String, Int>()
+        val id = ArrayList<String>(); val name = ArrayList<String>(); val lat = ArrayList<Double>(); val lng = ArrayList<Double>()
+        val pats = ArrayList<Pat>(); val seen = HashSet<String>()
+        for (t in tiles) {
+            val map = IntArray(t.stops.size) { k ->
+                val s = t.stops[k]
+                idx.getOrPut(s.id) { id += s.id; name += s.name; lat += s.lat; lng += s.lng; id.size - 1 }
+            }
+            for (p in t.pats) {
+                val stops = IntArray(p.stops.size) { map[p.stops[it]] }
+                if (!seen.add(p.live + "|" + p.name + "|" + p.first + "|" + stops.joinToString(","))) continue
+                val cum = IntArray(stops.size)
+                for (k in 1 until stops.size) cum[k] = cum[k - 1] + (p.gaps.getOrNull(k - 1) ?: 0)
+                pats += Pat(p.live, p.kind, p.name, p.head, p.first, p.last, stops, cum)
+            }
+        }
+        val atL = Array(id.size) { ArrayList<Int>() }
+        pats.forEachIndexed { pi, p -> p.stops.forEachIndexed { pos, s -> atL[s].add(pi); atL[s].add(pos) } }
+        val gridL = HashMap<Long, ArrayList<Int>>()
+        for (i in id.indices) gridL.getOrPut(Net.key(floor(lat[i] / Net.G).toLong(), floor(lng[i] / Net.G).toLong())) { ArrayList() }.add(i)
+        return Net(id, name, lat.toDoubleArray(), lng.toDoubleArray(), pats,
+            Array(id.size) { atL[it].toIntArray() }, gridL.mapValues { it.value.toIntArray() })
+    }
+
+    fun waitOf(p: Pat) = if (p.head > 0) min(MAX_WAIT_S, p.head / 2.0) else UNKNOWN_WAIT_S
+
+    /** 하루 중 초(abs)에 그 정류장(pos)에서 탈 수 있게 다니는지 (GTFS 의 24:xx 는 새벽) */
+    fun runs(p: Pat, pos: Int, abs: Double?): Boolean {
+        if (abs == null) return true
+        val dep = abs - p.cum[pos]
+        val after = max(300, min(p.head, 1800)).toDouble()
+        return listOf(dep, dep + 86400).any { it >= p.first - 300 && it <= p.last + after }
+    }
+
+    sealed class Leg {
+        class Ride(val p: Int, val i: Int, val j: Int) : Leg()
+        class Walk(val a: Int, val b: Int, val m: Double) : Leg()
+    }
+    class Found(val rides: Int, val total: Double, val legs: List<Leg>, val first: Int, val access: Double, val last: Int, val egress: Double)
+
+    private sealed class Par {
+        class Ride(val p: Int, val i: Int, val j: Int) : Par()
+        class Walk(val from: Int, val m: Double) : Par()
+    }
+
+    /** RAPTOR (배차 기반). now 하루 중 초(null 이면 시간 안 봄), ban 뺄 묶음. 라운드마다 더 빠른 도착만 */
+    fun raptor(net: Net, fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, now: Int? = null, ban: Set<Int> = emptySet()): List<Found> {
+        val n = net.id.size
+        val origin = net.near(fromLat, fromLng, ACCESS_M).take(80)
+        val dest = net.near(toLat, toLng, ACCESS_M).take(80)
+        if (origin.isEmpty() || dest.isEmpty()) return emptyList()
+        val best = DoubleArray(n) { Double.POSITIVE_INFINITY }
+        var prev = DoubleArray(n) { Double.POSITIVE_INFINITY }
+        val parents = ArrayList<Map<Int, Par>>()
+        val start = HashSet<Int>()
+        val access = HashMap<Int, Double>()
+        for ((s, m) in origin) { prev[s] = walkSec(m); best[s] = prev[s]; start += s; access[s] = m }
+        var marked: Set<Int> = start
+        parents += emptyMap()
+        val egress = dest.associate { (s, m) -> s to m }
+        val out = ArrayList<Found>()
+        var bestTotal = Double.POSITIVE_INFINITY
+        var k = 1
+        while (k <= MAX_RIDES && marked.isNotEmpty()) {
+            val cur = prev.copyOf()
+            val par = HashMap<Int, Par>()
+            val queue = HashMap<Int, Int>()
+            for (s in marked) {
+                val at = net.at[s]
+                var j = 0
+                while (j < at.size) {
+                    val pi = at[j]; val pos = at[j + 1]; j += 2
+                    if (pi in ban) continue
+                    val q = queue[pi]
+                    if (q == null || pos < q) queue[pi] = pos
+                }
+            }
+            val improved = HashSet<Int>()
+            for ((pi, start) in queue) {
+                val p = net.pats[pi]
+                val w = waitOf(p) + if (k > 1) TRANSFER_EXTRA_S else 0.0
+                var base = Double.POSITIVE_INFINITY; var board = -1
+                for (pos in start until p.stops.size) {
+                    val s = p.stops[pos]
+                    if (board >= 0) {
+                        val t = base + p.cum[pos]
+                        if (t < cur[s] && t < best[s] && t < bestTotal) { cur[s] = t; best[s] = t; par[s] = Par.Ride(pi, board, pos); improved += s }
+                    }
+                    val a = prev[s]
+                    if (a < Double.POSITIVE_INFINITY && a + w - p.cum[pos] < base && runs(p, pos, now?.let { it + a + w })) { base = a + w - p.cum[pos]; board = pos }
+                }
+            }
+            // 갈아타기 걷기 (한 번만): 이번 라운드에 내린 정류장에서 300m 안. 내린 정류장은 걷기로 덮지 않음
+            val rode = improved.map { it to cur[it] }
+            val rodeSet = HashSet(improved)
+            for ((s, arr) in rode) {
+                for ((t, m) in net.near(net.lat[s], net.lng[s], TRANSFER_M)) {
+                    if (t == s || t in rodeSet) continue
+                    val v = arr + walkSec(m)
+                    if (v < cur[t] && v < best[t]) { cur[t] = v; best[t] = v; par[t] = Par.Walk(s, m); improved += t }
+                }
+            }
+            parents += par
+            var bt = Double.POSITIVE_INFINITY; var bs = -1
+            for ((s, m) in egress) { val v = cur[s] + walkSec(m); if (v < bt && par.containsKey(s)) { bt = v; bs = s } }
+            if (bs >= 0 && bt < bestTotal) {
+                trace(net, parents, k, bs, access)?.let { (legs, first) ->
+                    out += Found(k, bt, legs, first, access[first] ?: 0.0, bs, egress[bs] ?: 0.0)
+                    bestTotal = bt
+                }
+            }
+            prev = cur
+            marked = improved
+            k++
+        }
+        return out
+    }
+
+    private fun trace(net: Net, parents: List<Map<Int, Par>>, k0: Int, s0: Int, access: Map<Int, Double>): Pair<List<Leg>, Int>? {
+        val legs = ArrayList<Leg>()
+        var k = k0; var s = s0; var guard = 0
+        while (k > 0 && guard++ < 40) {
+            when (val par = parents[k][s]) {
+                null -> k--
+                is Par.Walk -> { legs.add(0, Leg.Walk(par.from, s, par.m)); s = par.from }
+                is Par.Ride -> { legs.add(0, Leg.Ride(par.p, par.i, par.j)); s = net.pats[par.p].stops[par.i]; k-- }
+            }
+        }
+        return if (access.containsKey(s)) legs to s else null
+    }
+
+    /** 화면에 보일 노선 이름 (웹 busLabel 과 같게) */
+    fun label(p: Pat): String = when (p.kind) {
+        SUBWAY -> p.name
+        EXPRESS -> "시외·고속 " + p.name.replace(Regex("<[^>]*>"), "")
+        AIRPORT -> "공항 " + p.name
+        else -> p.name
+    }
+
+    private fun walkStep(guidance: String, m: Double, a: LatLng, b: LatLng): KakaoTransit.Step {
+        val d = (m * DETOUR).roundToInt()
+        return KakaoTransit.Step("WALKING", guidance, d, (d / WALK_MPS).roundToInt(), emptyList(), emptyList(), listOf(a, b))
+    }
+
+    /** 찾은 것 → 카카오와 같은 꼴 (출발·갈아타기·도착 걷기 포함) */
+    fun toRoute(net: Net, r: Found, from: LatLng, to: LatLng): KakaoTransit.Route {
+        val steps = ArrayList<KakaoTransit.Step>()
+        fun at(s: Int) = LatLng(net.lat[s], net.lng[s])
+        if (r.access > 20) steps += walkStep("${net.name[r.first]}까지 걷기", r.access, from, at(r.first))
+        for (L in r.legs) when (L) {
+            is Leg.Walk -> steps += walkStep("${net.name[L.a]}에서 ${net.name[L.b]}까지 걸어서 갈아타기", L.m, at(L.a), at(L.b))
+            is Leg.Ride -> {
+                val p = net.pats[L.p]
+                val ss = (L.i..L.j).map { p.stops[it] }
+                val pts = ss.map(::at)
+                var m = 0.0
+                for (x in 1 until pts.size) m += meters(pts[x - 1].lat, pts[x - 1].lng, pts[x].lat, pts[x].lng)
+                val sub = p.kind == SUBWAY
+                steps += KakaoTransit.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), p.cum[L.j] - p.cum[L.i],
+                    ss.map { net.name[it] }, listOf(KakaoTransit.Vehicle(label(p), if (sub) null else p.kind.toString())), pts)
+            }
+        }
+        if (r.egress > 20) steps += walkStep("${net.name[r.last]}에서 내려 걷기", r.egress, at(r.last), to)
+        val rides = steps.filter { it.type != "WALKING" }
+        val type = when {
+            rides.all { it.type == "SUBWAY" } -> "SUBWAY"
+            rides.all { it.type == "BUS" } -> "BUS"
+            else -> "BUS_AND_SUBWAY"
+        }
+        return KakaoTransit.Route(type, steps.sumOf { it.distance }, r.total.roundToInt(), max(0, rides.size - 1), null, steps)
+    }
+
+    private fun key(net: Net, r: Found) = r.legs.filterIsInstance<Leg.Ride>().joinToString(">") { net.pats[it.p].name + "@" + net.pats[it.p].stops[it.i] }
+
+    /** 경로 여러 개: 가장 빠른 경로의 가장 오래 탄 노선을 빼고 다시 찾기를 몇 번 + 지하철 위주·버스만 하나씩 */
+    fun plan(net: Net, from: LatLng, to: LatLng, now: Int? = null): List<KakaoTransit.Route> {
+        val found = ArrayList<Found>(); val seen = HashSet<String>(); val ban = HashSet<Int>()
+        for (round in 0 until 5) {
+            val rs = raptor(net, from.lat, from.lng, to.lat, to.lng, now, ban)
+            if (rs.isEmpty()) break
+            var added = false
+            for (r in rs) if (seen.add(key(net, r))) { found += r; added = true }
+            val longest = rs.last().legs.filterIsInstance<Leg.Ride>()
+                .maxByOrNull { net.pats[it.p].cum[it.j] - net.pats[it.p].cum[it.i] } ?: break
+            val nm = net.pats[longest.p].name
+            net.pats.forEachIndexed { i, p -> if (p.name == nm) ban += i }
+            if (!added && round > 1) break
+        }
+        val subway = HashSet<Int>(); val other = HashSet<Int>()
+        net.pats.forEachIndexed { i, p -> (if (p.kind == SUBWAY) subway else other) += i }
+        if (subway.isNotEmpty()) for (b in listOf(other, subway)) {
+            for (r in raptor(net, from.lat, from.lng, to.lat, to.lng, now, b)) if (seen.add(key(net, r))) found += r
+        }
+        return pick(found.map { toRoute(net, it, from, to) })
+    }
+
+    private fun score(r: KakaoTransit.Route) = r.totalTime + TRANSFER_COST_S * r.transfers
+    private fun hasSub(r: KakaoTransit.Route) = r.steps.any { it.type == "SUBWAY" }
+
+    /** 5개 (가장 빠른 것의 1.6배 + 10분 넘게 느린 것은 뺌). 지하철 타는 경로·버스만 경로가 있으면 하나씩은 */
+    fun pick(all: List<KakaoTransit.Route>, n: Int = 5): List<KakaoTransit.Route> {
+        if (all.isEmpty()) return all
+        val routes = all.sortedBy(::score)
+        val fastest = routes.minOf { it.totalTime }
+        val ok = routes.filter { it.totalTime <= fastest * 1.6 + 600 }
+        val out = ok.take(n).toMutableList()
+        for (want in listOf(true, false)) {
+            if (out.any { hasSub(it) == want }) continue
+            val r = ok.firstOrNull { hasSub(it) == want } ?: continue
+            for (i in out.indices.reversed()) {
+                if (i == 0) break
+                val kind = hasSub(out[i])
+                if (out.count { hasSub(it) == kind } > 1) { out[i] = r; break }
+            }
+        }
+        return out.sortedBy(::score)
+    }
+
+    /** 출발·도착을 덮는 조각들: 70km 안이면 둘을 감싼 칸 전부, 멀면 두 끝 둘레만 */
+    fun tilesFor(from: LatLng, to: LatLng, have: Set<String>? = null): List<String> {
+        fun t(v: Double) = floor(v / TILE).toInt()
+        val keys = LinkedHashSet<String>()
+        fun box(la0: Double, lo0: Double, la1: Double, lo1: Double) {
+            for (y in t(min(la0, la1))..t(max(la0, la1))) for (x in t(min(lo0, lo1))..t(max(lo0, lo1))) keys += "${y}_$x"
+        }
+        val pad = 0.012
+        if (meters(from.lat, from.lng, to.lat, to.lng) / 1000 <= 70) box(from.lat - pad, from.lng - pad, to.lat + pad, to.lng + pad)
+        else for (p in listOf(from, to)) box(p.lat - pad, p.lng - pad, p.lat + pad, p.lng + pad)
+        return keys.filter { have == null || it in have }
+    }
+
+    /** 한국 시각 하루 중 초 */
+    fun kstDaySec(ms: Long = System.currentTimeMillis()): Int = Math.floorMod(ms / 1000 + 9 * 3600, 86400L).toInt()
+
+    // ── 받기 ──
+    private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
+    private var index: Set<String>? = null
+    private val cache = object : LinkedHashMap<String, TileData>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TileData>?) = size > 8
+    }
+
+    private fun get(url: String): String? = runCatching {
+        client.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body.string() else null }
+    }.getOrNull()
+
+    private suspend fun tile(base: String, key: String): TileData? {
+        synchronized(cache) { cache[key] }?.let { return it }
+        val got = withContext(Dispatchers.IO) { get("$base/data/transit/$key.json")?.let(::parseTile) } ?: return null
+        synchronized(cache) { cache[key] = got }
+        return got
+    }
+
+    /**
+     * 공공 자료로 대중교통 경로. (결과 코드, 경로들). 결과 코드: OK · NO_RESULTS · FAR(너무 멂) · EQUAL_POINTS · NO_DATA(자료를 못 받음)
+     */
+    suspend fun find(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, nowMs: Long = System.currentTimeMillis()): Pair<String, List<TripPlan>> {
+        val km = meters(fromLat, fromLng, toLat, toLng) / 1000
+        if (km > MAX_KM) return "FAR" to emptyList()
+        if (km < 0.3) return "EQUAL_POINTS" to emptyList()
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return "NO_DATA" to emptyList()
+        val have = index ?: withContext(Dispatchers.IO) {
+            get("$base/data/transit/index.json")?.let { body ->
+                ((runCatching { MiniJson.parse(body) }.getOrNull() as? Map<*, *>)?.get("tiles") as? List<*>)?.map { it.toString() }?.toSet()
+            }
+        }?.also { index = it } ?: return "NO_DATA" to emptyList()
+        val from = LatLng(fromLat, fromLng); val to = LatLng(toLat, toLng)
+        val keys = tilesFor(from, to, have)
+        val tiles = coroutineScope { keys.map { async { tile(base, it) } }.awaitAll() }.filterNotNull()
+        if (tiles.isEmpty()) return (if (keys.isEmpty()) "NO_RESULTS" else "NO_DATA") to emptyList()
+        val routes = withContext(Dispatchers.Default) { plan(buildNet(tiles), from, to, kstDaySec(nowMs)) }
+        val plans = KakaoTransit.dedupe(routes.mapNotNull { KakaoTransit.toPlan(it, SOURCE) })
+        return (if (plans.isEmpty()) "NO_RESULTS" else "OK") to plans
+    }
+}

@@ -42,7 +42,10 @@ object PlaceSearch {
     }
 }
 
-/** 카카오맵 REST API 대중교통 경로 조회 (키는 KAKAO_REST_KEY, 카카오맵 사용 설정 ON 필요) */
+/**
+ * 대중교통 경로: 공공 자료(국가교통DB 전국 GTFS, [TransitRouter])로 먼저 찾고 (2026-12-18),
+ * 못 찾으면 카카오맵 REST API 대중교통 경로 조회 (키는 KAKAO_REST_KEY, 카카오맵 사용 설정 ON 필요)
+ */
 object KakaoRoutes {
     private val client = Http.builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -51,8 +54,17 @@ object KakaoRoutes {
 
     val available: Boolean get() = BuildConfig.KAKAO_REST_KEY.isNotBlank()
 
-    /** 경로 없거나 실패하면 status 와 함께 빈 목록 (HTTP 오류는 "HTTP 403" 처럼) */
-    suspend fun transit(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> = withContext(Dispatchers.IO) {
+    /** 경로 없거나 실패하면 status 와 함께 빈 목록 (HTTP 오류는 "HTTP 403" 처럼). 공공 자료로 먼저, 못 찾으면 카카오 */
+    suspend fun transit(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> {
+        val pub = runCatching { TransitRouter.find(fromLat, fromLng, toLat, toLng) }
+            .onFailure { Log.w("TagoMap", "공공 대중교통 길찾기 실패: ${it.message}") }.getOrNull()
+        if (pub != null && (pub.second.isNotEmpty() || pub.first == "EQUAL_POINTS")) return pub
+        val (status, plans) = kakao(fromLat, fromLng, toLat, toLng)
+        // 카카오 키가 없거나 실패하면 공공 자료의 결과 코드 (너무 멂·경로 없음)
+        return if (plans.isEmpty() && pub != null && pub.first != "NO_DATA" && (status == "NO_KEY" || status.startsWith("HTTP") || status == "ERROR")) pub else status to plans
+    }
+
+    private suspend fun kakao(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> = withContext(Dispatchers.IO) {
         val key = BuildConfig.KAKAO_REST_KEY.trim()
         if (key.isEmpty()) return@withContext "NO_KEY" to emptyList()
         runCatching {
