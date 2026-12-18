@@ -380,8 +380,9 @@ export function pubRequest(pathname, search) {
         // 결과는 5분만 저장 (브이월드가 돌아오면 바로). 까닭(HTTP 상태 등)을 함께. 역·정류장은 화면이 이 사이트 자료로 찾음 (site/js/placefallback.js)
         const err = body ? vwError(body) : failed;
         if (!body || vwError(body)) {
-          const places = at && !box && env.DATA_GO_KR_KEY ? await storesByName(env, get, q, at).catch(() => []) : [];
-          return { src: places.length ? "sdsc" : "vworld", places, vwerr: err, short: true };
+          let serr;
+          const places = at && !box && env.DATA_GO_KR_KEY ? await storesByName(env, get, q, at).catch((e) => { serr = String((e && e.message) || e).slice(0, 60); return []; }) : [];
+          return { src: places.length ? "sdsc" : "vworld", places, vwerr: err, ...(serr ? { serr } : {}), short: true };
         }
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
         // 둘레 결과를 앞에 두고 합쳐 정리 (이름이 꼭 맞는 곳이 먼저, 그다음 가까운 순)
