@@ -722,13 +722,21 @@ export function storesMatching(stores, query) {
     .map(({ p }) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, category: p.category }));
 }
 
-/** 지도 가운데 둘레를 좁은 반경부터 넓혀 가며 이름으로 찾기 (5곳 넘으면 멈춤) */
+/**
+ * 지도 가운데 둘레(500m, 모자라면 1500m)에서 이름으로 찾기. 상가정보는 이름으로 못 물어서 반경 안 가게를 받아 거름.
+ * 한 쪽에 1,000곳이라 도심(홍대 500m 안 수천 곳)은 여러 쪽을 함께 받음 (첫 쪽만 보면 스타벅스가 빠졌음, 2026-12-18)
+ */
+const NAME_RADII = [500, 1500], NAME_PAGES = 6;
 async function storesByName(env, get, q, at) {
   let found = [];
-  for (const r of STORE_RADII) {
-    const qs = new URLSearchParams({ radius: String(r), cx: String(at[1]), cy: String(at[0]), type: "json", numOfRows: "1000", pageNo: "1" });
-    found = storesMatching(sdscStores(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), at[0], at[1]), q);
-    if (found.length >= 5) break;
+  for (const r of NAME_RADII) {
+    const page = (n) => get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&` + new URLSearchParams({ radius: String(r), cx: String(at[1]), cy: String(at[0]), type: "json", numOfRows: "1000", pageNo: String(n) }));
+    const first = await page(1);
+    const total = +(first && first.body && first.body.totalCount) || 0;
+    const more = await Promise.all(Array.from({ length: Math.min(NAME_PAGES, Math.ceil(total / 1000)) - 1 }, (_, i) => page(i + 2).catch(() => null)));
+    const items = [first, ...more].flatMap((b) => (b && b.body && Array.isArray(b.body.items) ? b.body.items : []));
+    found = storesMatching(sdscStores({ body: { items } }, at[0], at[1]), q);
+    if (found.length >= 3) break;
   }
   return found.slice(0, 15);
 }
