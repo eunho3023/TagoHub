@@ -63,3 +63,24 @@ test("대중교통: 노선 선에서 탄 구간만 자르기", () => {
   assert.deepEqual(cut, [[0, 0.001], [0, 0.001], [0, 0.002], [0, 0.003], [0, 0.003]]);
   assert.equal(cutAlong(line, [[1, 1], [0, 0.003]]), null);
 });
+
+test("대중교통: 지하철 시간표로 기다림 (내릴 역에 서는 열차만, 자정 넘김, 막차)", () => {
+  // S선 C → D. 시간표: 12:03 급행(D 안 섬, E 로), 12:07 완행(D 섬), 24:10(=새벽 0:10)
+  const sub = { v: 2, ids: ["C", "D", "E"], seqs: [[0, 2], [0, 1]], d: { C: [723, 0, 727, 1, 1450, 1] } };
+  const lookup = T.subLookup([sub]);
+  const from = { lat: la + 0.0015, lng: lo + 2 * dLo }, to = { lat: la + 5 * dLa, lng: lo + 2 * dLo };
+  const r = T.plan(net, from, to, 12 * 3600, (x) => T.subwayTimes(x, lookup, 12 * 3600))[0];
+  const s = r.steps.find((x) => x.type === "SUBWAY");
+  assert.equal(s.sched, 727 * 60);
+  assert.equal(s.wait, 727 * 60 - 12 * 3600 - r.access);
+  // 23:59: 0:10 열차
+  const late = T.plan(net, from, to, 23 * 3600 + 3540, (x) => T.subwayTimes(x, lookup, 23 * 3600 + 3540))[0];
+  assert.equal(late.steps.find((x) => x.type === "SUBWAY").sched, 600);
+  // 시간표에 없는 역이면 배차 어림 그대로
+  const none = T.plan(net, from, to, 12 * 3600, (x) => T.subwayTimes(x, new Map(), 12 * 3600))[0];
+  assert.equal(none.steps.find((x) => x.type === "SUBWAY").sched, undefined);
+  // 막차 뒤(3시간 안에 열차 없음): 표시
+  const x = { access: 0, totalTime: 900, steps: [{ type: "SUBWAY", stopIds: ["C", "D"], time: 300, wait: 150, stops: [], vehicles: [], points: [] }] };
+  assert.equal(T.subwayTimes(x, T.subLookup([{ v: 2, ids: ["C", "D"], seqs: [[0, 1]], d: { C: [400, 0] } }]), 13 * 3600), false);
+  assert.equal(x.missed, true);
+});

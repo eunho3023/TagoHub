@@ -73,4 +73,20 @@ class TransitRouterTest {
         assertTrue(TransitRouter.runs(late, 0, 900.0))
         assertEquals(0, TransitRouter.kstDaySec(15L * 3600 * 1000))   // UTC 15시 = 한국 자정
     }
+
+    @Test fun 지하철_시간표로_기다림() {
+        // S선 C → D. 12:03 급행(D 안 섬), 12:07 완행(D 섬), 24:10(=새벽 0:10)
+        val tt = TransitRouter.parseSubs(listOf("""{"v":2,"ids":["C","D","E"],"seqs":[[0,2],[0,1]],"d":{"C":[723,0,727,1,1450,1]}}"""))
+        assertEquals(727 * 60, TransitRouter.nextTrain(tt, "C", "D", 12 * 3600))
+        assertEquals(87000, TransitRouter.nextTrain(tt, "C", "D", 23 * 3600 + 3540))
+        assertEquals(-1, TransitRouter.nextTrain(tt, "X", "D", 0))
+        assertEquals(null, TransitRouter.nextTrain(tt, "C", "D", 14 * 3600))   // 3시간 안에 없음 (막차 뒤)
+        val from = LatLng(la + 0.0015, lo + 2 * dLo); val to = LatLng(la + 5 * dLa, lo + 2 * dLo)
+        val plain = TransitRouter.plan(net, from, to, 12 * 3600)[0]
+        val timed = TransitRouter.plan(net, from, to, 12 * 3600, tt)[0]
+        val ride = timed.steps.single { it.type == "SUBWAY" }
+        val walk = timed.steps.filter { it.type == "WALKING" }.takeWhile { true }.firstOrNull()?.time ?: 0
+        assertTrue(Math.abs(ride.waitSec!! - (727 * 60 - 12 * 3600 - walk)) <= 2)
+        assertTrue(Math.abs((timed.totalTime - plain.totalTime) - (ride.waitSec!! - 150)) <= 2)
+    }
 }

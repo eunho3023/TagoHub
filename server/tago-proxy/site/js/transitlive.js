@@ -37,8 +37,10 @@ export function applyLive(r, list, slack = 30) {
   return true;
 }
 
-/** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 아니면 "배차 약 8분" */
+const hhmm = (sec) => { const m = Math.floor(sec / 60) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+/** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 지하철 시간표면 "08:42 출발 (시간표)", 아니면 "배차 약 8분" */
 export function waitText(s) {
+  if (s.sched != null) return `${hhmm(s.sched)} 출발 (시간표)`;
   if (s.live) {
     const m = Math.floor(s.live.sec / 60);
     return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
@@ -71,4 +73,13 @@ export async function refineWaits(routes, deps) {
     } catch (e) { /* 실시간을 못 받으면 어림 그대로 */ }
   }));
   return changed;
+}
+
+/** 경로 아래 안내: 시간을 무엇으로 맞췄는지 */
+export function timeNote(r) {
+  const live = r.steps.some((s) => s.live), sched = r.steps.some((s) => s.sched != null);
+  const guess = r.steps.some((s) => (s.type === "BUS" && !s.live) || (s.type === "SUBWAY" && s.sched == null));
+  const done = [live ? "첫 버스는 실시간 도착" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
+  return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
+    (done ? (guess ? `${done}로 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}로 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요");
 }

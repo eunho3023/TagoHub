@@ -144,6 +144,44 @@ def drop_contained(ps):
     return out
 
 
+def rail():
+    """지하철·광역철도 열차 시각 (2026-12-18 "지하철 시간표도 맞춰줘"): 역마다 열차 출발 분과 그 열차가 서는 역 차례.
+    pipeline/cache/transit/rail.pkl.gz = {"seqs": [역 차례 …], "deps": {역: [(출발 분, 차례 번호) …]}}.
+    급행·완행·구간 운행이 섞여도 탄 역 뒤에 내릴 역이 있는 열차만 고를 수 있게. 분은 GTFS 그대로라 자정 넘으면 1440 이상"""
+    seqs, seq_idx, deps = [], {}, defaultdict(list)
+    cur, stops, times = None, [], []
+
+    def flush():
+        if cur is None or len(stops) < 2 or not cur.startswith("RR_ACC1_"):
+            return
+        key = tuple(stops)
+        k = seq_idx.get(key)
+        if k is None:
+            k = seq_idx[key] = len(seqs)
+            seqs.append(key)
+        for i in range(len(stops) - 1):
+            deps[stops[i]].append((times[i] // 60, k))
+
+    with open(os.path.join(GTFS, "stop_times.txt"), encoding="utf-8-sig") as f:
+        next(f)
+        for line in f:
+            if not line.startswith("RR_ACC1_"):
+                if cur is not None:
+                    flush()
+                    cur, stops, times = None, [], []
+                continue
+            trip, arr, dep, stop = line.split(",", 5)[:4]
+            if trip != cur:
+                flush()
+                cur, stops, times = trip, [], []
+            stops.append(stop)
+            times.append(secs(dep))
+        flush()
+    with gzip.open(os.path.join(OUT, "rail.pkl.gz"), "wb") as f:
+        pickle.dump({"seqs": seqs, "deps": dict(deps)}, f)
+    print(f"역 {len(deps):,} · 열차 차례 {len(seqs):,} · 열차 출발 {sum(len(v) for v in deps.values()):,}")
+
+
 def load():
     with gzip.open(os.path.join(OUT, "patterns.pkl.gz"), "rb") as f:
         return pickle.load(f)
@@ -237,10 +275,45 @@ def write():
             f.write(body)
         total += len(body.encode("utf-8"))
         index.append(name)
+    # 지하철 시간표 조각 sub_<칸>.json: 그 칸에 있는 역의 열차 출발.
+    # {"v":2, "ids":[역…], "seqs":[[역 번호…] 열차가 서는 역 차례], "d":{"역":[출발 분, 차례 번호, …]}} (출발 분 차례)
+    subs, sub_total = [], 0
+    rp = os.path.join(OUT, "rail.pkl.gz")
+    if os.path.exists(rp):
+        with gzip.open(rp, "rb") as f:
+            rd = pickle.load(f)
+        by = defaultdict(dict)
+        for a, dl in rd["deps"].items():
+            if a not in st:
+                continue
+            _, la, lo = st[a]
+            by[tile_of(la, lo)][a] = dl
+        for (ty, tx), ds in sorted(by.items()):
+            ids, iidx, seqs, sidx, d = [], {}, [], {}, {}
+
+            def sid(x):
+                if x not in iidx:
+                    iidx[x] = len(ids)
+                    ids.append(stop_key(x))
+                return iidx[x]
+            for a, dl in sorted(ds.items()):
+                flat = []
+                for m, k in sorted(set(dl)):
+                    if k not in sidx:
+                        sidx[k] = len(seqs)
+                        seqs.append([sid(x) for x in rd["seqs"][k]])
+                    flat += [m, sidx[k]]
+                d[stop_key(a)] = flat
+            name = f"sub_{ty}_{tx}"
+            body = json.dumps({"v": 2, "ids": ids, "seqs": seqs, "d": d}, ensure_ascii=False, separators=(",", ":"))
+            with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
+                f.write(body)
+            sub_total += len(body.encode("utf-8"))
+            subs.append(f"{ty}_{tx}")
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "tile": TILE, "tiles": index, "source": "국가교통DB 전국 GTFS 2025-03"}, f, ensure_ascii=False, separators=(",", ":"))
-    print(f"조각 {len(index)}개 · 모두 {total / 1e6:.1f}MB")
+        json.dump({"v": 1, "tile": TILE, "tiles": index, "sub": subs, "source": "국가교통DB 전국 GTFS 2025-03"}, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"조각 {len(index)}개 · 모두 {total / 1e6:.1f}MB · 지하철 시간표 {len(subs)}개 {sub_total / 1e6:.1f}MB")
 
 
 if __name__ == "__main__":
-    {"parse": parse, "stats": stats, "write": write}[sys.argv[1]]()
+    {"parse": parse, "rail": rail, "stats": stats, "write": write}[sys.argv[1]]()
