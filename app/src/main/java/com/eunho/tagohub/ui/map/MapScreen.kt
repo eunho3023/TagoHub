@@ -3000,7 +3000,7 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, onClick: () -> U
                 Text("분", Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 com.eunho.tagohub.ui.common.FitText(
-                    listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { "${"%,d".format(it)}원" }).joinToString(" · "),
+                    listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "),
                     Modifier.padding(bottom = 5.dp), color = variant, maxSizeSp = 12f, minSizeSp = 9f,
                 )
             }
@@ -3097,7 +3097,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, onClick: () -> Unit) {
             Column(horizontalAlignment = Alignment.End) {
                 val now = java.time.LocalTime.now()
                 Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}", style = MaterialTheme.typography.bodySmall, color = variant)
-                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { "${"%,d".format(it)}원" }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.Bus else variant, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.Bus else variant, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -3142,13 +3142,17 @@ private fun PlanCard(p: TripPlan, tag: String? = null, onClick: () -> Unit) {
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
             "걷기 ${p.walkMinutes}분",
             p.firstWaitSec?.let { "첫 버스 ${Fmt.arrival(it)}" },
-            p.fare?.let { "요금 ${"%,d".format(it)}원" },
+            p.fare?.let { "요금 " + fareText(p, it) },
             p.source,
         ).filter { it.isNotBlank() }
         Text(parts.joinToString("   "), style = MaterialTheme.typography.bodySmall, color = variant, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     }
 }
+
+/** 공공 자료 길찾기 요금은 어림 (TransitFare, 교통카드 성인) */
+private fun isPublicFare(p: TripPlan) = p.source?.startsWith("공공") == true
+private fun fareText(p: TripPlan, won: Int) = (if (isPublicFare(p)) "약 " else "") + "%,d".format(won) + "원"
 
 @Composable
 private fun PlanDetail(t: TripController, p: TripPlan) {
@@ -3159,7 +3163,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
         item {
             Text(
                 "약 ${p.minutes}분   " + (if (p.stops > 0) "${p.stops}정류장   " else "") + "걷기 ${p.walkMinutes}분" +
-                    (p.fare?.let { "   요금 ${"%,d".format(it)}원" } ?: ""),
+                    (p.fare?.let { "   요금 " + fareText(p, it) + if (isPublicFare(p)) " (교통카드 성인)" else "" } ?: ""),
                 Modifier.padding(16.dp),
                 style = MaterialTheme.typography.titleMedium.merge(Tnum),
                 fontWeight = FontWeight.Bold,

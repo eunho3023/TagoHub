@@ -15,6 +15,7 @@ import math
 import re
 import csv
 import gzip
+import zipfile
 import os
 import pickle
 import sys
@@ -250,6 +251,23 @@ def display_name(info, kind):
     return re.sub(r"\(.*\)$", "", short).strip() or short
 
 
+def route_cates():
+    """노선분류 (국가교통DB GTFS 부속 202503_GTFS_route세부정보.xlsx 의 route_cate, 요금 계산용, 2026-12-18):
+    route_id → "지역코드_분류번호" (예: 1100_1 = 서울 간선, 3100_03 = 경기 직행좌석). 엑셀은 압축된 XML 이라 표준 라이브러리로 읽음"""
+    path = os.path.join(GTFS, "202503_GTFS_route세부정보.xlsx")
+    if not os.path.exists(path):
+        return {}
+    z = zipfile.ZipFile(path)
+    strs = [re.sub(r"<[^>]+>", "", m) for m in re.findall(r"<si>(.*?)</si>", z.read("xl/sharedStrings.xml").decode("utf-8"), re.S)]
+    out = {}
+    for row in re.findall(r"<row [^>]*>(.*?)</row>", z.read("xl/worksheets/sheet1.xml").decode("utf-8"), re.S):
+        cells = [strs[int(v)] if 't="s"' in a and v else v for a, v in re.findall(r'<c ([^>]*?)(?:/>|>(?:<v>(.*?)</v>)?</c>)', row)]
+        if len(cells) >= 7 and cells[0] and cells[0].startswith("BR_") and cells[6]:
+            c = cells[6]
+            out[cells[0]] = c[2:] if c.startswith("0_") else c
+    return out
+
+
 def tile_of(lat, lng):
     return (math.floor(lat / TILE), math.floor(lng / TILE))
 
@@ -260,6 +278,7 @@ def write():
     stops: [[번호, 이름, 위도×1e5, 경도×1e5]], pats: [[실시간 노선 번호, 종류, 이름, 긴 이름, 배차 초(모르면 0), 첫 출발 초, 마지막 출발 초, [정류장 차례], [앞 정류장에서 걸리는 초]]]"""
     d = load()
     ps, st = d["patterns"], d["stops"]
+    cates = route_cates()
     tiles = {}
     for i, p in enumerate(ps):
         for s in p["stops"]:
@@ -286,7 +305,8 @@ def write():
             gaps = [max(0, off[j] - off[j - 1]) for j in range(1, len(off))]
             head = p["head"]
             info = p["info"]
-            pats.append([live_route(p["route"]), kind, display_name(info, kind), (info[1] if info and info[1] != "-" else ""), head, p["first"], p["last"], idx, gaps])
+            pats.append([live_route(p["route"]), kind, display_name(info, kind), (info[1] if info and info[1] != "-" else ""), head, p["first"], p["last"], idx, gaps,
+                         cates.get(p["route"], "")])
         name = f"{ty}_{tx}"
         body = json.dumps({"v": 1, "tile": [ty, tx, TILE], "stops": stops, "pats": pats}, ensure_ascii=False, separators=(",", ":"))
         with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
