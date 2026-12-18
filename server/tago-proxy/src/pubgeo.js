@@ -753,8 +753,9 @@ export async function storesByName(env, get, q, at, ctx = null, budgetMs = NAME_
     if (!items && ctx && ctx.waitUntil) ctx.waitUntil(area.done.catch(() => null));
     const list = items || area.got;
     found = storesMatching(sdscStores({ body: { items: list } }, at[0], at[1]), q);
-    seen = `${r}m ${list.length}/${area.got.total || "?"}`;   // 훑은 가게 수/반경 안 전체 (답의 sseen, 덜 받았으면 결과가 모자랄 수 있음)
-    if (found.length >= 3 || !items) break;
+    seen += `${seen ? " " : ""}${r}m ${list.length}/${area.got.total || "?"}`;   // 훑은 가게 수/반경 안 전체 (답의 sseen, 덜 받았으면 결과가 모자랄 수 있음)
+    // 못 받은 쪽(중계 실패 등)이 있으면 이 반경을 다 본 게 아니므로 더 넓히지 않음 (강남역 500m 스타벅스 14곳을 두고 1km 로 넘어갔음)
+    if (found.length >= 3 || !items || area.got.failed) break;
   }
   const out = found.slice(0, 15);
   out.seen = seen;
@@ -794,6 +795,7 @@ async function areaStoresAll(env, get, at, r, got) {
   const first = await page(1);
   got.total = first.total;
   const more = await pagesInTurn(page, Math.max(0, Math.min(NAME_PAGES[r], Math.ceil(first.total / NAME_ROWS)) - 1));
+  got.failed = more.filter((p) => !p).length;
   return [first, ...more].flatMap((p) => (p ? p.items : []));
 }
 
