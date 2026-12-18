@@ -259,7 +259,7 @@ export function directionsScreen(root, p, ctx) {
     const r = dir.routes[dir.picked];
     if (r) {
       html += `<button class="link pad" ${act(() => { dir.picked = null; draw(); })}>← 다른 경로</button><div class="map-slot"></div>
-        <div class="list"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · " + won(r.fare) : ""}</div>
+        <div class="list"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · " + (r.pub ? "요금 약 " : "") + won(r.fare) + (r.pub ? " (교통카드 성인)" : "") : ""}</div>
         ${r.steps.map((s) => `<div class="step"><span class="stype" style="background:${stepColor(s.type)}">${s.type === "BUS" ? "버스" : s.type === "SUBWAY" ? "지하철" : s.type === "VIA" ? "경유" : "걷기"}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}` :
@@ -280,7 +280,7 @@ export function directionsScreen(root, p, ctx) {
     root.innerHTML = html + `<div class="list">${dir.routes.map((x, i) => {
       const total = Math.max(1, x.steps.reduce((a, s) => a + s.time, 0));
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
-        <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
+        <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + (x.pub ? "약 " : "") + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
         <span class="bar8">${x.steps.map((s) => `<i style="flex:${Math.max(1, s.time) / total};background:${stepColor(s.type)}"></i>`).join("")}</span>
         <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live">${esc(waitText(f))}</small>` : ""; })()}</button>`;
     }).join("")}</div>`;

@@ -47,9 +47,9 @@ object TransitRouter {
     /** 조각 하나 (서버 JSON 그대로): stops [id, 이름, 위도e5, 경도e5], pats [노선ID, 종류, 이름, 긴이름, 배차, 첫차, 막차, [정류장], [구간초]] */
     class TileData(val stops: List<StopRow>, val pats: List<PatRow>)
     class StopRow(val id: String, val name: String, val lat: Double, val lng: Double)
-    class PatRow(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val gaps: IntArray)
+    class PatRow(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val gaps: IntArray, val cate: String = "")
 
-    class Pat(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val cum: IntArray)
+    class Pat(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val cum: IntArray, val cate: String = "")
     class Net(
         val id: List<String>, val name: List<String>, val lat: DoubleArray, val lng: DoubleArray,
         val pats: List<Pat>, val at: Array<IntArray>, private val grid: Map<Long, IntArray>,
@@ -88,7 +88,7 @@ object TransitRouter {
         val pats = root["pats"].l().mapNotNull { r ->
             val a = r.l(); if (a.size < 9) return@mapNotNull null
             PatRow(a[0].s(), a[1].i(), a[2].s(), a[4].i(), a[5].i(), a[6].i(),
-                a[7].l().map { it.i() }.toIntArray(), a[8].l().map { it.i() }.toIntArray())
+                a[7].l().map { it.i() }.toIntArray(), a[8].l().map { it.i() }.toIntArray(), a.getOrNull(9).s())
         }
         return TileData(stops, pats)
     }
@@ -108,7 +108,7 @@ object TransitRouter {
                 if (!seen.add(p.live + "|" + p.name + "|" + p.first + "|" + stops.joinToString(","))) continue
                 val cum = IntArray(stops.size)
                 for (k in 1 until stops.size) cum[k] = cum[k - 1] + (p.gaps.getOrNull(k - 1) ?: 0)
-                pats += Pat(p.live, p.kind, p.name, p.head, p.first, p.last, stops, cum)
+                pats += Pat(p.live, p.kind, p.name, p.head, p.first, p.last, stops, cum, p.cate)
             }
         }
         val atL = Array(id.size) { ArrayList<Int>() }
@@ -279,6 +279,7 @@ object TransitRouter {
      */
     fun toRoute(net: Net, r: Found, from: LatLng, to: LatLng, tt: Timetable? = null, now: Int? = null): KakaoTransit.Route? {
         val steps = ArrayList<KakaoTransit.Step>()
+        val fareRides = ArrayList<TransitFare.Ride>()
         fun at(s: Int) = LatLng(net.lat[s], net.lng[s])
         if (r.access > 20) steps += walkStep("${net.name[r.first]}까지 걷기", r.access, from, at(r.first))
         var t = walkSec(r.access); var rideN = 0; var total = r.total
@@ -302,6 +303,7 @@ object TransitRouter {
                     }
                 }
                 val ride = p.cum[L.j] - p.cum[L.i]
+                fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt())
                 t += wait + ride
                 steps += KakaoTransit.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
                     ss.map { net.name[it] }, listOf(KakaoTransit.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
@@ -315,7 +317,7 @@ object TransitRouter {
             rides.all { it.type == "BUS" } -> "BUS"
             else -> "BUS_AND_SUBWAY"
         }
-        return KakaoTransit.Route(type, steps.sumOf { it.distance }, max(1.0, total).roundToInt(), max(0, rides.size - 1), null, steps)
+        return KakaoTransit.Route(type, steps.sumOf { it.distance }, max(1.0, total).roundToInt(), max(0, rides.size - 1), TransitFare.fareOf(fareRides), steps)
     }
 
     private fun key(net: Net, r: Found) = r.legs.filterIsInstance<Leg.Ride>().joinToString(">") { net.pats[it.p].name + "@" + net.pats[it.p].stops[it.i] }

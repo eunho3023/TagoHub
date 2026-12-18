@@ -4,6 +4,8 @@
 // 첫차 전·막차 뒤 노선은 뺌. 결과는 예전 카카오 대중교통과 같은 꼴 {status, routes:[{totalTime, totalDistance, transfers, fare, steps}]}.
 // 앱 data/TransitRouter.kt 와 같은 규칙.
 
+import { fareOf } from "./transitfare.js";
+
 export const TILE = 0.5;
 export const KIND = { BUS: 0, EXPRESS: 1, AIRPORT: 2, SUBWAY: 3 };
 export const WALK_MPS = 4000 / 3600;        // 걷기 시속 4km
@@ -38,7 +40,7 @@ export function buildNet(tiles) {
       seenPat.add(key);
       const cum = [0];
       for (const g of p[8]) cum.push(cum[cum.length - 1] + g);
-      pats.push({ live: p[0], kind: p[1], name: p[2], long: p[3], head: p[4], first: p[5], last: p[6], stops, cum });
+      pats.push({ live: p[0], kind: p[1], name: p[2], long: p[3], head: p[4], first: p[5], last: p[6], stops, cum, cate: p[9] || "" });
     }
   }
   const at = Array.from({ length: id.length }, () => []);
@@ -187,14 +189,16 @@ export function toRoute(net, r, nowSec, from = null) {
     steps.push({
       type: subway ? "SUBWAY" : "BUS", guidance: null, distance: m, time: Math.round(p.cum[L.j] - p.cum[L.i]),
       stops: ss.map((s) => net.name[s]), vehicles: [busLabel(p)], points: pts,
-      stopIds: ss.map((s) => net.id[s]), routeId: p.live || null, kind: p.kind, wait: Math.round(waitOf(p)), headway: p.head || null,
+      stopIds: ss.map((s) => net.id[s]), routeId: p.live || null, kind: p.kind, cate: p.cate || "", wait: Math.round(waitOf(p)), headway: p.head || null,
     });
   }
   const rides = steps.filter((s) => s.type !== "WALKING").length;
   // 출발지에서 첫 정류장까지 걷는 초 (시간표 맞추기용)
   const first = r.legs.find((L) => !L.walk), s0 = first ? net.pats[first.p].stops[first.i] : -1;
   const access = from && s0 >= 0 ? Math.round(walkSec(meters(from.lat, from.lng, net.lat[s0], net.lng[s0]))) : 0;
-  return { totalTime: Math.round(r.total), totalDistance: dist, transfers: Math.max(0, rides - 1), fare: null, steps, pub: true, access };
+  const route = { totalTime: Math.round(r.total), totalDistance: dist, transfers: Math.max(0, rides - 1), fare: null, steps, pub: true, access };
+  route.fare = fareOf(route);   // 교통카드 성인 어림, 모르는 노선이 있으면 null (transitfare.js)
+  return route;
 }
 
 /** 화면에 보일 노선 이름: 버스는 "740", 시외·고속은 "시외 ○○", 공항은 "공항 6100", 지하철은 노선 이름 */
