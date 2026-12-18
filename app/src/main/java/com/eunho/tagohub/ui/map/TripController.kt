@@ -429,7 +429,7 @@ class TripController(
         fixedMinutes = (a.fixedMinutes ?: a.minutes) + (b.fixedMinutes ?: b.minutes) + 3,
         fare = listOfNotNull(a.fare, b.fare).takeIf { it.isNotEmpty() }?.sum(),
         walkPaths = a.walkPaths.orEmpty() + b.walkPaths.orEmpty(),
-        source = "카카오 길찾기 · 경유 ${allVias().joinToString(", ") { it.name }}",
+        source = "${a.source ?: "길찾기"} · 경유 ${allVias().joinToString(", ") { it.name }}",
     )
 
     fun edit(field: PlanField?) {
@@ -548,11 +548,8 @@ class TripController(
                 plans.value = Load.Fail("출발지를 정해주세요.")
                 return@launch
             }
-            note.value = if (origin.value == null && me() == null) "현재 위치를 몰라 지도 중심에서 출발해요. · 카카오" else "카카오 대중교통 길찾기"
-            if (!com.eunho.tagohub.data.KakaoRoutes.available) {
-                plans.value = Load.Fail("카카오 REST API 키가 설정되지 않았어요.")
-                return@launch
-            }
+            // 공공 자료(국가교통DB GTFS)로 먼저 찾으니 카카오 키가 없어도 됨 (KakaoRoutes.transit)
+            note.value = if (origin.value == null && me() == null) "현재 위치를 몰라 지도 중심에서 출발해요. · 공공 자료" else "공공 자료(국가교통DB) 대중교통 길찾기 · 기다림은 배차로 어림"
 
             val vias = allVias()
             if (vias.isNotEmpty()) {
@@ -571,7 +568,7 @@ class TripController(
                     canvas()?.fitTo(pts.map { LatLng(it.lat, it.lng) })
                     return@launch
                 }
-                plans.value = Load.Fail("카카오에서 경유 경로를 찾지 못했어요. ${routeFailure(*legs.map { it.first }.toTypedArray())}")
+                plans.value = Load.Fail("경유 경로를 찾지 못했어요. ${routeFailure(*legs.map { it.first }.toTypedArray())}")
                 prefetchTimes(LatLng(o.lat, o.lng), d)
                 return@launch
             }
@@ -602,9 +599,9 @@ class TripController(
             status.startsWith("HTTP ") ->
                 "카카오 길찾기 요청에 실패했어요. ($status)"
             status == "OK" ->
-                "카카오에서 대중교통 경로를 찾지 못했어요."
+                "대중교통 경로를 찾지 못했어요."
             else -> com.eunho.tagohub.data.KakaoTransit.message(status)
-                ?: "카카오 대중교통 경로를 찾지 못했어요. ($status)"
+                ?: "대중교통 경로를 찾지 못했어요. ($status)"
         }
     }
 

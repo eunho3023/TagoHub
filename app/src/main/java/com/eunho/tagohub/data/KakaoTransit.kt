@@ -55,7 +55,7 @@ object KakaoTransit {
     }
 
     /** 앱 길찾기 결과로. 버스·지하철 단계 = 구간, 걷기 단계 = 출발·환승·도착 걷기 (실제 경로 포함) */
-    fun toPlan(r: Route): TripPlan? {
+    fun toPlan(r: Route, source: String = "카카오 길찾기"): TripPlan? {
         val rides = r.steps.filter { it.type == "BUS" || it.type == "SUBWAY" }
         if (rides.isEmpty()) return null
         val legs = rides.map { s ->
@@ -94,7 +94,7 @@ object KakaoTransit {
             legs = legs,
             transferWalkM = walk.filter { it.index in (firstRide + 1) until lastRide }.sumOf { it.value.distance }.toDouble(),
             fixedMinutes = (r.totalTime + 59) / 60,
-            source = "카카오 길찾기",
+            source = source,
             fare = r.fare,
             walkPaths = walk.map { it.value.points }.filter { it.size >= 2 },
         )
@@ -126,6 +126,7 @@ object KakaoTransit {
         "STARTNODES_NULL" -> "출발지 근처에 대중교통이 없습니다."
         "ENDNODES_NULL" -> "도착지 근처에 대중교통이 없습니다."
         "NO_RESULTS" -> "대중교통 경로를 찾지 못했습니다."
+        "FAR" -> "너무 멀어서 대중교통 경로를 찾지 못했습니다."
         else -> null
     }
 
