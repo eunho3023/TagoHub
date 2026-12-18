@@ -1,0 +1,65 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+const T = await import("../site/js/transitroute.js");
+const { cutAlong } = await import("../site/js/transitwalk.js");
+
+// 동서로 1km 간격 정류장 A0..A4 (버스 1번), 북쪽 B 줄 (버스 2번), A2 옆 C (지하철 S 가 C → 북쪽 멀리)
+const la = 37.5, lo = 127.0, dLo = 1000 / (111320 * Math.cos(la * Math.PI / 180)), dLa = 1000 / 110574;
+const tile = {
+  v: 1, tile: [75, 254, 0.5],
+  stops: [
+    ["A0", "가", la * 1e5, lo * 1e5], ["A1", "나", la * 1e5, (lo + dLo) * 1e5], ["A2", "다", la * 1e5, (lo + 2 * dLo) * 1e5],
+    ["A3", "라", la * 1e5, (lo + 3 * dLo) * 1e5], ["A4", "마", la * 1e5, (lo + 4 * dLo) * 1e5],
+    ["C", "다역", (la + 0.0015) * 1e5, (lo + 2 * dLo) * 1e5], ["D", "먼역", (la + 5 * dLa) * 1e5, (lo + 2 * dLo) * 1e5],
+  ].map((s) => [s[0], s[1], Math.round(s[2]), Math.round(s[3])]),
+  pats: [
+    ["SEB1", 0, "1", "", 600, 5 * 3600, 23 * 3600, [0, 1, 2, 3, 4], [120, 120, 120, 120]],
+    ["", 3, "S선", "", 300, 5 * 3600, 24 * 3600, [5, 6], [300]],
+    ["SEB9", 0, "9", "", 1200, 5 * 3600, 6 * 3600, [0, 4], [100]],   // 새벽에만 다니는 직행
+  ],
+};
+const net = T.buildNet([tile, tile]);   // 같은 조각 두 번 → 겹친 것은 한 번만
+
+test("대중교통: 노선망 합치기와 가까운 정류장", () => {
+  assert.equal(net.id.length, 7);
+  assert.equal(net.pats.length, 3);
+  assert.deepEqual(T.stopsNear(net, la, lo + dLo, 200).map(([i]) => net.id[i]), ["A1"]);
+});
+
+test("대중교통: 한 번에 가는 버스, 첫차·막차 밖 노선은 뺌", () => {
+  const from = { lat: la, lng: lo }, to = { lat: la, lng: lo + 4 * dLo };
+  const day = T.plan(net, from, to, 12 * 3600);
+  assert.equal(day[0].steps.length, 1);
+  assert.equal(day[0].steps[0].vehicles[0], "1");
+  assert.deepEqual(day[0].steps[0].stops, ["가", "나", "다", "라", "마"]);
+  assert.equal(day[0].steps[0].routeId, "SEB1");
+  assert.equal(day[0].transfers, 0);
+  assert.ok(Math.abs(day[0].totalTime - (300 + 480)) < 5);   // 기다림 배차 절반 5분 + 타는 8분
+  // 새벽 5시 반에는 직행 9번(기다림 10분 + 100초)이 더 빠름
+  const dawn = T.plan(net, from, to, 5.5 * 3600);
+  assert.equal(dawn[0].steps[0].vehicles[0], "9");
+});
+
+test("대중교통: 걸어서 갈아타기 (버스 → 지하철)", () => {
+  const r = T.plan(net, { lat: la, lng: lo }, { lat: la + 5 * dLa, lng: lo + 2 * dLo }, 12 * 3600)[0];
+  assert.deepEqual(r.steps.map((s) => s.type), ["BUS", "WALKING", "SUBWAY"]);
+  assert.equal(r.transfers, 1);
+  assert.match(r.steps[1].guidance, /다에서 다역까지 걸어서 갈아타기/);
+  assert.ok(r.steps[1].rough);
+});
+
+test("대중교통: 근처에 정류장이 없으면 없음, 조각 고르기", () => {
+  assert.deepEqual(T.plan(net, { lat: 36, lng: 127 }, { lat: la, lng: lo }, null), []);
+  assert.deepEqual(T.tilesFor({ lat: 37.55, lng: 126.97 }, { lat: 37.49, lng: 127.02 }).sort(), ["75_253", "75_254"]);
+  assert.deepEqual(T.tilesFor({ lat: 37.55, lng: 126.97 }, { lat: 35.11, lng: 129.04 }).sort(), ["70_258", "75_253"]);
+  assert.equal(T.runs({ cum: [0, 100], first: 3600, last: 7200, head: 600 }, 1, 3700 + 100), true);
+  assert.equal(T.runs({ cum: [0, 100], first: 3600, last: 7200, head: 600 }, 1, 9000), false);
+  assert.equal(T.runs({ cum: [0], first: 86400 + 600, last: 86400 + 1800, head: 600 }, 0, 900), true);   // 24:10 = 새벽 0:10
+});
+
+test("대중교통: 노선 선에서 탄 구간만 자르기", () => {
+  const line = [[0, 0], [0, 0.001], [0, 0.002], [0, 0.003], [0, 0.004]];
+  const cut = cutAlong(line, [[0, 0.001], [0, 0.003]]);
+  assert.deepEqual(cut, [[0, 0.001], [0, 0.001], [0, 0.002], [0, 0.003], [0, 0.003]]);
+  assert.equal(cutAlong(line, [[1, 1], [0, 0.003]]), null);
+});

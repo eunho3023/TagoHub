@@ -30,6 +30,30 @@ export function addWalks(steps, from, to) {
   if (prevType !== "WALKING" && out.length && meters(at, end) >= 30) out.push(walkStep(at, end, `${atName}에서 내려 ${to.name || "도착지"}까지`));
   return out;
 }
+/**
+ * 노선 전체 선(line)에서 탄 정류장~내린 정류장 부분만 (stops = 탄 구간 정류장 좌표 차례). 정류장이 선에서 150m 넘게 떨어지면 null.
+ * 내린 정류장은 탄 자리 뒤에서 찾음 (돌아오는 노선이 같은 길을 지나도 방향이 맞게)
+ */
+export function cutAlong(line, stops) {
+  if (!line || line.length < 2 || !stops || stops.length < 2) return null;
+  const near = (p, from) => {
+    let bi = -1, bd = Infinity;
+    for (let i = from; i < line.length; i++) { const d = meters(p, line[i]); if (d < bd) { bd = d; bi = i; } }
+    return [bi, bd];
+  };
+  const [i, di] = near(stops[0], 0);
+  if (i < 0 || di > 150) return null;
+  // 가운데 정류장들을 차례로 따라가며 내린 정류장 자리를 찾음 (같은 길을 두 번 지나는 노선)
+  let at = i;
+  for (const p of stops.slice(1)) {
+    const [j, dj] = near(p, at);
+    if (j < 0 || dj > 150) return null;
+    at = j;
+  }
+  if (at <= i) return null;
+  return [stops[0], ...line.slice(i, at + 1), stops[stops.length - 1]];
+}
+
 /** 고른 경로의 걷기 단계를 실제 길(공공 도로중심선)로 (못 찾으면 직선 그대로) */
 export async function walkSteps(r, base) {
   if (r.walked) return false;

@@ -1,0 +1,246 @@
+"""대중교통 길찾기 노선망 (국가교통DB 전국 GTFS, pipeline/cache/gtfs) → 기기에서 쓰는 작은 자료.
+
+1단계 (parse): stop_times.txt(1.4GB)를 한 번 훑어 노선마다 정류장 차례가 같은 운행끼리 묶음(pattern).
+  묶음마다 정류장 목록, 첫 정류장부터 걸리는 초(운행들의 가운데 값), 운행 수, 첫·마지막 출발 시각을 남김
+  → pipeline/cache/transit/patterns.pkl.gz
+2단계 (write): 묶음을 지역 꾸러미로 나눠 웹(site data)·앱 자료로 씀 (아래 write)
+
+trip_id = route_id + "_OrdNNN" (trips.txt 없음). 정류장 BS_TAGO_<TAGO 정류장 번호>, 노선 BR_TAGO_<TAGO 노선 번호> 는
+앱·웹이 쓰는 번호와 같아 실시간 도착을 바로 붙일 수 있음.
+
+쓰기: python -I pipeline/build_transit.py parse | stats | write
+"""
+import json
+import math
+import re
+import csv
+import gzip
+import os
+import pickle
+import sys
+from collections import defaultdict
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GTFS = os.path.join(HERE, "cache", "gtfs")
+OUT = os.path.join(HERE, "cache", "transit")
+
+# 길찾기에 쓰는 노선: 버스(BR_), 도시·광역철도(RR_ACC1). 배(SR_)·비행기(AR_)·일반철도(RR_ACC4·6)는 뺌
+def wanted(route_id):
+    return route_id.startswith("BR_") or route_id.startswith("RR_ACC1_")
+
+
+def secs(t):
+    h, m, s = t.split(":")
+    return int(h) * 3600 + int(m) * 60 + int(s)
+
+
+def route_of(trip_id):
+    i = trip_id.rfind("_Ord")
+    return trip_id[:i] if i > 0 else trip_id
+
+
+def parse():
+    routes = {}
+    with open(os.path.join(GTFS, "routes.txt"), encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            routes[r["route_id"]] = (r["route_short_name"], r["route_long_name"], int(r["route_type"]))
+    # pats[route][stops tuple] = {"n": 운행 수, "dep": [첫 정류장 출발 초], "off": [[정류장마다 첫 정류장부터 초] …]}
+    pats = defaultdict(dict)
+    # 배차·첫차·막차는 묶음이 아니라 "노선"의 정류장 구간마다 지나는 운행을 모두 세어 냄 (2026-12-18).
+    # 지하철은 운행마다 출발·종착역이 달라 묶음이 잘게 쪼개져(서울 2호선 53묶음) 묶음마다 세면 "배차 21분", "새벽에만 다님"이 됐음.
+    # 노선 = 지하철은 호선 이름(서울4호선 등, route_id 가 여럿), 버스는 route_id. edges[(노선, 정류장, 다음 정류장)] = [운행 수, 첫 출발, 마지막 출발]
+    edges = {}
+    cur, stops, times = None, [], []
+
+    def flush():
+        if cur is None or len(stops) < 2:
+            return
+        rid = route_of(cur)
+        if not wanted(rid):
+            return
+        key = tuple(stops)
+        p = pats[rid].get(key)
+        if p is None:
+            p = pats[rid][key] = {"n": 0, "dep": [], "off": []}
+        p["n"] += 1
+        t0 = times[0]
+        p["dep"].append(t0)
+        if len(p["off"]) < 7:  # 가운데 값을 잡을 만큼만
+            p["off"].append([t - t0 for t in times])
+        lk = line_key(rid, routes.get(rid))
+        for i in range(len(stops) - 1):
+            k = (lk, stops[i], stops[i + 1])
+            e = edges.get(k)
+            if e is None:
+                edges[k] = [1, times[i], times[i]]
+            else:
+                e[0] += 1
+                if times[i] < e[1]:
+                    e[1] = times[i]
+                if times[i] > e[2]:
+                    e[2] = times[i]
+
+    with open(os.path.join(GTFS, "stop_times.txt"), encoding="utf-8-sig") as f:
+        next(f)
+        for n, line in enumerate(f):
+            trip, arr, dep, stop, seq = line.split(",", 5)[:5]
+            if trip != cur:
+                flush()
+                cur, stops, times = trip, [], []
+            stops.append(stop)
+            times.append(secs(dep))
+            if n % 5_000_000 == 0:
+                print(f"{n:,}줄 · 노선 {len(pats):,}", flush=True)
+        flush()
+    out = []
+    for rid, ps in pats.items():
+        lk = line_key(rid, routes.get(rid))
+        for key, p in ps.items():
+            offs = p["off"]
+            med = [sorted(o[i] for o in offs)[len(offs) // 2] for i in range(len(key))]
+            heads, firsts, lasts = [], [], []
+            for i in range(len(key) - 1):
+                n, a, b = edges[(lk, key[i], key[i + 1])]
+                if n > 1:
+                    heads.append((b - a) / (n - 1))
+                firsts.append(a - med[i])
+                lasts.append(b - med[i])
+            heads.sort()
+            out.append({"route": rid, "line": lk, "info": routes.get(rid), "stops": list(key), "off": med, "n": p["n"],
+                        "head": round(heads[len(heads) // 2]) if heads else 0, "first": min(firsts), "last": max(lasts)})
+    out = drop_contained(out)
+    stops = {}
+    with open(os.path.join(GTFS, "stops.txt"), encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f):
+            stops[r["stop_id"]] = (r["stop_name"], float(r["stop_lat"]), float(r["stop_lon"]))
+    used = {s for p in out for s in p["stops"]}
+    stops = {k: v for k, v in stops.items() if k in used}
+    os.makedirs(OUT, exist_ok=True)
+    with gzip.open(os.path.join(OUT, "patterns.pkl.gz"), "wb") as f:
+        pickle.dump({"patterns": out, "stops": stops}, f)
+    print(f"묶음 {len(out):,} · 노선 {len(pats):,} · 정류장 {len(stops):,}")
+
+
+def line_key(rid, info):
+    """배차를 셀 노선: 지하철·광역철도는 호선 이름(route_id 가 구간마다 따로라서), 버스는 route_id"""
+    return "RAIL:" + info[0] if rid.startswith("RR_") and info else rid
+
+
+def drop_contained(ps):
+    """같은 노선에서 다른 묶음 안에 그대로 들어가는 짧은 묶음(구간 운행)은 뺌. 배차는 노선 단위라 긴 묶음이 대신함"""
+    by = defaultdict(list)
+    for p in ps:
+        by[p["line"]].append(p)
+    out = []
+    for group in by.values():
+        group.sort(key=lambda p: -len(p["stops"]))
+        kept = []
+        for p in group:
+            s = "," + ",".join(p["stops"]) + ","
+            if any(s in k for k in (("," + ",".join(q["stops"]) + ",") for q in kept)):
+                continue
+            kept.append(p)
+        out.extend(kept)
+    return out
+
+
+def load():
+    with gzip.open(os.path.join(OUT, "patterns.pkl.gz"), "rb") as f:
+        return pickle.load(f)
+
+
+def stats():
+    d = load()
+    ps = d["patterns"]
+    visits = sum(len(p["stops"]) for p in ps)
+    by = defaultdict(int)
+    for p in ps:
+        by[p["route"].split("_")[1] if p["route"].startswith("BR_") else "RAIL"] += 1
+    print(f"묶음 {len(ps):,} · 정류장 들름 {visits:,} · 정류장 {len(d['stops']):,}")
+    print(sorted(by.items(), key=lambda x: -x[1])[:15])
+    per_route = defaultdict(list)
+    for p in ps:
+        per_route[p["route"]].append(p["n"])
+    multi = sum(1 for v in per_route.values() if len(v) > 1)
+    print(f"노선 {len(per_route):,} 중 묶음이 둘 이상 {multi:,}")
+
+
+TILE = 0.5  # 조각 한 변(도). 전국 71조각, 서울 조각이 가장 커서 약 2MB (압축 전)
+KIND_BUS, KIND_EXPRESS, KIND_AIRPORT, KIND_SUBWAY = 0, 1, 2, 3
+
+
+def kind_of(route_id, info):
+    if route_id.startswith("RR_"):
+        return KIND_SUBWAY
+    t = info[2] if info else 0
+    return KIND_EXPRESS if t == 3 else KIND_AIRPORT if t == 5 else KIND_BUS
+
+
+def live_route(route_id):
+    """BR_TAGO_SEB104000014(_U|_D) → SEB104000014 (앱·웹 노선 번호, 실시간 도착용). 아니면 빈 문자열"""
+    m = re.match(r"^BR_TAGO_([A-Z]{3}\d+)(?:_[UD])?$", route_id)
+    return m.group(1) if m else ""
+
+
+def stop_key(sid):
+    """BS_TAGO_SEB102000158 → SEB102000158 (앱·웹 정류장 번호와 같음). 다른 것은 그대로"""
+    return sid[8:] if sid.startswith("BS_TAGO_") else sid
+
+
+def display_name(info, kind):
+    short = (info[0] if info else "") or ""
+    if kind == KIND_SUBWAY:
+        return short
+    return re.sub(r"\(.*\)$", "", short).strip() or short
+
+
+def tile_of(lat, lng):
+    return (math.floor(lat / TILE), math.floor(lng / TILE))
+
+
+def write():
+    """지역 조각: pipeline/cache/transit/tiles/<위도칸>_<경도칸>.json + index.json
+    조각 = 그 칸에 정류장이 하나라도 있는 묶음 전부(묶음은 통째로) + 그 묶음들의 정류장.
+    stops: [[번호, 이름, 위도×1e5, 경도×1e5]], pats: [[실시간 노선 번호, 종류, 이름, 긴 이름, 배차 초(모르면 0), 첫 출발 초, 마지막 출발 초, [정류장 차례], [앞 정류장에서 걸리는 초]]]"""
+    d = load()
+    ps, st = d["patterns"], d["stops"]
+    tiles = {}
+    for i, p in enumerate(ps):
+        for s in p["stops"]:
+            _, la, lo = st[s]
+            tiles.setdefault(tile_of(la, lo), set()).add(i)
+    out = os.path.join(OUT, "tiles")
+    os.makedirs(out, exist_ok=True)
+    for f in os.listdir(out):
+        os.remove(os.path.join(out, f))
+    index, total = [], 0
+    for (ty, tx), pis in sorted(tiles.items()):
+        local, stops, pats = {}, [], []
+        for i in sorted(pis):
+            p = ps[i]
+            idx = []
+            for s in p["stops"]:
+                if s not in local:
+                    name, la, lo = st[s]
+                    local[s] = len(stops)
+                    stops.append([stop_key(s), name, round(la * 1e5), round(lo * 1e5)])
+                idx.append(local[s])
+            kind = kind_of(p["route"], p["info"])
+            off = p["off"]
+            gaps = [max(0, off[j] - off[j - 1]) for j in range(1, len(off))]
+            head = p["head"]
+            info = p["info"]
+            pats.append([live_route(p["route"]), kind, display_name(info, kind), (info[1] if info and info[1] != "-" else ""), head, p["first"], p["last"], idx, gaps])
+        name = f"{ty}_{tx}"
+        body = json.dumps({"v": 1, "tile": [ty, tx, TILE], "stops": stops, "pats": pats}, ensure_ascii=False, separators=(",", ":"))
+        with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
+            f.write(body)
+        total += len(body.encode("utf-8"))
+        index.append(name)
+    with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
+        json.dump({"v": 1, "tile": TILE, "tiles": index, "source": "국가교통DB 전국 GTFS 2025-03"}, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"조각 {len(index)}개 · 모두 {total / 1e6:.1f}MB")
+
+
+if __name__ == "__main__":
+    {"parse": parse, "stats": stats, "write": write}[sys.argv[1]]()

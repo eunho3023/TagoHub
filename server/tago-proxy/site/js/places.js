@@ -1,11 +1,14 @@
-// 길찾기: 장소 찾기는 공공기관 /w/pub/place (2026-12-01부터 카카오 예비 없음), 대중교통 /w/kakao/transit,
+// 길찾기: 장소 찾기는 공공기관 /w/pub/place (2026-12-01부터 카카오 예비 없음), 대중교통은 국가교통DB 전국 GTFS 로 브라우저에서 직접
+// (transitroute.js, 2026-12-18, 못 찾으면 카카오 /w/kakao/transit),
 // 자동차는 국토교통부 표준노드링크로 브라우저에서 직접 (carroute.js, 2026-12-18, 못 찾으면 카카오모빌리티 /w/kakao/car),
 // 도보·자전거는 공공 도로중심선으로 브라우저에서 직접 (walkroute.js, 2026-12-18). 거기서 못 찾은 구간만 카카오 /w/kakao/walk·bicycle.
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE } from "./core.js";
 import { findRide } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
-import { addWalks, walkSteps } from "./transitwalk.js";
+import { addWalks, walkSteps, cutAlong } from "./transitwalk.js";
+import { findTransit } from "./transitroute.js";
+import { shape as routeShape } from "./busdata.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -32,7 +35,27 @@ export async function searchPlaces(q, near, r = null) {
   return (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
 }
 
+/** 대중교통 한 구간: 공공 자료(국가교통DB GTFS)로 먼저, 하나도 못 찾으면 카카오 */
 async function transit(from, to) {
+  const pub = await findTransit(from, to, BASE).catch(() => null);
+  if (pub && pub.routes.length) return { status: "OK", routes: pub.routes.map((r) => ({ ...r, steps: addWalks(r.steps, from, to) })) };
+  if (pub && (pub.status === "EQUAL_POINTS")) return pub;
+  return kakaoTransit(from, to);
+}
+/** 버스 구간 선을 노선 도로 모양(공공 노선 모양, busdata.shape)에서 탄 정류장~내린 정류장만 잘라 바꿈 (못 받으면 정류장을 이은 선 그대로) */
+async function busShapes(r) {
+  if (!r.pub || r.shaped) return false;
+  r.shaped = true;
+  let changed = false;
+  await Promise.all(r.steps.filter((s) => s.type === "BUS" && s.routeId && s.points.length >= 2).map(async (s) => {
+    const line = await routeShape(s.routeId, null, null, s.vehicles[0]).catch(() => null);
+    const cut = line && cutAlong(line, s.points);
+    if (cut) { s.points = cut; changed = true; }
+  }));
+  return changed;
+}
+
+async function kakaoTransit(from, to) {
   const body = JSON.parse(await getText("w/kakao/transit", { sx: from.lng, sy: from.lat, ex: to.lng, ey: to.lat }));
   const routes = (body.routes || []).map((r) => {
     const p = r.properties || {};
@@ -48,7 +71,7 @@ async function transit(from, to) {
       }).filter((s) => s.type), from, to),
     };
   });
-  return { status: body.status || "INVALID_RESPONSE", routes };
+  return { status: body.status || "INVALID_RESPONSE", routes: routes.map((r) => ({ ...r, kakao: true })) };
 }
 
 /** 대중교통 (경유지가 있으면 구간마다 받아 빠른 3개씩 이어 붙임, 경유마다 3분 여유 — 앱 TripController.plan 과 같게) */
@@ -123,7 +146,7 @@ async function kakaoCar() {
   return { sec: +s.duration || 0, m: +s.distance || 0, toll: s.fare?.toll ?? null, taxi: s.fare?.taxi ?? null, pts };
 }
 
-const MESSAGES = { EQUAL_POINTS: "출발지와 도착지가 같아요", STARTNODES_NULL: "출발지 근처에 대중교통이 없어요", ENDNODES_NULL: "도착지 근처에 대중교통이 없어요", NO_RESULTS: "대중교통 경로를 찾지 못했어요" };
+const MESSAGES = { EQUAL_POINTS: "출발지와 도착지가 같아요", STARTNODES_NULL: "출발지 근처에 대중교통이 없어요", ENDNODES_NULL: "도착지 근처에 대중교통이 없어요", NO_RESULTS: "대중교통 경로를 찾지 못했어요", FAR: "너무 멀어서 대중교통 경로를 찾지 못했어요" };
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
 /** 출발·도착 점과 가장 가까운 길 사이(길이 없는 곳): 옅고 가는 점선 */
@@ -231,7 +254,7 @@ export function directionsScreen(root, p, ctx) {
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}` :
           `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>`}</span></div>`).join("")}
-        ${note("카카오 대중교통 길찾기 결과예요")}</div>`;
+        ${note(r.pub ? "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. 기다리는 시간은 배차 간격으로 어림했어요" : "카카오 대중교통 길찾기 결과예요")}</div>`;
       root.innerHTML = html;
       ctx.useMap(root.querySelector(".map-slot"));
       MapView.lines([
@@ -239,6 +262,7 @@ export function directionsScreen(root, p, ctx) {
         ...r.steps.flatMap((s) => s.gaps || []).map((g) => GAP_LINE(g)),
       ]);
       walkSteps(r, BASE).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
+      busShapes(r).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
       MapView.dots(endDots());
       MapView.fit([...r.steps.flatMap((s) => s.points), ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
       return;
