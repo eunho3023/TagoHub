@@ -25,6 +25,8 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- 홈 교통방송 칸의 "TBN 앱 열기": 깔려 있으면 열고 없으면 플레이 스토어 -->
+        <package android:name="com.mtelo.tbn" />
     </queries>
 
     <application

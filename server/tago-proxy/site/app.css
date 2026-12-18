@@ -281,6 +281,10 @@ small.blue { color: var(--primary); }
 .eta-m.soon { color: var(--soon); }
 .shead.live { background: var(--bg); color: var(--primary); font-weight: 700; }
 .flexrow { display: flex; align-items: center; gap: 8px; }
+/* 홈 교통방송(TBN) 칸: 이름·주파수 두 줄, 아래 단추 두 개 */
+.crow.radio .grow small { display: block; font-size: 12px; }
+.radio-btns { justify-content: flex-end; padding: 0 10px 10px; gap: 4px; }
+.radio-btns .mini { border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; text-decoration: none; }
 /* 열차 카드 오늘 지연 고치기 (trainpick.js) */
 .latectl { margin: 8px 0 4px; }
 .latectl .flexrow, .picked-train .latectl .flexrow { gap: 6px; margin-top: 4px; flex-wrap: wrap; }
