@@ -441,3 +441,5 @@ textarea:focus { border-color: var(--primary); }
 .stab.on { color: var(--primary); font-weight: 700; opacity: 1; border-bottom-color: var(--primary); }
 .rebtn { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 645; border: 0; border-radius: 20px; padding: 9px 16px; background: #fff; color: var(--primary); font-weight: 700; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.22); cursor: pointer; white-space: nowrap; }
 @media (min-width: 860px) { #side .rebtn { left: calc(50% + 214px); } }
+/* 길찾기: 첫 버스 실시간 도착 (transitlive.js) */
+small.live { color: #1E9E5A; font-weight: 600; }
