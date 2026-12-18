@@ -495,3 +495,16 @@ test("시간표 걸리는 분: 실제 운행 기록으로 잰 구간은 그 시�
   assert.equal(cumMinutes(stops)[1], 3);
   assert.equal(segMap({ segs: [["a", "b", null], "x"] }).size, 0);
 });
+
+test("전주 도착: 같은 버스가 같은 값이면 처음 본 때부터 이어 셈, 값이 바뀌면 새로", async () => {
+  const { holdClock } = await import("../site/js/busdata.js");
+  const seen = new Map(), t0 = 1_000_000;
+  assert.equal(holdClock(seen, "s|b1", 1, 153, t0), 153);
+  assert.equal(holdClock(seen, "s|b1", 1, 153, t0 + 15000), 138);
+  assert.equal(holdClock(seen, "s|b1", 1, 153, t0 + 65000), 88);
+  assert.equal(holdClock(seen, "s|b1", 1, 153, t0 + 160000), -7);   // 그대로 다 지나면 0 아래 → passed() 가 뺌
+  assert.equal(holdClock(seen, "s|b2", 1, 153, t0 + 65000), 153);   // 다른 버스
+  assert.equal(holdClock(seen, "s|b1", 0, 20, t0 + 170000), 20);    // 정류장을 옮기면 새 값
+  assert.equal(holdClock(seen, "s|b1", 0, 20, t0 + 175000), 15);
+  assert.equal(holdClock(seen, null, 1, 153, t0), 153);             // 버스 번호 없으면 그대로
+});
