@@ -3,12 +3,14 @@
 // 자동차는 국토교통부 표준노드링크로 브라우저에서 직접 (carroute.js, 2026-12-18, 못 찾으면 카카오모빌리티 /w/kakao/car),
 // 도보·자전거는 공공 도로중심선으로 브라우저에서 직접 (walkroute.js, 2026-12-18). 거기서 못 찾은 구간만 카카오 /w/kakao/walk·bicycle.
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
-import { getText, esc, distText, onReturn, tryLater, BASE } from "./core.js";
+import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
 import { findRide } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
 import { addWalks, walkSteps, cutAlong } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
-import { shape as routeShape, stopAt, arrivals } from "./busdata.js";
+import { localPlaces, placeKey } from "./placefallback.js";
+import { parseStations } from "./stations.js";
+import { shape as routeShape, stopAt, arrivals, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -30,10 +32,21 @@ const legsOf = () => { const pts = [dir.from, ...dir.vias, dir.to]; return pts.s
 /** 출발·경유·도착이 바뀌면 받은 경로를 모두 버림 */
 function changed() { dir.routes = null; dir.picked = null; dir.other = {}; }
 
+let stationsP = null;
+const stationGroups = () => (stationsP ||= cachedText("data/files/subway_stations.tsv").then(parseStations).catch((e) => { stationsP = null; throw e; }));
+/** 브이월드 대신 이 사이트의 역(subway_stations.tsv)·정류장(data/names) 자료로 (placefallback.js) */
+async function fallbackPlaces(q, near) {
+  const [groups, stops] = await Promise.all([stationGroups().catch(() => []), searchStops(placeKey(q) || q, 40).catch(() => [])]);
+  return localPlaces(q, groups, stops, near);
+}
+
 export async function searchPlaces(q, near, r = null) {
   // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)
-  const body = JSON.parse(await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat, ...(r ? { r } : {}) }));
-  return (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  const body = await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat, ...(r ? { r } : {}) }).then(JSON.parse).catch(() => ({ vwerr: "fetch" }));
+  const places = (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  // 브이월드가 답을 못 했거나(점검·HTTP 520) 아무것도 못 찾음 → 이 사이트의 역·정류장 자료로 (범위 검색은 그대로)
+  if (places.length || r) return places;
+  return fallbackPlaces(q, near).catch(() => []);
 }
 
 /** 대중교통 한 구간: 공공 자료(국가교통DB GTFS)로 먼저, 하나도 못 찾으면 카카오 */
