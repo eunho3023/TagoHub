@@ -403,6 +403,61 @@ fun HomeSheet(
                 Column(Modifier.onGloballyPositioned { favY = it.positionInParent().y.toInt() }) { Favorites(vm, onFavorite) }
                 Spacer(Modifier.height(16.dp))
                 NearbyStops(search.onStop, onShowMap = { onOpenMap(MapMode.Bus) })
+                Spacer(Modifier.height(16.dp))
+                TbnCard()
+            }
+        }
+    }
+}
+
+/**
+ * 교통방송 TBN: 지금 위치에서 잡히는 주파수 + TBN 앱 열기·누리집에서 듣기 (2026-12-18 사용자, 웹 home.js radioSection 과 같음).
+ * 위치를 모르면 주파수 없이 단추만
+ */
+@Composable
+private fun TbnCard() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val near by androidx.compose.runtime.produceState<com.eunho.tagohub.data.Tbn.Near?>(null) {
+        if (!com.eunho.tagohub.ui.bus.hasLocationPermission(context)) return@produceState
+        val loc = com.eunho.tagohub.ui.bus.lastKnownLocation(context) ?: com.eunho.tagohub.ui.bus.currentLocation(context) ?: return@produceState
+        value = com.eunho.tagohub.data.Tbn.near(loc.latitude, loc.longitude)
+    }
+    val tbn = com.eunho.tagohub.data.Tbn
+    fun open(uri: String) = runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    fun openApp() {
+        val launch = context.packageManager.getLaunchIntentForPackage(tbn.PACKAGE)
+        if (launch != null && runCatching { context.startActivity(launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        if (!open("market://details?id=${tbn.PACKAGE}")) open("https://play.google.com/store/apps/details?id=${tbn.PACKAGE}")
+    }
+    Text("교통방송", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+    Spacer(Modifier.height(8.dp))
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF0E7C66)), contentAlignment = Alignment.Center) {
+                    Text("FM", fontSize = 12.sp, fontWeight = FontWeight.Black, color = Color.White)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    val n = near
+                    if (n != null) {
+                        Text("TBN ${n.name}교통방송  ${tbn.fm(n.mhz)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("지금 위치 기준" + if (n.relay) " · 이 근처 중계 (대표 ${tbn.fm(n.main)})" else "", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("TBN 교통방송", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("위치를 켜면 이 근처 주파수를 알려 드려요", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.End) {
+                androidx.compose.material3.OutlinedButton(onClick = { openApp() }) { Text("TBN 앱 열기") }
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.material3.OutlinedButton(onClick = { open(tbn.webUrl(near?.areaCode ?: 1)) }) { Text("누리집에서 듣기") }
             }
         }
     }

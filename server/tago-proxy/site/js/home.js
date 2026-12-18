@@ -1,4 +1,4 @@
-// 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장. 공지는 맨 위 로고 줄 오른쪽.
+// 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -12,6 +12,7 @@ import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
 import { MapView } from "./map.js";
 import { ChipResults, SearchPins } from "./chips.js";
+import { tbnNear, tbnAppUrl, tbnWebUrl, fmText } from "./radio.js";
 
 // 지역 도착(전주·제주·울산·대전·경기)을 기다리는 시간. 넘으면 TAGO 도착부터 (정류장 화면 bus.js 와 같은 값)
 const QUICK_LOCAL_MS = 3000;
@@ -68,6 +69,13 @@ export function render(root, _p, ctx) {
     }));
   };
   const offChip = ChipResults.on(() => { if (alive && !st.q.trim()) draw(); });
+  // 교통방송 칸: 지도가 준비되거나 옮겨지면 (위치를 모를 때 지도 가운데 기준) 그 칸만 다시
+  const paintRadio = () => { const el = alive && body.querySelector("#radio"); if (el) el.innerHTML = radioSection(); return !!el?.innerHTML; };
+  const offRadio = MapView.onIdle(paintRadio);
+  // 처음 그릴 때는 지도가 아직 없어 가운데를 모름: 생길 때까지 잠깐씩 다시 (최대 약 10초)
+  let radioTries = 0;
+  const radioRetry = () => { if (alive && !paintRadio() && ++radioTries < 14) setTimeout(radioRetry, 700); };
+  setTimeout(radioRetry, 300);
 
   // 좁은 화면에서 찾는 중이면 지도를 접어 결과를 검색창 바로 밑에 (사용자 요청 2026-12-17: 결과가 지도 밑이라 키보드에 가려짐)
   const foldMap = () => {
@@ -244,8 +252,21 @@ export function render(root, _p, ctx) {
         ${st.nearNote ? `<p class="muted">${esc(st.nearNote)}</p>` : !st.near ? `<p class="muted">"찾기"를 누르면 지금 있는 곳 근처 정류장이 보여요.</p>` : ""}
         ${st.near && st.near.length ? `<div class="card">${st.near.map((s) => { remember(s); return `<button class="crow" ${act(() => go("stop", s.id, { lat: s.lat, lng: s.lng }))}>
             <span class="badge" style="background:var(--primary)">${icon("bus", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${s.no ? "정류장 번호 " + esc(s.no) : ""}</span></button>`; }).join("")}</div>` : ""}
-      </section>`;
+      </section>
+      <div id="radio">${radioSection()}</div>`;
   };
+
+  /** 교통방송 TBN: 지금 위치(모르면 지도 가운데)에서 잡히는 주파수 + TBN 앱·누리집 (2026-12-18 사용자) */
+  function radioSection() {
+    const c = st.here || MapView.center();
+    const r = c && tbnNear(c[0], c[1]);
+    if (!r) return "";
+    const relay = r.mhz !== r.main ? ` · 이 근처 중계 (대표 ${fmText(r.main)})` : "";
+    return `<section class="sec"><h3>교통방송</h3><div class="card"><div class="crow radio">
+        <span class="badge" style="background:#0E7C66">FM</span>
+        <span class="grow"><b>TBN ${esc(r.name)}교통방송 <span class="blue">${fmText(r.mhz)}</span></b><small class="muted">${st.here ? "지금 위치" : "지도 가운데"} 기준${relay}</small></span></div>
+        <div class="flexrow radio-btns"><a class="mini" href="${esc(tbnAppUrl())}">TBN 앱 열기</a><a class="mini" href="${esc(tbnWebUrl(r.areaCode))}" target="_blank" rel="noopener">누리집에서 듣기</a></div></div></section>`;
+  }
 
   /* ───────── 실시간 도착 카드 ───────── */
   let liveSeq = 0;
@@ -309,6 +330,7 @@ export function render(root, _p, ctx) {
       return;
     }
     const [la, lo] = here;
+    st.here = [la, lo];   // 교통방송 주파수도 이 위치로
     const fail = () => {
       if (!alive) return false;
       const fresh = st.live.state === "ok" && Date.now() - st.live.at < 120000;
@@ -450,7 +472,7 @@ export function render(root, _p, ctx) {
   draw();
   return () => {
     alive = false;
-    offChip(); SearchPins.set([]); dropRebtn();
+    offChip(); offRadio(); SearchPins.set([]); dropRebtn();
     if (stopMap) stopMap();
     favPoll.stop(); clearInterval(tk);
     livePollH.stop();
