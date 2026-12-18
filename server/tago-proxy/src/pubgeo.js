@@ -376,10 +376,13 @@ export function pubRequest(pathname, search) {
           .catch((e) => { failed = String((e && e.message) || e).slice(0, 60); return null; });
         // 지도 가운데가 있으면 그 둘레 20km 도 같이 찾음: 전국에 많은 이름("하이마트")은 전국 30곳에 가까운 곳이 안 들어 있었음 (2026-12-17)
         const [body, around] = await Promise.all([ask(q), at && !box ? ask(q, boxAround(at[0], at[1], 20)) : null]);
-        // 브이월드가 답을 못 함(오류) → 빈 결과는 5분만 저장 (브이월드가 돌아오면 바로). 까닭(HTTP 상태 등)을 함께
-        if (!body) return { src: "vworld", places: [], vwerr: failed, short: true };
-        const err = vwError(body);
-        if (err) return { src: "vworld", places: [], vwerr: err, short: true };
+        // 브이월드가 답을 못 함(오류·점검) → 공공데이터포털 상가정보로 지도 가운데 둘레 가게를 이름으로 (브이월드 점검 안내의 대체 서비스, 2026-12-18).
+        // 결과는 5분만 저장 (브이월드가 돌아오면 바로). 까닭(HTTP 상태 등)을 함께. 역·정류장은 화면이 이 사이트 자료로 찾음 (site/js/placefallback.js)
+        const err = body ? vwError(body) : failed;
+        if (!body || vwError(body)) {
+          const places = at && !box && env.DATA_GO_KR_KEY ? await storesByName(env, get, q, at).catch(() => []) : [];
+          return { src: places.length ? "sdsc" : "vworld", places, vwerr: err, short: true };
+        }
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
         // 둘레 결과를 앞에 두고 합쳐 정리 (이름이 꼭 맞는 곳이 먼저, 그다음 가까운 순)
         const both = vwItems(around).length ? { response: { status: "OK", result: { items: [...vwItems(around), ...vwItems(body)] } } } : body;
@@ -706,6 +709,27 @@ export function sdscStores(body, lat, lng, keep = null, bad = null, need = null)
       bldg: /^\d{10,30}$/.test(String(it.bldMngNo || "")) ? String(it.bldMngNo) : null, building: String(it.bldNm || "").trim() || null });
   }
   return out.sort((a, b) => a.dist - b.dist).map(({ k, ...p }) => p);
+}
+
+/** 상가정보 가게 중 이름(지점명 포함)에 검색어가 든 곳 (띄어쓰기·대소문자 무시, 꼭 맞는 이름 먼저, 가까운 순) */
+export function storesMatching(stores, query) {
+  const q = storeKey(query);
+  if (!q) return [];
+  return stores.filter((p) => storeKey(p.name).includes(q))
+    .map((p) => ({ p, r: storeKey(p.name).startsWith(q) ? 0 : 1 }))
+    .sort((a, b) => a.r - b.r || a.p.dist - b.p.dist)
+    .map(({ p }) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, category: p.category }));
+}
+
+/** 지도 가운데 둘레를 좁은 반경부터 넓혀 가며 이름으로 찾기 (5곳 넘으면 멈춤) */
+async function storesByName(env, get, q, at) {
+  let found = [];
+  for (const r of STORE_RADII) {
+    const qs = new URLSearchParams({ radius: String(r), cx: String(at[1]), cy: String(at[0]), type: "json", numOfRows: "1000", pageNo: "1" });
+    found = storesMatching(sdscStores(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), at[0], at[1]), q);
+    if (found.length >= 5) break;
+  }
+  return found.slice(0, 15);
 }
 
 /** 키 이름 (없으면 그 요청은 500) */
