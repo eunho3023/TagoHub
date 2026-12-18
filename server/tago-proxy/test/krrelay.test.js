@@ -1,7 +1,8 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { upstreamFetch, handleRelay, relayUrl, _reset } from "../src/krrelay.js";
-import { handle, allowedTarget, cronOnce, askUpstream, flaky } from "../../relay/relay.mjs";
+import { handle, allowedTarget, cronOnce, askUpstream, flaky, pack } from "../../relay/relay.mjs";
+import { gunzipSync } from "node:zlib";
 
 /** kr_relay 표 하나만 흉내 내는 D1 */
 function fakeDb() {
@@ -292,4 +293,20 @@ test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크
   _resetFlow();
   assert.equal((await handle(req(u, KEY), KEY, async () => new Response("x", { status: 500 }))).status, 502);
   _resetFlow();
+});
+
+test("중계 답 압축: gzip 을 받고 1KB 넘으면 압축, 작은 답·이미 압축된 답·gzip 못 받는 쪽은 그대로", () => {
+  const big = JSON.stringify({ body: { items: Array.from({ length: 200 }, (_, i) => ({ bizesNm: "가게" + i, lat: 37.5, lon: 127 })) } });
+  const out = pack("gzip, br", { status: 200, headers: { "Content-Type": "application/json" }, body: big });
+  assert.equal(out.headers["Content-Encoding"], "gzip");
+  assert.equal(out.headers["Content-Type"], "application/json");
+  assert.equal(gunzipSync(out.body).toString(), big);
+  assert.ok(out.packed[1] < out.packed[0] / 5);
+  assert.equal(pack("gzip", { status: 200, headers: {}, body: "ok" }).headers["Content-Encoding"], undefined);
+  assert.equal(pack("br", { status: 200, headers: {}, body: big }).body, big);
+  assert.equal(pack(undefined, { status: 200, headers: {}, body: big }).body, big);
+  const pre = pack("gzip", { status: 200, headers: { "content-encoding": "br" }, body: big });
+  assert.equal(pre.body, big);
+  const buf = pack("gzip", { status: 200, headers: {}, body: Buffer.from(big) });
+  assert.equal(gunzipSync(buf.body).toString(), big);
 });

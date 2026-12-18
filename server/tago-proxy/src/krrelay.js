@@ -113,7 +113,8 @@ export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fet
   if (!why && !base) why = "nourl";
   if (base) {
     let err = null;
-    const res = await hedgedFetch(base + "/f?u=" + encodeURIComponent(target), { headers: { ...(init.headers || {}), "X-Relay-Key": env.RELAY_KEY } },
+    // gzip: 중계(server/relay/relay.mjs pack)가 큰 답을 압축해 보냄 (노트북 업로드가 느림). Workers fetch 가 받으면서 풂
+    const res = await hedgedFetch(base + "/f?u=" + encodeURIComponent(target), { headers: { ...(init.headers || {}), "Accept-Encoding": "gzip", "X-Relay-Key": env.RELAY_KEY } },
       { fetcher, hedgeMs, tries: 2, totalMs }).catch((e) => { err = e; return null; });
     if (res && res.headers.get("X-Relay-Upstream")) {
       fails = 0;

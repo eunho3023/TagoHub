@@ -7,6 +7,8 @@
  * - 공공데이터포털이 1.2초 안에 답이 없거나 HTTP_ERROR 를 내면 같은 요청을 하나 더 보냄 (최대 3개, askUpstream)
  * - cloudflared 빠른 터널(*.trycloudflare.com)을 열고, 그 주소를 타볼까 POST /w/relay/register 로 알림 (켤 때 + 5분마다)
  * - cloudflared 가 죽으면 다시 띄움. 중계가 꺼지면 타볼까는 예전처럼 바로 물음 (느리지만 됨)
+ * - 답이 1KB 넘고 받는 쪽이 gzip 을 받으면 압축해서 보냄 (pack): 상가정보 300곳 한 쪽 371KB → 27KB.
+ *   노트북 업로드가 느려 큰 답(상가정보)이 쪽마다 10초 넘게 걸렸음 (2026-12-18)
  * - 환경 변수 CRON_KEY 가 있으면 타볼까 예약 작업(POST /w/cron)도 1분마다 부름 (cronLoop)
  *
  *   node server/relay/relay.mjs        # local.properties 의 RELAY_KEY 사용 (deploy.ps1 이 만들어 둠)
@@ -15,6 +17,7 @@
  * 키·주소는 화면에 쓰지 않음 (기록에는 호스트·상태·걸린 시간만)
  */
 import http from "node:http";
+import { gzipSync } from "node:zlib";
 import { spawn } from "node:child_process";
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -209,6 +212,17 @@ async function itsFlow(target, fetcher, now = Date.now()) {
   return p;
 }
 
+/** 보낼 답을 gzip 으로 (요청이 gzip 을 받고, 1KB 넘고, 아직 압축 안 된 답만). Cloudflare(타볼까)는 받으면서 자동으로 풂 */
+export const PACK_MIN = 1024;
+export function pack(acceptEncoding, out) {
+  const body = out.body == null ? "" : out.body;
+  const size = typeof body === "string" ? Buffer.byteLength(body) : body.length;
+  const h = out.headers || {};
+  if (size < PACK_MIN || !/\bgzip\b/i.test(String(acceptEncoding || "")) || Object.keys(h).some((k) => k.toLowerCase() === "content-encoding")) return { ...out, packed: null };
+  const z = gzipSync(typeof body === "string" ? Buffer.from(body) : body, { level: 6 });
+  return { status: out.status, headers: { ...h, "Content-Encoding": "gzip", Vary: "Accept-Encoding" }, body: z, packed: [size, z.length] };
+}
+
 /** 중계 요청 처리 (시험에서 fetcher·겹쳐 묻기 설정을 바꿔 끼움) */
 export async function handle(req, key, fetcher = fetch, hedge = {}) {
   const url = new URL(req.url, "http://relay.local");
@@ -354,8 +368,16 @@ function main() {
     console.error("local.properties 에 RELAY_KEY 가 없어요. deploy.ps1 을 한 번 실행하면 만들어져요");
     process.exit(1);
   }
+  let packedN = 0, rawB = 0, zipB = 0, packHour = new Date().getUTCHours();
   http.createServer(async (req, res) => {
-    const out = await handle(req, key).catch(() => ({ status: 500, headers: {}, body: "error" }));
+    const out = pack(req.headers["accept-encoding"], await handle(req, key).catch(() => ({ status: 500, headers: {}, body: "error" })));
+    if (out.packed) {
+      if (!packedN && !rawB) log(`압축해서 보내기 시작 (${Math.round(out.packed[0] / 1024)}KB → ${Math.round(out.packed[1] / 1024)}KB)`);
+      packedN++; rawB += out.packed[0]; zipB += out.packed[1];
+      // 압축 기록은 한 시간에 한 번 (보낸 양이 얼마나 줄었는지)
+      const h = new Date().getUTCHours();
+      if (h !== packHour) { log(`압축 지난 한 시간 ${packedN}번 ${Math.round(rawB / 1024)}KB → ${Math.round(zipB / 1024)}KB`); packedN = rawB = zipB = 0; packHour = h; }
+    }
     res.writeHead(out.status, out.headers);
     res.end(out.body);
   }).listen(PORT, "127.0.0.1", () => {
