@@ -473,3 +473,17 @@ test("상가정보 이름 찾기: 시간 안에 다 못 받으면 받은 쪽으�
   const all = await later[0];
   assert.equal(all.length, 3);
 });
+
+test("상가정보 이름 찾기: 못 받은 쪽이 있으면 더 넓은 반경으로 넘어가지 않음", async () => {
+  const radii = [];
+  const get = async (u) => {
+    const sp = new URL(u).searchParams, n = +sp.get("pageNo");
+    radii.push(sp.get("radius"));
+    if (n === 2) throw new Error("HTTP 504");
+    return { body: { totalCount: 900, items: [store("이디야", "A" + n, 37.5575, 126.9245, "I21201", "카페")] } };
+  };
+  const out = await storesByName({ DATA_GO_KR_KEY: "k" }, get, "스타벅스", [37.5572, 126.9245], null, 2000);
+  assert.equal(out.length, 0);
+  assert.equal(radii.includes("1000"), false);
+  assert.equal(out.seen, "500m 2/900");
+});
