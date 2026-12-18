@@ -251,7 +251,7 @@ test("중계: UTIC 신호 계획은 http 이 길만", () => {
 });
 
 test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크 속도만, 2분 저장, 열쇠·주소 확인", async () => {
-  const { compactItsFlow, _resetFlow } = await import("../../relay/relay.mjs");
+  const { compactItsFlow, _resetFlow, _ageFlow } = await import("../../relay/relay.mjs");
   const { itsFlowUrl } = await import("../src/proxy.js");
   _resetFlow();
   const body = JSON.stringify({ header: { resultCode: 0 }, body: { items: [
@@ -275,6 +275,20 @@ test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크
   assert.equal(b.body, a.body);
   await handle(req(u, KEY), KEY, fetcher);
   assert.equal(calls, 1);   // 같이 온 요청·2분 안 요청은 한 번만 받음
+  // 2분 지난 것은 바로 주고 뒤에서 새로 받음 (노트북은 받는 데 80초쯤 걸려서)
+  _ageFlow(3 * 60 * 1000);
+  let release;
+  const slow = async () => { calls++; await new Promise((r) => { release = r; }); return new Response(body.replace("87.4", "40.2"), { status: 200 }); };
+  const stale = await handle(req(u, KEY), KEY, slow);
+  assert.equal(JSON.parse(stale.body).s[1220012300], 87);
+  assert.equal(calls, 2);
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(JSON.parse((await handle(req(u, KEY), KEY, fetcher)).body).s[1220012300], 40);
+  assert.equal(calls, 2);
+  // 30분 넘게 묵었으면 기다렸다 새것, 받아 둔 게 없고 실패하면 502
+  _ageFlow(40 * 60 * 1000);
+  assert.equal(JSON.parse((await handle(req(u, KEY), KEY, fetcher)).body).s[1220012300], 87);
   _resetFlow();
   assert.equal((await handle(req(u, KEY), KEY, async () => new Response("x", { status: 500 }))).status, 502);
   _resetFlow();
