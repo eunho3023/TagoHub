@@ -1,0 +1,386 @@
+package com.eunho.tagohub.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.PriorityQueue
+import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * 자동차 길찾기 (공공 자료, 2026-12-18): 국토교통부 표준노드링크를 층·칸으로 나눈 조각
+ * (서버 data/car/<층>/<칸>.bin, pipeline/build_car_tiles.py)을 필요한 곳만 받아 폰에서 가장 빠른 길을 찾음.
+ * 웹 site/js/carroute.js 와 같은 방법. 링크는 한 방향씩이라 일방통행이 그대로 지켜지고, 회전 제한과 유턴 허용 지점을 따름.
+ * 시간은 제한속도와 도로 등급으로 어림 (실시간 막힘은 반영 안 됨). 결과는 카카오 경로와 같은 [KakaoDriveRoute] 꼴이라
+ * 미리보기·안내(DriveGuidance)를 그대로 씀.
+ */
+object CarRouter {
+    /** 층마다 칸 크기(°): 0층 고속국도·도시고속·국도, 1층 + 시도·지방도, 2층 모든 길 */
+    val LAYER_DEG = doubleArrayOf(0.5, 0.2, 0.05)
+    const val MAX_M = 700_000.0
+    private const val SNAP_M = 400.0
+    private const val TWIN_M = 25.0
+    private const val NEAR_M = 15_000.0
+    private const val MID_M = 80_000.0
+    private val FACTOR = doubleArrayOf(0.5, 0.88, 0.78, 0.72, 0.55, 0.68, 0.68, 0.5)
+    private const val RAMP = 0.65
+    private const val TOP_MPS = 120 * 0.88 / 3.6
+    private const val KY = 111_000.0
+    private fun kx(lat: Double) = 111_000.0 * cos(lat * PI / 180)
+
+    fun dist(a: LatLng, b: LatLng) = hypot((a.lat - b.lat) * KY, (a.lng - b.lng) * kx((a.lat + b.lat) / 2))
+    private fun lineLen(p: List<LatLng>): Double { var s = 0.0; for (i in 1 until p.size) s += dist(p[i - 1], p[i]); return s }
+
+    class Link(val a: Long, val b: Long, val spd: Int, val rank: Int, val ramp: Boolean, val name: String, val pts: List<LatLng>) {
+        val len = lineLen(pts)
+    }
+    class Turn(val a: Long, val v: Long, val b: Long, val kind: Int)
+    class Tile(val nodes: Map<Long, LatLng>, val links: List<Link>, val turns: List<Turn>)
+
+    /** 칸 파일 → 노드·링크·회전 (모양이 다르면 빈 칸) */
+    fun decodeTile(b: ByteArray): Tile {
+        val empty = Tile(emptyMap(), emptyList(), emptyList())
+        if (b.size < 7 || b[0] != 'C'.code.toByte() || b[1] != 'R'.code.toByte() || b[2] != '1'.code.toByte()) return empty
+        var o = 3
+        fun u32(): Long { val v = (b[o].toLong() and 0xff) or ((b[o + 1].toLong() and 0xff) shl 8) or ((b[o + 2].toLong() and 0xff) shl 16) or ((b[o + 3].toLong() and 0xff) shl 24); o += 4; return v }
+        fun uv(): Long { var v = 0L; var s = 0; while (true) { val c = b[o++].toInt() and 0xff; v = v or ((c and 0x7f).toLong() shl s); s += 7; if (c and 0x80 == 0) return v } }
+        fun zz(): Long { val v = uv(); return if (v and 1L == 1L) -((v + 1) / 2) else v / 2 }
+        return runCatching {
+            val names = List(u32().toInt()) { val n = uv().toInt(); val s = String(b, o, n, Charsets.UTF_8); o += n; s }
+            val nn = u32().toInt()
+            val ids = LongArray(nn); val la = LongArray(nn); val ln = LongArray(nn)
+            var id = 0L; var y = 0L; var x = 0L
+            for (i in 0 until nn) { id += uv(); y += zz(); x += zz(); ids[i] = id; la[i] = y; ln[i] = x }
+            val nodes = HashMap<Long, LatLng>(nn * 2)
+            for (i in 0 until nn) nodes[ids[i]] = LatLng(la[i] / 1e5, ln[i] / 1e5)
+            val links = List(u32().toInt()) {
+                val a = uv().toInt(); val c = uv().toInt()
+                val spd = b[o++].toInt() and 0xff; val info = b[o++].toInt() and 0xff
+                val nm = uv().toInt(); val cnt = uv().toInt()
+                var py = la[a]; var px = ln[a]
+                val pts = ArrayList<LatLng>(cnt + 2)
+                pts += LatLng(py / 1e5, px / 1e5)
+                repeat(cnt) { py += zz(); px += zz(); pts += LatLng(py / 1e5, px / 1e5) }
+                pts += LatLng(la[c] / 1e5, ln[c] / 1e5)
+                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0) names[nm - 1] else "", pts)
+            }
+            val turns = List(u32().toInt()) { val a = uv().toInt(); val v = uv().toInt(); val c = uv().toInt(); Turn(ids[a], ids[v], ids[c], b[o++].toInt()) }
+            Tile(nodes, links, turns)
+        }.getOrDefault(empty)
+    }
+
+    private class Proj(val d: Double, val at: LatLng)
+    private fun proj(p: LatLng, a: LatLng, b: LatLng): Proj {
+        val k = kx(p.lat)
+        val ax = a.lng * k; val ay = a.lat * KY; val dx = b.lng * k - ax; val dy = b.lat * KY - ay
+        val px = p.lng * k - ax; val py = p.lat * KY - ay
+        val ll = dx * dx + dy * dy
+        val t = if (ll == 0.0) 0.0 else ((px * dx + py * dy) / ll).coerceIn(0.0, 1.0)
+        return Proj(hypot(px - t * dx, py - t * dy), LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t))
+    }
+
+    private fun band(layer: Int, a: LatLng, b: LatLng, margin: Double): List<Triple<Int, Int, Int>> {
+        val deg = LAYER_DEG[layer]; val n = 1 / deg
+        val mlat = margin / KY; val mlng = margin / kx((a.lat + b.lat) / 2)
+        val y0 = floor((min(a.lat, b.lat) - mlat) * n).toInt(); val y1 = floor((max(a.lat, b.lat) + mlat) * n).toInt()
+        val x0 = floor((min(a.lng, b.lng) - mlng) * n).toInt(); val x1 = floor((max(a.lng, b.lng) + mlng) * n).toInt()
+        val half = dist(LatLng(0.0, 0.0), LatLng(deg / 2, deg / 2))
+        val out = ArrayList<Triple<Int, Int, Int>>()
+        for (ty in y0..y1) for (tx in x0..x1) {
+            val c = LatLng((ty + 0.5) * deg, (tx + 0.5) * deg)
+            if (proj(c, a, b).d <= margin + half) out += Triple(layer, ty, tx)
+        }
+        return out
+    }
+
+    /** 받을 칸 (층, ty, tx): 가까우면 모든 길 띠, 중간은 양 끝 4km 모든 길 + 큰 길 띠, 멀면 + 양 끝 30km 큰 길 + 고속국도·국도 띠 */
+    fun tilesFor(a: LatLng, b: LatLng): List<Triple<Int, Int, Int>> {
+        val d = dist(a, b)
+        if (d <= NEAR_M) return band(2, a, b, max(1500.0, d * 0.2))
+        val ends = band(2, a, a, 4000.0) + band(2, b, b, 4000.0)
+        if (d <= MID_M) return ends + band(1, a, b, max(5000.0, d * 0.2))
+        return ends + band(1, a, a, 30000.0) + band(1, b, b, 30000.0) + band(0, a, b, max(20000.0, d * 0.12))
+    }
+
+    class Graph(val nodes: Map<Long, LatLng>, val links: List<Link>, val out: Map<Long, List<Int>>, val turns: Map<String, Int>)
+
+    fun buildGraph(tiles: List<Tile>): Graph {
+        val nodes = HashMap<Long, LatLng>(); val links = ArrayList<Link>(); val seen = HashSet<String>(); val turns = HashMap<String, Int>()
+        for (t in tiles) {
+            for ((id, p) in t.nodes) nodes.putIfAbsent(id, p)
+            for (l in t.links) if (seen.add("${l.a}>${l.b}>${l.len.roundToInt()}")) links += l
+            for (r in t.turns) turns["${r.a},${r.v},${r.b}"] = r.kind
+        }
+        val out = HashMap<Long, ArrayList<Int>>()
+        links.forEachIndexed { i, l -> out.getOrPut(l.a) { ArrayList() } += i }
+        return Graph(nodes, links, out, turns)
+    }
+
+    private class Snap(val li: Int, val d: Double, val off: Double, val at: LatLng)
+
+    private fun snap(g: Graph, p: LatLng): List<Snap> {
+        val c = ArrayList<Snap>()
+        g.links.forEachIndexed { li, l ->
+            if (l.rank <= 2 || l.ramp) return@forEachIndexed
+            var best: Snap? = null; var off = 0.0
+            for (i in 0 until l.pts.size - 1) {
+                val r = proj(p, l.pts[i], l.pts[i + 1])
+                if (best == null || r.d < best.d) best = Snap(li, r.d, off + dist(l.pts[i], r.at), r.at)
+                off += dist(l.pts[i], l.pts[i + 1])
+            }
+            if (best != null && best.d <= SNAP_M) c += best
+        }
+        if (c.isEmpty()) return c
+        val m = c.minOf { it.d }
+        return c.filter { it.d <= m + TWIN_M }
+    }
+
+    private fun bearing(p: LatLng, q: LatLng) = atan2((q.lng - p.lng) * kx(p.lat), (q.lat - p.lat) * KY) * 180 / PI
+    private fun turnAngle(inA: LatLng, inB: LatLng, outA: LatLng, outB: LatLng): Double {
+        var d = bearing(outA, outB) - bearing(inA, inB)
+        while (d > 180) d -= 360
+        while (d < -180) d += 360
+        return d
+    }
+
+    private fun linkCost(l: Link, len: Double, shortest: Boolean): Double {
+        if (shortest) return len
+        val v = l.spd * FACTOR[l.rank] * (if (l.ramp) RAMP else 1.0) / 3.6
+        return len / max(2.0, v)
+    }
+
+    /** 안내 문구 (TurnKind 가 읽는 말) */
+    fun turnText(t: Double, fromHighway: Boolean, toHighway: Boolean): String? = when {
+        !fromHighway && toHighway -> "고속도로 입구"
+        fromHighway && !toHighway -> "고속도로 출구"
+        abs(t) > 150 -> "유턴"
+        t <= -60 -> "좌회전"
+        t >= 60 -> "우회전"
+        t <= -25 -> "10시 방향"
+        t >= 25 -> "2시 방향"
+        else -> null
+    }
+
+    private class Part(val l: Link, val pts: List<LatLng>, val m: Double, val sec: Double)
+
+    /**
+     * a → b 가장 빠른 길 (링크 단위 A*: 들어온 링크에 따라 회전 제한이 다름). 못 찾으면 null.
+     * [heading] 달리는 중인 방향(도): 주면 반대 방향으로 출발하는 링크는 1분 더 침 (재탐색 때 유턴 안내를 줄임)
+     */
+    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null): KakaoDriveRoute? {
+        val sa = snap(g, a); val sb = snap(g, b)
+        if (sa.isEmpty() || sb.isEmpty()) return null
+        val shortest = option == DriveOption.Shortest
+        val noMotorway = option == DriveOption.NoMotorway || option == DriveOption.NoToll
+        val L = g.links; val n = L.size; val goal = n
+        val cost = DoubleArray(n) { linkCost(L[it], L[it].len, shortest) }
+        fun usable(l: Link) = !(noMotorway && l.rank == 1)
+        val goalAt = sb.associateBy { it.li }
+        val gs = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }; val prev = IntArray(n + 1) { -1 }; val done = BooleanArray(n + 1)
+        val startOff = HashMap<Int, Snap>()
+        fun h(li: Int): Double { val d = dist(g.nodes[L[li].b] ?: L[li].pts.last(), b); return if (shortest) d else d / TOP_MPS }
+        val heap = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
+        var direct: Triple<Double, Snap, Snap>? = null
+        for (s in sa) {
+            val l = L[s.li]
+            if (!usable(l)) continue
+            var c = cost[s.li] * (1 - s.off / max(1.0, l.len))
+            if (heading != null && l.pts.size >= 2) {
+                var d = abs(bearing(l.pts.first(), l.pts.last()) - heading) % 360
+                if (d > 180) d = 360 - d
+                if (d > 100) c += 60
+            }
+            if (c < gs[s.li]) { gs[s.li] = c; startOff[s.li] = s; heap += (c + h(s.li)) to s.li }
+            val e = goalAt[s.li]
+            if (e != null && e.off >= s.off) {
+                val dc = cost[s.li] * ((e.off - s.off) / max(1.0, l.len))
+                if (direct == null || dc < direct.first) direct = Triple(dc, s, e)
+            }
+        }
+        direct?.let { gs[goal] = it.first; heap += it.first to goal }
+        var goalFrom = -1; var goalSnap: Snap? = null
+        while (heap.isNotEmpty()) {
+            val u = heap.poll()!!.second
+            if (done[u]) continue
+            done[u] = true
+            if (u == goal) break
+            val l = L[u]; val outs = g.out[l.b] ?: emptyList()
+            val choices = outs.count { L[it].b != l.a }
+            for (j in outs) {
+                val m = L[j]
+                if (!usable(m)) continue
+                val k = g.turns["${l.a},${l.b},${m.b}"]
+                if (k == 0) continue
+                val back = m.b == l.a
+                if (back && k != 1 && choices > 0) continue
+                var pen = 0.0
+                if (!shortest && choices >= 2 && !m.ramp && m.rank >= 3) {
+                    val t = turnAngle(l.pts[l.pts.size - 2], l.pts.last(), m.pts[0], m.pts[1])
+                    pen = if (back) 40.0 else if (t < -45) 22.0 else if (t > 45) 8.0 else 4.0
+                }
+                val base = gs[u] + pen
+                goalAt[j]?.let { e ->
+                    val gc = base + cost[j] * (e.off / max(1.0, m.len))
+                    if (gc < gs[goal]) { gs[goal] = gc; goalFrom = u; goalSnap = e; heap += gc to goal }
+                }
+                val nc = base + cost[j]
+                if (nc < gs[j]) { gs[j] = nc; prev[j] = u; heap += (nc + h(j)) to j }
+            }
+        }
+        if (!done[goal]) return null
+        // (링크, 시작 m, 끝 m)
+        val chain = ArrayList<Triple<Int, Double, Double>>()
+        val s0: Snap; val e0: Snap
+        if (goalFrom < 0) {
+            val dr = direct ?: return null
+            s0 = dr.second; e0 = dr.third
+            chain += Triple(s0.li, s0.off, e0.off)
+        } else {
+            e0 = goalSnap ?: return null
+            val ids = ArrayList<Int>()
+            var u = goalFrom
+            while (u >= 0) { ids += u; u = prev[u] }
+            ids.reverse()
+            s0 = startOff[ids[0]] ?: return null
+            ids.forEachIndexed { i, li -> chain += Triple(li, if (i == 0) s0.off else 0.0, L[li].len) }
+            chain += Triple(e0.li, 0.0, e0.off)
+        }
+        val parts = chain.map { (li, from, to) ->
+            val l = L[li]; val m = max(0.0, to - from)
+            Part(l, piece(l, from, to), m, if (shortest) linkCost(l, m, false) else cost[li] * (m / max(1.0, l.len)))
+        }
+        val pts = ArrayList<LatLng>()
+        for (p in parts) for (q in p.pts) if (pts.lastOrNull() != q) pts += q
+        if (pts.size < 2) return null
+        val meters = parts.sumOf { it.m } + s0.d + e0.d
+        val sec = if (shortest) parts.sumOf { linkCost(it.l, it.m, false) } else gs[goal]
+        val roads = ArrayList<DriveRoad>()
+        for (p in parts) {
+            val last = roads.lastOrNull()
+            roads += if (last != null && last.name == p.l.name) {
+                roads.removeAt(roads.lastIndex)
+                last.copy(distance = last.distance + p.m.roundToInt(), duration = last.duration + p.sec.roundToInt(), points = last.points + p.pts.drop(1))
+            } else DriveRoad(p.l.name, p.m.roundToInt(), p.sec.roundToInt(), 0, p.pts)
+        }
+        return KakaoDriveRoute(meters.roundToInt(), sec.roundToInt(), pts, tollWon = null, taxiWon = null, guides = guides(parts, g), roads = roads, publicData = true)
+    }
+
+    private fun piece(l: Link, fromOff: Double, toOff: Double): List<LatLng> {
+        val out = ArrayList<LatLng>()
+        var acc = 0.0
+        for (i in 0 until l.pts.size - 1) {
+            val p = l.pts[i]; val q = l.pts[i + 1]; val s = dist(p, q)
+            val lo = max(fromOff, acc); val hi = min(toOff, acc + s)
+            if (hi >= lo && s > 0) {
+                fun at(x: Double): LatLng { val t = (x - acc) / s; return LatLng(p.lat + (q.lat - p.lat) * t, p.lng + (q.lng - p.lng) * t) }
+                if (out.isEmpty()) out += at(lo)
+                out += at(hi)
+            }
+            acc += s
+        }
+        return out
+    }
+
+    private fun guides(parts: List<Part>, g: Graph): List<DriveGuide> {
+        val first = parts.first().pts.first()
+        val out = arrayListOf(DriveGuide(parts.first().l.name, "출발", 0, DriveGuide.TYPE_START, first.lat, first.lng))
+        var acc = parts.first().m
+        fun hw(x: Link) = x.rank <= 2 && !x.ramp
+        for (i in 1 until parts.size) {
+            val q = parts[i - 1]; val p = parts[i]; val l = q.l; val m = p.l
+            val choices = (g.out[l.b] ?: emptyList()).count { g.links[it].b != l.a }
+            val t = turnAngle(q.pts.getOrElse(q.pts.size - 2) { q.pts[0] }, q.pts.last(), p.pts[0], p.pts.getOrElse(1) { p.pts[0] })
+            val text = if (choices >= 2 || hw(l) != hw(m) || abs(t) > 150 || (l.name != m.name && abs(t) >= 60))
+                turnText(t, hw(l) || (l.ramp && l.rank <= 2), hw(m)) else null
+            if (text != null) {
+                val at = p.pts[0]
+                val type = when { "좌" in text -> 1; "우" in text -> 2; "유턴" in text -> 6; else -> 0 }
+                out += DriveGuide(m.name, (if (m.name.isNotEmpty()) "${m.name} 방면으로 " else "") + text, acc.roundToInt(), type, at.lat, at.lng)
+                acc = 0.0
+            }
+            acc += p.m
+        }
+        val end = parts.last().pts.last()
+        out += DriveGuide("", "도착", acc.roundToInt(), DriveGuide.TYPE_DESTINATION, end.lat, end.lng)
+        return out
+    }
+
+    // ── 받기 ──
+    private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build() }
+    private val cache = object : LinkedHashMap<String, Tile>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Tile>?) = size > 120
+    }
+
+    private suspend fun tile(base: String, layer: Int, ty: Int, tx: Int): Tile? {
+        val key = "$layer/${ty}_$tx"
+        synchronized(cache) { cache[key] }?.let { return it }
+        val got = withContext(Dispatchers.IO) {
+            runCatching {
+                client.newCall(Request.Builder().url("$base/data/car/$key.bin").build()).execute().use { r ->
+                    when {
+                        r.isSuccessful -> decodeTile(r.body.bytes())
+                        r.code == 404 -> Tile(emptyMap(), emptyList(), emptyList())   // 길이 없는 칸 (바다)
+                        else -> null
+                    }
+                }
+            }.getOrNull()
+        } ?: return null
+        synchronized(cache) { cache[key] = got }
+        return got
+    }
+
+    /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null */
+    suspend fun find(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), heading: Double? = null): KakaoDriveRoute? {
+        val stops = listOf(a) + vias + b
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return null
+        val legs = stops.zipWithNext().mapIndexed { i, (p, q) ->
+            if (dist(p, q) > MAX_M) return null
+            val tiles = coroutineScope { tilesFor(p, q).map { (l, ty, tx) -> async { tile(base, l, ty, tx) } }.awaitAll() }
+            if (tiles.any { it == null }) return null
+            withContext(Dispatchers.Default) { route(buildGraph(tiles.filterNotNull()), p, q, option, if (i == 0) heading else null) } ?: return null
+        }
+        if (legs.size == 1) return legs[0]
+        // 경유지: 구간을 이어 붙이고, 가운데 구간의 출발 안내는 빼고 도착 안내는 경유지로
+        val guides = ArrayList<DriveGuide>()
+        legs.forEachIndexed { i, r ->
+            r.guides.forEach { gd ->
+                when {
+                    gd.isStart && i > 0 -> {}
+                    gd.isDestination && i < legs.lastIndex -> guides += gd.copy(guidance = "경유지", type = DriveGuide.TYPE_WAYPOINT)
+                    else -> guides += gd
+                }
+            }
+        }
+        return KakaoDriveRoute(
+            legs.sumOf { it.distanceMeters }, legs.sumOf { it.durationSeconds }, legs.flatMap { it.points },
+            guides = guides, roads = legs.flatMap { it.roads }, publicData = true,
+        )
+    }
+}
+
+/** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter) 먼저, 못 찾으면 카카오모빌리티 (키가 있을 때) */
+object Drive {
+    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null): Pair<String, KakaoDriveRoute?> {
+        try {
+            CarRouter.find(a, b, option, vias, bearing)?.let { return "OK" to it }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("TagoMap", "공공 자동차 길찾기 실패: ${e.message}")
+        }
+        if (!KakaoExtra.available) return "NOT_FOUND" to null
+        return KakaoExtra.drive(a, b, option, vias, bearing)
+    }
+}

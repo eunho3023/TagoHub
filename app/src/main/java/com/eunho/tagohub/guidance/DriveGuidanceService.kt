@@ -291,7 +291,7 @@ class DriveGuidanceService : Service() {
         if (st.remainingMeters < RouteCompare.MIN_REMAINING_M) return
         if (lastSuggestAt != 0L && now - lastSuggestAt < SUGGEST_COOLDOWN_MS) return
         val dest = DriveGuidance.destination ?: return
-        val (_, fresh) = KakaoExtra.drive(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing)
+        val (_, fresh) = com.eunho.tagohub.data.Drive.route(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing)
         fresh ?: return
         val div = withContext(Dispatchers.Default) { RouteCompare.divergence(nav, fresh.points) }
         val saved = RouteCompare.savedSeconds(nav.remainingSeconds(st.progressMeters), fresh.durationSeconds, div) ?: return
@@ -375,10 +375,10 @@ class DriveGuidanceService : Service() {
         scope.launch {
             // 달리고 있으면 가는 방향으로 출발하는 경로를 받음 (반대 방향으로 유턴·회전하라는 안내 방지)
             val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed >= HEADING_MIN_MPS) loc.bearing.toDouble() else null
-            var (status, route) = KakaoExtra.drive(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, heading)
+            var (status, route) = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, heading)
             // 방향을 줘서 못 찾으면(도로 방향과 맞지 않는 곳 등) 방향 없이 한 번 더
             if (route == null && heading != null) {
-                val retry = KakaoExtra.drive(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias)
+                val retry = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias)
                 status = retry.first
                 route = retry.second
             }

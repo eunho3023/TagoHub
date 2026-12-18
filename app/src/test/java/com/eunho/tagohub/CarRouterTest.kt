@@ -1,0 +1,98 @@
+package com.eunho.tagohub
+
+import com.eunho.tagohub.data.CarRouter
+import com.eunho.tagohub.data.DriveGuide
+import com.eunho.tagohub.data.LatLng
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import kotlin.math.roundToLong
+
+/** 웹 test/carroute.test.js 와 같은 바둑판으로 */
+class CarRouterTest {
+    private fun uv(v0: Long, out: ByteArrayOutputStream) { var v = v0; while (v >= 0x80) { out.write(((v and 0x7f) or 0x80).toInt()); v = v shr 7 }; out.write(v.toInt()) }
+    private fun zz(v: Long, out: ByteArrayOutputStream) = uv(if (v >= 0) v * 2 else -v * 2 - 1, out)
+    private fun u32(v: Int, out: ByteArrayOutputStream) { repeat(4) { out.write((v shr (8 * it)) and 0xff) } }
+
+    private data class L(val a: Long, val b: Long, val name: String = "")
+
+    private fun encode(nodes: Map<Long, LatLng>, links: List<L>, turns: List<LongArray> = emptyList()): ByteArray {
+        val ids = nodes.keys.sorted(); val ix = ids.withIndex().associate { it.value to it.index }
+        val names = links.map { it.name }.filter { it.isNotEmpty() }.distinct()
+        val o = ByteArrayOutputStream()
+        o.write("CR1".toByteArray())
+        u32(names.size, o)
+        for (n in names) { val b = n.toByteArray(); uv(b.size.toLong(), o); o.write(b) }
+        u32(ids.size, o)
+        var pid = 0L; var py = 0L; var px = 0L
+        for (id in ids) {
+            val la = (nodes[id]!!.lat * 1e5).roundToLong(); val ln = (nodes[id]!!.lng * 1e5).roundToLong()
+            uv(id - pid, o); zz(la - py, o); zz(ln - px, o); pid = id; py = la; px = ln
+        }
+        u32(links.size, o)
+        for (l in links) {
+            uv(ix[l.a]!!.toLong(), o); uv(ix[l.b]!!.toLong(), o); o.write(50); o.write(7)
+            uv(if (l.name.isEmpty()) 0 else (names.indexOf(l.name) + 1).toLong(), o); uv(0, o)
+        }
+        u32(turns.size, o)
+        for (t in turns) { uv(ix[t[0]]!!.toLong(), o); uv(ix[t[1]]!!.toLong(), o); uv(ix[t[2]]!!.toLong(), o); o.write(t[3].toInt()) }
+        return o.toByteArray()
+    }
+
+    private val ys = doubleArrayOf(36.5, 36.5016, 36.5032)
+    private val xs = doubleArrayOf(127.3, 127.302, 127.304)
+    private val nodes = buildMap { for (r in 0..2) for (c in 0..2) put(11L + 10 * r + c, LatLng(ys[r], xs[c])) }
+    private val grid = buildList {
+        for (r in 0..2) for (c in 0..1) { val a = 11L + 10 * r + c; add(L(a, a + 1, "가로$r")); add(L(a + 1, a, "가로$r")) }
+        for (r in 0..1) for (c in 0..2) { val a = 11L + 10 * r + c; add(L(a, a + 10, "세로$c")); add(L(a + 10, a, "세로$c")) }
+    }
+
+    private fun graph(links: List<L> = grid, turns: List<LongArray> = emptyList()) =
+        CarRouter.buildGraph(listOf(CarRouter.decodeTile(encode(nodes, links, turns))))
+
+    @Test fun decode() {
+        val t = CarRouter.decodeTile(encode(nodes, grid, listOf(longArrayOf(11, 12, 22, 0))))
+        assertEquals(9, t.nodes.size)
+        assertEquals(ys[1], t.nodes[23L]!!.lat, 1e-9)
+        assertEquals(grid.size, t.links.size)
+        assertEquals("가로0", t.links[0].name)
+        assertEquals(1, t.turns.size)
+        assertTrue(CarRouter.decodeTile("<html>".toByteArray()).links.isEmpty())
+    }
+
+    @Test fun gridRoute() {
+        val r = CarRouter.route(graph(), LatLng(ys[0], 127.3005), LatLng(ys[2], 127.3035))
+        assertNotNull(r)
+        assertTrue(r!!.distanceMeters.toString(), r.distanceMeters in 600..760)
+        assertTrue(r.publicData)
+        assertEquals(DriveGuide.TYPE_START, r.guides.first().type)
+        assertEquals(DriveGuide.TYPE_DESTINATION, r.guides.last().type)
+        assertTrue(Math.abs(r.guides.sumOf { it.distanceFromPrev } - r.distanceMeters) < 5)
+    }
+
+    @Test fun oneWay() {
+        val r = CarRouter.route(graph(grid.filter { !(it.a == 12L && it.b == 11L) }), LatLng(ys[0], 127.3018), LatLng(ys[0], 127.3002))
+        assertTrue(r!!.distanceMeters > 500)
+    }
+
+    @Test fun bannedTurn() {
+        val a = LatLng(ys[0], 127.3035); val b = LatLng(ys[1], 127.3019)
+        val free = CarRouter.route(graph(), a, b)!!
+        val banned = CarRouter.route(graph(turns = listOf(longArrayOf(13, 12, 22, 0))), a, b)!!
+        assertTrue("${banned.durationSeconds} ${free.durationSeconds}", banned.durationSeconds > free.durationSeconds)
+    }
+
+    @Test fun farAway() {
+        assertNull(CarRouter.route(graph(), LatLng(37.0, 127.0), LatLng(ys[2], 127.3035)))
+    }
+
+    @Test fun turnText() {
+        assertEquals("좌회전", CarRouter.turnText(-90.0, false, false))
+        assertEquals("우회전", CarRouter.turnText(90.0, false, false))
+        assertEquals("고속도로 입구", CarRouter.turnText(0.0, false, true))
+        assertEquals("유턴", CarRouter.turnText(170.0, false, false))
+    }
+}

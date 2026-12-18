@@ -687,6 +687,7 @@ internal fun DriveRoutePanel(
                 val meters = if (on) plan.distanceMeters else alt?.distanceMeters
                 val toll = if (on) plan.tollWon else alt?.tollWon
                 val taxi = if (on) plan.taxiWon else alt?.taxiWon
+                val pub = (if (on) plan.drive?.publicData else alt?.publicData) == true
                 val ink = if (on) Color.White else MaterialTheme.colorScheme.onSurface
                 val sub = if (on) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                 Surface(
@@ -703,7 +704,8 @@ internal fun DriveRoutePanel(
                         if (meters != null) {
                             val fare = buildList {
                                 add(NavText.short(meters.toDouble()))
-                                add(if (toll != null && toll > 0) "통행료 ${"%,d".format(toll)}원" else "통행료 없음")
+                                // 공공 자료 길은 통행료를 모름 ("없음"이라고 하면 틀릴 수 있음)
+                                add(if (toll != null && toll > 0) "통행료 ${"%,d".format(toll)}원" else if (pub) "통행료 정보 없음" else "통행료 없음")
                                 taxi?.takeIf { it > 0 }?.let { add("택시 ${"%,d".format(it)}원") }
                             }
                             Text(fare.joinToString(" · "), fontSize = 12.sp, color = sub, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
@@ -712,7 +714,8 @@ internal fun DriveRoutePanel(
                 }
             }
         }
-        trafficSummary(plan.roads)?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        (if (plan.drive?.publicData == true) "국토교통부 표준노드링크(공공 자료)로 찾은 길이에요. 일방통행·회전 금지는 지키고, 시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요"
+        else trafficSummary(plan.roads))?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         HorizontalDivider()
         val steps = remember(plan.guides) { driveSteps(plan.guides) }
         // 왼쪽에 경로를 따라 내려가는 세로선, 출발·도착은 속이 빈 점
