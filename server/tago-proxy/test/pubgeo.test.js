@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, storesMatching, pagesInTurn, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, storesMatching, pagesInTurn, storesByName, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -461,4 +461,15 @@ test("상가정보 여러 쪽: 3쪽씩 차례로, 실패한 쪽은 한 번 더 (
   assert.deepEqual(out.map((b) => b && b.n), [2, 3, 4, 5, null, 7]);
   assert.equal(tried[4], 2);
   assert.deepEqual(await pagesInTurn(page, 0), []);
+});
+
+test("상가정보 이름 찾기: 시간 안에 다 못 받으면 받은 쪽으로 먼저 답하고 나머지는 뒤에서", async () => {
+  const mk = (n) => ({ body: { totalCount: 3000, items: [store(n === 1 ? "스타벅스" : "이디야", "A" + n, 37.5575, 126.9245, "I21201", "카페")] } });
+  const get = async (u) => { const n = +new URL(u).searchParams.get("pageNo"); if (n > 1) await new Promise((ok) => setTimeout(ok, 80)); return mk(n); };
+  const later = [];
+  const out = await storesByName({ DATA_GO_KR_KEY: "k" }, get, "스타벅스", [37.5572, 126.9245], { waitUntil: (p) => later.push(p) }, 30);
+  assert.deepEqual(out.map((p) => p.name), ["스타벅스 A1"]);
+  assert.equal(later.length, 1);
+  const all = await later[0];
+  assert.equal(all.length, 3);
 });
