@@ -153,9 +153,14 @@ export function askUpstream(target, headers, fetcher = fetch, { hedgeMs = HEDGE_
  * 여기서 받아 고속도로("…고속도로") 링크의 속도만 {t, s: {링크 번호: 시속}} 로 줄여 돌려줌 (2026-12-18 잰 것: 1만 5천 개, 250KB).
  * 76MB 를 자주 받지 않게 2분 동안 저장하고, 받는 중이면 같은 결과를 기다림.
  */
-export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, timeoutMs: 90000 };
-let flowMemo = null;   // { at, out } 또는 { at, pending }
-export function _resetFlow() { flowMemo = null; }
+// 노트북 회선으로는 76MB 받는 데 80~90초 걸림 (2026-12-18 잰 것) → 타볼까가 60초 안에 못 받아 예전 자료로 갔음.
+// 그래서 받아 둔 것을 바로 주고(30분까지), 2분 넘었으면 뒤에서 새로 받음. 최근 30분 안에 찾은 적이 있으면 2분마다 미리 받아 둠
+export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, staleMs: 30 * 60 * 1000, timeoutMs: 150000 };
+let flowMemo = null;   // { at, out, pending }
+let flowAsk = { at: 0, target: null, fetcher: null }, flowTimer = null;
+/** 시험용: 받아 둔 소통을 [ms] 만큼 오래된 것으로 */
+export function _ageFlow(ms) { if (flowMemo) flowMemo.at -= ms; }
+export function _resetFlow() { flowMemo = null; flowAsk = { at: 0, target: null, fetcher: null }; clearInterval(flowTimer); flowTimer = null; }
 
 /** trafficInfo JSON 글 → {t, s}: 길 이름에 "고속도로"가 든 줄만. 큰 글을 통째로 풀지 않고 한 줄씩 정규식으로 */
 export function compactItsFlow(text) {
@@ -173,8 +178,7 @@ export function compactItsFlow(text) {
   return { t, s };
 }
 
-async function itsFlow(target, fetcher, now = Date.now()) {
-  if (flowMemo && flowMemo.out && now - flowMemo.at < ITS_FLOW.keepMs) return flowMemo.out;
+function refreshFlow(target, fetcher) {
   if (flowMemo && flowMemo.pending) return flowMemo.pending;
   const pending = (async () => {
     const r = await fetcher(target, { signal: AbortSignal.timeout(ITS_FLOW.timeoutMs) });
@@ -185,7 +189,24 @@ async function itsFlow(target, fetcher, now = Date.now()) {
     return out;
   })();
   flowMemo = { ...(flowMemo || {}), pending };
-  try { return await pending; } finally { if (flowMemo && flowMemo.pending === pending) delete flowMemo.pending; }
+  pending.catch((e) => log(`고속도로 소통 받기 실패 ${e.name}`)).finally(() => { if (flowMemo && flowMemo.pending === pending) delete flowMemo.pending; });
+  return pending;
+}
+
+async function itsFlow(target, fetcher, now = Date.now()) {
+  flowAsk = { at: now, target, fetcher };
+  if (!flowTimer) {
+    flowTimer = setInterval(() => {
+      const a = flowAsk;
+      if (a.target && Date.now() - a.at < ITS_FLOW.staleMs && !(flowMemo && Date.now() - flowMemo.at < ITS_FLOW.keepMs)) refreshFlow(a.target, a.fetcher).catch(() => {});
+    }, ITS_FLOW.keepMs);
+    if (flowTimer.unref) flowTimer.unref();
+  }
+  const age = flowMemo && flowMemo.out ? now - flowMemo.at : Infinity;
+  if (age < ITS_FLOW.keepMs) return flowMemo.out;
+  const p = refreshFlow(target, fetcher);
+  if (age < ITS_FLOW.staleMs) { p.catch(() => {}); return flowMemo.out; }
+  return p;
 }
 
 /** 중계 요청 처리 (시험에서 fetcher·겹쳐 묻기 설정을 바꿔 끼움) */
