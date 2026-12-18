@@ -166,7 +166,7 @@ function trace(net, parents, k, s) {
 }
 
 /** RAPTOR 결과 하나 → 카카오와 같은 꼴의 경로 (걷기 단계는 places.js addWalks 가 끼움) */
-export function toRoute(net, r, nowSec) {
+export function toRoute(net, r, nowSec, from = null) {
   const steps = [];
   let dist = 0;
   for (const L of r.legs) {
@@ -191,7 +191,10 @@ export function toRoute(net, r, nowSec) {
     });
   }
   const rides = steps.filter((s) => s.type !== "WALKING").length;
-  return { totalTime: Math.round(r.total), totalDistance: dist, transfers: Math.max(0, rides - 1), fare: null, steps, pub: true };
+  // 출발지에서 첫 정류장까지 걷는 초 (시간표 맞추기용)
+  const first = r.legs.find((L) => !L.walk), s0 = first ? net.pats[first.p].stops[first.i] : -1;
+  const access = from && s0 >= 0 ? Math.round(walkSec(meters(from.lat, from.lng, net.lat[s0], net.lng[s0]))) : 0;
+  return { totalTime: Math.round(r.total), totalDistance: dist, transfers: Math.max(0, rides - 1), fare: null, steps, pub: true, access };
 }
 
 /** 화면에 보일 노선 이름: 버스는 "740", 시외·고속은 "시외 ○○", 공항은 "공항 6100", 지하철은 노선 이름 */
@@ -206,7 +209,7 @@ export function busLabel(p) {
  * 경로 여러 개 (카카오처럼 몇 가지): 가장 빠른 것을 찾고, 그 경로의 첫 탈것을 빼고 다시 찾기를 몇 번.
  * 같은 탈것 차례는 한 번만, 빠른 순 5개
  */
-export function plan(net, from, to, nowSec = null) {
+export function plan(net, from, to, nowSec = null, adjust = null) {
   const found = [], seen = new Set(), ban = new Set();
   for (let round = 0; round < 5; round++) {
     const rs = raptor(net, from, to, nowSec, ban);
@@ -238,8 +241,11 @@ export function plan(net, from, to, nowSec = null) {
       if (!seen.has(key)) { seen.add(key); found.push(r); }
     }
   }
-  const routes = found.map((r) => toRoute(net, r, nowSec)).sort((a, b) => a.totalTime - b.totalTime);
-  return pickRoutes(routes);
+  const routes = found.map((r) => toRoute(net, r, nowSec, from));
+  if (adjust) routes.forEach(adjust);
+  // 막차가 지난 지하철을 타는 경로는 다른 경로가 있으면 뺌
+  const ok = routes.filter((r) => !r.missed);
+  return pickRoutes((ok.length ? ok : routes).sort((a, b) => a.totalTime - b.totalTime));
 }
 
 /** 고르는 순서: 걸리는 시간 + 갈아타기마다 5분 (시간이 비슷하면 덜 갈아타는 경로가 앞에, 1정거장 타고 갈아타는 경로가 뒤로) */
@@ -283,15 +289,71 @@ export function tilesFor(from, to, have = null) {
 const tileCache = new Map();
 let indexP = null;
 function loadIndex(base) {
-  if (!indexP) indexP = fetch(`${base}data/transit/index.json`).then((r) => (r.ok ? r.json() : null)).then((j) => (j ? new Set(j.tiles) : null)).catch(() => { indexP = null; return null; });
+  if (!indexP) indexP = fetch(`${base}data/transit/index.json`).then((r) => (r.ok ? r.json() : null)).then((j) => (j ? Object.assign(new Set(j.tiles), { sub: new Set(j.sub || []) }) : null)).catch(() => { indexP = null; return null; });
   return indexP;
 }
 function loadTile(key, base) {
   if (!tileCache.has(key)) {
     tileCache.set(key, fetch(`${base}data/transit/${key}.json`).then((r) => (r.ok ? r.json() : null)).catch(() => { tileCache.delete(key); return null; }));
-    if (tileCache.size > 12) tileCache.delete(tileCache.keys().next().value);
+    if (tileCache.size > 16) tileCache.delete(tileCache.keys().next().value);
   }
   return tileCache.get(key);
+}
+
+/**
+ * 지하철 시간표 조각(sub_<칸>.json)들 → 역 → [[출발 초(그날 0시부터, 자정 넘으면 86400 이상), 그 열차가 서는 역 차례], …]
+ */
+export function subLookup(files) {
+  const m = new Map();
+  for (const f of files) {
+    if (!f || !f.d) continue;
+    const seqs = f.seqs.map((q) => q.map((i) => f.ids[i]));
+    for (const [k, flat] of Object.entries(f.d)) {
+      if (m.has(k)) continue;
+      const out = [];
+      for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i] * 60, seqs[flat[i + 1]]]);
+      m.set(k, out);
+    }
+  }
+  return m;
+}
+
+/**
+ * 지하철 구간의 기다림을 시간표로 (2026-12-18 "지하철 시간표도 맞춰줘").
+ * 출발해서 그 역에 닿는 시각(nowSec + 앞 단계들)을 따라가며, 그 뒤 처음 떠나는 열차 중 내릴 역에 서는 것을 탐 (급행·완행·구간 운행).
+ * 고친 단계에는 sched(출발 시각, 하루 중 초). 버스는 배차 어림 그대로 (첫 버스는 나중에 실시간으로, transitlive.js)
+ */
+export function subwayTimes(r, lookup, nowSec) {
+  if (!lookup || !lookup.size || nowSec == null) return false;
+  let t = r.access || 0, rides = 0, changed = false;
+  for (const s of r.steps) {
+    if (s.type === "WALKING") { t += s.time || 0; continue; }
+    if (rides++ > 0) t += TRANSFER_EXTRA_S;
+    if (s.type === "SUBWAY" && s.stopIds?.length >= 2) {
+      const a = s.stopIds[0], z = s.stopIds[s.stopIds.length - 1];
+      const deps = lookup.get(a);
+      if (deps && deps.length) {
+        const at = nowSec + t;
+        let dep = Infinity;
+        for (const [d, seq] of deps) {
+          const i = seq.indexOf(a);
+          if (i < 0 || seq.indexOf(z, i + 1) < 0) continue;
+          for (const v of [d, d - 86400, d + 86400]) if (v >= at && v < dep) dep = v;
+        }
+        if (dep !== Infinity && dep - at <= 3 * 3600) {
+          const wait = Math.round(dep - at);
+          r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
+          s.wait = wait;
+          s.sched = ((dep % 86400) + 86400) % 86400;
+          changed = true;
+        } else if (deps.some(([, seq]) => { const i = seq.indexOf(a); return i >= 0 && seq.indexOf(z, i + 1) > i; })) {
+          r.missed = true;   // 이 구간을 가는 열차는 있는데 3시간 안에 없음 (막차가 지남)
+        }
+      }
+    }
+    t += (s.wait || 0) + (s.time || 0);
+  }
+  return changed;
 }
 
 /** 한국 시각 하루 중 초 */
@@ -310,6 +372,9 @@ export async function findTransit(from, to, base = "", nowMs = Date.now()) {
   const tiles = (await Promise.all(tilesFor(from, to, have).map((k) => loadTile(k, base)))).filter(Boolean);
   if (!tiles.length) return { status: "NO_RESULTS", routes: [] };
   const net = buildNet(tiles);
-  const routes = plan(net, from, to, kstDaySec(nowMs));
+  // 지하철 시간표 (지하철이 있는 칸만, 못 받으면 배차 어림 그대로)
+  const subs = await Promise.all(tilesFor(from, to, have.sub).map((k) => loadTile("sub_" + k, base)));
+  const lookup = subLookup(subs), now = kstDaySec(nowMs);
+  const routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
   return { status: routes.length ? "OK" : "NO_RESULTS", routes };
 }

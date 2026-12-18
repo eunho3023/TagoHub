@@ -9,7 +9,7 @@ import { findDrive } from "./carroute.js";
 import { addWalks, walkSteps, cutAlong } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
 import { shape as routeShape, stopAt, arrivals } from "./busdata.js";
-import { refineWaits, waitText } from "./transitlive.js";
+import { refineWaits, waitText, timeNote } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -263,8 +263,8 @@ export function directionsScreen(root, p, ctx) {
         ${r.steps.map((s) => `<div class="step"><span class="stype" style="background:${stepColor(s.type)}">${s.type === "BUS" ? "버스" : s.type === "SUBWAY" ? "지하철" : s.type === "VIA" ? "경유" : "걷기"}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}` :
-          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${r.pub && waitText(s) ? `<small class="${s.live ? "live" : ""}">${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
-        ${note(r.pub ? `국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. ${r.steps.some((s) => s.live) ? "첫 버스는 실시간 도착으로, 갈아탄 뒤 기다림은 배차 간격으로 어림했어요" : "기다리는 시간은 배차 간격으로 어림했어요"}` : "카카오 대중교통 길찾기 결과예요")}</div>`;
+          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${r.pub && waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}">${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
+        ${note(r.pub ? timeNote(r) : "카카오 대중교통 길찾기 결과예요")}</div>`;
       root.innerHTML = html;
       ctx.useMap(root.querySelector(".map-slot"));
       MapView.lines([
@@ -282,7 +282,7 @@ export function directionsScreen(root, p, ctx) {
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
         <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
         <span class="bar8">${x.steps.map((s) => `<i style="flex:${Math.max(1, s.time) / total};background:${stepColor(s.type)}"></i>`).join("")}</span>
-        <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.live); return f ? `<small class="live">${esc(waitText(f))}</small>` : ""; })()}</button>`;
+        <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live">${esc(waitText(f))}</small>` : ""; })()}</button>`;
     }).join("")}</div>`;
   }
   /** 지도에서 고르기: 지도를 누르면 그 자리에 점, 이름·주소를 받아 "이 위치로" */
