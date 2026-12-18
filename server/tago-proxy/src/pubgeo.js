@@ -370,7 +370,7 @@ export function pubRequest(pathname, search) {
     const box = at && r >= 0.5 && r <= 20 ? boxAround(at[0], at[1], r) : null;
     return {
       cacheKey: "place2?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
-      async run(env, get) {
+      async run(env, get, ctx) {
         let failed = null;
         const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))
           .catch((e) => { failed = String((e && e.message) || e).slice(0, 60); return null; });
@@ -381,7 +381,7 @@ export function pubRequest(pathname, search) {
         const err = body ? vwError(body) : failed;
         if (!body || vwError(body)) {
           let serr;
-          const places = at && !box && env.DATA_GO_KR_KEY ? await storesByName(env, get, q, at).catch((e) => { serr = String((e && e.message) || e).slice(0, 60); return []; }) : [];
+          const places = at && !box && env.DATA_GO_KR_KEY ? await storesByName(env, get, q, at, ctx).catch((e) => { serr = String((e && e.message) || e).slice(0, 60); return []; }) : [];
           return { src: places.length ? "sdsc" : "vworld", places, vwerr: err, ...(serr ? { serr } : {}), short: true };
         }
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
@@ -726,14 +726,23 @@ export function storesMatching(stores, query) {
  * 지도 가운데 둘레(500m, 모자라면 1km)에서 이름으로 찾기. 상가정보는 이름으로 못 물어서 반경 안 가게를 받아 거름.
  * 한 쪽에 1,000곳이라 도심(홍대 500m 5,405곳, 1km 12,901곳)은 여러 쪽을 받음 (첫 쪽만 보면 스타벅스가 빠졌음, 2026-12-18).
  * 한꺼번에 12쪽을 부르면 공공데이터포털이 429로 막아서(올리브영) 3쪽씩 차례로 받고, 받은 동네 목록은 하루 저장해 다른 검색어에도 씀.
+ * 상가정보는 국내 중계(집 노트북)를 거쳐 와서 한 쪽(1.2MB)에 몇 초씩 걸림 (홍대 첫 검색 48초, 2026-12-18): 10초 안에 받은 가게로 먼저 답하고
+ * 나머지 쪽은 뒤에서(ctx.waitUntil) 마저 받아 저장 → 같은 동네 다음 검색은 바로.
  * 다이소·맥도날드처럼 상가정보에 아예 없는 가게는 못 찾음 (홍대 1km 안 0곳)
  */
-const NAME_RADII = [500, 1000], NAME_PAGES = { 500: 8, 1000: 14 }, AREA_GRID = 0.003, AREA_TTL = 86400;
-async function storesByName(env, get, q, at) {
+const NAME_RADII = [500, 1000], NAME_PAGES = { 500: 8, 1000: 14 }, AREA_GRID = 0.003, AREA_TTL = 86400, NAME_BUDGET_MS = 10000;
+export async function storesByName(env, get, q, at, ctx = null, budgetMs = NAME_BUDGET_MS) {
+  const end = Date.now() + budgetMs;
   let found = [];
   for (const r of NAME_RADII) {
-    found = storesMatching(sdscStores({ body: { items: await areaStores(env, get, at, r) } }, at[0], at[1]), q);
-    if (found.length >= 3) break;
+    const left = end - Date.now();
+    if (left <= 0) break;
+    const area = areaStores(env, get, at, r);
+    const timer = new Promise((ok) => setTimeout(() => ok(null), left));
+    const items = await Promise.race([area.done, timer]);
+    if (!items && ctx && ctx.waitUntil) ctx.waitUntil(area.done.catch(() => null));
+    found = storesMatching(sdscStores({ body: { items: items || area.got } }, at[0], at[1]), q);
+    if (found.length >= 3 || !items) break;
   }
   return found.slice(0, 15);
 }
@@ -746,19 +755,26 @@ export async function pagesInTurn(fetchPage, count, { conc = 3, wait = 500 } = {
   return out;
 }
 
-/** 지도 가운데를 약 300m 칸에 맞춘 둘레 r 안 가게 (이름 찾기에 쓰는 칸만 남겨 하루 저장). 모든 쪽을 받았을 때만 저장 */
-async function areaStores(env, get, at, r) {
+/** 지도 가운데를 약 300m 칸에 맞춘 둘레 r 안 가게 (이름 찾기에 쓰는 칸만 남겨 하루 저장). 모든 쪽을 받았을 때만 저장.
+ *  {done: 다 받은 목록 Promise, got: 지금까지 받은 가게 (기다리다 끊을 때 씀)} */
+function areaStores(env, get, at, r) {
+  const got = [];
+  return { got, done: areaStoresAll(env, get, at, r, got) };
+}
+const slim = ({ bizesNm, brchNm, indsSclsCd, indsSclsNm, rdnmAdr, lnoAdr, lat, lon }) => ({ bizesNm, brchNm, indsSclsCd, indsSclsNm, rdnmAdr, lnoAdr, lat, lon });
+const pageItems = (b) => (b && b.body && Array.isArray(b.body.items) ? b.body.items : []).map(slim);
+async function areaStoresAll(env, get, at, r, got) {
   const cy = (Math.round(at[0] / AREA_GRID) * AREA_GRID).toFixed(4), cx = (Math.round(at[1] / AREA_GRID) * AREA_GRID).toFixed(4);
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const key = new Request(`https://cache.tagohub/sdscarea1/${r}/${cy},${cx}`);
   const hit = cache && await cache.match(key).catch(() => null);
   if (hit) return hit.json();
-  const page = (n) => get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&` + new URLSearchParams({ radius: String(r), cx, cy, type: "json", numOfRows: "1000", pageNo: String(n) }));
+  const page = (n) => get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&` + new URLSearchParams({ radius: String(r), cx, cy, type: "json", numOfRows: "1000", pageNo: String(n) }))
+    .then((b) => { got.push(...pageItems(b)); return b; });
   const first = await page(1);
   const total = +(first && first.body && first.body.totalCount) || 0;
   const more = await pagesInTurn(page, Math.max(0, Math.min(NAME_PAGES[r], Math.ceil(total / 1000)) - 1));
-  const items = [first, ...more].flatMap((b) => (b && b.body && Array.isArray(b.body.items) ? b.body.items : []))
-    .map(({ bizesNm, brchNm, indsSclsCd, indsSclsNm, rdnmAdr, lnoAdr, lat, lon }) => ({ bizesNm, brchNm, indsSclsCd, indsSclsNm, rdnmAdr, lnoAdr, lat, lon }));
+  const items = [first, ...more].flatMap(pageItems);
   if (cache && items.length && !more.includes(null)) await cache.put(key, new Response(JSON.stringify(items), { headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${AREA_TTL}` } })).catch(() => {});
   return items;
 }
@@ -783,7 +799,7 @@ export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit
     return JSON.parse((await res.text()).trim());
   };
   try {
-    const data = await job.run(env, get);
+    const data = await job.run(env, get, ctx);
     const short = !!data.short;
     delete data.short;
     // 빈 결과는 짧게 (공공기관이 잠깐 안 될 때 하루 동안 빈 답이 나가지 않게). 서버 저장뿐 아니라 브라우저에 주는 답도
