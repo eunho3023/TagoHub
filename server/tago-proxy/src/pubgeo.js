@@ -375,15 +375,23 @@ export function pubRequest(pathname, search) {
         const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))
           .catch((e) => { failed = String((e && e.message) || e).slice(0, 60); return null; });
         // 지도 가운데가 있으면 그 둘레 20km 도 같이 찾음: 전국에 많은 이름("하이마트")은 전국 30곳에 가까운 곳이 안 들어 있었음 (2026-12-17)
+        // 브이월드가 5분 안에 실패했으면(점검 중) 상가정보 이름 찾기를 브이월드 답을 기다리지 않고 함께 시작 (브이월드 실패에만 9초쯤 걸림)
+        const flags = typeof caches !== "undefined" ? caches.default : null, downKey = new Request("https://cache.tagohub/pub2flag/vwdown");
+        const down = flags ? await flags.match(downKey).catch(() => null) : null;
+        let serr;
+        const byName = () => storesByName(env, get, q, at, ctx).catch((e) => { serr = String((e && e.message) || e).slice(0, 60); return []; });
+        const canName = at && !box && env.DATA_GO_KR_KEY;
+        const early = down && canName ? byName() : null;
         const [body, around] = await Promise.all([ask(q), at && !box ? ask(q, boxAround(at[0], at[1], 20)) : null]);
         // 브이월드가 답을 못 함(오류·점검) → 공공데이터포털 상가정보로 지도 가운데 둘레 가게를 이름으로 (브이월드 점검 안내의 대체 서비스, 2026-12-18).
         // 결과는 5분만 저장 (브이월드가 돌아오면 바로). 까닭(HTTP 상태 등)을 함께. 역·정류장은 화면이 이 사이트 자료로 찾음 (site/js/placefallback.js)
         const err = body ? vwError(body) : failed;
         if (!body || vwError(body)) {
-          let serr;
-          const places = at && !box && env.DATA_GO_KR_KEY ? await storesByName(env, get, q, at, ctx).catch((e) => { serr = String((e && e.message) || e).slice(0, 60); return []; }) : [];
+          if (flags) await flags.put(downKey, new Response("1", { headers: { "Cache-Control": "public, max-age=300" } })).catch(() => {});
+          const places = early ? await early : canName ? await byName() : [];
           return { src: places.length ? "sdsc" : "vworld", places, vwerr: err, ...(serr ? { serr } : {}), short: true };
         }
+        if (down && flags) await flags.delete(downKey).catch(() => {});
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
         // 둘레 결과를 앞에 두고 합쳐 정리 (이름이 꼭 맞는 곳이 먼저, 그다음 가까운 순)
         const both = vwItems(around).length ? { response: { status: "OK", result: { items: [...vwItems(around), ...vwItems(body)] } } } : body;
@@ -724,13 +732,14 @@ export function storesMatching(stores, query) {
 
 /**
  * 지도 가운데 둘레(500m, 모자라면 1km)에서 이름으로 찾기. 상가정보는 이름으로 못 물어서 반경 안 가게를 받아 거름.
- * 한 쪽에 1,000곳이라 도심(홍대 500m 5,405곳, 1km 12,901곳)은 여러 쪽을 받음 (첫 쪽만 보면 스타벅스가 빠졌음, 2026-12-18).
- * 한꺼번에 12쪽을 부르면 공공데이터포털이 429로 막아서(올리브영) 3쪽씩 차례로 받고, 받은 동네 목록은 하루 저장해 다른 검색어에도 씀.
- * 상가정보는 국내 중계(집 노트북)를 거쳐 와서 한 쪽(1.2MB)에 몇 초씩 걸림 (홍대 첫 검색 48초, 2026-12-18): 10초 안에 받은 가게로 먼저 답하고
- * 나머지 쪽은 뒤에서(ctx.waitUntil) 마저 받아 저장 → 같은 동네 다음 검색은 바로.
+ * 도심은 가게가 많아(홍대 500m 5,405곳, 1km 12,901곳) 여러 쪽을 받음 (첫 쪽만 보면 스타벅스가 빠졌음, 2026-12-18).
+ * 상가정보는 국내 중계(집 노트북)를 거쳐 오는데 압축이 안 돼 1,000곳 한 쪽(1.2MB)에 10초 넘게 걸림 (홍대 첫 검색 48초):
+ * - 한 쪽을 300곳으로 작게, 3쪽씩 차례로 (한꺼번에 부르면 공공데이터포털이 429)
+ * - 받은 쪽은 쪽마다 하루 저장 → 검색할수록 그 동네 저장분이 쌓여 빨라짐
+ * - 8초 안에 받은 것으로 먼저 답하고, 나머지 쪽은 뒤에서(ctx.waitUntil) 이어 받음
  * 다이소·맥도날드처럼 상가정보에 아예 없는 가게는 못 찾음 (홍대 1km 안 0곳)
  */
-const NAME_RADII = [500, 1000], NAME_PAGES = { 500: 8, 1000: 14 }, AREA_GRID = 0.003, AREA_TTL = 86400, NAME_BUDGET_MS = 10000;
+const NAME_RADII = [500, 1000], NAME_ROWS = 300, NAME_PAGES = { 500: 20, 1000: 30 }, AREA_GRID = 0.003, AREA_TTL = 86400, NAME_BUDGET_MS = 8000;
 export async function storesByName(env, get, q, at, ctx = null, budgetMs = NAME_BUDGET_MS) {
   const end = Date.now() + budgetMs;
   let found = [];
@@ -755,28 +764,31 @@ export async function pagesInTurn(fetchPage, count, { conc = 3, wait = 500 } = {
   return out;
 }
 
-/** 지도 가운데를 약 300m 칸에 맞춘 둘레 r 안 가게 (이름 찾기에 쓰는 칸만 남겨 하루 저장). 모든 쪽을 받았을 때만 저장.
- *  {done: 다 받은 목록 Promise, got: 지금까지 받은 가게 (기다리다 끊을 때 씀)} */
+/** 지도 가운데를 약 300m 칸에 맞춘 둘레 r 안 가게. {done: 다 받은 목록 Promise, got: 지금까지 받은 가게 (기다리다 끊을 때 씀)} */
 function areaStores(env, get, at, r) {
   const got = [];
   return { got, done: areaStoresAll(env, get, at, r, got) };
 }
 const slim = ({ bizesNm, brchNm, indsSclsCd, indsSclsNm, rdnmAdr, lnoAdr, lat, lon }) => ({ bizesNm, brchNm, indsSclsCd, indsSclsNm, rdnmAdr, lnoAdr, lat, lon });
-const pageItems = (b) => (b && b.body && Array.isArray(b.body.items) ? b.body.items : []).map(slim);
 async function areaStoresAll(env, get, at, r, got) {
   const cy = (Math.round(at[0] / AREA_GRID) * AREA_GRID).toFixed(4), cx = (Math.round(at[1] / AREA_GRID) * AREA_GRID).toFixed(4);
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const key = new Request(`https://cache.tagohub/sdscarea1/${r}/${cy},${cx}`);
-  const hit = cache && await cache.match(key).catch(() => null);
-  if (hit) return hit.json();
-  const page = (n) => get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&` + new URLSearchParams({ radius: String(r), cx, cy, type: "json", numOfRows: "1000", pageNo: String(n) }))
-    .then((b) => { got.push(...pageItems(b)); return b; });
+  // 한 쪽 = {total, items(이름 찾기에 쓰는 칸만)}. 저장에 있으면 그것, 없으면 받아서 하루 저장
+  const page = async (n) => {
+    const key = new Request(`https://cache.tagohub/sdscpage1/${r}/${cy},${cx}/${n}`);
+    const hit = cache && await cache.match(key).catch(() => null);
+    let p = hit ? await hit.json().catch(() => null) : null;
+    if (!p) {
+      const b = await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&` + new URLSearchParams({ radius: String(r), cx, cy, type: "json", numOfRows: String(NAME_ROWS), pageNo: String(n) }));
+      p = { total: +(b && b.body && b.body.totalCount) || 0, items: (b && b.body && Array.isArray(b.body.items) ? b.body.items : []).map(slim) };
+      if (cache && (p.items.length || n === 1)) await cache.put(key, new Response(JSON.stringify(p), { headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${AREA_TTL}` } })).catch(() => {});
+    }
+    got.push(...p.items);
+    return p;
+  };
   const first = await page(1);
-  const total = +(first && first.body && first.body.totalCount) || 0;
-  const more = await pagesInTurn(page, Math.max(0, Math.min(NAME_PAGES[r], Math.ceil(total / 1000)) - 1));
-  const items = [first, ...more].flatMap(pageItems);
-  if (cache && items.length && !more.includes(null)) await cache.put(key, new Response(JSON.stringify(items), { headers: { "Content-Type": "application/json", "Cache-Control": `public, max-age=${AREA_TTL}` } })).catch(() => {});
-  return items;
+  const more = await pagesInTurn(page, Math.max(0, Math.min(NAME_PAGES[r], Math.ceil(first.total / NAME_ROWS)) - 1));
+  return [first, ...more].flatMap((p) => (p ? p.items : []));
 }
 
 /** 키 이름 (없으면 그 요청은 500) */

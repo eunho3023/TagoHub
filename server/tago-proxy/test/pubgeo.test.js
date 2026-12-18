@@ -464,7 +464,7 @@ test("상가정보 여러 쪽: 3쪽씩 차례로, 실패한 쪽은 한 번 더 (
 });
 
 test("상가정보 이름 찾기: 시간 안에 다 못 받으면 받은 쪽으로 먼저 답하고 나머지는 뒤에서", async () => {
-  const mk = (n) => ({ body: { totalCount: 3000, items: [store(n === 1 ? "스타벅스" : "이디야", "A" + n, 37.5575, 126.9245, "I21201", "카페")] } });
+  const mk = (n) => ({ body: { totalCount: 900, items: [store(n === 1 ? "스타벅스" : "이디야", "A" + n, 37.5575, 126.9245, "I21201", "카페")] } });
   const get = async (u) => { const n = +new URL(u).searchParams.get("pageNo"); if (n > 1) await new Promise((ok) => setTimeout(ok, 80)); return mk(n); };
   const later = [];
   const out = await storesByName({ DATA_GO_KR_KEY: "k" }, get, "스타벅스", [37.5572, 126.9245], { waitUntil: (p) => later.push(p) }, 30);
