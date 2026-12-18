@@ -1,6 +1,6 @@
 // 자료 제공처(API) 고장 확인: 30분마다 각 기관에 작은 요청을 하나씩 보내 되는지 D1(api_health)에 적어 둠.
 // 서울 버스 API 가 앱에서 HTTP 401 로 조용히 고장 난 것을 사용자 화면을 보고서야 알았던 일 때문에 (2026-11-16).
-//  GET /w/health → {at, checks: [{name, label, ok, msg, ms, at, lastOk, failSince}]} (웹 설정 화면 「자료 연결 상태」)
+//  GET /w/health → {at, now, checks: [{name, label, ok, msg, ms, at, lastOk, failSince}]} (웹 설정 화면 「자료 연결 상태」)
 // 키·토큰은 응답·기록에 넣지 않음.
 
 import { readKey, D1_DAILY_READS } from "./d1count.js";
@@ -351,5 +351,6 @@ export async function handleHealth(env) {
     return r ? { name: c.name, label: c.label, ok: !!r.ok, msg: r.msg || "", ms: r.ms, at: r.at, lastOk: r.last_ok, failSince: r.fail_since, ...opt } : { name: c.name, label: c.label, ok: null, ...opt };
   });
   const extra = await extraChecks(env).catch(() => []);
-  return new Response(JSON.stringify({ at: Math.max(0, ...rows.map((r) => r.at || 0)) || null, checks: checks.concat(extra) }), { headers: head });
+  // at: 30분마다 하는 제공처 점검의 마지막 시각 (설정 화면 "○분 전 확인"). now: 이 답을 만든 시각 (중계·예약 작업처럼 매번 새로 보는 항목의 기준)
+  return new Response(JSON.stringify({ at: Math.max(0, ...rows.map((r) => r.at || 0)) || null, now: Date.now(), checks: checks.concat(extra) }), { headers: head });
 }
