@@ -63,7 +63,20 @@ class WalkRouterTest {
         assertTrue(r!!.meters.toString(), r.meters in 521..619)
         assertEquals(a, r.points.first())
         assertEquals(b, r.points.last())
+        assertTrue(r.gaps.isEmpty())
         assertEquals((r.meters / WalkRouter.WALK_MPS), r.seconds.toDouble(), 1.0)
+    }
+
+    @Test fun route_offRoadEndsAreGaps() {
+        // 가로 길에서 북쪽으로 약 33m 떨어진 출발 (운동장 한가운데처럼): 길 위는 points, 떨어진 부분은 gaps
+        val a = LatLng(y0 + 0.0003, (x[0] + x[1]) / 2); val b = LatLng(y0, x[2])
+        val r = WalkRouter.route(grid(), a, b, bicycle = false)!!
+        assertEquals(y0, r.points.first().lat, 1e-7)
+        assertEquals((x[0] + x[1]) / 2, r.points.first().lng, 1e-7)
+        assertEquals(1, r.gaps.size)
+        assertEquals(a, r.gaps[0][0])
+        assertEquals(a, r.full.first())
+        assertTrue(r.meters.toString(), r.meters in 291..319)
     }
 
     @Test fun route_sameLinkGoesStraight() {

@@ -36,7 +36,16 @@ object WalkRouter {
         fun at(i: Int) = LatLng(lat[i], lng[i])
     }
 
-    data class Ride(val points: List<LatLng>, val meters: Int, val seconds: Int)
+    /**
+     * [points] 길 위만 (출발·도착에서 가장 가까운 길 위 점부터·까지). [off] 는 길에서 떨어진 출발·도착 점
+     * (학교 운동장·건물 안처럼 길이 없는 곳, 1m 넘을 때만, 아니면 null) → [gaps] 로 지도에 옅은 점선으로 따로.
+     * [meters] 에는 그 연결도 넣음
+     */
+    data class Ride(val points: List<LatLng>, val meters: Int, val seconds: Int, val offStart: LatLng? = null, val offEnd: LatLng? = null) {
+        val gaps: List<List<LatLng>> get() = listOfNotNull(offStart?.let { listOf(it, points.first()) }, offEnd?.let { listOf(points.last(), it) })
+        /** 연결까지 한 줄로 (대중교통 걷기처럼 따로 그리지 않을 때) */
+        val full: List<LatLng> get() = listOfNotNull(offStart) + points + listOfNotNull(offEnd)
+    }
 
     fun dist(a: LatLng, b: LatLng) = hypot((a.lat - b.lat) * KY, (a.lng - b.lng) * KX)
 
@@ -161,15 +170,16 @@ object WalkRouter {
         var n = t
         while (n != s) { val e = prev[n]!!; chain.add(e); n = e.from }
         chain.reverse()
-        val pts = arrayListOf(a)
+        val pts = arrayListOf(sa.at)
         var m = dist(a, sa.at)
         for (e in chain) {
             m += e.len
             for (p in e.pts) if (pts.last() != p) pts.add(p)
         }
         m += dist(sb.at, b)
-        pts.add(b)
-        return Ride(pts, m.roundToInt(), (m / (if (bicycle) BIKE_MPS else WALK_MPS)).roundToInt())
+        if (pts.last() != sb.at) pts.add(sb.at)
+        return Ride(pts, m.roundToInt(), (m / (if (bicycle) BIKE_MPS else WALK_MPS)).roundToInt(),
+            offStart = a.takeIf { dist(it, sa.at) >= 1.0 }, offEnd = b.takeIf { dist(sb.at, it) >= 1.0 })
     }
 
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
