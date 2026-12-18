@@ -106,8 +106,11 @@ def parse():
                 firsts.append(a - med[i])
                 lasts.append(b - med[i])
             heads.sort()
+            first, last = min(firsts), max(lasts)
+            if last - first > 22 * 3600:
+                first, last = night_window(p["dep"], first, last)
             out.append({"route": rid, "line": lk, "info": routes.get(rid), "stops": list(key), "off": med, "n": p["n"],
-                        "head": round(heads[len(heads) // 2]) if heads else 0, "first": min(firsts), "last": max(lasts)})
+                        "head": round(heads[len(heads) // 2]) if heads else 0, "first": first, "last": last})
     out = drop_contained(out)
     stops = {}
     with open(os.path.join(GTFS, "stops.txt"), encoding="utf-8-sig") as f:
@@ -119,6 +122,21 @@ def parse():
     with gzip.open(os.path.join(OUT, "patterns.pkl.gz"), "wb") as f:
         pickle.dump({"patterns": out, "stops": stops}, f)
     print(f"묶음 {len(out):,} · 노선 {len(pats):,} · 정류장 {len(stops):,}")
+
+
+def night_window(deps, first, last):
+    """운행 시간이 하루 내내로 잡힌 묶음(자정을 넘는 심야버스: 23:30~다음 날 04:00 운행이 00:xx 와 23:xx 로 나뉘어 하루 전체가 됨,
+    2026-12-18 저녁 7시에 N73 이 나왔음): 첫 정류장 출발을 하루 둘레로 놓고 가장 긴 빈 시간(3시간 넘게)의 뒤를 첫차, 앞을 막차로.
+    자정을 넘으면 막차에 하루(86400)를 더함. 빈 시간이 짧으면 그대로"""
+    ds = sorted({d % 86400 for d in deps})
+    if len(ds) < 2:
+        return first, last
+    gaps = [(ds[i + 1] - ds[i], i + 1) for i in range(len(ds) - 1)] + [(ds[0] + 86400 - ds[-1], 0)]
+    gap, after = max(gaps)
+    if gap < 3 * 3600:
+        return first, last
+    start, end = ds[after], ds[after - 1]
+    return start, end + (86400 if end < start else 0)
 
 
 def line_key(rid, info):
