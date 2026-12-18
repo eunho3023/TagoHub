@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, storesMatching, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -426,4 +426,20 @@ test("음식점: 일반·무도 유흥 주점은 빼고 요리 주점·한식은
   const k = STORE_CATS.FD6.keep;
   assert.ok(k.test("I20101") && k.test("I21104"));
   assert.ok(!k.test("I21101") && !k.test("I21102") && !k.test("I21201"));
+});
+
+test("장소: 브이월드가 점검·오류면 지도 가운데 둘레 상가정보에서 이름으로 (공공데이터포털)", async () => {
+  const items = [store("스타벅스", "홍대역점", 37.5575, 126.9245, "I21201", "카페"), store("김밥천국", "", 37.557, 126.924, "I20101", "김밥"), store("스타벅스", "서교점", 37.552, 126.92, "I21201", "카페")];
+  const f = fakeFetch([["sdsc2/storeListInRadius", { body: { items } }]]);
+  const res = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/place?q=" + encodeURIComponent("스타 벅스") + "&x=126.9245&y=37.5572"), { VWORLD_KEY: "vk", DATA_GO_KR_KEY: "dk" }, ctx, { fetcher: f });
+  const j = await res.json();
+  assert.equal(j.src, "sdsc");
+  assert.deepEqual(j.places.map((p) => p.name), ["스타벅스 홍대역점", "스타벅스 서교점"]);
+  assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+});
+
+test("상가정보 이름 찾기: 앞이 맞는 이름 먼저, 그다음 가까운 순", () => {
+  const stores = [{ name: "더스타벅스", dist: 10 }, { name: "스타벅스 B점", dist: 300 }, { name: "스타벅스 A점", dist: 100 }, { name: "이디야", dist: 5 }];
+  assert.deepEqual(storesMatching(stores, "스타벅스").map((p) => p.name), ["스타벅스 A점", "스타벅스 B점", "더스타벅스"]);
+  assert.deepEqual(storesMatching(stores, " "), []);
 });
