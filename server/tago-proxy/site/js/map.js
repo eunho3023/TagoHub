@@ -189,7 +189,9 @@ function osmSet(L) {
 function tileSet(L) {
   const key = (window.TAGOHUB_VWORLD_KEY || "").replace(/[^A-Za-z0-9-]/g, "");
   if (!key) return osmSet(L);
-  const url = (layer, ext) => `https://api.vworld.kr/req/wmts/1.0.0/${key}/${layer}/{z}/{y}/{x}.${ext}`;
+  // PC판(tools/pc/Tabolkka.cs)은 지도 그림을 이 컴퓨터에 저장해 두고 인터넷 없이도 보이게 /vw/ 로 받음
+  const host = window.TABOLKKA_LOCAL ? "/vw" : "https://api.vworld.kr";
+  const url = (layer, ext) => `${host}/req/wmts/1.0.0/${key}/${layer}/{z}/{y}/{x}.${ext}`;
   const opt = { minZoom: 6, maxZoom: 19, attribution: "© 브이월드(국토교통부)" };
   return {
     vworld: true,
