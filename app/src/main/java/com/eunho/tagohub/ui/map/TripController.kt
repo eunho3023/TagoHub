@@ -581,12 +581,40 @@ class TripController(
                 prefetchTimes(LatLng(o.lat, o.lng), d)
                 return@launch
             }
-            plans.value = Load.Ok(kakao.sortedBy { it.minutes }.take(10))
+            val shown = Load.Ok(kakao.sortedBy { it.minutes }.take(10))
+            plans.value = shown
             resetTimesIfRouteChanged(LatLng(o.lat, o.lng), d)
             modeMinutes.value = modeMinutes.value + (PlanMode.Transit to kakao.minOf { it.minutes })
             prefetchTimes(LatLng(o.lat, o.lng), d)
             canvas()?.fitTo(listOf(LatLng(o.lat, o.lng), LatLng(d.lat, d.lng)))
+            // 공공 자료 경로: 첫 버스 기다림을 실시간 도착으로 고쳐 다시 늘어놓음 (TransitLive)
+            val refined = liveWaits(shown.value)
+            if (refined != null && plans.value === shown) {
+                plans.value = Load.Ok(refined.sortedBy { it.minutes })
+                modeMinutes.value = modeMinutes.value + (PlanMode.Transit to refined.minOf { it.minutes })
+            }
         }
+    }
+
+    /** 첫 구간이 버스인 공공 자료 경로들의 기다림을 실시간 도착으로. 같은 정류장은 한 번만 물음. 고친 게 없으면 null */
+    private suspend fun liveWaits(list: List<TripPlan>): List<TripPlan>? {
+        val db = StopDb.peek() ?: return null
+        val ids = list.filter { com.eunho.tagohub.data.TransitLive.eligible(it) }.mapNotNull { it.legs.first().liveStopId }.distinct()
+        if (ids.isEmpty()) return null
+        val got = coroutineScope {
+            ids.map { id ->
+                async {
+                    val stop = withContext(Dispatchers.IO) { db.byId(id) } ?: return@async id to emptyList()
+                    id to ((com.eunho.tagohub.ui.bus.arrivalsFor(repo, stop) as? TagoResult.Success)?.data.orEmpty())
+                }
+            }.awaitAll().toMap()
+        }
+        var changed = false
+        val out = list.map { p ->
+            val arr = p.legs.firstOrNull()?.liveStopId?.let { got[it] }.orEmpty()
+            com.eunho.tagohub.data.TransitLive.apply(p, arr)?.also { changed = true } ?: p
+        }
+        return if (changed) out else null
     }
 
     private fun routeFailure(vararg statuses: String): String {
@@ -643,6 +671,12 @@ class TripController(
     private suspend fun liveFor(leg: TripLeg): List<com.eunho.tagohub.data.BusArrival> {
         if (leg.subway) return emptyList()
         val db = StopDb.peek() ?: return emptyList()
+        // 공공 자료 경로: 타는 정류장 TAGO ID 를 알아서 그 정류장 도착을 바로 (못 찾으면 아래 이름으로 찾기)
+        leg.liveStopId?.let { id -> withContext(Dispatchers.IO) { db.byId(id) } }?.let { stop ->
+            val all = (com.eunho.tagohub.ui.bus.arrivalsFor(repo, stop) as? TagoResult.Success)?.data.orEmpty()
+            val mine = all.filter { com.eunho.tagohub.data.TransitLive.matches(it, leg) }.sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
+            if (mine.isNotEmpty()) return mine
+        }
         val kakao = com.eunho.tagohub.data.KakaoTransit.isKakao(leg.routeId)
         if (!kakao) {
             val stop = withContext(Dispatchers.IO) { db.byId(leg.boardStopId) } ?: return emptyList()

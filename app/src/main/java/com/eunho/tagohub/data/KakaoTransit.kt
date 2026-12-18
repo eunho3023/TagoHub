@@ -15,7 +15,11 @@ object KakaoTransit {
     const val URL = "https://dapi.kakao.com/v2/routing/publictraffic"
 
     data class Vehicle(val name: String, val type: String?)
-    data class Step(val type: String, val guidance: String?, val distance: Int, val time: Int, val stops: List<String>, val vehicles: List<Vehicle>, val points: List<LatLng>)
+    data class Step(
+        val type: String, val guidance: String?, val distance: Int, val time: Int, val stops: List<String>, val vehicles: List<Vehicle>, val points: List<LatLng>,
+        /** 공공 자료 길찾기만: 정류장 TAGO ID 차례, 노선 TAGO ID, 기다림 어림(초) */
+        val stopIds: List<String> = emptyList(), val routeId: String? = null, val waitSec: Int? = null,
+    )
     data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>)
     data class Result(val status: String, val routes: List<Route>)
 
@@ -79,6 +83,8 @@ object KakaoTransit {
                 path = s.points.takeIf { it.size >= 2 },
                 vehicleType = s.vehicles.firstOrNull()?.type,
                 alternatives = s.vehicles.drop(1).map { it.name },
+                liveStopId = s.stopIds.firstOrNull(),
+                liveRouteId = s.routeId?.takeIf { it.isNotEmpty() },
             )
         }
         val firstRide = r.steps.indexOfFirst { it.type != "WALKING" }
@@ -97,6 +103,7 @@ object KakaoTransit {
             source = source,
             fare = r.fare,
             walkPaths = walk.map { it.value.points }.filter { it.size >= 2 },
+            estWaitSec = rides.first().waitSec,
         )
     }
 

@@ -159,6 +159,9 @@ data class TripLeg(
     val vehicleType: String? = null,
     /** 같은 구간을 가는 다른 노선 (카카오: "76" 외 "76-1" 등) */
     val alternatives: List<String> = emptyList(),
+    /** 공공 자료 길찾기(TransitRouter): 타는 정류장·노선의 TAGO ID (실시간 도착을 바로 찾음) */
+    val liveStopId: String? = null,
+    val liveRouteId: String? = null,
 ) {
     /** 시외·고속버스 구간 (카카오 노선 종류에 '시외'·'고속'). 아니면 시내버스 */
     val intercity: Boolean get() = !subway && vehicleType?.let { "시외" in it || "고속" in it } == true
@@ -184,6 +187,8 @@ data class TripPlan(
     val fare: Int? = null,
     /** 걷는 구간의 실제 경로 (카카오 길찾기). 있으면 직선 대신 이걸 그림 */
     val walkPaths: List<List<LatLng>>? = null,
+    /** fixedMinutes 에 들어 있는 첫 버스 기다림 어림(초, 공공 자료 길찾기의 배차 절반). 실시간으로 고치면 null */
+    val estWaitSec: Int? = null,
 ) {
     val stops: Int get() = legs.sumOf { it.stops }
     val rideMeters: Double get() = legs.sumOf { it.meters }

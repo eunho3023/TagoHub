@@ -1,0 +1,74 @@
+// 대중교통 길찾기의 첫 버스 기다림을 실시간 도착으로 (2026-12-18 사용자 "1번부터": 배차로 어림한 기다림 → 실제 도착).
+// 공공 자료 경로(transitroute.js)는 정류장·노선 ID 가 TAGO 와 같아서, 타는 정류장의 실시간 도착에서 그 노선을 바로 찾음.
+// 걸어서 정류장에 닿는 시각 뒤에 오는 첫 버스를 타는 것으로 보고, 걸리는 시간을 (실제 기다림 - 어림 기다림) 만큼 고침.
+// 갈아탄 뒤 버스는 아직 먼 미래라 배차 어림 그대로.
+
+/** 노선 ID 비교용: 인천은 바뀐 ID(ICB3·ICB4)를 옛 ID(ICB1·ICB2)로 (busdata.legacyId 와 같음) */
+const bare = (id) => { const v = String(id || ""); return v.length >= 5 && v.startsWith("ICB") ? (v[3] === "3" ? "ICB1" + v.slice(4) : v[3] === "4" ? "ICB2" + v.slice(4) : v) : v; };
+const cleanNo = (no) => String(no || "").replace(/\s/g, "").replace(/번$/, "");
+
+/** 경로의 첫 탈것 단계 번호 (없으면 -1) */
+export const firstRide = (r) => r.steps.findIndex((s) => s.type === "BUS" || s.type === "SUBWAY");
+/** 출발해서 첫 탈것 타는 곳까지 걷는 초 */
+export const accessSec = (r) => { const i = firstRide(r); return i < 0 ? 0 : r.steps.slice(0, i).reduce((a, s) => a + (s.time || 0), 0); };
+
+/** 도착 정보 한 줄이 이 버스 단계의 노선인지: 노선 ID 가 같거나, 번호가 같음 (자료 시점과 노선 ID 가 바뀐 노선) */
+export function sameRoute(a, s) {
+  if (a.routeId && s.routeId && bare(a.routeId) === bare(s.routeId)) return true;
+  return !!a.routeNo && cleanNo(a.routeNo) === cleanNo(s.vehicles?.[0]);
+}
+
+/**
+ * 경로 r 의 첫 버스 기다림을 도착 목록(list: [{routeId, routeNo, arrSeconds, prevStops}])으로 고침. 고쳤으면 true.
+ * 정류장에 닿기 전에 지나갈 버스는 못 탐 (30초 여유). 그 노선 도착이 없으면 그대로 (어림).
+ */
+export function applyLive(r, list, slack = 30) {
+  const i = firstRide(r), s = r.steps[i];
+  if (!s || s.type !== "BUS" || s.live) return false;
+  const reach = accessSec(r);
+  const next = (list || []).filter((a) => a.arrSeconds != null && sameRoute(a, s))
+    .sort((a, b) => a.arrSeconds - b.arrSeconds)
+    .find((a) => a.arrSeconds >= reach - slack);
+  if (!next) return false;
+  const wait = Math.max(0, next.arrSeconds - reach);
+  r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
+  s.wait = wait;
+  s.live = { sec: next.arrSeconds, prev: next.prevStops ?? null };
+  return true;
+}
+
+/** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 아니면 "배차 약 8분" */
+export function waitText(s) {
+  if (s.live) {
+    const m = Math.floor(s.live.sec / 60);
+    return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
+  }
+  return s.headway ? `배차 약 ${Math.max(1, Math.round(s.headway / 60))}분` : "";
+}
+
+/**
+ * 공공 자료 경로들의 첫 버스를 실시간 도착으로. deps = {stopAt(id, lat, lng), arrivals(stop)} (busdata.js).
+ * 같은 정류장은 한 번만 물음. 하나라도 고쳤으면 true
+ */
+export async function refineWaits(routes, deps) {
+  const byStop = new Map();
+  for (const r of routes) {
+    if (!r.pub) continue;
+    const s = r.steps[firstRide(r)];
+    if (!s || s.type !== "BUS" || !s.stopIds?.[0] || !s.points?.[0]) continue;
+    const id = s.stopIds[0];
+    if (!byStop.has(id)) byStop.set(id, { at: s.points[0], routes: [] });
+    byStop.get(id).routes.push(r);
+  }
+  let changed = false;
+  await Promise.all([...byStop].map(async ([id, g]) => {
+    try {
+      const stop = await deps.stopAt(id, g.at[0], g.at[1]);
+      if (!stop) return;
+      const got = await deps.arrivals(stop);
+      if (!got || got.state !== "ok") return;
+      for (const r of g.routes) if (applyLive(r, got.list)) changed = true;
+    } catch (e) { /* 실시간을 못 받으면 어림 그대로 */ }
+  }));
+  return changed;
+}

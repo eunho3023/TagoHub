@@ -254,7 +254,8 @@ object TransitRouter {
                 for (x in 1 until pts.size) m += meters(pts[x - 1].lat, pts[x - 1].lng, pts[x].lat, pts[x].lng)
                 val sub = p.kind == SUBWAY
                 steps += KakaoTransit.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), p.cum[L.j] - p.cum[L.i],
-                    ss.map { net.name[it] }, listOf(KakaoTransit.Vehicle(label(p), if (sub) null else p.kind.toString())), pts)
+                    ss.map { net.name[it] }, listOf(KakaoTransit.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
+                    stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = waitOf(p).roundToInt())
             }
         }
         if (r.egress > 20) steps += walkStep("${net.name[r.last]}에서 내려 걷기", r.egress, at(r.last), to)
