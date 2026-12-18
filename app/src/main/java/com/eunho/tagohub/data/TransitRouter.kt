@@ -303,7 +303,7 @@ object TransitRouter {
                     }
                 }
                 val ride = p.cum[L.j] - p.cum[L.i]
-                fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt())
+                fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt(), net.name[ss.first()], net.name[ss.last()])
                 t += wait + ride
                 steps += KakaoTransit.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
                     ss.map { net.name[it] }, listOf(KakaoTransit.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,

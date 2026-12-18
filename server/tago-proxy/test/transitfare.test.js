@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { fareOf, capitalExtra } from "../site/js/transitfare.js";
+import { fareOf, capitalExtra, sinbundangExtra } from "../site/js/transitfare.js";
 
-const bus = (cate, km, kind = 0) => ({ type: "BUS", cate, kind, distance: km * 1000, vehicles: ["x"] });
+const bus = (cate, km, kind = 0, name = "x") => ({ type: "BUS", cate, kind, distance: km * 1000, vehicles: [name] });
+const sbd = (from, to, km) => ({ type: "SUBWAY", vehicles: ["신분당선"], distance: km * 1000, stops: [from, "가운데", to] });
 const sub = (name, km) => ({ type: "SUBWAY", vehicles: [name], distance: km * 1000 });
 const walk = { type: "WALKING", distance: 300, vehicles: [] };
 const R = (...steps) => ({ steps });
@@ -48,4 +49,29 @@ test("모르는 노선이나 권역이 섞이면 요금을 보이지 않음", ()
   assert.equal(fareOf(R(bus("1100_1", 3, 2))), null);
   assert.equal(fareOf(R(bus("2100_1", 3), bus("1100_1", 3))), null);
   assert.equal(fareOf(R(walk)), null);
+});
+
+test("울산: 일반·직행좌석(시계외)·리무진·지선, 갈아타면 비싼 쪽", () => {
+  assert.equal(fareOf(R(bus("2600_03", 8))), 1500);
+  assert.equal(fareOf(R(bus("2600_02", 20, 0, "1114"))), 2300);
+  assert.equal(fareOf(R(bus("2600_02", 30, 0, "1214"))), 2900);
+  assert.equal(fareOf(R(bus("2600_01", 30, 0, "5003"))), 3900);
+  assert.equal(fareOf(R(bus("2600_04", 3), bus("2600_03", 6))), 1500);
+  assert.equal(fareOf(R(bus("2600_05", 2))), 1000);
+});
+
+test("신분당선: 수도권 기본 + 거리 + 구간 별도운임 (신분당선 운임 안내)", () => {
+  assert.equal(sinbundangExtra("신사(신분당선)", "강남(신분당선)"), 700);
+  assert.equal(sinbundangExtra("강남", "판교"), 1000);
+  assert.equal(sinbundangExtra("미금", "광교"), 1000);
+  assert.equal(sinbundangExtra("광교중앙", "양재"), 1500);
+  assert.equal(sinbundangExtra("신논현", "정자"), 1700);
+  assert.equal(sinbundangExtra("신사", "광교"), 2200);
+  assert.equal(sinbundangExtra("정자", "판교"), 1000);
+  assert.equal(sinbundangExtra("서울역", "광교"), null);
+  // 강남→판교 약 18km: 1,550 + 200 + 1,000
+  assert.equal(fareOf(R(sbd("강남(신분당선)", "판교(신분당선)", 18))), 2750);
+  // 2호선 6km 갈아타 강남→정자 약 21km (합 27km): 1,550 + 400 + 1,000
+  assert.equal(fareOf(R(sub("서울2호선", 6), sbd("강남", "정자역", 21))), 2950);
+  assert.equal(fareOf(R(sbd("어디", "광교", 10))), null);
 });

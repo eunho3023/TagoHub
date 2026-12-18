@@ -10,9 +10,10 @@ import kotlin.math.min
  * 모르는 노선이 하나라도 있거나 권역이 섞이면 null (요금을 보이지 않음).
  */
 object TransitFare {
-    class Ride(val subway: Boolean, val name: String, val cate: String, val kind: Int, val meters: Int)
+    class Ride(val subway: Boolean, val name: String, val cate: String, val kind: Int, val meters: Int, val from: String = "", val to: String = "")
 
-    /** 서울 2023-08-12 · 경기 2025-10-25 · 인천 2023-10-07 · 대구 2024-01-13 · 부산 · 대전 (교통카드 성인) */
+    /** 서울 2023-08-12 · 경기 2025-10-25 · 인천 2023-10-07 · 대구 2024-01-13 · 부산 · 대전 · 울산(its.ulsan.kr) (교통카드 성인).
+     *  광주는 인상(1,250→1,500) 계획 보도만 있고 광주 버스정보시스템 안내는 아직 1,250원이라 넣지 않음 (2026-12-18) */
     val BUS = mapOf(
         "1100_1" to 1500, "1100_2" to 1500, "1100_3" to 1400, "1100_4" to 3000, "1100_5" to 2500, "1100_6" to 1200,
         "3100_01" to 1650, "3100_02" to 2650, "3100_03" to 3200,
@@ -20,7 +21,10 @@ object TransitFare {
         "2200_1" to 1950, "2200_3" to 1500, "2200_4" to 1500, "2200_5" to 1500,
         "2100_1" to 1550,
         "2500_02" to 1500,
+        "2600_01" to 3900, "2600_02" to 2300, "2600_03" to 1500, "2600_04" to 1000, "2600_05" to 1000,
     )
+    /** 같은 분류 안에서 요금이 다른 노선 (울산 직행좌석 시계외) */
+    private val BUS_BY_NAME = mapOf("2600_02" to mapOf("1144" to 2900, "1154" to 2900, "1214" to 2900, "1224" to 2900))
     private val WIDE = setOf("1100_4", "3100_03")
     private val CAPITAL = setOf("1100", "3100", "2300")
     private val CAPITAL_LINES = listOf("서울1호선", "서울2호선", "서울3호선", "서울4호선", "서울5호선", "서울6호선", "서울7호선", "서울8호선", "서울9호선",
@@ -29,7 +33,21 @@ object TransitFare {
     val SUBWAY: Map<String, Triple<String, Int, Int>> = CAPITAL_LINES.associateWith { Triple("capital", 1550, 1550) } +
         listOf("부산1호선", "부산2호선", "부산3호선", "부산4호선").associateWith { Triple("2100", 1600, 1800) } +
         listOf("대구1호선", "대구2호선", "대구3호선").associateWith { Triple("2200", 1500, 1500) } +
-        mapOf("대전1호선" to Triple("2500", 1550, 1650))
+        mapOf("대전1호선" to Triple("2500", 1550, 1650), "신분당선" to Triple("capital", 1550, 1550))
+
+    /** 신분당선 역 순서와 구간 별도운임 (신분당선 운임 안내 2025-06-28: 신사~강남 700 · 강남~정자 1,000 · 정자~광교 1,000 · 강남~광교 1,500 · 신사~정자 1,700 · 신사~광교 2,200) */
+    private val SBD = listOf("신사", "논현", "신논현", "강남", "양재", "양재시민의숲", "청계산입구", "판교", "정자", "미금", "동천", "수지구청", "성복", "상현", "광교중앙", "광교")
+    private val SBD_EXTRA = mapOf("A" to 700, "B" to 1000, "C" to 1000, "BC" to 1500, "AB" to 1700, "ABC" to 2200)
+    private fun stationKey(n: String) = n.replace(Regex("\\(.*?\\)"), "").removeSuffix("역").trim()
+
+    /** 신분당선 탄 구간의 별도운임 (첫 역·마지막 역). 역을 모르면 null */
+    fun sinbundangExtra(from: String, to: String): Int? {
+        var i = SBD.indexOf(stationKey(from)); var j = SBD.indexOf(stationKey(to))
+        if (i < 0 || j < 0 || i == j) return null
+        if (i > j) { val x = i; i = j; j = x }
+        val seg = (if (i < 3) "A" else "") + (if (i < 8 && j > 3) "B" else "") + (if (j > 8) "C" else "")
+        return SBD_EXTRA[seg]
+    }
 
     /** 수도권 거리 추가: free km 까지 기본, 50km 까지 5km마다 100원, 그 뒤 8km마다 100원 */
     fun capitalExtra(km: Double, free: Int = 10): Int {
@@ -41,14 +59,15 @@ object TransitFare {
 
     fun fareOf(rides: List<Ride>): Int? {
         if (rides.isEmpty()) return null
-        var area: String? = null; var base = 0; var wide = false; var km = 0.0
+        var area: String? = null; var base = 0; var wide = false; var km = 0.0; var extra = 0
         for (s in rides) {
             val a: String; val f: Int
             if (s.subway) {
                 val t = SUBWAY[s.name] ?: return null
                 a = t.first; f = if (s.meters > 10000) t.third else t.second
+                if (s.name == "신분당선") extra += sinbundangExtra(s.from, s.to) ?: return null
             } else {
-                f = BUS[s.cate] ?: return null
+                f = BUS_BY_NAME[s.cate]?.get(s.name) ?: BUS[s.cate] ?: return null
                 if (s.kind != 0) return null
                 val region = s.cate.substringBefore("_")
                 a = if (region in CAPITAL) "capital" else region
@@ -61,6 +80,6 @@ object TransitFare {
         }
         if (area != "capital") return base
         if (rides.size == 1 && !rides[0].subway) return base
-        return base + capitalExtra(km, if (wide) 30 else 10)
+        return base + capitalExtra(km, if (wide) 30 else 10) + extra
     }
 }
