@@ -9,7 +9,7 @@ import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight } from "./sideline.js";
-import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments } from "./exflow.js";
+import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
@@ -31,7 +31,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["warn", "기상특보", "시·도·바다 구역마다 (기상청, 5분마다) · 빨강 경보 · 주황 주의보 · 회색 예비특보"],
   ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
   ["river", "하천 수위", "홍수 기준 수위 대비 (한강홍수통제소, 10분마다) · 노랑 관심 · 주황 주의 · 빨강 경보 · 보라 심각"],
-  ["exflow", "고속도로 소통", "구간 속도 (한국도로공사) · 초록 원활 · 주황 서행 · 빨강 정체 · 회색 정보 없음"],
+  ["exflow", "고속도로 소통", "구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
@@ -376,7 +376,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     // 고속도로 소통: 2분마다 등급, 선 모양은 한 번
     if (L("exflow") && MapView.zoom() >= EXFLOW_ZOOM && now - exAt > 120000) {
       exAt = now;
-      Promise.all([exflowNow(), exflowStatic()]).then(([v, st]) => { exNow = v; exStatic = st; if (alive) onChange(); }).catch(() => { exAt = 0; });
+      // 국가교통정보센터 링크 속도(s)면 링크 모양, 예전 한국도로공사 검지기(v)면 검지기 선 모양
+      exflowNow().then((v) => Promise.all([v, v && v.s ? exLinks() : exflowStatic()]))
+        .then(([v, st]) => { exNow = v; exStatic = st; if (alive) onChange(); }).catch(() => { exAt = 0; });
     }
     if (!L("traffic") || !inSeoul(b)) { visible = []; onChange(); return; }
     if (now - accAt > 120000) {
@@ -428,14 +430,15 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   /** 고속도로 소통 선 (켜져 있고 확대했을 때). 상·하행은 진행 방향 오른쪽으로 비켜 나란히 */
   function exflowLines() {
     const b = MapView.bounds();
-    if (!L("exflow") || !exNow || !exNow.v || !exStatic || !b || MapView.zoom() < EXFLOW_ZOOM) return [];
+    if (!L("exflow") || !exNow || !(exNow.v || exNow.s) || !exStatic || !b || MapView.zoom() < EXFLOW_ZOOM) return [];
     const z = MapView.zoom();
     const side = Math.max(1, Math.round(156543.03 * Math.cos((36.5 * Math.PI) / 180) / 2 ** z * 3));
     const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
-    const key = [box.s, box.n, box.w, box.e, exNow.t, side, exStatic.chains.length].join("|");
+    const its = !!exNow.s && Array.isArray(exStatic);
+    const key = [box.s, box.n, box.w, box.e, exNow.t, side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
     if (key !== exKey) {
       exKey = key;
-      exLines = flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line)
+      exLines = (its ? linkSegments(exStatic, exNow.s, box) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
         .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
     }
     return exLines;

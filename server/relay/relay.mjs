@@ -147,10 +147,67 @@ export function askUpstream(target, headers, fetcher = fetch, { hedgeMs = HEDGE_
   });
 }
 
+/**
+ * 고속도로 소통 (2026-12-18): 한국도로공사 실시간 소통(odtraffic)이 12-08 부터 16건에서 멈춰 웹 고속도로가 회색이 됨.
+ * 국가교통정보센터 소통(trafficInfo, 9443 포트라 Cloudflare 가 못 부름)은 전국을 한 번에 39만 줄·76MB 로 줘서,
+ * 여기서 받아 고속도로("…고속도로") 링크의 속도만 {t, s: {링크 번호: 시속}} 로 줄여 돌려줌 (2026-12-18 잰 것: 1만 5천 개, 250KB).
+ * 76MB 를 자주 받지 않게 2분 동안 저장하고, 받는 중이면 같은 결과를 기다림.
+ */
+export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, timeoutMs: 90000 };
+let flowMemo = null;   // { at, out } 또는 { at, pending }
+export function _resetFlow() { flowMemo = null; }
+
+/** trafficInfo JSON 글 → {t, s}: 길 이름에 "고속도로"가 든 줄만. 큰 글을 통째로 풀지 않고 한 줄씩 정규식으로 */
+export function compactItsFlow(text) {
+  const s = {};
+  let t = null;
+  const re = /\{[^{}]*?"roadName"\s*:\s*"([^"]*)"[^{}]*?\}/g;
+  for (const m of text.matchAll(re)) {
+    if (!m[1].includes("고속도로")) continue;
+    const row = m[0];
+    const id = /"linkId"\s*:\s*"?(\d+)"?/.exec(row), sp = /"speed"\s*:\s*"?([\d.]+)"?/.exec(row);
+    if (!id || !sp) continue;
+    s[id[1]] = Math.round(parseFloat(sp[1]));
+    if (!t) { const c = /"createdDate"\s*:\s*"?(\d{12,14})"?/.exec(row); if (c) t = c[1].slice(0, 12); }
+  }
+  return { t, s };
+}
+
+async function itsFlow(target, fetcher, now = Date.now()) {
+  if (flowMemo && flowMemo.out && now - flowMemo.at < ITS_FLOW.keepMs) return flowMemo.out;
+  if (flowMemo && flowMemo.pending) return flowMemo.pending;
+  const pending = (async () => {
+    const r = await fetcher(target, { signal: AbortSignal.timeout(ITS_FLOW.timeoutMs) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const out = compactItsFlow(await r.text());
+    if (!Object.keys(out.s).length) throw new Error("empty");
+    flowMemo = { at: Date.now(), out };
+    return out;
+  })();
+  flowMemo = { ...(flowMemo || {}), pending };
+  try { return await pending; } finally { if (flowMemo && flowMemo.pending === pending) delete flowMemo.pending; }
+}
+
 /** 중계 요청 처리 (시험에서 fetcher·겹쳐 묻기 설정을 바꿔 끼움) */
 export async function handle(req, key, fetcher = fetch, hedge = {}) {
   const url = new URL(req.url, "http://relay.local");
   if (url.pathname === "/health") return { status: 200, headers: { "Content-Type": "text/plain" }, body: "ok" };
+  if (req.method === "GET" && url.pathname === ITS_FLOW.path) {
+    if (!same(req.headers["x-relay-key"], key)) return { status: 403, headers: {}, body: "forbidden" };
+    const target = url.searchParams.get("u") || "";
+    let ok = false;
+    try { const t = new URL(target); ok = t.protocol === "https:" && t.hostname === ITS_CCTV.host && t.port === ITS_CCTV.port && t.pathname === ITS_FLOW.target; } catch { /* 아래 */ }
+    if (!ok) return { status: 400, headers: {}, body: "bad target" };
+    const t0 = Date.now();
+    try {
+      const out = await itsFlow(target, fetcher);
+      log(`고속도로 소통 ${Object.keys(out.s).length}개 ${Date.now() - t0}ms`);
+      return { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200" }, body: JSON.stringify(out) };
+    } catch (e) {
+      log(`고속도로 소통 실패 ${e.name} ${Date.now() - t0}ms`);
+      return { status: 502, headers: { "X-Relay-Upstream": "0" }, body: "relay upstream failed" };
+    }
+  }
   if (req.method !== "GET" || url.pathname !== "/f") return { status: 404, headers: {}, body: "not found" };
   if (!same(req.headers["x-relay-key"], key)) return { status: 403, headers: {}, body: "forbidden" };
   const target = url.searchParams.get("u") || "";

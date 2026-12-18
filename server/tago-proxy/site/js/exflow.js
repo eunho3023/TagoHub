@@ -130,5 +130,77 @@ export async function exflowStatic() {
   };
   return { vds, chains: chains || [], line };
 }
-/** 지금 소통 {t, v: {검지기: [등급, 속도, 구간]}, z: {구간: [노선, 구간 이름]}} (서버 2분 저장) */
+/** 지금 소통 (서버 2분 저장): 국가교통정보센터 {t, s: {링크: 시속}, src: "its"}, 못 받으면 한국도로공사 {t, v: {검지기: [등급, 속도, 구간]}, z} */
 export const exflowNow = () => getJson("w/ex/flow");
+
+// ── 국가교통정보센터 소통 (2026-12-18) ──
+// 한국도로공사 실시간 소통이 12-08 부터 16건에서 멈춰 대부분 회색이 됐음 → 국가교통정보센터 소통(표준노드링크 링크마다 시속)으로.
+// 서버 /w/ex/flow 가 {t, s: {링크 번호: 시속}, src: "its"} 를 주면, 고속국도·도시고속 링크 모양(data/files/ex_links.json,
+// pipeline/build_ex_links.py)에 속도 색을 칠함. 링크는 한 방향씩이라 상·하행이 따로 그려짐.
+
+/** 시속 → 등급 (서버 exFlowGrade 와 같은 기준: 70 이상 원활, 40 이상 서행, 그 밑 정체) */
+export const speedGrade = (v) => (!(v > 0) ? 0 : v >= 70 ? 1 : v >= 40 ? 2 : 3);
+
+/** ex_links.json {l: [[링크, 시작 노드, 끝 노드, 폴리라인]]} → [{id, fn, tn, pts, s, n, w, e}] */
+export function decodeLinks(json) {
+  const out = [];
+  for (const [id, fn, tn, poly] of (json && json.l) || []) {
+    const pts = decodePolyline(poly, 5);
+    if (pts.length < 2) continue;
+    let s = 90, n = -90, w = 180, e = -180;
+    for (const [la, ln] of pts) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
+    out.push({ id, fn, tn, pts, s, n, w, e });
+  }
+  return out;
+}
+
+/**
+ * 링크 속도 → 칠할 선 [{pts, grade}] (box 안만). 자료 없는 링크는 앞뒤로 이어진 링크 중 자료 있는 것의 등급(둘이면 나은 것),
+ * 그래도 없으면 그리지 않음 (회색으로 덮지 않음). 같은 등급으로 이어진 링크는 한 선으로 합침.
+ */
+export function linkSegments(links, speeds, box) {
+  if (!speeds || !Object.keys(speeds).length) return [];
+  const own = (l) => speedGrade(speeds[l.id]);
+  const byFn = new Map(), byTn = new Map();
+  for (const l of links) {
+    if (l.n < box.s || l.s > box.n || l.e < box.w || l.w > box.e) continue;
+    (byFn.get(l.fn) || byFn.set(l.fn, []).get(l.fn)).push(l);
+    (byTn.get(l.tn) || byTn.set(l.tn, []).get(l.tn)).push(l);
+  }
+  const grade = new Map();
+  for (const ls of byFn.values()) for (const l of ls) {
+    let g = own(l);
+    if (!g) {
+      const near = [...(byTn.get(l.fn) || []), ...(byFn.get(l.tn) || [])].map(own).filter(Boolean);
+      g = near.length ? Math.min(...near) : 0;
+    }
+    if (g) grade.set(l, g);
+  }
+  const used = new Set(), out = [];
+  for (const [l, g] of grade) {
+    if (used.has(l)) continue;
+    used.add(l);
+    let pts = l.pts.slice();
+    // 앞으로 이어 붙이기
+    for (let cur = l; ;) {
+      const nx = (byFn.get(cur.tn) || []).find((m) => !used.has(m) && grade.get(m) === g);
+      if (!nx) break;
+      used.add(nx); pts.push(...nx.pts.slice(1)); cur = nx;
+    }
+    // 뒤로 이어 붙이기
+    for (let cur = l; ;) {
+      const pv = (byTn.get(cur.fn) || []).find((m) => !used.has(m) && grade.get(m) === g);
+      if (!pv) break;
+      used.add(pv); pts = [...pv.pts, ...pts.slice(1)]; cur = pv;
+    }
+    out.push({ pts, grade: g });
+  }
+  return out;
+}
+
+let linksP = null;
+/** 고속도로 링크 모양 (한 번만) */
+export function exLinks() {
+  if (!linksP) linksP = cachedText("data/files/ex_links.json").then((t) => decodeLinks(JSON.parse(t))).catch(() => { linksP = null; return []; });
+  return linksP;
+}

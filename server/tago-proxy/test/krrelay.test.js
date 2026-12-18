@@ -249,3 +249,33 @@ test("중계: UTIC 신호 계획은 http 이 길만", () => {
   assert.equal(allowedTarget("http://tsihub.utic.go.kr:8080/tsi/api/PlanCrossRoadInfoService/x"), false);
   assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do"), false);
 });
+
+test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크 속도만, 2분 저장, 열쇠·주소 확인", async () => {
+  const { compactItsFlow, _resetFlow } = await import("../../relay/relay.mjs");
+  const { itsFlowUrl } = await import("../src/proxy.js");
+  _resetFlow();
+  const body = JSON.stringify({ header: { resultCode: 0 }, body: { items: [
+    { roadName: "경부고속도로", roadDrcType: "1", linkNo: "1", linkId: "1220012300", startNodeId: "1", endNodeId: "2", speed: "87.4", travelTime: "10", createdDate: "20261218140500" },
+    { roadName: "중앙로", linkId: "2000000001", speed: "30", createdDate: "20261218140500" },
+    { roadName: "서울외곽순환고속도로", linkId: 1230000001, speed: 22, createdDate: "20261218140500" },
+  ] } });
+  assert.deepEqual(compactItsFlow(body), { t: "202612181405", s: { 1220012300: 87, 1230000001: 22 } });
+  const u = itsFlowUrl("abc");
+  assert.ok(u.startsWith("https://openapi.its.go.kr:9443/trafficInfo?") && u.includes("type=all"));
+  assert.equal(itsFlowUrl(""), null);
+  let calls = 0;
+  const fetcher = async () => { calls++; return new Response(body, { status: 200 }); };
+  const req = (target, key) => ({ url: "/itsflow?u=" + encodeURIComponent(target), method: "GET", headers: key ? { "x-relay-key": key } : {} });
+  assert.equal((await handle(req(u, "nope"), KEY, fetcher)).status, 403);
+  assert.equal((await handle(req("https://openapi.its.go.kr:9443/cctvInfo?x=1", KEY), KEY, fetcher)).status, 400);
+  assert.equal((await handle(req("https://evil.example.com/trafficInfo", KEY), KEY, fetcher)).status, 400);
+  const [a, b] = await Promise.all([handle(req(u, KEY), KEY, fetcher), handle(req(u, KEY), KEY, fetcher)]);
+  assert.equal(a.status, 200);
+  assert.deepEqual(JSON.parse(a.body).s, { 1220012300: 87, 1230000001: 22 });
+  assert.equal(b.body, a.body);
+  await handle(req(u, KEY), KEY, fetcher);
+  assert.equal(calls, 1);   // 같이 온 요청·2분 안 요청은 한 번만 받음
+  _resetFlow();
+  assert.equal((await handle(req(u, KEY), KEY, async () => new Response("x", { status: 500 }))).status, 502);
+  _resetFlow();
+});
