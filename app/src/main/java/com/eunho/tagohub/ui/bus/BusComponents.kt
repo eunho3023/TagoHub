@@ -135,7 +135,7 @@ internal fun StopListRow(s: BusStop, distance: String?, region: String? = null, 
             val sub = listOfNotNull(region, (numbers ?: s.nodeNo)?.let { "정류장 번호 $it" }).joinToString("   ")
             if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        distance?.let { Text(it, style = MaterialTheme.typography.bodyMedium.merge(Tnum), color = ModeColor.Bus) }
+        distance?.let { Text(it, style = MaterialTheme.typography.bodyMedium.merge(Tnum), color = ModeColor.BusText) }
     }
 }
 

@@ -306,7 +306,7 @@ export function directionsScreen(root, p, ctx) {
       const total = Math.max(1, x.steps.reduce((a, s) => a + s.time, 0));
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
         <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + (x.pub ? "약 " : "") + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
-        <span class="bar8">${x.steps.map((s) => { const mn = Math.ceil(s.time / 60), f = Math.max(1, s.time) / total; return `<i style="flex:${f};background:${stepColor(s.type)}">${f > 0.12 && mn > 0 ? `<em>${mn}분</em>` : ""}</i>`; }).join("")}</span>
+        <span class="bar8">${x.steps.map((s) => { const mn = Math.ceil(s.time / 60), f = Math.max(1, s.time) / total; return `<i${s.type === "WALKING" ? ' class="w"' : ""} style="flex:${f};background:${stepColor(s.type)}">${f > 0.12 && mn > 0 ? `<em>${mn}분</em>` : ""}</i>`; }).join("")}</span>
         <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live">${esc(waitText(f))}</small>` : ""; })()}</button>`;
     }).join("")}</div>`;
     if (enteredList !== dir.routes) { enteredList = dir.routes; staggerIn(root.querySelector(".list:last-of-type")); }

@@ -1,6 +1,7 @@
 package com.eunho.tagohub.ui.common
 
 import android.provider.Settings
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -79,7 +80,10 @@ fun Modifier.pressScale(source: MutableInteractionSource): Modifier = composed {
 fun SkeletonRows(count: Int = 5, modifier: Modifier = Modifier) {
     val reduce = rememberReduceMotion()
     val base = androidx.compose.material3.MaterialTheme.colorScheme.surfaceVariant
-    val hi = androidx.compose.material3.MaterialTheme.colorScheme.surface
+    // 반짝임은 바탕보다 밝게: 밝은 화면은 흰 바탕 쪽, 어두운 화면은 글자색(밝은 회색) 쪽으로 조금
+    val cs = androidx.compose.material3.MaterialTheme.colorScheme
+    val dark = cs.surface.luminance() < 0.5f
+    val hi = if (dark) androidx.compose.ui.graphics.lerp(base, cs.onSurface, 0.25f) else cs.surface
     val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "skel")
     val x by t.animateFloat(
         initialValue = -1f, targetValue = 2f,
