@@ -659,3 +659,42 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .sico { position: relative; z-index: 1; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--c); box-shadow: 0 0 0 3px var(--surface); }
 .tl .step.walking .sico { background: var(--surface); color: var(--c); box-shadow: 0 0 0 2px var(--c) inset, 0 0 0 3px var(--surface); }
 @media (prefers-reduced-motion: reduce) { .mbar, .list.enter .bar8, .pboxes.v .swap.spin svg { animation: none; } }
+
+/* ── 사용법 안내의 모양·움직임을 실제 화면에 (2026-12-20) ───────────
+   안내 1쪽 핀 튀어나옴 → 지도 이름표 점, 2쪽 검색어 굴림·결과 차례로 → 홈 검색, 3쪽 길 그려짐 → map.js drawIn,
+   4쪽 별 → 즐겨찾기 별, 떠 있는 둥근 카드(.ob-card) → 홈·목록 카드, 쪽 넘김의 제목·내용 차례로 → 화면 들어올 때 */
+.mdot-wrap.pop { transform-origin: 0 0; animation: mpop .5s var(--ease-pop) both; animation-delay: calc(var(--i, 0) * 45ms); }
+@keyframes mpop { from { transform: scale(0); opacity: 0; } 40% { opacity: 1; } to { transform: none; opacity: 1; } }
+
+.bigsearch { position: relative; }
+.phroll { position: absolute; left: 42px; right: 14px; top: 50%; height: 22px; margin-top: -11px; pointer-events: none; overflow: hidden; color: var(--muted); font-size: 16px; }
+.phroll span { position: absolute; left: 0; top: 0; line-height: 22px; white-space: nowrap; opacity: 0; animation: obword 7.5s infinite; }
+.phroll span:nth-child(2) { animation-delay: 2.5s; }
+.phroll span:nth-child(3) { animation-delay: 5s; }
+#q:not(:placeholder-shown) + .phroll, #q:focus + .phroll { display: none; }
+
+.bar-star { display: flex; align-items: center; padding: 4px; }
+.bar-star svg { fill: none; stroke: var(--muted); stroke-width: 1.8; transition: fill .2s, stroke .2s; }
+.bar-star.on svg { fill: #FFB224; stroke: #FFB224; }
+.bar-star.pop svg { animation: obstar2 .6s var(--ease-pop) both; }
+@keyframes obstar2 { from { transform: scale(.4) rotate(-40deg); opacity: .3; } to { transform: none; opacity: 1; } }
+
+.card, .livecard { border: 0; border-radius: 16px; box-shadow: 0 4px 18px rgba(0,0,0,.08), 0 1px 3px rgba(0,0,0,.06); }
+[data-theme="dark"] .card, [data-theme="dark"] .livecard { background: #2A2A2D; box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+[data-theme="dark"] .card .crow, [data-theme="dark"] .livecard .live-row, [data-theme="dark"] .livecard .live-more { border-top-color: #38383C; }
+.card .crow, .livecard .live-row { transition: background .15s; }
+.tile-ic { border: 0; border-radius: 14px; box-shadow: 0 2px 10px rgba(0,0,0,.07), 0 1px 2px rgba(0,0,0,.06); }
+[data-theme="dark"] .tile .tile-ic { background: #2A2A2D; box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+.card .crow:active, .livecard .live-row:active { background: var(--sv); }
+
+.btn, .chip, .pillbtn, .tile, .bar-act, .mtab, .stab { transition: transform .12s var(--ease-out), filter .12s; }
+.btn:active, .chip:active, .pillbtn:active, .tile:active, .bar-act:active { transform: scale(.96); filter: brightness(.96); }
+
+#panel.scr-in > .bar { animation: scrin .38s var(--ease-out) both; }
+#panel.scr-in > :not(.bar):not(.map-slot) { animation: scrin .5s var(--ease-out) both; animation-delay: 70ms; }
+@keyframes scrin { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mdot-wrap.pop, .bar-star.pop svg, #panel.scr-in > * { animation: none; }
+  .phroll span { animation: none; } .phroll span:first-child { opacity: 1; }
+}

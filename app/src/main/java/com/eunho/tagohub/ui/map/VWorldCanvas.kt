@@ -9,6 +9,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.animation.ValueAnimator
+import android.view.animation.OvershootInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
@@ -116,6 +120,75 @@ class VWorldCanvas(
 
     private var meMarker: Marker? = null
     private var meHeadingMarker: Marker? = null
+
+    // ───── 사용법 안내의 움직임을 실제 지도에: 핀이 톡 튀어나옴(1쪽), 길이 출발부터 차례로 그려짐(3쪽) ─────
+    // 기기 「애니메이션 끄기」(배율 0)면 ValueAnimator 가 바로 끝 값이라 저절로 멈춘 그림
+
+    /** 아이콘을 [s] 배로 (기준점 ax·ay 를 중심으로) 그리는 껍데기: 0 → 1 로 키우며 튀어나오게 */
+    private class PopDrawable(private val base: Drawable, private val ax: Float, private val ay: Float) : Drawable() {
+        var s = 0f
+        override fun getIntrinsicWidth() = base.intrinsicWidth
+        override fun getIntrinsicHeight() = base.intrinsicHeight
+        override fun onBoundsChange(b: android.graphics.Rect) { base.bounds = b }
+        override fun draw(c: Canvas) {
+            val b = bounds
+            c.save(); c.scale(s, s, b.left + b.width() * ax, b.top + b.height() * ay); base.draw(c); c.restore()
+        }
+        override fun setAlpha(alpha: Int) { base.alpha = alpha }
+        override fun setColorFilter(cf: android.graphics.ColorFilter?) { base.colorFilter = cf }
+        @Deprecated("Drawable") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
+    private fun popIn(m: Marker, ax: Float, ay: Float, delayMs: Long = 0L) {
+        val base = m.icon ?: return
+        val pd = PopDrawable(base, ax, ay)
+        m.icon = pd
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 480; startDelay = delayMs; interpolator = OvershootInterpolator(2.2f)
+            addUpdateListener { pd.s = it.animatedValue as Float; mapView.invalidate() }
+            start()
+        }
+    }
+
+    /** 선을 앞에서부터 [delayMs] 뒤에 그려 나감. 점선(걷기)은 살며시 나타남 */
+    private fun drawIn(lines: List<Overlay>, full: List<GeoPoint>, delayMs: Long, dashed: Boolean) {
+        val polys = lines.filterIsInstance<Polyline>()
+        if (polys.isEmpty() || full.size < 2) return
+        if (dashed) {
+            val alphas = polys.map { it.outlinePaint.alpha }
+            polys.forEach { it.outlinePaint.alpha = 0 }
+            ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 350; startDelay = delayMs
+                addUpdateListener { v -> val f = v.animatedValue as Float; polys.forEachIndexed { i, p -> p.outlinePaint.alpha = (alphas[i] * f).toInt() }; mapView.invalidate() }
+                start()
+            }
+            return
+        }
+        val cum = DoubleArray(full.size)
+        for (i in 1 until full.size) cum[i] = cum[i - 1] + full[i - 1].distanceToAsDouble(full[i])
+        val total = cum.last()
+        if (total <= 0) return
+        fun upTo(f: Float): List<GeoPoint> {
+            val goal = total * f
+            var i = 1
+            while (i < full.size && cum[i] < goal) i++
+            if (i >= full.size) return full
+            val a = full[i - 1]; val b = full[i]
+            val t = if (cum[i] > cum[i - 1]) (goal - cum[i - 1]) / (cum[i] - cum[i - 1]) else 0.0
+            return full.subList(0, i) + GeoPoint(a.latitude + (b.latitude - a.latitude) * t, a.longitude + (b.longitude - a.longitude) * t)
+        }
+        polys.forEach { it.setPoints(listOf(full[0], full[0])) }
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 650; startDelay = delayMs; interpolator = DecelerateInterpolator(1.6f)
+            addUpdateListener { v -> val pts = upTo(v.animatedValue as Float); polys.forEach { it.setPoints(pts) }; mapView.invalidate() }
+            start()
+        }
+    }
+    private var tripAnimated: Any? = null
+    private var routeAnimated: Any? = null
+    private var popStop: String? = null
+    private var popPin: LatLng? = null
+    private var popPlaces: Any? = null
 
     private val bitmapCache = HashMap<String, BitmapDrawable>()
     private fun drawable(key: String, make: () -> Bitmap): BitmapDrawable = bitmapCache.getOrPut(key) { BitmapDrawable(res, make()) }
@@ -402,6 +475,7 @@ class VWorldCanvas(
 
     private fun drawStops() {
         stopLayer.clearAll()
+        if (stops.none { it.selected }) popStop = null
         // 카카오맵은 지도 안 정류장 아이콘을 썼지만 브이월드 그림에는 없어서 직접 그림 (웹처럼 15단계부터, 고른 것은 늘)
         val z = zoom()
         for (s in stops) {
@@ -410,7 +484,9 @@ class VWorldCanvas(
             val d = if (s.selected) drawable("stopSel|${s.name}") { withName(busStopIcon(true), s.name, 12f).first }
                 else drawable("stop") { busStopIcon(false) }
             val ay = if (s.selected) withNameAnchor(busStopIcon(true), s.name, 12f) else 0.5f
-            stopLayer.add(marker(at, d, 0.5f, ay, tapOr(at) { vm.onStopClick(s.id) }))
+            val m = marker(at, d, 0.5f, ay, tapOr(at) { vm.onStopClick(s.id) })
+            if (s.selected && popStop != s.id) { popStop = s.id; popIn(m, 0.5f, ay) }
+            stopLayer.add(m)
         }
         mapView.invalidate()
     }
@@ -461,13 +537,18 @@ class VWorldCanvas(
 
     override fun setPlaceMarks(list: List<PlaceMark>) {
         placeLayer.clearAll()
+        val pop = list.isNotEmpty() && list != popPlaces
+        popPlaces = list
         // 이름표를 먼저 깔고 점을 위에 (점이 가려지지 않게). 가까운 것이 위로 오게 먼 것부터
         list.asReversed().forEach { p ->
             val at = LatLng(p.lat, p.lng)
             if (p.label) placeLayer.add(marker(at, drawable("placeTag:${p.name}:${p.color}") { icons.routeTag(p.name, p.color) }, 0.5f, -0.35f) { vm.onPlaceMarkTap(p.key) })
         }
         list.asReversed().forEach { p ->
-            placeLayer.add(marker(LatLng(p.lat, p.lng), drawable("placeDot:${p.glyph}:${p.color}") { icons.letterBadge(p.color, p.glyph) }) { vm.onPlaceMarkTap(p.key) })
+            val m = marker(LatLng(p.lat, p.lng), drawable("placeDot:${p.glyph}:${p.color}") { icons.letterBadge(p.color, p.glyph) }) { vm.onPlaceMarkTap(p.key) }
+            // 검색 결과 점: 가까운 것부터 차례로 톡톡
+            if (pop) popIn(m, 0.5f, 0.5f, (list.indexOf(p).coerceAtMost(10) * 45).toLong())
+            placeLayer.add(m)
         }
         mapView.invalidate()
     }
@@ -603,13 +684,19 @@ class VWorldCanvas(
         }
         val arrow = drawable("arrow") { arrowIcon() }
         val mpp = metersPerPx()
+        // 새 노선을 열었을 때만 선이 그려지며 나타남 (확대·축소로 다시 그릴 때는 그대로)
+        val animKey = listOf(color, a.shape?.size, a.parts?.size, a.stops.firstOrNull()?.id, a.stops.size, a.strong)
+        val animate = animKey != routeAnimated
+        routeAnimated = animKey
+        var lineNo = 0
         for ((pts0, strong) in lines) {
             if (pts0.size < 2) continue
             val pts = if (roadShape) Shapes.smooth(pts0) else pts0
             val c = if (strong) color else (color and 0x00FFFFFF) or (0x5A shl 24)
             // 길 모양을 받기 전(정류장끼리 곧게 이은 선)은 가는 점선 (웹과 같게, 진짜 길처럼 보이지 않게)
-            if (roadShape) line(pts, c, ROUTE_LINE_WIDTH_DP, if (strong) Color.WHITE else 0x78FFFFFF).forEach(routeLineLayer::add)
-            else line(pts, c, 3f, null, dash = true).forEach(routeLineLayer::add)
+            val drawnLine = if (roadShape) line(pts, c, ROUTE_LINE_WIDTH_DP, if (strong) Color.WHITE else 0x78FFFFFF) else line(pts, c, 3f, null, dash = true)
+            drawnLine.forEach(routeLineLayer::add)
+            if (animate) drawIn(drawnLine, pts.map { GeoPoint(it.lat, it.lng) }, (lineNo++ * 200).toLong(), !roadShape)
             // 진행 방향 화살표: 화면에서 약 90px 마다
             if (roadShape && strong && mpp > 0) arrowsAlong(pts, mpp * px(90f)).forEach { (at, deg) ->
                 routeLineLayer.add(marker(at, arrow).apply { rotation = -deg.toFloat(); isFlat = true; setOnMarkerClickListener { _, _ -> false } })
@@ -674,10 +761,15 @@ class VWorldCanvas(
         tripLineLayer.clearAll()
         tripMarkLayer.clearAll()
         val (segs, marks) = trip
+        // 새 경로를 골랐을 때만: 걷기 → 버스 → 지하철 순서로 차례로 그려지고, 다 그려질 즈음 도착 핀이 튀어나옴
+        val animate = segs.isNotEmpty() && trip != tripAnimated
+        tripAnimated = trip
+        var delay = 0L
         for (s in segs) {
             if (s.points.size < 2) continue
-            if (s.dashed) line(s.points, s.color, 4f, null, dash = true).forEach(tripLineLayer::add)
-            else line(s.points, s.color, 6f).forEach(tripLineLayer::add)
+            val ov = if (s.dashed) line(s.points, s.color, 4f, null, dash = true) else line(s.points, s.color, 6f)
+            ov.forEach(tripLineLayer::add)
+            if (animate) { drawIn(ov, s.points.map { GeoPoint(it.lat, it.lng) }, delay, s.dashed); delay += if (s.dashed) 220L else 420L }
         }
         for (m in marks) {
             val at = LatLng(m.lat, m.lng)
@@ -688,8 +780,11 @@ class VWorldCanvas(
             val icon = icons.tripMark(m.color)
             val d = drawable("tm${m.color}|${m.label}") { withName(icon, m.label, 12f).first }
             val key = m.key
-            tripMarkLayer.add(marker(at, d, 0.5f, withNameAnchor(icon, m.label, 12f),
-                if (key != null) ({ if (vm.mapEdit.value != null) vm.editMarkClick(key) }) else null))
+            val ay = withNameAnchor(icon, m.label, 12f)
+            val mk = marker(at, d, 0.5f, ay, if (key != null) ({ if (vm.mapEdit.value != null) vm.editMarkClick(key) }) else null)
+            // 출발 핀은 바로, 나머지(도착 등)는 길이 다 그려질 즈음
+            if (animate) popIn(mk, 0.5f, ay, if (m === marks.firstOrNull { !it.tag }) 0L else delay)
+            tripMarkLayer.add(mk)
         }
         mapView.invalidate()
     }
@@ -806,8 +901,10 @@ class VWorldCanvas(
 
     private fun drawPin() {
         pinLayer.clearAll()
-        val p = pin ?: return mapView.invalidate()
-        pinLayer.add(marker(p, drawable("pin") { icons.pin() }, 0.5f, 1f))
+        val p = pin ?: run { popPin = null; return mapView.invalidate() }
+        val m = marker(p, drawable("pin") { icons.pin() }, 0.5f, 1f)
+        if (p != popPin) { popPin = p; popIn(m, 0.5f, 1f) }
+        pinLayer.add(m)
         mapView.invalidate()
     }
 

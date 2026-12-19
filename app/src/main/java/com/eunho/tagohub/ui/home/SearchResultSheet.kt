@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.eunho.tagohub.ui.bus.RouteListRow
+import com.eunho.tagohub.ui.common.riseIn
 import com.eunho.tagohub.ui.bus.StopListRow
 import com.eunho.tagohub.core.Load
 import com.eunho.tagohub.ui.map.MapViewModel
@@ -134,7 +135,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                     else -> LazyColumn {
                         itemsIndexed(places!!, key = { i, p -> "$i:${p.name}" }) { i, p ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { vm.pickPlace(p) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                Modifier.fillMaxWidth().then(if (i < 12) Modifier.riseIn(i) else Modifier).clickable { vm.pickPlace(p) }.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Box(Modifier.width(28.dp)) {
@@ -154,8 +155,8 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                     !busDone -> empty("찾는 중…")
                     routes.isEmpty() -> empty(if (v.q.any(Char::isDigit)) "맞는 노선이 없어요." else "노선은 번호로 찾아요 (예: 101, 마을 3).")
                     else -> LazyColumn {
-                        itemsIndexed(routes.take(60), key = { i, r -> "$i:${r.routeId}" }) { _, r ->
-                            RouteListRow(r, names[r.cityCode]) { vm.pickRoute(r) }
+                        itemsIndexed(routes.take(60), key = { i, r -> "$i:${r.routeId}" }) { i, r ->
+                            androidx.compose.foundation.layout.Box(if (i < 12) Modifier.riseIn(i) else Modifier) { RouteListRow(r, names[r.cityCode]) { vm.pickRoute(r) } }
                         }
                     }
                 }
@@ -163,8 +164,8 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                     !busDone -> empty("찾는 중…")
                     stops.isEmpty() -> empty("맞는 정류장이 없어요.")
                     else -> LazyColumn {
-                        itemsIndexed(stops, key = { i, s -> "$i:${s.name}:${s.lat}" }) { _, s ->
-                            when (s) {
+                        itemsIndexed(stops, key = { i, s -> "$i:${s.name}:${s.lat}" }) { i, s ->
+                            androidx.compose.foundation.layout.Box(if (i < 12) Modifier.riseIn(i) else Modifier) { when (s) {
                                 is MapViewModel.StopRow.Stop -> {
                                     val dir by produceState<String?>(null, s.stop.nodeId) { value = vm.stopDirection(s.stop.nodeId)?.let { "$it 방면" } }
                                     StopListRow(
@@ -186,7 +187,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                                     }
                                     meterText(s.dist)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
                                 }
-                            }
+                            } }
                             HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
                     }

@@ -402,7 +402,12 @@ fun SearchBarButton(modifier: Modifier = Modifier, placeholder: String = "장소
         Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
-            Text(placeholder, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 기본 안내면 사용법 안내 2쪽처럼 예시가 차례로 바뀜 (무엇을 찾을 수 있는지 보여 줌)
+            if (placeholder == DEFAULT_HINT) com.eunho.tagohub.ui.common.RollingHint(SEARCH_HINTS, MaterialTheme.colorScheme.onSurfaceVariant)
+            else Text(placeholder, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
+
+private const val DEFAULT_HINT = "장소·주소·버스·지하철 검색"
+private val SEARCH_HINTS = listOf("정류장 이름이나 번호", "버스 번호 (예: 102)", "지하철역·장소·주소")

@@ -1279,15 +1279,7 @@ private fun PanelHeader(
         OneLineText(title, MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), Modifier.weight(1f), minSp = 16f)
         if (switchLabel != null) TextButton(onClick = onSwitch) { Text(switchLabel, fontWeight = FontWeight.Bold) }
         onRefresh?.let { r -> RefreshButton(r) }
-        if (favorite != null) {
-            IconButton(onClick = onFavorite) {
-                Icon(
-                    if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 넣기",
-                    tint = if (favorite) FAVORITE_GOLD else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+        if (favorite != null) com.eunho.tagohub.ui.common.FavoriteStar(favorite, onFavorite)
         if (!LocalFullScreen.current) Surface(onClick = onClose, shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(48.dp)) {
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, contentDescription = "닫기") }
         }
@@ -1332,13 +1324,7 @@ private fun RouteBandHeader(
             Text(routeNo, fontSize = 28.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             if (switchLabel != null) TextButton(onClick = onSwitch) { Text(switchLabel, fontWeight = FontWeight.Bold) }
             RefreshButton(onRefresh)
-            IconButton(onClick = onFavorite) {
-                Icon(
-                    if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                    contentDescription = if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 넣기",
-                    tint = if (favorite) FAVORITE_GOLD else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            com.eunho.tagohub.ui.common.FavoriteStar(favorite, onFavorite)
             if (!LocalFullScreen.current) Surface(onClick = onClose, shape = androidx.compose.foundation.shape.CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(48.dp)) {
                 Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, contentDescription = "닫기") }
             }
