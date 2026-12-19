@@ -227,16 +227,14 @@ internal fun StopRouteItem(
                             com.eunho.tagohub.ui.common.Pill(t, if (t == "막차") cs.error else cs.primary)
                             Spacer(Modifier.width(4.dp))
                         }
-                        AnimatedValueText(arrivalLine(a, elapsedSec), label = "bus-stop-arrival-$i") { value ->
-                            Text(
-                                compactArrival(value),
-                                style = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum),
-                                color = if (a.estimated || a.scheduled || a.departing) variant else live,
-                                fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Medium,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                                maxLines = 1,
-                            )
-                        }
+                        // 남은 시간은 바뀐 숫자만 굴러 올라오고, 괄호 속 "(6개 전 · 저상)"은 그대로 (Motion.kt RollingText)
+                        val v = compactArrival(arrivalLine(a, elapsedSec))
+                        val cut = v.indexOf(" (").takeIf { it > 0 } ?: v.length
+                        val st = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum)
+                        val col = if (a.estimated || a.scheduled || a.departing) variant else live
+                        val fw = if (i == 0) FontWeight.Bold else FontWeight.Medium
+                        com.eunho.tagohub.ui.common.RollingText(v.substring(0, cut), st, col, fontWeight = fw)
+                        if (cut < v.length) Text(v.substring(cut), style = st, color = col, fontWeight = fw, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -386,7 +384,19 @@ internal fun TimelineRow(
                     Icon(Icons.Filled.DirectionsBus, contentDescription = "이동 중인 버스", tint = BoardColor.OnAmber, modifier = Modifier.size(10.dp))
                 }
             }
-            if (buses.isNotEmpty()) {
+            // 정류소 점은 늘 그리고, 버스가 닿으면 그 위에 버스 원이 통통 튀며 나타남 (떠나면 작아지며 사라짐)
+            Box(
+                Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(3.dp, color, CircleShape)
+            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = buses.isNotEmpty(),
+                enter = androidx.compose.animation.scaleIn(androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f), initialScale = 0.3f) + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.scaleOut(targetScale = 0.4f) + androidx.compose.animation.fadeOut(),
+            ) {
                 // 버스가 있는 정류소: 앰버 원에 버스 아이콘
                 Box(
                     Modifier
@@ -398,14 +408,6 @@ internal fun TimelineRow(
                 ) {
                     Icon(Icons.Filled.DirectionsBus, contentDescription = "버스", tint = BoardColor.OnAmber, modifier = Modifier.size(16.dp))
                 }
-            } else {
-                Box(
-                    Modifier
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(3.dp, color, CircleShape)
-                )
             }
         }
         Column(

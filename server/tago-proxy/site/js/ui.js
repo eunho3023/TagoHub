@@ -99,6 +99,32 @@ export function chips(list) {
 }
 
 export const note = (t) => `<p class="note">${esc(t)}</p>`;
+/** 불러오는 동안 빈 틀 (줄 n개, 반짝이며 지나감). 글자 대신 모양으로 "곧 나온다"를 보여 줌 (토스·넷플릭스 불러오기처럼) */
+export const skeleton = (n = 5, kind = "row") => `<div class="skel ${kind}" aria-busy="true" aria-label="불러오는 중">${Array.from({ length: n }, (_, i) =>
+  `<div class="sk-row" style="--i:${i}"><i class="sk-badge"></i><span><i style="width:${[62, 48, 70, 55, 40][i % 5]}%"></i><i style="width:${[34, 42, 28, 38, 30][i % 5]}%"></i></span><i class="sk-end"></i></div>`).join("")}</div>`;
+
+/** 숫자가 바뀌면 바뀐 글자만 아래에서 굴러 올라오게 (남은 시간 "3분 20초" → "3분 19초"는 끝자리만). 길이가 다르면 오른쪽부터 맞춤 */
+export function rollText(el, text) {
+  if (!el) return;
+  const old = el.dataset.roll ?? el.textContent;
+  if (old === text) return;
+  el.dataset.roll = text;
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !old) { el.textContent = text; return; }
+  const pad = Math.max(0, old.length - text.length);
+  el.innerHTML = [...text].map((c, i) => {
+    const o = old[i + pad];
+    return c !== o && /[0-9]/.test(c) ? `<i class="rd">${esc(c)}</i>` : esc(c);
+  }).join("");
+}
+
+/** 처음 나타나는 목록: 줄마다 조금씩 늦게 떠오름 (class="enter" 를 한 번만 붙임) */
+export function staggerIn(list) {
+  if (!list || list.dataset.entered) return;
+  list.dataset.entered = "1";
+  [...list.children].slice(0, 14).forEach((c, i) => c.style.setProperty("--i", i));
+  list.classList.add("enter");
+  setTimeout(() => list.classList.remove("enter"), 1200);
+}
 export const sectionHead = (t, clear) => `<div class="shead"><span>${esc(t)}</span>${clear ? `<button ${act(clear)}>지우기</button>` : ""}</div>`;
 
 /** 입력칸 (글자가 바뀔 때마다 onInput, 잠깐 멈춘 뒤) */
