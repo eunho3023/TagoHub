@@ -53,6 +53,13 @@ export function pointAt(line, s) {
   return { lat: a[0] + (b[0] - a[0]) * t, lng: a[1] + (b[1] - a[1]) * t, dir: brg(a, b) };
 }
 
+/**
+ * 정류장을 아는 노선 화면(TAGO 버스 위치는 정류장을 지날 때만 바뀌는 지역이 많음, 사용자 보고 2026-12-20 "정류장이 지나야 버스가 지나가"):
+ * 받은 자리에서 다음 정류장 [STOP_GAP_M] 앞까지는 계속 움직이고, 그 정류장을 지났다는 자료가 오기 전에는 넘어가지 않음.
+ * 아직 빠르기를 모르면(처음 본 버스) 받은 지 [ASSUME_FRESH_S] 안일 때만 [ASSUME_MPS](시내버스 평균 약 18km/h)로
+ */
+export const STOP_GAP_M = 15, STOP_LEAD_S = 300, ASSUME_MPS = 5, ASSUME_FRESH_S = 120;
+
 /** 새 자리가 앞이면 이 시간(초) 안에 따라잡음 (한 번에 뛰지 않게) / 이보다 멀면 그냥 옮김 */
 export const CATCH_S = 15, JUMP_M = 1500;
 /** 처음 보인 지 이 시간(ms) 안에 선을 받으면 미끄러지지 않고 바로 예측 자리에 (화면을 막 열었을 때) */
@@ -78,8 +85,8 @@ export function liveTracker() {
     age(key, now = Date.now()) { const o = st.get(key); if (!o) return 0; if (o.born == null) o.born = now; return now - o.born; },
     /** 이번 목록에 없는 차는 잊음 */
     keep(keys) { for (const k of [...st.keys()]) if (!keys.has(k)) st.delete(k); },
-    /** 지금 그릴 자리 {lat, lng, dir}. line 은 lineOf 결과(없으면 받은 자리 그대로) */
-    pos(key, line, now = Date.now()) {
+    /** 지금 그릴 자리 {lat, lng, dir}. line 은 lineOf 결과(없으면 받은 자리 그대로), stops 는 정류장 자리(선 처음부터 m, 작은 것부터) */
+    pos(key, line, now = Date.now(), stops = null) {
       const o = st.get(key);
       if (!o) return null;
       if (o.born == null) o.born = now;
@@ -91,11 +98,22 @@ export function liveTracker() {
         o.s0 = project(line, [f.lat, f.lng], inst >= MOVING_MPS && Number.isFinite(f.dir) ? f.dir : null);
         const p = o.prev, dt = p ? (f.at - p.at) / 1000 : 0;
         o.catchV = null;
-        o.v = p && p.line === line && o.s0 != null && dt >= 20 && dt <= 180 && o.s0 >= p.s ? Math.min(25, (o.s0 - p.s) / dt) : inst;
+        // 빠르기를 모르는 버스: 이 자리를 받은 지 얼마 안 됐을 때만 달리는 중으로 봄 (한 번 정하면 다음 자료까지 그대로)
+        o.assume = (now - f.at) / 1000 <= ASSUME_FRESH_S;
+        o.v = p && p.line === line && o.s0 != null && dt >= 20 && dt <= (stops ? 600 : 180) && o.s0 >= p.s ? Math.min(25, (o.s0 - p.s) / dt) : inst;
       }
       if (o.s0 == null) { o.shown = null; return raw; }
-      const sec = Math.max(0, Math.min(LEAD_MAX_S, (now - f.at) / 1000));
-      const target = o.s0 + (o.v >= MOVING_MPS ? Math.min(LEAD_MAX_M, o.v * sec) : 0);
+      let target, vNow = o.v;   // 이번에 쓰는 빠르기 (정류장 모드에선 모르면 가정한 빠르기)
+      if (stops && stops.length) {
+        const age = Math.max(0, (now - f.at) / 1000), sec = Math.min(STOP_LEAD_S, age);
+        const v = o.v >= MOVING_MPS ? o.v : o.assume ? ASSUME_MPS : 0;
+        const next = stops.find((x) => x > o.s0 + STOP_GAP_M);
+        const cap = next != null ? Math.max(o.s0, next - STOP_GAP_M) : line.len;
+        target = Math.min(cap, o.s0 + v * sec); vNow = v;
+      } else {
+        const sec = Math.max(0, Math.min(LEAD_MAX_S, (now - f.at) / 1000));
+        target = o.s0 + (o.v >= MOVING_MPS ? Math.min(LEAD_MAX_M, o.v * sec) : 0);
+      }
       // 선을 처음 받았을 때: 화면을 막 열었으면 바로 예측 자리, 받은 자리에 한동안 서 있었으면 거기서 미끄러져 감
       if (o.shown == null || o.shownLine !== line) {
         o.shown = now - (o.born ?? now) <= FRESH_SHOW_MS ? target : o.s0; o.shownLine = line; o.drawnAt = now;
@@ -105,15 +123,15 @@ export function liveTracker() {
       let s = target;
       if (o.shown != null && o.shownLine === line && dt > 0 && dt <= 5) {
         const gap = target - o.shown;
-        if (gap < 0 && -gap <= HOLD_MAX_M && o.v >= MOVING_MPS) s = o.shown;             // 뒤로 가지 않고 기다림 (곧 따라잡음)
+        if (gap < 0 && -gap <= HOLD_MAX_M && vNow >= MOVING_MPS) s = o.shown;             // 뒤로 가지 않고 기다림 (곧 따라잡음)
         else if (gap < 0 && -gap <= JUMP_M) {
           // 선 차(평균 속도 0)거나 너무 앞서 그렸으면 기다려도 안 따라옴: 천천히 뒤로
           if (o.catchV == null) o.catchV = -gap / CATCH_S;
           s = Math.max(target, o.shown - o.catchV * dt);
         } else if (gap > 0 && gap <= JUMP_M) {
           // 미끄러져 따라감: 새 위치를 받고 처음 벌어진 거리를 CATCH_S 안에 메우는 빠르기로 (그 뒤로는 예측 자리 그대로)
-          if (o.catchV == null) o.catchV = o.v + gap / CATCH_S;
-          s = Math.min(target, o.shown + Math.max(o.v, o.catchV) * dt);
+          if (o.catchV == null) o.catchV = vNow + gap / CATCH_S;
+          s = Math.min(target, o.shown + Math.max(vNow, o.catchV) * dt);
         }
       }
       o.shown = s; o.shownLine = line; o.drawnAt = now;
