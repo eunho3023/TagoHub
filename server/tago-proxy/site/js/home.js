@@ -1,7 +1,7 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { bottomSheet } from "./sheet.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
-import { act, icon, note, bindInput, sectionHead } from "./ui.js";
+import { act, icon, note, bindInput, sectionHead, rollText } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import * as B from "./busdata.js";
@@ -304,7 +304,7 @@ export function render(root, _p, ctx) {
     const L = st.live;
     let rows = "";
     if (L.state === "loading" || L.state === "idle") {
-      rows = `<div class="live-skel"><i></i><i></i></div>`;
+      rows = `<div class="live-skel shimmer"><i></i><i></i></div>`;
     } else if (L.state === "noperm" || L.state === "error") {
       // 위치를 못 쓰면(거절·꺼짐) 위 검색칸으로 바로 이어 줌: 처음 온 사람이 "위치를 찾지 못했어요"에서 멈추지 않게 (2026-11-22 점검)
       rows = `<p class="live-note">${esc(L.note || "위치를 확인하지 못했어요.")}</p>
@@ -417,7 +417,7 @@ export function render(root, _p, ctx) {
       const r = L.rows[+n.dataset.live];
       if (!r) return;
       const text = B.arrivalParts(r.a, el)[0];
-      if (n.textContent !== text) n.textContent = text;
+      rollText(n, text);   // 바뀐 숫자만 굴러 올라옴
       n.classList.toggle("soon", (r.a.arrSeconds ?? 1e9) - el <= 30);
     });
   }

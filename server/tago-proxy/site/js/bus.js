@@ -1,6 +1,6 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
 import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
-import { act, header, note, sectionHead, bindInput, icon } from "./ui.js";
+import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
 import { Favorites, Recent, Usage } from "./store.js";
@@ -120,7 +120,7 @@ export function stopScreen(root, p) {
     Usage.visit(stop.id);   // 시간대별 홈 (이 시간에 자주 여는 정류장을 위로)
     return true;
   };
-  let rows = [];
+  let rows = [], entered = false;
   /** 한 줄 오른쪽 (남은 시간은 매초 줄어듦) */
   const rightOf = (r, elapsed, day) => {
     const f = r.arr.find((a) => !B.passed(a, elapsed));
@@ -178,7 +178,13 @@ export function stopScreen(root, p) {
     rows.forEach((r, i) => {
       const sp = root.querySelector(`[data-r="${i}"]`);
       const html = rightOf(r, el, day);
-      if (sp && sp.dataset.h !== html) { sp.innerHTML = html; sp.dataset.h = html; }
+      if (sp && sp.dataset.h !== html) {
+        // 남은 시간이 바뀌면 바뀐 숫자만 굴러 올라옴 (ui.js rollText)
+        const old = sp.querySelector("b.eta")?.textContent;
+        sp.innerHTML = html; sp.dataset.h = html;
+        const e = sp.querySelector("b.eta");
+        if (e && old) { e.dataset.roll = old; rollText(e, e.textContent); }
+      }
     });
   };
   // 노선 줄 아래 글: 기점 → 종점 (자료에 없으면 노선을 받아 채움, 경기는 "○○ 방면")
@@ -274,17 +280,18 @@ export function stopScreen(root, p) {
       back: true,
       star: { on: Favorites.hasStop(stop), toggle: () => { Favorites.toggleStop(stop); draw(); } },
       action: isWide() ? null : { label: "위치", run: () => go("map", stop.id, { lat: stop.lat, lng: stop.lng }) },
-    }) + (status ? note(status) : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
+    }) + (status && both ? note(status) : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
       const ends = endsOf(r);
       return `<button class="row route" ${act(() => go("route", r.id, { from: stop.id, city: r.city || (/^\d+$/.test(stop.city) ? stop.city : null), no: r.no, type: r.type }))}>
         <span class="grow">${r.type ? `<span class="badge rtype" style="background:${busColor(r.type)}">${esc(String(r.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(r.type)}">${esc(r.no)}</span><small>${esc(ends)}</small></span>
         <span class="right" data-r="${i}"></span></button>`;
-    }).join("")}</div>${lateHtml}`;
+    }).join("")}</div>${!both ? skeleton(6) : ""}${lateHtml}`;
+    if (!entered && rows.length) { entered = true; staggerIn(root.querySelector(".list")); }
     tickTimes();
   };
   let poll = null, offRetry = null;
   const start = async () => {
-    root.innerHTML = header("정류장", null, { back: true }) + note("불러오는 중...");
+    root.innerHTML = header("정류장", null, { back: true }) + skeleton(6);
     const ok = await ensure();
     if (!alive) return;
     // 연결 실패(null)면 다른 앱에서 돌아오거나 인터넷이 다시 켜질 때 처음부터 다시
@@ -722,7 +729,7 @@ export function routeScreen(root, p, ctx) {
   };
   /** 도로 선 위 점을 그 자리 진행 방향 오른쪽으로 (그린 선과 같은 거리) */
   const toRight = (pt, seg) => (road && sideM && seg != null && roadTwoWay?.[seg] ? shiftRight(pt, bearingAt(road, seg), sideM) : pt);
-  root.innerHTML = header("노선", null, { back: true }) + note("불러오는 중...");
+  root.innerHTML = header("노선", null, { back: true }) + skeleton(8, "stops");
   let paintArrive = () => {};
   const drawMap = () => {
     if (!r) return;
@@ -853,7 +860,39 @@ export function routeScreen(root, p, ctx) {
         ${Alight.supported && st.lat != null ? `<button class="mini ${alightOn ? "on" : ""}" ${act(() => { alightOn ? Alight.stop() : Alight.start(st.name, st.lat, st.lng); drawList(); })}>${alightOn ? "알림 끄기" : "내릴 곳"}</button>` : ""}
       </div>`;
     }).join("");
+    placeBuses(at, color);
     paintArrive();
+  };
+  // 정류장 목록 위 버스: 목록은 새로 그려도 버스 표는 차량마다 남겨 두고 자리(top)만 바꿔, 다음 정류장으로 미끄러져 내려감
+  const busEls = new Map();
+  let listEntered = false;
+  const placeBuses = (at, color) => {
+    const layer = root.querySelector(".rbuses"), list = root.querySelector("#stops");
+    if (!layer || !list) return;
+    if (!listEntered && r.stops.length) { listEntered = true; staggerIn(list); }
+    const seen = new Set();
+    at.forEach((buses, i) => {
+      const row = list.querySelector(`.rstop[data-i="${i}"]`);
+      if (!row) return;
+      const top = row.offsetTop + row.offsetHeight / 2;
+      buses.forEach((b, k) => {
+        const key = b.vehicleNo || `i${i}-${k}`;
+        seen.add(key);
+        let el = busEls.get(key);
+        if (!el) {
+          el = document.createElement("span");
+          el.className = "rbus new";
+          el.innerHTML = icon("bus", 14);
+          layer.appendChild(el);
+          busEls.set(key, el);
+          requestAnimationFrame(() => el.classList.remove("new"));
+        }
+        if (!el.isConnected) layer.appendChild(el);
+        el.style.background = color;
+        el.style.transform = `translate(${k * 6}px, ${Math.round(top)}px)`;
+      });
+    });
+    for (const [k, el] of busEls) if (!seen.has(k)) { el.remove(); busEls.delete(k); }
   };
   let offRetry = null;
   const start = async () => {
@@ -875,7 +914,7 @@ export function routeScreen(root, p, ctx) {
       return;
     }
     root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true }) +
-      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}<div id="rtimes"></div><div id="stops" class="list"></div></div>`;
+      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}<div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
     // 공식 배차시간표가 있는 노선(전주·울산·천안·창원·대구·제주·진주·구미·안동·거제): 오늘 기점 출발 시각 전체
     B.routeDeps(r.id, r.no !== "노선" ? r.no : p.no).then((deps) => {
       const el = alive && root.querySelector("#rtimes");

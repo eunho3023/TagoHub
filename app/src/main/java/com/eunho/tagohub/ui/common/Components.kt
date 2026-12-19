@@ -294,12 +294,8 @@ fun <T> LoadView(
 ) {
     when (state) {
         is Load.Idle -> idle()
-        is Load.Loading -> Box(
-            Modifier
-                .fillMaxWidth()
-                .padding(40.dp),
-            contentAlignment = Alignment.Center,
-        ) { CircularProgressIndicator() }
+        // 도는 원 대신 목록 모양 빈 틀 (디자인 개편 3단계, Motion.kt SkeletonRows)
+        is Load.Loading -> SkeletonRows(5)
         is Load.Fail -> MessageBox(state.message, isError = true, onRetry = onRetry)
         is Load.Ok -> if (isEmpty(state.value)) MessageBox(emptyText) else content(state.value)
     }
