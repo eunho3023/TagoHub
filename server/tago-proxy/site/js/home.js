@@ -1,4 +1,5 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
+import { bottomSheet } from "./sheet.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -45,8 +46,22 @@ export function render(root, _p, ctx) {
       <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div>
         <button class="notipill" id="notice" title="공지사항 · 제보"><b>공지</b><span>${esc(latestNotice()?.title || "공지사항")}</span></button></div>
       <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="장소, 정류장 이름·번호, 버스·지하철 노선" value="${esc(st.q)}" autocomplete="off"></label>
-    </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div>` : ""}<div id="body"></div>`;
+    </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div><div class="hsheet"><div class="hgrab" aria-label="목록 크기 바꾸기"><i></i></div><div id="body"></div></div>` : `<div id="body"></div>`}`;
   const body = root.querySelector("#body");
+  // 좁은 화면: 지도 앱처럼 지도가 화면 가득, 검색창은 지도 위에 떠 있고, 홈 내용은 아래에서 끌어올리는 시트 (sheet.js, 2026-12-19 디자인 개편)
+  const sheetEl = root.querySelector(".hsheet");
+  let sheet = null;
+  if (sheetEl) {
+    root.classList.add("homemap");
+    // 로고·공지 줄은 시트 머리로 (지도 위에는 검색창만)
+    const brand = root.querySelector(".brand");
+    sheetEl.insertBefore(brand, body);
+    sheet = bottomSheet({ sheet: sheetEl, host: root, body, grab: [sheetEl.querySelector(".hgrab"), brand],
+      topOf: () => root.querySelector(".homecard").getBoundingClientRect().bottom - root.getBoundingClientRect().top + 8, start: st.sheet || "half",
+      onChange: (s) => { st.sheet = s; } });
+  }
+  /** 시트를 그 자리로 (좁은 화면만) */
+  const sheetTo = (s) => { if (sheet && sheet.state !== s) sheet.set(s); };
   // 공지: 홈 맨 위 로고 줄 오른쪽 (사용자 요청 2026-12-18, 전에는 홈 맨 아래)
   root.querySelector("#notice").addEventListener("click", () => go("notices"));
   const mapSlot = root.querySelector(".home-map");
@@ -65,7 +80,7 @@ export function render(root, _p, ctx) {
       const x = c.items[+b.dataset.ci];
       if (!x) return;
       ChipResults.open(x);
-      mapSlot?.scrollIntoView({ behavior: "smooth", block: "nearest" });   // 좁은 화면: 카드가 뜨는 지도가 보이게
+      sheetTo("peek");   // 좁은 화면: 카드가 뜨는 지도가 보이게 시트를 내림
     }));
   };
   const offChip = ChipResults.on(() => { if (alive && !st.q.trim()) draw(); });
@@ -77,9 +92,17 @@ export function render(root, _p, ctx) {
   const radioRetry = () => { if (alive && !paintRadio() && ++radioTries < 14) setTimeout(radioRetry, 700); };
   setTimeout(radioRetry, 300);
 
+  let wasTyping = false;
   // 좁은 화면에서 찾는 중이면 지도를 접어 결과를 검색창 바로 밑에 (사용자 요청 2026-12-17: 결과가 지도 밑이라 키보드에 가려짐)
   const foldMap = () => {
     if (!mapSlot) return;
+    // 시트가 있으면 지도를 접지 않고 시트를 올림: 치는 중이면 전체(키보드 위로 결과), 결과를 보면 절반(지도의 핀이 보이게)
+    if (sheet) {
+      if (st.q.trim()) sheetTo(st.done ? "half" : "full");
+      else if (sheet.state === "full" && wasTyping) sheetTo("half");
+      wasTyping = !!st.q.trim();
+      return;
+    }
     const hide = !!st.q.trim() && !st.done, was = mapSlot.style.display === "none";
     if (hide === was) return;
     mapSlot.style.display = hide ? "none" : "";
@@ -188,11 +211,13 @@ export function render(root, _p, ctx) {
     } else if (st.tab !== "place") dropRebtn();
   }
 
+  let chipShown = false;
   const draw = async () => {
     if (!alive) return;
     foldMap();
     if (!st.q.trim()) { SearchPins.set([]); dropRebtn(); }
-    if (!st.q.trim() && ChipResults.now) { drawChip(ChipResults.now); return; }
+    if (!st.q.trim() && ChipResults.now) { if (sheet && sheet.state === "peek" && !chipShown) sheetTo("half"); chipShown = true; drawChip(ChipResults.now); return; }
+    chipShown = false;
     if (st.q.trim()) {
       const my = ++seq;
       if (st.q.trim().length < 2) { SearchPins.set([]); body.innerHTML = note("두 글자 이상 입력해 주세요"); return; }
@@ -426,7 +451,7 @@ export function render(root, _p, ctx) {
   function searchByName() {
     const q = root.querySelector("#q");
     if (!q) return;
-    q.scrollIntoView({ block: "center", behavior: "smooth" });
+    if (!sheet) q.scrollIntoView({ block: "center", behavior: "smooth" });
     q.focus({ preventScroll: true });
   }
 
@@ -472,6 +497,8 @@ export function render(root, _p, ctx) {
   draw();
   return () => {
     alive = false;
+    root.classList.remove("homemap");
+    sheet?.destroy();
     offChip(); offRadio(); SearchPins.set([]); dropRebtn();
     if (stopMap) stopMap();
     favPoll.stop(); clearInterval(tk);

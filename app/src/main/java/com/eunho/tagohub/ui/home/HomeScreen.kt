@@ -158,11 +158,11 @@ private class Tile(val label: String, val icon: ImageVector, val light: Color, v
 fun HomeTopCard(modifier: Modifier = Modifier) {
     Surface(
         modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = com.eunho.tagohub.ui.theme.glassColor(),
-        shadowElevation = 2.dp,
+        shadowElevation = 6.dp,
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Box(Modifier.riseIn(0)) { SearchBarButton() }
         }
     }
@@ -313,17 +313,23 @@ fun HomeSheet(
     var recentY by remember { mutableStateOf(0) }
     var favY by remember { mutableStateOf(0) }
 
+    // 놓을 때: 손가락 속도를 이어받아 스프링으로 멈춤 (조금 넘쳤다 돌아오지 않게 감쇠는 높게, 토스·지도 앱 시트 느낌)
+    val sheetSpring = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.86f, stiffness = 420f)
+    var dragging by remember { mutableStateOf(false) }
     fun settle(velocity: Float) {
+        dragging = false
         val target = when {
             velocity > 900f -> snaps.lastOrNull { it < h - 1f } ?: peek      // 아래로 휙 → 한 단계 내림
             velocity < -900f -> snaps.firstOrNull { it > h + 1f } ?: full    // 위로 휙 → 한 단계 올림
             else -> snaps.minBy { kotlin.math.abs(it - h) }
         }
-        scope.launch { androidx.compose.animation.core.animate(h, target) { v, _ -> h = v } }
+        scope.launch { androidx.compose.animation.core.animate(h, target, initialVelocity = -velocity / density, animationSpec = sheetSpring) { v, _ -> h = v } }
+        // 펼침에서 내려오면 목록을 맨 위로 (첫 카드가 잘려 보이지 않게)
+        if (target < full - 1f && sheetScroll.value > 0) scope.launch { sheetScroll.animateScrollTo(0) }
     }
     fun expandThen(scrollTo: () -> Int) {
         scope.launch {
-            androidx.compose.animation.core.animate(h, full) { v, _ -> h = v }
+            androidx.compose.animation.core.animate(h, full, animationSpec = sheetSpring) { v, _ -> h = v }
             sheetScroll.animateScrollTo(scrollTo())
         }
     }
@@ -356,22 +362,25 @@ fun HomeSheet(
     Surface(
         Modifier.fillMaxWidth().height(h.dp),
         color = com.eunho.tagohub.ui.theme.glassColor(),
-        shape = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        shadowElevation = 10.dp,
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             // 손잡이 + 제목: 끌어서 올리고 내림, 누르면 접기 ↔ 중간
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .draggable(drag, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStopped = { v -> settle(v) })
+                    .draggable(drag, androidx.compose.foundation.gestures.Orientation.Vertical, onDragStarted = { dragging = true }, onDragStopped = { v -> settle(v) })
                     .clickable(role = Role.Button) {
                         val target = if (h > peek + 1f) peek else mid
-                        scope.launch { androidx.compose.animation.core.animate(h, target) { v, _ -> h = v } }
+                        scope.launch { androidx.compose.animation.core.animate(h, target, animationSpec = sheetSpring) { v, _ -> h = v } }
                     },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(width = 40.dp, height = 4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.outlineVariant))
+                // 손잡이: 끄는 동안 조금 길어지고 진해짐
+                val grabW by androidx.compose.animation.core.animateDpAsState(if (dragging) 48.dp else 36.dp, androidx.compose.animation.core.spring(stiffness = 600f), label = "grab")
+                val grabC by androidx.compose.animation.animateColorAsState(if (dragging) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.outlineVariant, label = "grabc")
+                Box(Modifier.padding(top = 10.dp, bottom = 10.dp).size(width = grabW, height = 5.dp).clip(CircleShape).background(grabC))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("지금 오는 버스", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
