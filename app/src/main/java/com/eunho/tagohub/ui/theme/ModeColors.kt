@@ -1,11 +1,15 @@
 package com.eunho.tagohub.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
 
 /** 교통수단별 색. 화면 제목 왼쪽 띠·배지·선택 표시에 일관되게 쓴다. */
 object ModeColor {
     val Map = Color(0xFF294653)
     val Bus = Color(0xFF1F7A4A)
+    /** 버스 초록을 글자·아이콘으로 쓸 때: 어두운 화면에서는 밝게 (짙은 초록은 어두운 바탕에서 안 읽힘) */
+    val BusText: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFF5CC98F) else Bus
     val Subway = Color(0xFF4B5563)
     val Train = Color(0xFF1B3E8A)
     val Coach = Color(0xFF0A7E8C)

@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.theme
 
+import androidx.compose.runtime.ReadOnlyComposable
 import android.app.Activity
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -56,12 +57,13 @@ object BoardColor {
     val ArriveLight = Color(0xFF0F7B3F)
     val ArriveDark = Color(0xFF3DDC84)
     // 실시간 도착판: 짙은 남색 판·라임 강조 대신 흰 판 + 진한 글자 (목록과 같은 모양). 실시간 표시만 초록
-    val Surface = Color(0xFFFFFFFF)         // 판 바탕
-    val SurfaceAlt = Color(0xFFF2F2F4)      // 판 안 칸 구분 바탕
-    val Line = Color(0xFFDCDCE1)            // 판 안 구분선
-    val On = Color(0xFF1C1C1E)              // 판 위 본문
-    val Muted = Color(0xFF5E5E64)           // 판 위 보조 설명
-    val Link = Color(0xFF1F5FD1)            // 판 위 누를 수 있는 글자
+    // 어두운 화면에서는 시트(1C1C1E)보다 한 단계 밝은 판 (웹 app.css 의 떠 있는 카드 2A2A2D 와 같게)
+    val Surface: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFF2A2A2D) else Color(0xFFFFFFFF)   // 판 바탕
+    val SurfaceAlt: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFF38383C) else Color(0xFFF2F2F4)   // 판 안 칸 구분 바탕
+    val Line: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFF3A3A3F) else Color(0xFFDCDCE1)   // 판 안 구분선
+    val On: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFFF2F2F5) else Color(0xFF1C1C1E)   // 판 위 본문
+    val Muted: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFFA3A3A9) else Color(0xFF5E5E64)   // 판 위 보조 설명
+    val Link: Color @Composable @ReadOnlyComposable get() = if (LocalDarkTheme.current) Color(0xFF6B9BFF) else Color(0xFF1F5FD1)   // 판 위 누를 수 있는 글자
     val Live = Color(0xFF1E9E5A)            // 실시간·임박 강조 (위에는 흰 글자)
     val OnLive = Color(0xFFFFFFFF)
 }

@@ -2588,13 +2588,13 @@ private fun HomeWorkChips(t: TripController) {
                 ),
             ) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(savedKindIcon(kind), contentDescription = null, tint = ModeColor.Bus, modifier = Modifier.size(16.dp))
+                    Icon(savedKindIcon(kind), contentDescription = null, tint = ModeColor.BusText, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         if (place != null) "${kind.label}으로" else "${kind.label} 설정",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = ModeColor.Bus,
+                        color = ModeColor.BusText,
                     )
                 }
             }
@@ -2620,7 +2620,7 @@ private fun PlanPointField(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = ModeColor.Bus, fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = ModeColor.BusText, fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp))
             if (input != null) {
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                 LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
@@ -2701,7 +2701,7 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 52.dp),
         ) {
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(20.dp), tint = ModeColor.Bus)
+                Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(20.dp), tint = ModeColor.BusText)
                 Spacer(Modifier.width(8.dp))
                 Text("지도에서 고르기", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
             }
@@ -3121,7 +3121,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             Column(horizontalAlignment = Alignment.End) {
                 val now = java.time.LocalTime.now()
                 Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}", style = MaterialTheme.typography.bodySmall, color = variant)
-                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.Bus else variant, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(10.dp))

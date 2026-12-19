@@ -141,12 +141,12 @@ internal fun CommuteReminderChip() {
         color = ModeColor.Bus.copy(alpha = if (on) 0.18f else 0.08f),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Alarm, contentDescription = null, tint = ModeColor.Bus, modifier = Modifier.size(16.dp))
+            Icon(Icons.Filled.Alarm, contentDescription = null, tint = ModeColor.BusText, modifier = Modifier.size(16.dp))
             Text(
                 "  " + if (on) "출근 ${ReminderLogic.clock(current!!.arriveByMin)} 도착" else "출근 알림",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color = ModeColor.Bus,
+                color = ModeColor.BusText,
             )
         }
     }
