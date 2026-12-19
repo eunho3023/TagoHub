@@ -66,6 +66,23 @@ fun Modifier.riseIn(index: Int = 0): Modifier = composed {
     }
 }
 
+/**
+ * 화면·패널이 바뀌어 새로 들어올 때: 아래에서 24dp 떠오르며 나타남 (340ms, 감속).
+ * 사용법 안내의 쪽 넘김과 같은 움직임. 화면이 바뀔 때마다 새로 그려지도록 key(화면) 안에서 씀.
+ */
+fun Modifier.screenEnter(): Modifier = composed {
+    val reduce = rememberReduceMotion()
+    val shown = remember { Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (shown.value < 1f) shown.animateTo(1f, tween(340, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+    }
+    val rise = with(LocalDensity.current) { 24.dp.toPx() }
+    graphicsLayer {
+        alpha = (shown.value * 1.6f).coerceAtMost(1f)
+        translationY = (1f - shown.value) * rise
+    }
+}
+
 /** 누르는 동안 97% 로 살짝 작아졌다 돌아옴 (90ms). [source] 는 클릭 가능한 쪽과 같은 것을 넘겨야 함 */
 fun Modifier.pressScale(source: MutableInteractionSource): Modifier = composed {
     val reduce = rememberReduceMotion()

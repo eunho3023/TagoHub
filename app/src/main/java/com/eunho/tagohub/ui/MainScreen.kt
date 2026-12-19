@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eunho.tagohub.ui.coach.CoachScreen
 import com.eunho.tagohub.ui.home.AppTab
+import com.eunho.tagohub.ui.common.screenEnter
 import com.eunho.tagohub.ui.home.BusTab
 import com.eunho.tagohub.ui.home.TransitMode
 import com.eunho.tagohub.ui.home.TransitScreen
@@ -196,7 +197,7 @@ fun MainScreen() {
                     .background(MaterialTheme.colorScheme.surface)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
             ) {
-                when (dest) {
+                androidx.compose.runtime.key(dest) { Box(Modifier.fillMaxSize().screenEnter()) { when (dest) {
                     Dest.Transit -> TabScaffold("대중교통", com.eunho.tagohub.ui.theme.headerColor(), AppTab.Transit, ::onTab) {
                         TransitScreen(
                             mode = transitMode,
@@ -237,7 +238,7 @@ fun MainScreen() {
                         onLeave = { dest = returnTo },
                     )
                     Dest.Home -> Unit
-                }
+                } } }
             }
         }
         // 전체 화면 검색: 홈·지도 검색창을 누르면 모든 화면 위에 뜸 (고르면 닫히고 지도에서 열림)

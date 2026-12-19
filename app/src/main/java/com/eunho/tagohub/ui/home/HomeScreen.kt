@@ -548,15 +548,17 @@ private fun TileSection(title: String, tiles: List<Tile>, columns: Int, dark: Bo
 
 @Composable
 private fun ModeTile(t: Tile, dark: Boolean, modifier: Modifier = Modifier) {
+    val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     // 흰 카드에 수단 색 원형 아이콘 + 굵은 이름 (색은 아이콘에만)
     // 한 줄에 세 칸: 흰 카드, 위에 수단 색 원형 아이콘, 아래에 이름 (긴 이름도 줄바꿈 없이 한 줄에 들어가는 크기)
     Surface(
         onClick = t.onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 1.dp,
-        modifier = modifier.heightIn(min = 78.dp),
+        // 사용법 안내의 떠 있는 카드: 테두리 없이 둥글고 부드러운 그림자 (어두운 모드는 한 단계 밝은 회색)
+        shape = RoundedCornerShape(16.dp),
+        color = if (dark) Color(0xFF2A2A2D) else MaterialTheme.colorScheme.surface,
+        shadowElevation = if (dark) 0.dp else 4.dp,
+        interactionSource = src,
+        modifier = modifier.heightIn(min = 78.dp).pressScale(src),
     ) {
         Column(
             Modifier.padding(horizontal = 4.dp, vertical = 11.dp),
@@ -592,13 +594,17 @@ private fun ShortcutTiles(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit, onOpen
     )
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEachIndexed { i, (label, icon, click) ->
-            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                // 칸마다 다른 파스텔 바탕 + 같은 계열 아이콘
+            val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            // 처음 보일 때 왼쪽부터 차례로 떠오름 (사용법 안내의 결과 줄처럼)
+            Column(Modifier.weight(1f).riseIn(i), horizontalAlignment = Alignment.CenterHorizontally) {
+                // 칸마다 다른 파스텔 바탕 + 같은 계열 아이콘, 떠 있는 카드처럼 부드러운 그림자
                 Surface(
                     onClick = click,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = com.eunho.tagohub.ui.theme.Pastel.bg(i),
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shadowElevation = 3.dp,
+                    interactionSource = src,
+                    modifier = Modifier.fillMaxWidth().height(56.dp).pressScale(src),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(icon, contentDescription = label, tint = com.eunho.tagohub.ui.theme.Pastel.icon(i), modifier = Modifier.size(26.dp))
