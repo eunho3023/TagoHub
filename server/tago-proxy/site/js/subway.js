@@ -458,9 +458,11 @@ export function lineScreen(root, p, ctx) {
     const z = MapView.zoom();
     const dots = L.stations.map((s, i) => ({ id: "s:" + i, lat: s[1], lng: s[2], color: s[0] === focus ? "#D7262E" : "#fff", ring: L.color, r: s[0] === focus ? 7 : 4, labelColor: s[0] === focus ? "#D7262E" : L.color,
       label: s[0] === focus || z >= 15 ? s[0] : null }));
-    moved().forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, caption: z >= 13 ? trainText(t) : null } }));
+    // 열차 점 열쇠는 열차 번호 (순서 번호였을 때 목록 순서가 바뀌면 그림이 다른 열차 자리로 뛰었음)
+    const mv = moved();
+    mv.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, caption: z >= 13 ? trainText(t) : null } }));
     MapView.dots(dots, (d) => {
-      const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains?.[+d.id.slice(2)]?.at;
+      const i = d.id.startsWith("s:") ? +d.id.slice(2) : mv.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
     if (!fitted) {
@@ -539,9 +541,9 @@ function metroLineScreen(root, p, ctx) {
     const z = MapView.zoom();
     const dots = L.stations.map((s, i) => ({ id: "s:" + i, lat: s[1], lng: s[2], color: stationNorm(s[0]) === focus ? "#D7262E" : "#fff", ring: L.color, r: stationNorm(s[0]) === focus ? 7 : 4,
       labelColor: stationNorm(s[0]) === focus ? "#D7262E" : L.color, label: stationNorm(s[0]) === focus || z >= 15 ? s[0] : null }));
-    trains.forEach((t, k) => dots.push({ id: "t:" + k, lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.lineName || L.name, caption: z >= 13 ? trainText(t) : null, dir: t.dir } }));
+    trains.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.lineName || L.name, caption: z >= 13 ? trainText(t) : null, dir: t.dir } }));
     MapView.dots(dots, (d) => {
-      const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains[+d.id.slice(2)]?.at;
+      const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
     if (!fitted) {

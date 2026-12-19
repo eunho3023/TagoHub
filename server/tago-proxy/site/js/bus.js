@@ -13,7 +13,7 @@ import { tidyRoad } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
-import { liveTracker, lineOf } from "./klidlive.js";
+import { liveTracker, lineOf, project as projectLive } from "./klidlive.js";
 export { offsetRight };
 
 // 버스 위치는 15초마다 (사용자 요청 2026-11-25: 5초일 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 그 사이는 늦은 만큼 앞으로 움직여 그리고, 새로고침 단추로 바로
@@ -579,6 +579,10 @@ export function simplifyLine(line, tol) {
 }
 // 정류장 점을 노선 선 위로 옮기는 최대 거리 (좌표가 골목 쪽으로 잘못 찍힌 정류장도 큰길 선 위로, 서버 shape.js OFF_COORD_M 과 같게)
 const STOP_SNAP_M = 1000;
+/** 주변 정류장이 노선 정류장과 이만큼(m) 안이면 같은 정류장 (노선 점 하나만 그림) */
+const SAME_STOP_M = 40;
+/** 역 점 열쇠 (화면 안 순서 번호였을 때 지도를 옮기면 이름표가 다른 역으로 바뀌며 다시 그려졌음) */
+const stationKey = (g) => (g.keys && g.keys.length ? g.keys.join("|") : g.name + "@" + (g.lines || []).join(","));
 /** 노선 선 위 방향 화살표 자리 (화면 안, 약 [gapPx] px 마다, 최대 300개) → 지도 점 [{chevron}] */
 function lineArrows(line, gapPx = 90) {
   const mpp = MapView.metersPerPx(), b = MapView.bounds();
@@ -587,15 +591,16 @@ function lineArrows(line, gapPx = 90) {
   const inView = (p) => p[0] >= b.s - padLat && p[0] <= b.n + padLat && p[1] >= b.w - padLng && p[1] <= b.e + padLng;
   const out = [];
   let next = step / 2;
-  let walked = 0;
+  let walked = 0, k = 0;
   for (let i = 0; i < line.length - 1 && out.length < 300; i++) {
     const a = line[i], c = line[i + 1];
     const len = Math.hypot((c[0] - a[0]) * 111000, (c[1] - a[1]) * 111000 * Math.cos((a[0] * Math.PI) / 180));
     if (!len) continue;
     while (next <= walked + len && out.length < 300) {
       const t = (next - walked) / len, p = [a[0] + t * (c[0] - a[0]), a[1] + t * (c[1] - a[1])];
-      if (inView(p)) out.push({ id: "a:" + out.length, lat: p[0], lng: p[1], chevron: bearingAt(line, i) });
-      next += step;
+      // 열쇠는 선 처음부터 몇 번째 화살표인지 (화면 안 순서였을 때 지도를 옮길 때마다 다 지우고 새로 그렸음, 2026-12-20)
+      if (inView(p)) out.push({ id: "a:" + k, lat: p[0], lng: p[1], chevron: bearingAt(line, i) });
+      next += step; k++;
     }
     walked += len;
   }
@@ -663,7 +668,7 @@ export function routeScreen(root, p, ctx) {
       h = `<div><b>${esc(st.name)}</b><small>${st.no ? "정류장 번호 " + esc(st.no) : ""}</small></div><button class="btn" data-go="1">도착 정보</button>`;
       onBtn = () => go("stop", st.id, { lat: st.lat, lng: st.lng });
     } else if (d.id.startsWith("ost:")) {
-      const g = near.stations[+d.id.slice(4)];
+      const g = near.stations.find((x) => stationKey(x) === d.id.slice(4));
       if (!g) return false;
       h = `<div><b>${esc(g.name)}역</b><small>${esc(g.lines.join(" · "))}</small></div>` + g.lines.map((l, i) => `<button class="btn" data-line="${i}">${esc(l)}</button>`).join("");
       onBtn = (b) => openStation(g, g.lines[+b.dataset.line]);
@@ -709,13 +714,17 @@ export function routeScreen(root, p, ctx) {
   };
   // 지도 탭은 버스를 노선 선 따라 매초 앞으로 그리는데 노선 화면은 받은 자리에 세워 둬서, 지도에서 움직이던 버스를 누르면 노선 화면에선 멈춰 보였음 (사용자 보고 2026-12-09)
   const live = liveTracker();
-  let liveLine = null, liveLineOf = null;
+  let liveLine = null, liveLineOf = null, liveStops = null;
   /** 지금 보일 자리: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)에서 노선 선(도로 모양)을 따라 앞으로 간 곳을 그린 노선 선 위로 */
   const busXY = (b) => {
     const t = track.get(b.vehicleNo);
     if (!t) return onLine([b.lat, b.lng]);
-    if (road && liveLineOf !== road) { liveLineOf = road; liveLine = lineOf(road); }
-    const q = live.pos(b.vehicleNo, road ? liveLine : null);
+    if (road && liveLineOf !== road) {
+      liveLineOf = road; liveLine = lineOf(road);
+      // 정류장 자리 (선 처음부터 m): 버스가 다음 정류장 앞에서 기다리게
+      liveStops = r.stops.filter((s) => s.lat != null).map((s) => projectLive(liveLine, [s.lat, s.lng])).filter((x) => x != null).sort((a, c) => a - c);
+    }
+    const q = live.pos(b.vehicleNo, road ? liveLine : null, Date.now(), road ? liveStops : null);
     return onLine(q ? [q.lat, q.lng] : t.a.raw);
   };
   const ON_LINE_M = 100;
@@ -751,9 +760,11 @@ export function routeScreen(root, p, ctx) {
     const z = MapView.zoom(), z0 = z;
     // 다른 정류장·지하철역 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
     const mine = new Set(r.stops.map((s) => s.id && B.legacyId(s.id)).filter(Boolean));
+    const nearMine = (s) => s.lat != null && r.stops.some((m) => m.lat != null && Math.abs(m.lat - s.lat) < 0.0005 && Math.abs(m.lng - s.lng) < 0.0006 && Ahead.meters([m.lat, m.lng], [s.lat, s.lng]) <= SAME_STOP_M);
     const others = thinDots([
-      ...near.stations.map((g, i) => { const at = stationAt(g); return { id: "ost:" + i, lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 8, station: true, label: z0 >= 14 ? g.name + "역" : null }; }),
-      ...near.stops.filter((s) => !mine.has(B.legacyId(s.id))).map((s) => ({ id: "os:" + s.id, lat: s.lat, lng: s.lng, color: BUS_STOP_COLOR, ring: "#fff", r: 7, bus: true })),
+      ...near.stations.map((g) => { const at = stationAt(g); return { id: "ost:" + stationKey(g), lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 8, station: true, label: z0 >= 14 ? g.name + "역" : null }; }),
+      // 노선 정류장과 같은 정류장은 빼고 노선 점 하나로 (번호 체계가 달라 id 로 못 맞추는 지역도 있어 40m 안이면 같은 정류장으로)
+      ...near.stops.filter((s) => !mine.has(B.legacyId(s.id)) && !nearMine(s)).map((s) => ({ id: "os:" + s.id, lat: s.lat, lng: s.lng, color: BUS_STOP_COLOR, ring: "#fff", r: 7, bus: true })),
     ], MapView.metersPerPx());
     const dots = [...others, ...(traffic ? traffic.dots() : []), ...(road ? lineArrows(drawn) : [])];
     // 정류장·버스 점은 도로 선 위에 (선을 받은 뒤)

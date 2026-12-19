@@ -69,3 +69,19 @@ test("선 차는 천천히 뒤로, 화면을 막 열었을 때 선을 받으면 
   const first = u.pos("b", line, at + 31_000);                     // 1초 뒤 선을 받음: 바로 310m 앞
   assert.ok(Math.abs(first.lng - 129 - E * 310 / line.cum[1]) < 1e-6);
 });
+
+test("정류장을 아는 노선 화면: 속도 없는 버스도 다음 정류장 15m 앞까지 움직이고 거기서 기다림, 오래된 자료는 그대로", () => {
+  const t = liveTracker(), at = 2_000_000, L1 = line.cum[1];
+  const stops = [0, L1 * 0.3, L1 * 0.8];   // 정류장 셋 (선 처음부터 m)
+  t.update("s", { lat: 35.5, lng: 129, at });   // 속도·방향 없음 (TAGO: 정류장 자리)
+  let p; for (let k = 0; k <= 20; k++) p = t.pos("s", line, at + k * 1000, stops);
+  const s20 = (p.lng - 129) / E * L1;
+  assert.ok(Math.abs(s20 - 100) < 2, "처음 보는 버스는 약 5m/s: " + s20);
+  for (let k = 21; k <= 200; k++) p = t.pos("s", line, at + k * 1000, stops);
+  const sWait = (p.lng - 129) / E * L1;
+  assert.ok(Math.abs(sWait - (L1 * 0.3 - 15)) < 2, "다음 정류장 앞에서 기다림: " + sWait);
+  // 3분 전 자료로 처음 본 버스는 빠르기를 몰라 받은 자리 그대로
+  t.update("o", { lat: 35.5, lng: 129, at });
+  const po = t.pos("o", line, at + 180_000, stops);
+  assert.ok(Math.abs(po.lng - 129) < 1e-9);
+});

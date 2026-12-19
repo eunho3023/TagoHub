@@ -59,6 +59,28 @@ function drawIn(polys, delay, dash) {
   }
 }
 
+/** 레이어·주변 점(CCTV·주변 정류장·역·편의시설 등): 지도를 옮길 때 새로 보이는 것이라 튀어나오지 않음 */
+const NO_POP = /^(cctv|ost|os|station|st|bd|rest|gas|park|bike|pl|ev|acc|rk|sg|dam|rv|fy|wr|kb|b|t|a|s|tr):/;
+/**
+ * 달리는 버스·열차: 새 자리로 한 번에 뛰지 않고 미끄러져 감 (사용자 보고 2026-12-20 "버스 움직임 버벅여").
+ * 걸리는 시간은 지난번 옮긴 뒤 지난 시간 (화면마다 1초·2초·5초 간격으로 다시 그려서 그 사이를 메움), 너무 멀면(1km) 바로
+ */
+function glide(m, to) {
+  const from = m.getLatLng(), now = performance.now();
+  const dur = Math.max(250, Math.min(5000, m._glideLast ? now - m._glideLast : 1000));
+  m._glideLast = now;
+  if (m._glide) cancelAnimationFrame(m._glide);
+  m._glide = 0;
+  const far = Math.abs(from.lat - to[0]) > 0.01 || Math.abs(from.lng - to[1]) > 0.01;
+  if (REDUCE() || far || document.hidden) { m.setLatLng(to); return; }
+  const step = (t) => {
+    const k = Math.min(1, (t - now) / dur);
+    m.setLatLng([from.lat + (to[0] - from.lat) * k, from.lng + (to[1] - from.lng) * k]);
+    m._glide = k < 1 ? requestAnimationFrame(step) : 0;
+  };
+  m._glide = requestAnimationFrame(step);
+}
+
 const esc3d = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 function dotEl(d) {
@@ -79,7 +101,9 @@ function dotEl(d) {
     b.className = d.bus3d.train ? "mbus3d mtrain3d" : "mbus3d";
     b.style.setProperty("--c", d.color);
     // 진행 방향 (d.bus3d.dir: 북쪽 0도, 시계 방향): 몸통 오른쪽 위 작은 동그라미 화살표
-    const dir = d.bus3d.dir != null && Number.isFinite(d.bus3d.dir) ? `<i class="dir" style="transform:rotate(${Math.round(d.bus3d.dir)}deg)"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.5 L8.5 8 L5 6.3 L1.5 8 Z" fill="${esc3d(d.color)}"/></svg></i>` : "";
+    // 방향을 아직 모르면 숨겨 둠 (나중에 알게 되면 그림을 새로 만들지 않고 보이기만: turnDot)
+    const has = d.bus3d.dir != null && Number.isFinite(d.bus3d.dir);
+    const dir = `<i class="dir" style="transform:rotate(${has ? Math.round(d.bus3d.dir) : 0}deg)${has ? "" : ";display:none"}"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M5 1.5 L8.5 8 L5 6.3 L1.5 8 Z" fill="${esc3d(d.color)}"/></svg></i>`;
     b.innerHTML = `<div class="body"><i class="win"></i><b>${esc3d(d.bus3d.no)}</b>${dir}</div>` + (d.bus3d.train ? `<i class="rail"></i>` : `<i class="wh l"></i><i class="wh r"></i>`) +
       (d.bus3d.caption ? `<div class="cap">${esc3d(d.bus3d.caption)}</div>` : "");
     wrap.appendChild(b);
@@ -104,7 +128,7 @@ function dotEl(d) {
   }
   if (d.label) {
     // 이름표 달린 점(고른 정류장·검색 결과·출발·도착): 사용법 안내 1쪽처럼 톡 튀어나옴 (한 번에 여럿이면 차례로)
-    if (!REDUCE()) { wrap.classList.add("pop"); wrap.style.setProperty("--i", Math.min(popSeq++, 10)); }
+    if (!REDUCE() && !NO_POP.test(String(d.id || ""))) { wrap.classList.add("pop"); wrap.style.setProperty("--i", Math.min(popSeq++, 10)); }
     const t = document.createElement("div");
     t.className = d.labelUp ? "mdot-label up" : "mdot-label";
     t.textContent = d.label;
@@ -130,9 +154,9 @@ function turnDot(el, d) {
   if (!el || typeof el !== "object") return;
   el._d = d;
   const deg = d.bus3d ? d.bus3d.dir : d.dir;
-  if (deg == null || !Number.isFinite(deg)) return;
   const a = d.bus3d ? el.querySelector(".mbus3d .dir") : el.querySelector(".mdot > svg");
-  if (a) a.style.transform = `rotate(${Math.round(deg)}deg)`;
+  if (deg == null || !Number.isFinite(deg)) { if (a && d.bus3d) a.style.display = "none"; return; }
+  if (a) { a.style.transform = `rotate(${Math.round(deg)}deg)`; if (d.bus3d) a.style.display = ""; }
 }
 
 /** 내 위치 점 (파란 점 + 퍼지는 테두리) */
@@ -294,9 +318,13 @@ async function leafletImpl() {
       popSeq = 0;
       dotObjs = reconcile(dotObjs, ds, dotKeys(),
         (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
-        (o) => dotLayer.removeLayer(o),
-        // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게)
-        (o, d) => { const p = o.getLatLng(); if (p.lat !== d.lat || p.lng !== d.lng) o.setLatLng([d.lat, d.lng]); turnDot(o._tagoEl, d); });
+        (o) => { if (o._glide) cancelAnimationFrame(o._glide); dotLayer.removeLayer(o); },
+        // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게). 버스·열차는 미끄러지게
+        (o, d) => {
+          const t = o._glideTo || o.getLatLng(), same = Array.isArray(t) ? t[0] === d.lat && t[1] === d.lng : t.lat === d.lat && t.lng === d.lng;
+          if (!same) { o._glideTo = [d.lat, d.lng]; if (d.bus3d || String(d.id).startsWith("tr:")) glide(o, o._glideTo); else o.setLatLng(o._glideTo); }
+          turnDot(o._tagoEl, d);
+        });
     },
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },
     zoom() { return map.getZoom(); },
