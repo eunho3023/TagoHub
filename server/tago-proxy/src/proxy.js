@@ -71,6 +71,17 @@ export function cacheKey(path, search) {
   return `https://cache.tagohub/${path}?${new URLSearchParams(params).toString()}`;
 }
 
+/**
+ * 마지막으로 받은 정상 응답을 따로 둘 시간(초): 기관이 안 될 때(국내 중계가 꺼져 Cloudflare 에서 바로 묻다 막힘, 한도 초과 등)
+ * "받지 못했어요" 대신 지난 자료를 보여 주려고. 실시간(1분 미만 저장: 버스 도착·위치)은 지난 자료가 틀린 안내가 되므로 두지 않음.
+ * 저장 시간의 12배까지, 하루를 넘지 않게 (1분 → 12분, 여객선·기상특보 5분 → 1시간, 기차 30분 → 6시간)
+ */
+export function lastTtl(ttl) { return ttl >= 60 ? Math.min(86400, ttl * 12) : 0; }
+/** 지난 자료 저장 이름 */
+export function lastKey(cacheUrl) { return "https://cache.tagohub/last/" + String(cacheUrl).replace(/^https:\/\/cache\.tagohub\//, ""); }
+/** 국내 중계가 꺼져서 바로 물었는지 (krrelay.js upstreamFetch 가 붙인 X-Relay-Why) */
+export function relayOff(res) { return /^(nourl|down)/.test((res && res.headers.get("X-Relay-Why")) || ""); }
+
 /** 저장해도 되는 응답인지: 정상(200)이고 키·한도 오류가 아닌 것만 (오류를 저장하면 그동안 모두 오류를 받음) */
 export function cacheable(status, body) {
   if (status !== 200) return false;
