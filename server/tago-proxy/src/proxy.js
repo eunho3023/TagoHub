@@ -40,6 +40,8 @@ export function ttlFor(path) {
   // 부산 stopArrByBstopid·광주 arriveInfo·여수 getArrInfoByStopID 는 이름에 arrival 이 없어 60초 저장되고 있었음 (도착이 최대 1분 늦게 보임)
   if (/arvl|buslc|location|arrival|arrive|arrinfo|arrby|realtime|position|buspos|stationbyuid|businfobyrouteid/.test(p)) return 5;
   if (/wthrwrn/.test(p)) return 300;           // 기상특보
+  // 연안여객선 그날 운항 (해양교통안전공단): 1분 저장이면 하루 한도가 찼음 (2026-12-18 22:52). 통제 소식이 최대 5분 늦을 수 있음
+  if (/oprt-schd/.test(p)) return 300;
   if (/prxmt|crdnt/.test(p)) return 3600;
   if (/schdul|kwrdfnd/.test(p)) return 86400;   // 지하철 역 시간표·역 찾기
   if (/strtpnt/.test(p)) return 1800;           // 기차 출발→도착 열차 (종류·요금)

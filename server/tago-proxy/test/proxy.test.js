@@ -21,6 +21,7 @@ test("저장 시간: 도착·위치 5초, 목록 하루, 주변 1시간", () => 
   assert.equal(ttlFor("/api/rest/busRouteInfo/getStaionByRoute"), 86400);
   assert.equal(ttlFor("1613000/BusSttnInfoInqireService/getCtyCodeList"), 86400);
   assert.equal(ttlFor("1613000/BusSttnInfoInqireService/getCrdntPrxmtSttnList"), 3600);
+  assert.equal(ttlFor("B554035/oprt-schd-info-v2/get-oprt-schd-info-v2"), 300);
   assert.equal(ttlFor("1613000/TrainInfo/GetStrtpntAlocFndTrainInfo"), 1800);
 });
 
