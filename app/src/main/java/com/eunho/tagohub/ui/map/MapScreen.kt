@@ -156,6 +156,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.composed
 import com.eunho.tagohub.ui.common.pressScale
 import com.eunho.tagohub.ui.common.riseIn
+import com.eunho.tagohub.ui.common.screenEnter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -522,7 +523,8 @@ fun MapScreen(
             // 고치기 중에도 정류장·역 패널은 보여서 노선 모양 고치기·묶기로 갈 수 있음 (묶기 중에만 숨김)
             val busyEditing = editing != null || fixingStops?.joining == true
             if (!busyEditing) pickedPlace?.let { PickCard(vm, it) }
-            if (!busyEditing) when (panel) {
+            // 패널이 바뀌면(정류장 → 노선 등) 새 패널이 아래에서 떠오름 (홈 시트는 그대로)
+            if (!busyEditing) androidx.compose.runtime.key(panel) { Box(if (panel != MapPanel.None) Modifier.screenEnter() else Modifier) { when (panel) {
                 MapPanel.Stop -> selected?.let { StopPanel(vm, it, hasRoute = route != null) }
                 MapPanel.Route -> route?.let { RoutePanel(vm, it, hasStop = selected != null) }
                 MapPanel.Station -> station?.let { d ->
@@ -557,7 +559,7 @@ fun MapScreen(
                     else if (chipOn != null && homeSheet != null) com.eunho.tagohub.ui.home.MapChipSheet(vm, screenH)
                     else homeSheet?.invoke(screenH)
                 }
-            }
+            } } }
         }
       }
     }
@@ -1356,7 +1358,8 @@ fun BusDetailScreen(vm: MapViewModel, runLoops: Boolean, onShowMap: () -> Unit, 
     }
     LaunchedEffect(panel) { if (panel == MapPanel.None) onLeave() }
     CompositionLocalProvider(LocalFullScreen provides true, LocalShowMap provides onShowMap) {
-        when (panel) {
+        // 정류장 ↔ 노선이 바뀌면 새 화면이 아래에서 떠오름
+        androidx.compose.runtime.key(panel) { Box(Modifier.fillMaxSize().screenEnter()) { when (panel) {
             MapPanel.Stop -> selected?.let { StopPanel(vm, it, hasRoute = route != null) }
             MapPanel.Route -> route?.let { d ->
                 Column(Modifier.fillMaxSize()) {
@@ -1376,7 +1379,7 @@ fun BusDetailScreen(vm: MapViewModel, runLoops: Boolean, onShowMap: () -> Unit, 
                 }
             }
             else -> Unit
-        }
+        } } }
     }
 }
 
