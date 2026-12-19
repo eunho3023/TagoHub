@@ -153,6 +153,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.composed
+import com.eunho.tagohub.ui.common.pressScale
+import com.eunho.tagohub.ui.common.riseIn
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -2784,7 +2787,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
             CarViaBar(t)
             if (mode != PlanMode.Transit) {
                 when (val route = ridePlan) {
-                    is Load.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                    is Load.Loading -> com.eunho.tagohub.ui.common.SkeletonRows(3)
                     is Load.Fail -> MessageText(route.message)
                     is Load.Ok -> {
                         val result = route.value
@@ -2860,7 +2863,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                         if (cards) PlanCardPager(shown, sort.label + "순", t)
                         else LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)) {
                             itemsIndexed(shown) { i, p ->
-                                PlanCard(p, tag = if (i == 0) sort.label else null) { t.select(p) }
+                                PlanCard(p, tag = if (i == 0) sort.label else null, index = i) { t.select(p) }
                             }
                         }
                         if (onShowMap != null && shown.isNotEmpty()) {
@@ -2973,7 +2976,7 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
                     p.legs.size == 1 -> "직통"
                     else -> "환승 ${p.legs.size - 1}회"
                 }
-                MiniPlanCard(p, tag, on = i == pv) { pv = i }
+                MiniPlanCard(p, tag, on = i == pv, index = i) { pv = i }
             }
         }
         Button(
@@ -2984,16 +2987,34 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
     }
 }
 
+/** 걷기·탑승 시간 막대: 처음 보일 때 왼쪽부터 차오름 (카드가 떠오른 뒤, 디자인 개편 4단계) */
+private fun Modifier.barFill(index: Int): Modifier = this.composed {
+    val reduce = com.eunho.tagohub.ui.common.rememberReduceMotion()
+    val fill = remember { androidx.compose.animation.core.Animatable(if (reduce) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (fill.value < 1f) {
+            kotlinx.coroutines.delay(120L + index.coerceAtMost(8) * 40L)
+            fill.animateTo(1f, androidx.compose.animation.core.tween(600, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)))
+        }
+    }
+    graphicsLayer { scaleX = fill.value; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+}
+
 /** 옆으로 넘기는 작은 경로 카드: 어떤 경로인지, 큰 분, 요금·환승, 걷기·탑승 막대, 노선 알약 */
 @Composable
-private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, onClick: () -> Unit) {
+private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, index: Int = 0, onClick: () -> Unit) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
+    // 고른 카드 테두리는 바로 바뀌지 않고 색·굵기가 부드럽게 옮겨 감
+    val bw by androidx.compose.animation.core.animateDpAsState(if (on) 2.dp else 1.dp, label = "pbw")
+    val bc by androidx.compose.animation.animateColorAsState(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant, label = "pbc")
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(if (on) 2.dp else 1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.width(250.dp),
+        border = androidx.compose.foundation.BorderStroke(bw, bc),
+        interactionSource = press,
+        modifier = Modifier.width(250.dp).riseIn(index.coerceAtMost(6)).pressScale(press),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             com.eunho.tagohub.ui.common.FitText(tag, color = if (on) MaterialTheme.colorScheme.primary else variant, maxSizeSp = 12f, minSizeSp = 9f, fontWeight = FontWeight.ExtraBold)
@@ -3009,7 +3030,7 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, onClick: () -> U
             Spacer(Modifier.height(8.dp))
             val walkStart = (p.walkStartM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
             val walkEnd = (p.walkEndM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
-            Row(Modifier.fillMaxWidth().height(22.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Row(Modifier.fillMaxWidth().height(22.dp).barFill(index).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 Box(Modifier.weight(walkStart.toFloat()).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     Text("${walkStart.toInt().coerceAtLeast(1)}분", fontSize = 10.sp, color = variant, maxLines = 1)
                 }
@@ -3077,7 +3098,7 @@ private fun PlanSortSheet(current: PlanSort, onPick: (PlanSort) -> Unit, onDismi
 
 /** 경로 카드: 큰 분, 오는 시각 범위, 걷기·탑승 시간 막대, 요약. 한 장씩 둥근 카드 */
 @Composable
-private fun PlanCard(p: TripPlan, tag: String? = null, onClick: () -> Unit) {
+private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: () -> Unit) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
     val clock = remember { java.time.format.DateTimeFormatter.ofPattern("a h:mm", java.util.Locale.KOREAN) }
     Surface(
@@ -3085,7 +3106,8 @@ private fun PlanCard(p: TripPlan, tag: String? = null, onClick: () -> Unit) {
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        // 카드는 차례로 떠오름 (디자인 개편 4단계, 웹 길찾기 목록과 같음)
+        modifier = Modifier.fillMaxWidth().riseIn(index.coerceAtMost(8)).padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
@@ -3106,7 +3128,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, onClick: () -> Unit) {
         // 걷기(회색) · 탑승(노선 색) 시간 막대
         val walkStart = (p.walkStartM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
         val walkEnd = (p.walkEndM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
-        Row(Modifier.fillMaxWidth().height(24.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        Row(Modifier.fillMaxWidth().height(24.dp).barFill(index).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.weight(walkStart.toFloat()).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 Text("${walkStart.toInt().coerceAtLeast(1)}분", fontSize = 11.sp, color = variant, maxLines = 1)
             }

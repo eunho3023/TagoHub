@@ -611,3 +611,46 @@ small.live { color: #1E9E5A; font-weight: 600; }
   border: 2px solid var(--surface); box-shadow: 0 2px 6px rgba(0,0,0,.22); transition: transform .9s var(--ease-out), opacity .3s; }
 .rbus.new { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .rbus { transition: none; } .rd, .list.enter > *, .sk-row { animation: none; opacity: 1; } .sk-row i, .live-skel.shimmer i { animation: none; } }
+
+/* ── 길찾기 (디자인 개편 4단계, js/places.js) ── */
+/* 출발·도착: 세로로 쌓고 왼쪽 점을 점선으로 이음, 오른쪽 바꾸기 단추 */
+.pboxes.v { align-items: stretch; gap: 10px; padding: 10px 12px 10px 14px; }
+.pboxes.v .pcol { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pboxes.v .pbox { flex: none; display: flex; align-items: baseline; gap: 10px; padding: 11px 12px; border-radius: 10px; transition: background .2s, box-shadow .2s; }
+.pboxes.v .pbox small { flex: none; width: 26px; color: var(--muted); font-size: 12px; }
+.pboxes.v .pbox b { flex: 1; min-width: 0; }
+.pdots { flex: none; width: 12px; display: flex; flex-direction: column; align-items: center; padding: 18px 0; }
+.pdots i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.pdots i.g { background: #2E9E5B; }
+.pdots i.r { background: #D7262E; }
+.pdots b { flex: 1; width: 0; border-left: 2px dotted var(--muted); margin: 4px 0; opacity: .6; }
+.pboxes.v .swap { align-self: center; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; color: var(--text); background: var(--sv); padding: 0; }
+.pboxes.v .swap.spin svg { animation: swapspin .45s var(--ease-out); }
+@keyframes swapspin { from { transform: rotate(-180deg); } to { transform: none; } }
+/* 수단 탭: 아이콘·이름·시간, 밑줄이 미끄러져 옮겨 감 */
+.modetabs { position: relative; display: grid; grid-template-columns: repeat(var(--n), 1fr); background: var(--surface); border-bottom: 1px solid var(--line); flex: none; }
+.mtab { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 9px 0 10px; color: var(--muted); font-size: 13px; font-weight: 600; transition: color .2s; }
+.mtab small { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; color: inherit; }
+.mtab.on { color: var(--text); }
+.mtab.on small { color: var(--primary); }
+.mtab:active svg { transform: scale(.9); }
+.mtab svg { transition: transform .12s; }
+.mbar { position: absolute; left: 0; bottom: -1px; height: 3px; width: calc(100% / var(--n)); background: var(--text); border-radius: 2px 2px 0 0;
+  transform: translateX(calc(var(--x) * 100%)); animation: mslide .38s var(--ease-out); }
+@keyframes mslide { from { transform: translateX(calc(var(--x0) * 100%)); } }
+/* 경로 목록: 막대가 왼쪽부터 차오르고, 넓은 칸엔 분 */
+.bar8 { height: 18px; gap: 2px; margin: 8px 0 6px; transform-origin: left; animation: barfill .6s var(--ease-out) both; animation-delay: calc(var(--i, 0) * 32ms + 120ms); }
+.bar8 i { border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden; min-width: 4px; }
+.bar8 em { font-style: normal; font-size: 11px; font-weight: 700; color: #fff; white-space: nowrap; }
+@keyframes barfill { from { transform: scaleX(0); } to { transform: none; } }
+.skel.trips .sk-badge { display: none; }
+.skel.trips .sk-row { padding: 18px 16px; }
+/* 경로 자세히: 단계를 색 선으로 잇는 세로 줄 */
+.tl .step { position: relative; border-bottom: 0; padding: 10px 16px 14px; gap: 12px; }
+.tl .step::before { content: ""; position: absolute; left: 28px; top: 24px; bottom: -10px; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--c, var(--line)); }
+.tl .step.walking::before { background: none; border-left: 3px dotted var(--c); width: 0; margin-left: -1.5px; }
+.tl .step.end::before { display: none; }
+.tl .step .grow b { display: block; }
+.sico { position: relative; z-index: 1; flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: var(--c); box-shadow: 0 0 0 3px var(--surface); }
+.tl .step.walking .sico { background: var(--surface); color: var(--c); box-shadow: 0 0 0 2px var(--c) inset, 0 0 0 3px var(--surface); }
+@media (prefers-reduced-motion: reduce) { .mbar, .bar8, .pboxes.v .swap.spin svg { animation: none; } }

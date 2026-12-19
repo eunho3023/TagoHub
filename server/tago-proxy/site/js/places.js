@@ -12,7 +12,7 @@ import { localPlaces, placeKey } from "./placefallback.js";
 import { parseStations } from "./stations.js";
 import { shape as routeShape, stopAt, arrivals, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote } from "./transitlive.js";
-import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
+import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
@@ -27,6 +27,7 @@ const MAX_VIAS = 5;
 const VIA_BUFFER_S = 180;
 const MODES = [["transit", "대중교통"], ["car", "자동차"], ["walk", "도보"], ["bicycle", "자전거"]];
 const MODE_COLOR = { car: "#2563eb", walk: "#16A34A", bicycle: "#E08A00" };
+const MODE_ICON = { transit: "bus", car: "car", walk: "walk", bicycle: "bike" };
 /** 출발 → 경유지들 → 도착 의 구간들 */
 const legsOf = () => { const pts = [dir.from, ...dir.vias, dir.to]; return pts.slice(1).map((b, i) => [pts[i], b]); };
 /** 출발·경유·도착이 바뀌면 받은 경로를 모두 버림 */
@@ -196,6 +197,8 @@ export function startDirections(to) {
 
 export function directionsScreen(root, p, ctx) {
   let alive = true, seq = 0;
+  // 움직임: 출발·도착 바꾸기 단추 돌기, 수단 탭 밑줄이 옮겨 가는 출발점, 처음 보이는 목록만 차례로 떠오르게
+  let swapSpin = false, lastMode = -1, enteredList = null, enteredDetail = null;
   // 지도에서 고르기: 지도를 누른 자리 [위도, 경도]와 그 이름·주소
   let picking = false, pickAt = null, pickName = null, pickSeq = 0;
   const box = (k, title, place) => `<button class="pbox ${dir.editing === k ? "on" : ""}" ${act(() => { dir.editing = k; dir.q = ""; draw(); })}><small>${title}</small><b>${esc(place?.name || "장소 찾기")}</b></button>`;
@@ -247,10 +250,12 @@ export function directionsScreen(root, p, ctx) {
   }
   function draw() {
     if (!alive) return;
-    let html = header("길찾기", "대중교통·자동차·도보·자전거") + `<div class="pboxes">${box("from", "출발", dir.from)}<button class="swap" ${act(() => { [dir.from, dir.to] = [dir.to, dir.from]; dir.vias.reverse(); changed(); draw(); })}>⇄</button>${box("to", "도착", dir.to)}</div>` +
+    // 출발·도착 칸: 지도 앱처럼 위아래로 쌓고 왼쪽에 초록·빨강 점을 점선으로 이음, 오른쪽에 바꾸기 (디자인 개편 4단계)
+    let html = header("길찾기", "대중교통·자동차·도보·자전거") + `<div class="pboxes v"><span class="pdots" aria-hidden="true"><i class="g"></i><b></b><i class="r"></i></span><div class="pcol">${box("from", "출발", dir.from)}${box("to", "도착", dir.to)}</div><button class="swap" aria-label="출발·도착 바꾸기" ${act(() => { [dir.from, dir.to] = [dir.to, dir.from]; dir.vias.reverse(); changed(); swapSpin = true; draw(); })}>${icon("swap", 20)}</button></div>` +
       // 경유지 (5곳까지): 이름 옆 ✕ 로 빼기
       `<div class="vias">${dir.vias.map((v, i) => `<span class="via"><small>경유${dir.vias.length > 1 ? i + 1 : ""}</small>${esc(v.name)}<button class="mini" aria-label="경유지 빼기" ${act(() => { dir.vias.splice(i, 1); changed(); draw(); })}>✕</button></span>`).join("")}` +
       `${dir.vias.length < MAX_VIAS ? `<button class="mini ${dir.editing === "via" ? "on" : ""}" ${act(() => { dir.editing = "via"; dir.q = ""; draw(); })}>+ 경유지 추가</button>` : ""}</div>`;
+    if (swapSpin) { swapSpin = false; requestAnimationFrame(() => root.querySelector(".pboxes .swap")?.classList.add("spin")); }
     if (dir.editing && picking) { drawPick(html); return; }
     if (dir.editing) {
       html += `<div class="searchbox"><input id="pq" type="search" placeholder="${dir.editing === "from" ? "출발" : dir.editing === "via" ? "경유지" : "도착"} 장소·주소·역 이름" value="${esc(dir.q)}" autocomplete="off"></div>` +
@@ -263,22 +268,29 @@ export function directionsScreen(root, p, ctx) {
     }
     if (!dir.from || !dir.to) { root.innerHTML = html + note("출발·도착 장소를 골라 주세요"); return; }
     // 수단 고르기: 받은 수단은 걸리는 시간도 (앱처럼)
-    html += chips(MODES.map(([k, l]) => { const m = minutesOf(k); return { label: l + (m != null ? " " + duration(m) : ""), on: dir.mode === k, run: () => { dir.mode = k; dir.picked = null; draw(); } }; }));
+    // 수단 탭: 아이콘·이름 아래 걸리는 시간, 고른 탭 밑줄이 옆으로 미끄러져 옮겨 감 (지난 자리 --x0 → 지금 --x)
+    const mi = MODES.findIndex(([k]) => k === dir.mode);
+    html += `<div class="modetabs" style="--n:${MODES.length};--x:${mi};--x0:${lastMode < 0 ? mi : lastMode}">${MODES.map(([k, l]) => { const m = minutesOf(k);
+      return `<button class="mtab ${dir.mode === k ? "on" : ""}" ${act(() => { dir.mode = k; dir.picked = null; draw(); })}>${icon(MODE_ICON[k], 20)}<span>${l}</span><small>${m != null ? duration(m) : dir.other[k] === null || (k === "transit" && !dir.routes) ? "…" : "–"}</small></button>`; }).join("")}<i class="mbar"></i></div>`;
+    lastMode = mi;
     loadOthers();
     if (!dir.routes) load();
     if (dir.mode !== "transit") { drawRide(html); return; }
-    if (!dir.routes) { root.innerHTML = html + note("경로를 찾는 중..."); return; }
+    if (!dir.routes) { root.innerHTML = html + skeleton(4, "trips"); return; }
     if (!dir.routes.length) { root.innerHTML = html + note(MESSAGES[dir.status] || "경로를 받지 못했어요. " + tryLater()); return; }
     const r = dir.routes[dir.picked];
     if (r) {
       html += `<button class="link pad" ${act(() => { dir.picked = null; draw(); })}>← 다른 경로</button><div class="map-slot"></div>
-        <div class="list"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · " + (r.pub ? "요금 약 " : "") + won(r.fare) + (r.pub ? " (교통카드 성인)" : "") : ""}</div>
-        ${r.steps.map((s) => `<div class="step"><span class="stype" style="background:${stepColor(s.type)}">${s.type === "BUS" ? "버스" : s.type === "SUBWAY" ? "지하철" : s.type === "VIA" ? "경유" : "걷기"}</span><span class="grow">${
+        <div class="list tl"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · " + (r.pub ? "요금 약 " : "") + won(r.fare) + (r.pub ? " (교통카드 성인)" : "") : ""}</div>
+        <div class="step start"><span class="sico" style="--c:#2E9E5B">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.from.name)}</b><small>출발</small></span></div>
+        ${r.steps.map((s) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}` :
           `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${r.pub && waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}">${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
+        <div class="step end"><span class="sico" style="--c:#D7262E">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.to.name)}</b><small>도착</small></span></div>
         ${note(r.pub ? timeNote(r) : "카카오 대중교통 길찾기 결과예요")}</div>`;
       root.innerHTML = html;
+      if (enteredDetail !== r) { enteredDetail = r; staggerIn(root.querySelector(".list:last-of-type")); }
       ctx.useMap(root.querySelector(".map-slot"));
       MapView.lines([
         ...r.steps.filter((s) => s.points.length >= 2).map((s) => ({ pts: s.points, color: stepColor(s.type), width: s.type === "WALKING" ? 4 : 6, dash: s.type === "WALKING" })),
@@ -294,9 +306,10 @@ export function directionsScreen(root, p, ctx) {
       const total = Math.max(1, x.steps.reduce((a, s) => a + s.time, 0));
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
         <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + (x.pub ? "약 " : "") + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
-        <span class="bar8">${x.steps.map((s) => `<i style="flex:${Math.max(1, s.time) / total};background:${stepColor(s.type)}"></i>`).join("")}</span>
+        <span class="bar8">${x.steps.map((s) => { const mn = Math.ceil(s.time / 60), f = Math.max(1, s.time) / total; return `<i style="flex:${f};background:${stepColor(s.type)}">${f > 0.12 && mn > 0 ? `<em>${mn}분</em>` : ""}</i>`; }).join("")}</span>
         <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live">${esc(waitText(f))}</small>` : ""; })()}</button>`;
     }).join("")}</div>`;
+    if (enteredList !== dir.routes) { enteredList = dir.routes; staggerIn(root.querySelector(".list:last-of-type")); }
   }
   /** 지도에서 고르기: 지도를 누르면 그 자리에 점, 이름·주소를 받아 "이 위치로" */
   function drawPick(html) {
@@ -335,7 +348,7 @@ export function directionsScreen(root, p, ctx) {
   /** 자동차·도보·자전거 결과 */
   function drawRide(html) {
     const o = dir.other[dir.mode], name = MODES.find(([k]) => k === dir.mode)[1];
-    if (!o) { root.innerHTML = html + note("경로를 찾는 중..."); return; }
+    if (!o) { root.innerHTML = html + skeleton(3, "trips"); return; }
     if (o.none) {
       root.innerHTML = html + note(o.err ? "경로를 받지 못했어요. " + tryLater() : `${name} 경로를 찾지 못했어요${o.msg ? " (" + o.msg + ")" : ""}`);
       return;
