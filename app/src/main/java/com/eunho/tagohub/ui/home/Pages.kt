@@ -200,6 +200,8 @@ fun MorePage(
                 com.eunho.tagohub.ui.common.SettingsGroup("정보·계정", "계정 연결과 문서") {
                     AccountRow()
                     com.eunho.tagohub.ui.common.SettingsDivider()
+                    com.eunho.tagohub.ui.common.SettingsRow("사용법 보기", onClick = { com.eunho.tagohub.ui.common.Onboarding.show.value = true })
+                    com.eunho.tagohub.ui.common.SettingsDivider()
                     com.eunho.tagohub.ui.common.SettingsRow("공지사항", onClick = onNotices)
                     com.eunho.tagohub.ui.common.SettingsDivider()
                     com.eunho.tagohub.ui.common.SettingsRow("앱 제보", onClick = onReport)

@@ -102,6 +102,8 @@ class MainActivity : ComponentActivity() {
         com.eunho.tagohub.data.IdAccount.init()
         takeEmailLink(intent)
         // 첫 화면을 다 그리면 시스템에 알림 (앱 시작 시간 측정, developer.android.com/quality/technical 의 reportFullyDrawn)
+        // 처음 연 사람에게 사용법 (ui/common/Onboarding.kt). 다시 만들어질 때(화면 돌림)는 다시 띄우지 않음
+        if (savedInstanceState == null) com.eunho.tagohub.ui.common.Onboarding.checkFirstRun(this)
         setContent { TagoTheme { androidx.activity.compose.ReportDrawn(); MainScreen() } }
     }
 

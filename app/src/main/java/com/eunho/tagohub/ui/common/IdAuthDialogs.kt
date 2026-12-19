@@ -89,7 +89,9 @@ fun FirstLoginPrompt() {
     var asked by remember { mutableStateOf(prefs.getBoolean(ASKED_PREF, false)) }
     var login by remember { mutableStateOf(false) }
     fun done() { asked = true; prefs.edit().putBoolean(ASKED_PREF, true).apply() }
-    if (!asked && account.email == null && account.phone == null) AlertDialog(
+    // 처음 사용 안내를 보는 동안은 묻지 않음 (안내를 닫은 뒤에 물음)
+    val onboarding by Onboarding.show.collectAsStateWithLifecycle()
+    if (!asked && !onboarding && account.email == null && account.phone == null) AlertDialog(
         onDismissRequest = { done() },
         title = { Text("로그인할까요?") },
         text = { Text("로그인하면 즐겨찾기와 설정이 계정에 저장돼서, 앱을 지우거나 폰을 바꿔도 그대로 이어져요. 나중에 설정에서도 할 수 있어요.") },

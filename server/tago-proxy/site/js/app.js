@@ -26,6 +26,7 @@ import { loginScreen } from "./login.js";
 import { trainStation, trainTrip } from "./traintimes.js";
 import * as Edits from "./edits.js";
 import "./modes.js";
+import { onboardSeen, showOnboarding } from "./onboard.js";
 
 const TABS = [
   { id: "", label: "홈", icon: "home" },
@@ -533,5 +534,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme
 applyTheme();
 show();
 document.getElementById("splash")?.remove();
+// 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)
+if (!onboardSeen() && /^#?\/?(home)?$/.test(location.hash)) showOnboarding();
 // 열자마자 내 위치로 (정류장·노선 같은 화면 주소로 열었으면 위치 점만 켜고 지도는 그대로)
 MapView.autoLocate(/^#?\/?(map)?\/?$/.test(location.hash) || location.hash === "#/home");

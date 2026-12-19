@@ -260,6 +260,14 @@ fun MainScreen() {
             onEditHomeWork = { onTab(AppTab.Navi) },
             onClose = { com.eunho.tagohub.ui.home.SearchPageState.open.value = false },
         )
+        // 처음 사용 안내: 모든 화면 위에 (ui/common/Onboarding.kt)
+        val onboard by com.eunho.tagohub.ui.common.Onboarding.show.collectAsStateWithLifecycle()
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        androidx.compose.animation.AnimatedVisibility(
+            onboard,
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(320)) + androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(420)) { it / 30 },
+            exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(240)) + androidx.compose.animation.scaleOut(androidx.compose.animation.core.tween(240), targetScale = 0.98f),
+        ) { com.eunho.tagohub.ui.common.OnboardingScreen(onDone = { com.eunho.tagohub.ui.common.Onboarding.done(ctx) }) }
     }
     if (showNotices) NoticesDialog { showNotices = false }
     if (showReport) ReportDialog { showReport = false }
