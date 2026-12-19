@@ -67,6 +67,8 @@ async function sendBatch(rels, uniq) {
     if (!x.s) { alone(rel); return; }
     const text = String(x.t ?? "");
     if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
+    if (x.o) relayOffAt = Date.now();
+    if (x.a != null) noteStale(x.a);
     settle(rel, (q) => (x.s >= 200 && x.s < 300 ? q.resolve(text) : q.reject(new Error("HTTP " + x.s))));
   });
 }
@@ -84,6 +86,9 @@ async function fetchText(url) {
     }
   }
   const text = await r.text();
+  const hd = (n) => (r.headers && r.headers.get ? r.headers.get(n) : null);
+  if (/^(nourl|down)/.test(hd("X-Relay-Why") || "")) relayOffAt = Date.now();
+  if (hd("X-Cache") === "STALE") noteStale(+hd("X-Stale-Age") || 0);
   // 공공데이터포털 하루 한도 초과: 오류 문구를 "잠시 뒤 다시"가 아니라 "밤 12시 뒤"로 (tryLater)
   // 카카오 하루 한도 초과(대중교통 길찾기 "API limit has been exceeded", code -10)도 같게
   if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
@@ -91,14 +96,37 @@ async function fetchText(url) {
   return text;
 }
 const NET_RETRY_MS = [1000, 2500];
-let quotaAt = 0;
+let quotaAt = 0, relayOffAt = 0, staleShownAt = 0;
+
+/**
+ * 서버가 기관에서 새 자료를 못 받아 지난 자료(X-Cache: STALE, 몇 초 전)를 줬음 → 화면 아래에 잠깐 알림 (2분에 한 번까지).
+ * 국내 중계(집 노트북)가 꺼지면 Cloudflare 에서 공공데이터포털로 바로 묻다 자주 막혀서 (src/krrelay.js)
+ */
+export function staleText(ageSec) {
+  const m = Math.round(ageSec / 60);
+  return "공공데이터 연결이 불안정해 " + (m < 1 ? "조금 전" : m < 60 ? m + "분 전" : Math.round(m / 60) + "시간 전") + " 자료를 보여 주고 있어요";
+}
+function noteStale(ageSec) {
+  const now = Date.now();
+  if (now - staleShownAt < 120000 || typeof document === "undefined" || !document.body || !document.createElement) return;
+  staleShownAt = now;
+  const el = document.createElement("div");
+  el.className = "stalebar";
+  el.setAttribute("role", "status");
+  el.textContent = staleText(ageSec);
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 6000);
+}
 
 /**
  * 받지 못했을 때 덧붙일 말. 방금(1분 안) 하루 요청 한도 초과 응답을 받았으면 다시 눌러도 안 되니 그렇게 알림
  * (예전엔 늘 "잠시 뒤 다시 시도해 주세요"라 계속 눌러 보게 됐음, 2026-11-22 지하철 시간표·경기 노선)
  */
 export function tryLater() {
-  return Date.now() - quotaAt < 60000 ? "오늘 이용이 많아 자료 한도가 다 찼어요. 밤 12시가 지나면 다시 볼 수 있어요." : "잠시 뒤 다시 시도해 주세요.";
+  if (Date.now() - quotaAt < 60000) return "오늘 이용이 많아 자료 한도가 다 찼어요. 밤 12시가 지나면 다시 볼 수 있어요.";
+  // 국내 중계가 꺼져 공공데이터포털에 바로 묻는 중 (5분 안에 그런 답을 받았음): 바로 다시 눌러도 잘 안 되니 몇 분 뒤로
+  if (Date.now() - relayOffAt < 300000) return "공공데이터 연결이 잠시 불안정해요. 몇 분 뒤 다시 시도해 주세요.";
+  return "잠시 뒤 다시 시도해 주세요.";
 }
 
 /** 인터넷이 켜져 있고 화면이 보일 때까지 (최대 ms) */

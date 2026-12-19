@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -111,7 +111,11 @@ async function webBatch(request, url, env, ctx) {
     try {
       const sub = new Request(url.origin + p, { headers: request.headers });
       const res = await web(sub, new URL(sub.url), env, ctx);
-      return { s: res.status, t: await res.text() };
+      // o: 국내 중계가 꺼져 바로 물었음, a: 지난 자료(몇 초 전) — 웹 core.js 가 안내 문구에 씀
+      const x = { s: res.status, t: await res.text() };
+      if (relayOff(res)) x.o = 1;
+      if (res.headers.get("X-Cache") === "STALE") x.a = +res.headers.get("X-Stale-Age") || 0;
+      return x;
     } catch (e) {
       return { s: 0, t: "" };
     }
@@ -294,6 +298,7 @@ async function dataGo(path, search, accept, env, ctx, extra, src = "web") {
     const ttl = ttlFor(path);
     const stored = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": `public, max-age=${ttl}` } });
     ctx.waitUntil(cache.put(key, stored.clone()));
+    ctx.waitUntil(putLast(cache, key.url, body, headers, ttl));
     if (sk) ctx.waitUntil(putStored(env.DB, sk, body));
     // 다시 정상으로 답함 → 오늘 적어 둔 한도 초과는 하루 한도가 아니었음
     if (env.DB) ctx.waitUntil(clearQuota(env, path));
@@ -321,7 +326,33 @@ async function dataGo(path, search, accept, env, ctx, extra, src = "web") {
   // 공공데이터가 한도 초과 등으로 실패: 저장해 둔 지난 응답(30일 안)이 있으면 그것 (노선 정류장은 거의 안 바뀜)
   const stale = sk ? await getStored(env.DB, sk, 30 * DAY_MS) : null;
   if (stale) return new Response(stale, { status: 200, headers: { "Content-Type": "application/xml; charset=utf-8", "X-Cache": "STALE", "Cache-Control": "public, max-age=600", ...extra } });
+  const last = await getLast(cache, key.url, ttlFor(path), extra);
+  if (last) return last;
   return new Response(body, { status: upstream.status, headers: { ...headers, ...extra } });
+}
+
+/** 정상 응답을 지난 자료로도 둠 (proxy.js lastTtl: 실시간은 안 둠) */
+async function putLast(cache, cacheUrl, body, headers, ttl) {
+  const keep = lastTtl(ttl);
+  if (!keep) return;
+  await cache.put(new Request(lastKey(cacheUrl)), new Response(body, { status: 200, headers: { ...headers, "X-Saved-At": String(Date.now()), "Cache-Control": "public, max-age=" + keep } })).catch(() => null);
+}
+/**
+ * 기관이 안 될 때 지난 자료 (없으면 null). X-Cache: STALE, X-Stale-Age: 몇 초 전 자료인지.
+ * 1분만 저장하게 해서 기관이 돌아오면 곧 새 자료로
+ */
+async function getLast(cache, cacheUrl, ttl, extra = {}) {
+  if (!lastTtl(ttl)) return null;
+  const hit = await cache.match(new Request(lastKey(cacheUrl))).catch(() => null);
+  if (!hit) return null;
+  const out = new Response(hit.body, hit);
+  const at = +hit.headers.get("X-Saved-At") || 0;
+  out.headers.set("X-Cache", "STALE");
+  if (at) out.headers.set("X-Stale-Age", String(Math.max(0, Math.round((Date.now() - at) / 1000))));
+  out.headers.set("Cache-Control", "public, max-age=60");
+  out.headers.delete("X-Saved-At");
+  for (const [k, v] of Object.entries(extra)) out.headers.set(k, v);
+  return out;
 }
 
 /** 여러 기관 중계: 자리표시를 키로 바꿔 원래 호스트에 묻고, 정상 응답은 잠시 저장 */
@@ -359,9 +390,13 @@ async function relay(request, url, env, ctx) {
     const ttl = hostTtl(t.host, t.path);
     const stored = new Response(body, { status: 200, headers: { ...out, "Cache-Control": `public, max-age=${ttl}` } });
     ctx.waitUntil(cache.put(key, stored.clone()));
+    ctx.waitUntil(putLast(cache, key.url, body, out, ttl));
     if (env.DB) ctx.waitUntil(clearQuota(env, target));
     return stored;
   }
+  // 기관이 안 됨(중계가 꺼져 바로 묻다 막힘·한도 초과 등): 지난 자료가 있으면 그것
+  const last = await getLast(cache, key.url, hostTtl(t.host, t.path));
+  if (last) return last;
   return new Response(body, { status: upstream.status, headers: out });
 }
 
@@ -405,6 +440,8 @@ async function cachedJson(request, env, ctx, cacheUrl, upstream, ttl, ok, extraH
   } catch {
     const stale = sk ? await getStored(env.DB, sk, 30 * DAY_MS) : null;
     if (stale) return storedResponse(stale, "STALE");
+    const last = sk ? null : await getLast(cache, cacheUrl, ttl, WEB_HEADERS);
+    if (last) return last;
     return new Response("{\"code\":\"ERROR\",\"message\":\"upstream fetch failed\"}", { status: 502, headers });
   }
   // allowXml: XML 로만 답하는 기관(전주시 버스)은 XML 도 그대로 저장·전달
@@ -414,12 +451,16 @@ async function cachedJson(request, env, ctx, cacheUrl, upstream, ttl, ok, extraH
     if (quota && env.DB) ctx.waitUntil(noteQuota(env, upstream, body));
     const stale = sk ? await getStored(env.DB, sk, 30 * DAY_MS) : null;
     if (stale) return storedResponse(stale, "STALE");
+    const last = sk ? null : await getLast(cache, cacheUrl, ttl, WEB_HEADERS);
+    if (last) return last;
     // 하루 한도 초과는 XML 로 와서 예전엔 "upstream 200" 만 보냈음 → 웹이 "밤 12시 뒤" 안내를 하도록 이름을 그대로 (site/js/core.js tryLater)
     if (quota) return new Response("{\"code\":\"LIMITED_NUMBER_OF_SERVICE\",\"message\":\"daily quota exceeded\"}", { status: 502, headers });
     return new Response(json ? body : "{\"code\":\"ERROR\",\"message\":\"upstream " + res.status + "\"}", { status: 502, headers });
   }
   const stored = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + ttl } });
   ctx.waitUntil(cache.put(key, stored.clone()));
+  // 하루씩 두는 것은 D1 에 지난 자료가 있으니 그보다 짧은 것만
+  if (!sk) ctx.waitUntil(putLast(cache, cacheUrl, body, headers, ttl));
   if (sk) ctx.waitUntil(putStored(env.DB, sk, body));
   if (env.DB) ctx.waitUntil(clearQuota(env, upstream));
   return stored;
