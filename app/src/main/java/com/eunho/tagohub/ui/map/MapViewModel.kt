@@ -3844,9 +3844,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val sel = selected.value?.stop
         val all = if (sel != null && sel.nodeId !in stops) stops.values + sel else stops.values
+        // 노선을 보는 중이면 노선 정류장과 같은 정류장(같은 id, 또는 번호 체계가 달라 id 가 달라도 40m 안)은 빼고 노선 점 하나로
+        val onRoute = route.value?.let { located(it) }.orEmpty()
+        val routeIds = onRoute.mapTo(HashSet()) { it.nodeId }
+        fun sameAsRouteStop(id: String, lat: Double, lng: Double) = id in routeIds ||
+            onRoute.any { r -> kotlin.math.abs(r.lat!! - lat) < 0.0005 && kotlin.math.abs(r.lng!! - lng) < 0.0006 && Geo.meters(r.lat!!, r.lng!!, lat, lng) <= SAME_STOP_M }
         c.setStops(all.mapNotNull { s ->
             val lat = s.lat ?: return@mapNotNull null
             val lng = s.lng ?: return@mapNotNull null
+            if (s.nodeId != sel?.nodeId && sameAsRouteStop(s.nodeId, lat, lng)) return@mapNotNull null
             StopPin(s.nodeId, s.name, lat, lng, s.nodeId == sel?.nodeId)
         })
     }
@@ -3893,10 +3899,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         pushRoute()
     }
 
+    /** 주변 정류장이 노선 정류장과 이만큼(m) 안이면 같은 정류장으로 봄 (웹 bus.js SAME_STOP_M 과 같게) */
+    private val SAME_STOP_M = 40.0
+
     /** 노선을 그리기만 함 (지도 이동·축소 없음). 상·하행은 나란히 띄워 그리도록 방향별 선으로 나눠 넘긴다 */
     private fun pushRoute() {
         val c = canvas ?: return
         if (mapEdit.value != null) return // 지도 고치기 중엔 고치는 선만
+        pushStops()   // 노선이 바뀌면 겹치는 주변 정류장도 다시 거름
         val d = route.value
         if (d == null || d.stops.value.valueOrNull() == null) {
             c.setRoute(null, emptyList(), null)

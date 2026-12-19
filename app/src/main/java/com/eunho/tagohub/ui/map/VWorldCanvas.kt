@@ -473,13 +473,19 @@ class VWorldCanvas(
         drawStops()
     }
 
+    /** 그려 둔 정류장 점 (열쇠: id·자리·골랐는지): 지도를 옮겨 목록이 바뀌어도 같은 점은 지우지 않고 그대로 (웹 map.js 와 같게) */
+    private val stopMarks = HashMap<String, Marker>()
+
     private fun drawStops() {
-        stopLayer.clearAll()
         if (stops.none { it.selected }) popStop = null
         // 카카오맵은 지도 안 정류장 아이콘을 썼지만 브이월드 그림에는 없어서 직접 그림 (웹처럼 15단계부터, 고른 것은 늘)
         val z = zoom()
-        for (s in stops) {
-            if (z < STOP_ZOOM && !s.selected) continue
+        val shown = stops.filter { z >= STOP_ZOOM || it.selected }
+        val keyOf = { s: StopPin -> "${s.id}|${s.lat}|${s.lng}|${s.selected}|${if (s.selected) s.name else ""}" }
+        val want = shown.associateBy(keyOf)
+        stopMarks.keys.filter { it !in want }.forEach { k -> stopMarks.remove(k)?.let { stopLayer.remove(it); it.onDetach(mapView) } }
+        for ((k, s) in want) {
+            if (k in stopMarks) continue
             val at = LatLng(s.lat, s.lng)
             val d = if (s.selected) drawable("stopSel|${s.name}") { withName(busStopIcon(true), s.name, 12f).first }
                 else drawable("stop") { busStopIcon(false) }
@@ -487,6 +493,7 @@ class VWorldCanvas(
             val m = marker(at, d, 0.5f, ay, tapOr(at) { vm.onStopClick(s.id) })
             if (s.selected && popStop != s.id) { popStop = s.id; popIn(m, 0.5f, ay) }
             stopLayer.add(m)
+            stopMarks[k] = m
         }
         mapView.invalidate()
     }
@@ -946,7 +953,8 @@ class VWorldCanvas(
     }
 
     companion object {
-        private const val FRAME_MS = 66L
+        // 버스·열차 움직임 한 칸 (33ms ≈ 초당 30번: 66ms 일 때 끊겨 보였음, 사용자 보고 2026-12-20)
+        private const val FRAME_MS = 33L
         private const val GLIDE_MS = 1_200L
         private const val MIN_ZOOM = 6.0
         private const val MAX_ZOOM = 19.0
