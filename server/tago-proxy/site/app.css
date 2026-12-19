@@ -540,3 +540,35 @@ small.live { color: #1E9E5A; font-weight: 600; }
   .ob-page h2, .ob-page p, .ob-art, .ob-sheet, .ob-r, .ob-star, .ob-end, .ob-d1 { opacity: 1 !important; transform: none !important; }
   .ob-d2, .ob-d3 { stroke-dashoffset: 0; } .ob-type span:first-child { opacity: 1; }
 }
+
+/* ── 홈: 지도 앱처럼 (좁은 화면, js/home.js · js/sheet.js) ───────────
+   지도가 칸 가득, 검색창은 지도 위에 떠 있는 카드, 홈 내용은 아래에서 끌어올리는 시트 (조금·절반·전체) */
+#panel.homemap { position: relative; overflow: hidden; }
+.homemap .map-slot.home-map { position: absolute; inset: 0; height: auto; min-height: 0; border: 0; }
+.homemap .homecard { position: absolute; top: 0; left: 0; right: 0; z-index: 680; background: none; border: 0; padding: calc(10px + env(safe-area-inset-top)) 12px 0; pointer-events: none; }
+.homemap .bigsearch { pointer-events: auto; margin: 0; height: 50px; padding: 0 14px; border-radius: 14px; background: var(--surface); color: var(--muted);
+  box-shadow: 0 2px 12px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.1); transition: box-shadow .2s var(--ease-out), transform .2s var(--ease-out); }
+.homemap .bigsearch:focus-within { box-shadow: 0 4px 20px rgba(0,0,0,.18), 0 0 0 2px var(--primary); }
+.homemap .bigsearch input { padding: 0; height: 100%; font-size: 16px; }
+[data-theme="dark"] .homemap .bigsearch { background: #2A2A2D; }
+/* 지도 위 단추들: 떠 있는 검색창 아래로 */
+.homemap .home-map .leaflet-top, .homemap .home-map .locbtn, .homemap .home-map .chipbar { top: calc(70px + env(safe-area-inset-top)); }
+.homemap .home-map .trafficbtn, .homemap .home-map .layermenu { top: calc(122px + env(safe-area-inset-top)); }
+.homemap .home-map .leaflet-bottom { bottom: 180px; }
+.homemap .locbtn { border: 0; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
+.homemap .home-map .leaflet-control-zoom { border: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
+/* 시트 */
+.hsheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 670; display: flex; flex-direction: column; background: var(--bg);
+  border-radius: 20px 20px 0 0; box-shadow: 0 -2px 16px rgba(0,0,0,.12), 0 -1px 3px rgba(0,0,0,.06); will-change: transform;
+  transition: transform .46s var(--ease-out); }
+.hsheet.drag { transition: none; }
+[data-theme="dark"] .hsheet { box-shadow: 0 -2px 16px rgba(0,0,0,.5); }
+.hgrab { user-select: none; flex: none; height: 22px; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
+.hgrab i { width: 36px; height: 5px; border-radius: 3px; background: var(--line); transition: background .2s, width .2s var(--ease-out); }
+.hgrab:hover i, .hsheet.drag .hgrab i { background: var(--muted); width: 44px; }
+.hsheet > .brand { flex: none; padding: 0 16px 10px; touch-action: none; cursor: grab; user-select: none; }
+.hsheet > .brand small { display: none; }
+.hsheet > .brand svg { width: 28px; height: 28px; }
+.hsheet > .brand b { font-size: 17px; }
+.hsheet > #body { flex: 1; min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
+@media (prefers-reduced-motion: reduce) { .hsheet { transition: none; } }
