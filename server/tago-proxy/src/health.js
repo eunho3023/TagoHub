@@ -197,6 +197,8 @@ export async function healthCron(env, fetcher = fetch, retryMs = 2000) {
 
 /** 공공데이터포털 서비스 이름 (기관번호/서비스) → 사람이 읽을 이름. 없으면 서비스 이름 그대로 */
 export const QUOTA_LABELS = {
+  "B554035/oprt": "연안여객선 운항",
+  "B553077/api": "상가정보",
   "1613000/SubwayInfoService": "TAGO 지하철 정보",
   "1613000/BusRouteInfoInqireService": "TAGO 노선 정보",
   "1613000/ArvlInfoInqireService": "TAGO 버스 도착",

@@ -6,6 +6,7 @@
 // 결과는 웹·앱이 같이 쓰는 모양으로 정리해 돌려주고 Cloudflare 임시 저장에 둠. 요청한 사람은 함께 저장하지 않음
 
 import { encodeKey } from "./proxy.js";
+import { noteUse } from "./usage.js";
 
 const VWORLD = "https://api.vworld.kr/req/";
 const OPINET = "https://www.opinet.co.kr/api/aroundAll.do";
@@ -816,6 +817,8 @@ export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit
   if (limit && !(await limit())) return new Response(JSON.stringify({ error: "too many requests" }), { status: 429, headers: { ...HEADERS, "Retry-After": "60" } });
   const get = async (u, headers = {}) => {
     const res = await fetcher(u, { headers: { "User-Agent": "TagoHub", Accept: "application/json", ...headers } });
+    // 상가정보 등 공공데이터포털에 물은 수 (/w/use): 키가 든 주소 대신 경로만 넘김
+    if (env.DB && u.startsWith("https://apis.data.go.kr/")) ctx.waitUntil(noteUse(env.DB, u.slice(23).split("?")[0], "web").catch(() => false));
     if (!res.ok) throw new Error("HTTP " + res.status);
     return JSON.parse((await res.text()).trim());
   };

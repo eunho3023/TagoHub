@@ -349,6 +349,8 @@ async function relay(request, url, env, ctx) {
     return new Response("server key missing: " + e.message.replace("missing ", ""), { status: 500 });
   }
   const upstream = await upstreamFetch(target, { headers }, env);
+  // 앱이 공공데이터포털에 물은 수도 셈 (/w/use). 예전엔 웹 길(/w/dg)만 세서 앱이 쓴 한도가 안 보였음 (2026-12-18 여객선 한도 초과)
+  if (env.DB && t.host === "apis.data.go.kr") ctx.waitUntil(noteUse(env.DB, t.path, "app").catch(() => false));
   const body = await upstream.arrayBuffer();
   const text = new TextDecoder().decode(body.slice(0, 4000));
   if (env.DB && isQuotaBody(text)) ctx.waitUntil(noteQuota(env, target, text));

@@ -63,6 +63,9 @@ test("고장 확인은 정각이 아니어도 마지막 확인이 29분 지났�
 test("한도 초과 서비스 이름: 공공데이터포털 주소·경로만", () => {
   assert.equal(quotaService("https://apis.data.go.kr/1613000/SubwayInfoService/getSubwaySttnAcctoSchdulList?serviceKey=x"), "1613000/SubwayInfoService");
   assert.equal(quotaService("6410000/busrouteservice/v2/getBusRouteStationListv2"), "6410000/busrouteservice");
+  // 앱 중계(/h/)는 경로, 장소 찾기는 주소에서 키를 뺀 경로를 넘김
+  assert.equal(quotaService("/B554035/oprt-schd-info-v2/get-oprt-schd-info-v2"), "B554035/oprt");
+  assert.equal(quotaService("/B553077/api/open/sdsc2/storeListInRadius"), "B553077/api");
   assert.equal(quotaService("http://ws.bus.go.kr/api/rest/x"), null);
   assert.equal(quotaService("https://dapi.kakao.com/v2/local/search"), null);
   // 한국 자정: 11/23 16:00 UTC(= 11/24 01:00 KST) → 11/23 15:00 UTC
