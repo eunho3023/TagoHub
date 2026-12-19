@@ -215,15 +215,7 @@ private fun StationDetailBody(
             }
             Spacer(Modifier.width(10.dp))
             onRefresh?.let { com.eunho.tagohub.ui.map.RefreshButton(it) }
-            if (onFavorite != null) {
-                androidx.compose.material3.IconButton(onClick = onFavorite) {
-                    Icon(
-                        if (favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                        contentDescription = if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 넣기",
-                        tint = if (favorite) androidx.compose.ui.graphics.Color(0xFFF5B301) else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            if (onFavorite != null) com.eunho.tagohub.ui.common.FavoriteStar(favorite, onFavorite)
             Surface(onClick = onClose, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(48.dp)) {
                 Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, contentDescription = "닫기") }
             }

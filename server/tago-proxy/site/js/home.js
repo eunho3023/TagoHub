@@ -1,7 +1,7 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { bottomSheet } from "./sheet.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
-import { act, icon, note, bindInput, sectionHead, rollText } from "./ui.js";
+import { act, icon, note, bindInput, sectionHead, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import * as B from "./busdata.js";
@@ -45,7 +45,8 @@ export function render(root, _p, ctx) {
   root.innerHTML = `<div class="homecard">
       <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div>
         <button class="notipill" id="notice" title="공지사항 · 제보"><b>공지</b><span>${esc(latestNotice()?.title || "공지사항")}</span></button></div>
-      <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder="장소, 정류장 이름·번호, 버스·지하철 노선" value="${esc(st.q)}" autocomplete="off"></label>
+      <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder=" " aria-label="장소, 정류장 이름·번호, 버스·지하철 노선 검색" value="${esc(st.q)}" autocomplete="off">
+        <span class="phroll" aria-hidden="true"><span>정류장 이름이나 번호</span><span>버스 번호 (예: 102)</span><span>지하철역·장소·주소</span></span></label>
     </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div><div class="hsheet"><div class="hgrab" aria-label="목록 크기 바꾸기"><i></i></div><div id="body"></div></div>` : `<div id="body"></div>`}`;
   const body = root.querySelector("#body");
   // 좁은 화면: 지도 앱처럼 지도가 화면 가득, 검색창은 지도 위에 떠 있고, 홈 내용은 아래에서 끌어올리는 시트 (sheet.js, 2026-12-19 디자인 개편)
@@ -139,6 +140,7 @@ export function render(root, _p, ctx) {
     });
   };
   const dropRebtn = () => { rebtn?.remove(); rebtn = null; };
+  let enterKey = null;
   function paintSearch(f) {
     const my = seq, q = f.q, places = f.places || [];
     if (!st.done) {
@@ -175,6 +177,9 @@ export function render(root, _p, ctx) {
     body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장", f.stops.length)}</div>` +
       (f.at && st.tab !== "route" ? `<p class="muted chipnote">지도 가운데에서 가까운 순</p>` : "") + list;
     body.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; draw(); }));
+    // 결과가 처음 나올 때(검색어·탭이 바뀔 때)만 줄이 차례로 떠오름 (사용법 안내 2쪽처럼). 장소가 늦게 와서 다시 그릴 때는 그대로
+    const ek = q + "|" + st.tab + "|" + (st.tab === "place" ? f.places != null : 1);
+    if (ek !== enterKey) { enterKey = ek; staggerIn(body.querySelector(".list")); }
     bindRows(f, st.tab === "place" ? places.slice(0, 15) : [], st.tab === "stop" ? f.stops.slice(0, 60) : [], my);
     SearchPins.set(pins, (d) => { const [, k, i] = d.id.split(":"); if (k === "p") openPlace(places[+i]); else openStop(f.stops[+i]); });
     // 결과가 보이게 지도를 맞춤 (탭·결과가 바뀔 때 한 번). 지도 가운데 15km 안 결과가 있으면 그것만 (멀리 같은 이름까지 넣으면 나라 전체로 멀어짐)

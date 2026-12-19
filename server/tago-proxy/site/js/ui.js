@@ -88,12 +88,18 @@ export function icon(name, size = 22) {
   return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
 }
 
+// 즐겨찾기를 막 켠 별: 다음에 그릴 때 한 번 튀며 켜짐 (사용법 안내 4쪽처럼)
+let starPop = false;
+const STAR = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" stroke-linejoin="round"/></svg>';
+
 /** 위쪽 머리띠 (흰 바탕, 아래 가는 선) */
 export function header(title, sub, { back = false, action = null, star = null } = {}) {
+  const pop = star && star.on && starPop;
+  if (star) starPop = false;
   return `<header class="bar">
     ${back ? `<button class="bar-back" ${act(() => history.back())} aria-label="뒤로">${icon("back", 24)}</button>` : ""}
     <div class="bar-title"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>
-    ${star ? `<button class="bar-star ${star.on ? "on" : ""}" ${act(star.toggle)} aria-label="즐겨찾기">${star.on ? "★" : "☆"}</button>` : ""}
+    ${star ? `<button class="bar-star${star.on ? " on" : ""}${pop ? " pop" : ""}" ${act(() => { starPop = !star.on; star.toggle(); })} aria-label="즐겨찾기" aria-pressed="${star.on}">${STAR}</button>` : ""}
     ${action ? `<button class="bar-act" ${act(action.run)}>${esc(action.label)}</button>` : ""}
   </header>`;
 }

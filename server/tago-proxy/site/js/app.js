@@ -93,6 +93,7 @@ function drawNav() {
     <span class="pill">${icon(t.icon, 22)}</span><span>${t.label}</span></button>`).join("");
 }
 
+let lastScreen = null, scrInT = 0;
 function show() {
   if (cleanup) { try { cleanup(); } catch (e) { console.error(e); } cleanup = null; }
   resetActs();
@@ -115,6 +116,14 @@ function show() {
   };
   const fn = SCREENS[name] || SCREENS[""];
   try { cleanup = fn(panel, { id, ...params }, ctx) || null; } catch (e) { console.error(e); panel.innerHTML = `<p class="note">화면을 그리지 못했어요</p>`; }
+  // 다른 화면으로 옮겼을 때만: 제목이 먼저, 내용이 뒤따라 떠오름 (사용법 안내 쪽 넘김처럼). 같은 화면을 다시 그릴 때는 그대로
+  if (name !== lastScreen) {
+    lastScreen = name;
+    if (!panel.classList.contains("homemap") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      panel.classList.remove("scr-in"); void panel.offsetWidth; panel.classList.add("scr-in");
+      clearTimeout(scrInT); scrInT = setTimeout(() => panel.classList.remove("scr-in"), 700);
+    }
+  }
   if (!mapOwned) {
     if (isWide()) { if (!keepSide) startSide(focus); }
     else { stopSide(); MapView.el.remove(); }

@@ -31,6 +31,34 @@ function loadScript(src) {
   return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); });
 }
 
+const REDUCE = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+let popSeq = 0;
+/**
+ * 새로 그린 길: 사용법 안내 3쪽처럼 출발부터 차례로 그려짐. 점선(걷기)은 살며시 나타남.
+ * 다 그린 뒤에는 원래 모양으로 돌려놓음 (지도를 확대하면 길이가 바뀌므로)
+ */
+function drawIn(polys, delay, dash) {
+  if (REDUCE()) return;
+  for (const pl of polys) {
+    const p = pl._path;
+    if (!p || typeof p.getTotalLength !== "function") continue;
+    if (dash) {
+      p.style.opacity = "0";
+      p.style.transition = `opacity .35s ease ${delay}ms`;
+      requestAnimationFrame(() => requestAnimationFrame(() => { p.style.opacity = ""; }));
+      continue;
+    }
+    const len = p.getTotalLength();
+    if (!(len > 0)) continue;
+    p.style.strokeDasharray = `${len} ${len}`;
+    p.style.strokeDashoffset = String(len);
+    p.getBoundingClientRect();
+    p.style.transition = `stroke-dashoffset ${Math.round(Math.min(900, 300 + len / 2))}ms cubic-bezier(.22,1,.36,1) ${delay}ms`;
+    p.style.strokeDashoffset = "0";
+    p.addEventListener("transitionend", () => { p.style.strokeDasharray = ""; p.style.strokeDashoffset = ""; p.style.transition = ""; }, { once: true });
+  }
+}
+
 const esc3d = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 function dotEl(d) {
@@ -75,6 +103,8 @@ function dotEl(d) {
   wrap.appendChild(dot);
   }
   if (d.label) {
+    // 이름표 달린 점(고른 정류장·검색 결과·출발·도착): 사용법 안내 1쪽처럼 톡 튀어나옴 (한 번에 여럿이면 차례로)
+    if (!REDUCE()) { wrap.classList.add("pop"); wrap.style.setProperty("--i", Math.min(popSeq++, 10)); }
     const t = document.createElement("div");
     t.className = d.labelUp ? "mdot-label up" : "mdot-label";
     t.textContent = d.label;
@@ -250,12 +280,18 @@ async function leafletImpl() {
       map.fitBounds(pts, { paddingTopLeft: [40 + covered, 100], paddingBottomRight: [110, 30] });
     },
     lines(ls) {
-      lineObjs = reconcile(lineObjs, ls, lineKey, (l) => [
-        ...(l.casing === false ? [] : [L.polyline(l.pts, { color: "#fff", weight: l.width + 4, opacity: 0.9 }).addTo(lineLayer)]),
-        L.polyline(l.pts, { color: l.color, weight: l.width, dashArray: l.dash ? "6 6" : null }).addTo(lineLayer),
-      ], (o) => o.forEach((x) => lineLayer.removeLayer(x)));
+      let n = 0;
+      lineObjs = reconcile(lineObjs, ls, lineKey, (l) => {
+        const o = [
+          ...(l.casing === false ? [] : [L.polyline(l.pts, { color: "#fff", weight: l.width + 4, opacity: 0.9 }).addTo(lineLayer)]),
+          L.polyline(l.pts, { color: l.color, weight: l.width, dashArray: l.dash ? "6 6" : null }).addTo(lineLayer),
+        ];
+        drawIn(o, Math.min(n++, 6) * 260, !!l.dash);
+        return o;
+      }, (o) => o.forEach((x) => lineLayer.removeLayer(x)));
     },
     dots(ds) {
+      popSeq = 0;
       dotObjs = reconcile(dotObjs, ds, dotKeys(),
         (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
         (o) => dotLayer.removeLayer(o),

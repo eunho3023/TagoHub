@@ -43,10 +43,11 @@ fun LiveBoard(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        // 사용법 안내의 떠 있는 카드와 같은 모양: 더 둥글게, 테두리 대신 부드러운 그림자
+        shape = RoundedCornerShape(16.dp),
         color = BoardColor.Surface,
-        border = BorderStroke(1.dp, BoardColor.Line),
-        shadowElevation = 2.dp,
+        border = if (com.eunho.tagohub.ui.theme.LocalDarkTheme.current) null else BorderStroke(0.5.dp, BoardColor.Line.copy(alpha = 0.6f)),
+        shadowElevation = 6.dp,
     ) {
         Column {
             Row(

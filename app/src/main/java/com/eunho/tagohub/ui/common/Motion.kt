@@ -29,6 +29,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import kotlinx.coroutines.delay
 
 /** 기기의 "애니메이션 제거"(개발자 옵션·접근성)가 켜져 있으면 true: 이때는 움직임 없이 바로 바뀜 */
@@ -160,3 +166,55 @@ fun RollingText(
 }
 
 private val RollEase = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * 즐겨찾기 별 (사용법 안내 4쪽처럼): 켜는 순간 작게 비틀린 별이 튀며 커지고 금색으로. 끌 때는 그냥 빈 별.
+ * 처음 그릴 때(이미 켜져 있던 별)는 움직이지 않음.
+ */
+@Composable
+fun FavoriteStar(favorite: Boolean, onClick: () -> Unit) {
+    val reduce = rememberReduceMotion()
+    val pop = remember { Animatable(1f) }
+    var first by remember { mutableStateOf(true) }
+    LaunchedEffect(favorite) {
+        if (first) { first = false; return@LaunchedEffect }
+        if (favorite && !reduce) {
+            pop.snapTo(0f)
+            pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.42f, stiffness = 380f))
+        }
+    }
+    androidx.compose.material3.IconButton(onClick = onClick) {
+        androidx.compose.material3.Icon(
+            if (favorite) androidx.compose.material.icons.Icons.Filled.Star else androidx.compose.material.icons.Icons.Outlined.StarBorder,
+            contentDescription = if (favorite) "즐겨찾기에서 빼기" else "즐겨찾기에 넣기",
+            tint = if (favorite) androidx.compose.ui.graphics.Color(0xFFFFB224) else androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.graphicsLayer {
+                val p = pop.value
+                scaleX = 0.4f + 0.6f * p; scaleY = scaleX
+                rotationZ = -40f * (1f - p).coerceAtLeast(0f)
+                alpha = (0.3f + 0.7f * p).coerceIn(0f, 1f)
+            },
+        )
+    }
+}
+
+/** 검색창 안내 글: 예시가 2.5초마다 아래에서 올라오며 바뀜 (사용법 안내 2쪽처럼). 움직임 끄기면 첫 글만 */
+@Composable
+fun RollingHint(hints: List<String>, color: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+    val reduce = rememberReduceMotion()
+    var at by remember { mutableIntStateOf(0) }
+    LaunchedEffect(hints, reduce) {
+        if (reduce || hints.size < 2) return@LaunchedEffect
+        while (true) { delay(2500); at = (at + 1) % hints.size }
+    }
+    androidx.compose.animation.AnimatedContent(
+        hints.getOrElse(at) { "" }, modifier,
+        transitionSpec = {
+            (androidx.compose.animation.slideInVertically(tween(320, easing = FastOutSlowInEasing)) { it / 2 } + androidx.compose.animation.fadeIn(tween(240))) togetherWith
+                (androidx.compose.animation.slideOutVertically(tween(260)) { -it / 2 } + androidx.compose.animation.fadeOut(tween(180)))
+        },
+        label = "hint",
+    ) { h ->
+        androidx.compose.material3.Text(h, fontSize = 16.sp, color = color, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
+}
