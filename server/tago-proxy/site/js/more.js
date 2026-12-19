@@ -1,4 +1,5 @@
 // 대중교통 탭(수단 칩), 길찾기 탭, 설정, 공지사항.
+import { showOnboarding } from "./onboard.js";
 import { BASE, getText, getJson, esc } from "./core.js";
 import { act, header, chips, note, sectionHead } from "./ui.js";
 import { go } from "./nav.js";
@@ -73,7 +74,8 @@ export function settings(root) {
     root.innerHTML = header("설정") + sectionHead("화면 모드") +
       `<div class="seg">${[["auto", "기기 설정"], ["light", "밝게"], ["dark", "어둡게"]].map(([m, l]) => `<button class="${Theme.mode === m ? "on" : ""}" ${act(() => { Theme.set(m); draw(); })}>${l}</button>`).join("")}</div>` +
       sectionHead("정보") +
-      `<div class="list"><button class="row" ${act(() => go("notices"))}><b class="grow">공지사항</b></button>
+      `<div class="list"><button class="row" ${act(() => showOnboarding())}><span class="grow"><b>사용법 보기</b><small>처음 열었을 때 나온 안내를 다시 봐요</small></span></button>
+       <button class="row" ${act(() => go("notices"))}><b class="grow">공지사항</b></button>
        <button class="row" ${act(() => go("report"))}><span class="grow"><b>앱 제보</b><small>불편한 점이나 틀린 정보를 알려 주세요</small></span></button></div>` +
       accountHtml() +
       // 자료 연결 상태는 관리자만 (일반 사용자에게는 필요 없는 정보)

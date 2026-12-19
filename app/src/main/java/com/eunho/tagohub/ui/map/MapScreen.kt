@@ -319,7 +319,9 @@ fun MapScreen(
         onDispose { lifecycle.removeObserver(obs); stop(); compass.stop() }
     }
 
-    if (showLocationWhy) {
+    // 처음 사용 안내를 보는 동안은 묻지 않음: 안내를 닫으면 그때 (ui/common/Onboarding.kt)
+    val onboarding by com.eunho.tagohub.ui.common.Onboarding.show.collectAsStateWithLifecycle()
+    if (showLocationWhy && !onboarding) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showLocationWhy = false },
             title = { Text("내 위치를 사용할게요") },
