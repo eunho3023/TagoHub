@@ -718,6 +718,16 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .bar-star svg { fill: none; stroke: var(--muted); stroke-width: 1.8; transition: fill .2s, stroke .2s; }
 .bar-star.on svg { fill: #FFB224; stroke: #FFB224; }
 .bar-star.pop svg { animation: obstar2 .6s var(--ease-pop) both; }
+/* 노선 화면 정류장 줄: 이름 아래 정류장 번호·첫차~막차, 오는 버스 (빨강), 오른쪽 즐겨찾기 별 (2026-12-21 네이버·카카오처럼) */
+.rinfo { display: flex; flex-direction: column; align-items: stretch; gap: 1px; min-width: 0; padding: 6px 0; text-align: left; }
+.rinfo .rname { display: block; padding: 0; }
+.rsub { display: flex; align-items: center; gap: 3px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.rsub svg { flex: none; }
+.reta { color: var(--soon); font-size: 12.5px; }
+.reta b { font-weight: 800; }
+.rstar { flex: none; display: flex; align-items: center; padding: 4px; }
+.rstar svg { width: 22px; height: 22px; fill: none; stroke: var(--muted); stroke-width: 1.6; opacity: .7; transition: fill .2s, stroke .2s; }
+.rstar.on svg { fill: #FFB224; stroke: #FFB224; opacity: 1; }
 @keyframes obstar2 { from { transform: scale(.4) rotate(-40deg); opacity: .3; } to { transform: none; opacity: 1; } }
 
 .card, .livecard { border: 0; border-radius: 16px; box-shadow: 0 4px 18px rgba(0,0,0,.08), 0 1px 3px rgba(0,0,0,.06); }

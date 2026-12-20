@@ -90,7 +90,7 @@ export function icon(name, size = 22) {
 
 // 즐겨찾기를 막 켠 별: 다음에 그릴 때 한 번 튀며 켜짐 (사용법 안내 4쪽처럼)
 let starPop = false;
-const STAR = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" stroke-linejoin="round"/></svg>';
+export const STAR = '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" stroke-linejoin="round"/></svg>';
 
 /** 위쪽 머리띠 (흰 바탕, 아래 가는 선) */
 export function header(title, sub, { back = false, action = null, star = null } = {}) {
