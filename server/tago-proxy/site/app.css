@@ -599,6 +599,13 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .hsheet > .brand b { font-size: 17px; }
 .hsheet > #body { flex: 1; min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
 @media (prefers-reduced-motion: reduce) { .hsheet { transition: none; } }
+/* 폰 노선 화면: 지도가 칸 가득, 노선 이름·운행 줄·정류장 목록은 시트 (js/bus.js routeScreen, 2026-12-21 네이버·카카오 노선 화면처럼) */
+#panel.routemap { position: relative; overflow: hidden; }
+.routemap > .map-slot { position: absolute; inset: 0; height: auto; min-height: 0; border: 0; }
+.rsheet { background: var(--surface); z-index: 1001; }
+.rsheet > header.bar { position: static; background: none; color: var(--text); border-bottom: 1px solid var(--line); padding: 0 16px 10px; touch-action: none; user-select: none; cursor: grab; }
+.rsheet > .under-map { flex: 1; min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
+.routemap .map-slot .side-card { bottom: calc(50% + 8px); }
 
 /* ── 정류장·노선 화면 움직임 (디자인 개편 3단계, ui.js skeleton·rollText·staggerIn) ── */
 /* 불러오는 동안 빈 틀: 회색 모양 위로 밝은 띠가 지나감 */
@@ -628,12 +635,9 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .under-map.rfix > * { flex: none; }
 .under-map.rfix > .rlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .under-map.rfix .rtimes .tt { max-height: 22vh; overflow-y: auto; }
-/* 폰에서 지도(42vh)+운행 줄+단추들이 화면을 다 차지해 정류장 목록이 안 보였음 (2026-12-21 사용자 화면):
-   단추는 한 줄로, 지도는 아래 칸이 최소 340px(목록 약 4줄) 남을 때까지 줄어듦 (지도 최소 140px) */
-.under-map.rfix > .racts { display: flex; flex-wrap: wrap; background: var(--surface); }
-.under-map.rfix > .racts > .link.pad { width: auto; flex: none; }
-.map-slot:has(+ .under-map.rfix) { flex: 0 1 42vh; height: auto; min-height: 140px; }
-.map-slot + .under-map.rfix { flex: 1 1 0; min-height: 340px; }
+/* 노선 화면 단추들(도착 알림·노선 모양 고치기)은 한 줄로 (폰은 시트, 새로고침은 시트 머리로) */
+.under-map > .racts { display: flex; flex-wrap: wrap; background: var(--surface); }
+.under-map > .racts > .link.pad { width: auto; flex: none; }
 .under-map.rfix .rtimes .tt { max-height: 16vh; }
 @media (max-height: 520px) { .under-map.rfix { display: block; overflow-y: auto; } .under-map.rfix > .rlist { overflow: visible; } }
 .rlist .rstop { position: relative; }
