@@ -284,8 +284,12 @@ const less = (a, b) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) r
 
 const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅크", SOL: "S-OIL", RTE: "알뜰주유소", RTX: "고속도로 알뜰", NHO: "농협 알뜰", ETC: "자가상표", E1G: "E1", SKG: "SK가스" };
 /** 오피넷 반경 검색 → [{id, name, brand, price 휘발유 원, lat, lng, dist m}] (가까운 순) */
-/** 좌표 → 주소에서 브이월드를 기다리는 시간. 넘으면 SGIS 주소 (보통 브이월드는 1초 안) */
-export const WHERE_WAIT_MS = 2500;
+/**
+ * 좌표 → 주소에서 브이월드를 기다리는 시간. 넘으면 SGIS 주소 (보통 브이월드는 1초 안).
+ * 2.5초 → 4.5초 (2026-12-20): 중계가 바쁠 때 브이월드가 3~4초 걸려 SGIS 로 넘어가면 지번·우편번호·건물 이름이 빠졌음.
+ * 카드는 "지도에서 고른 곳"으로 먼저 떠서 기다리는 동안 화면이 멈추지 않음
+ */
+export const WHERE_WAIT_MS = 4500;
 
 /** SGIS 접근 토큰 (몇 시간 쓸 수 있음. 워커가 살아 있는 동안 같이 씀) */
 let sgisToken = null;
