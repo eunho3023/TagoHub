@@ -1,7 +1,7 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
 import { dataBadge, liveKind } from "./databadge.js";
 import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
-import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn } from "./ui.js";
+import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn, STAR } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
 import { Favorites, Recent, Usage } from "./store.js";
@@ -653,6 +653,7 @@ function saveArrived() {
 /** 정류장 화면이 마지막으로 받은 도착 (정류장 id → {stop, list, at}): 그 정류장에서 연 노선 화면 머리줄을 같은 시간으로 */
 const STOP_LIVE = new Map();
 export function routeScreen(root, p, ctx) {
+  let depFL = null;   // 공식 배차시간표의 오늘 첫·막 출발 (분)
   let r = null, pos = null, road = null, snapped = null, alive = true, fitted = false, focusSeq = null, linesOf = null, refreshing = false;
   // 지도에서 방금 받은 이 노선 버스 위치가 있으면 처음부터 그것으로 (노선 정보를 받는 동안에도 "받는 중..." 대신, 사용자 보고 2026-12-09)
   { const seen = B.recentPositions(p.id); if (seen) pos = { ...seen.got, at: seen.at }; }
@@ -861,9 +862,16 @@ export function routeScreen(root, p, ctx) {
     // 맞추기 전에 표시: fit 이 moveend 를 바로 부르면 drawMap 이 다시 불려 끝없이 맞추던 것(호출 스택 넘침)을 막음
     if (!fitted && pts.length) { fitted = true; MapView.fit(pts); }
   };
+  /** 정류장을 자료 조각에서 찾고, 없으면 노선 자료로 만듦 (전주 등) */
+  const stopOf = async (st) => (await B.stopAt(st.id, st.lat, st.lng).catch(() => null)) || { id: st.id, name: st.name, lat: st.lat, lng: st.lng, no: st.no || null, city: r.city, routes: [] };
+  const favOn = (st) => !!st.id && Favorites.stops.items.some((x) => B.legacyId(x.id) === B.legacyId(st.id));
   const drawList = () => {
     if (!r || !alive) return;
     const color = busColor(r.type);
+    // 정류장마다 첫차~막차·오는 버스 (공식 배차시간표를 받았으면 그 첫·막 출발, 아니면 노선 요약의 첫차·막차)
+    const fl0 = depFL || (r.sum ? [clockMinutes(r.sum.first), clockMinutes(r.sum.last)] : null);
+    const fl = fl0 && fl0[0] != null ? [fl0[0], fl0[1] != null && fl0[1] < fl0[0] ? fl0[1] + 1440 : fl0[1]] : null;
+    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl);
     const at = B.busAtStops(r.stops, pos?.buses || []);
     const status = !pos ? "버스 위치를 받는 중..." : pos.stale ? `연결이 불안정해요 · ${Math.max(1, Math.round((Date.now() - pos.at) / 60000))}분 전에 받은 위치예요 (다시 받는 중)` : refreshing && pos.state !== "ok" ? "버스 위치를 다시 받는 중..." : pos.state === "unsupported" ? "이 노선의 실시간 버스 위치는 웹 버전에서 볼 수 없어요" :
       pos.state === "failed" ? "버스 위치를 받지 못했어요" : pos.buses.length ? `운행 중 ${pos.buses.length}대 · 15초마다 새로` :
@@ -918,14 +926,21 @@ export function routeScreen(root, p, ctx) {
       return turn + `<div class="rstop" data-i="${i}">
         <button class="dotbtn" ${act(() => { if (st.lat != null) { const xy = snapped?.full[i]?.pt || [st.lat, st.lng]; focusSeq = st.seq; MapView.view(xy[0], xy[1], 17); drawMap(); } })}>
           <span class="rdot ${buses.length ? "bus" : ""}" style="--c:${color}"></span></button>
-        <button class="grow rname ${here ? "here" : ""}" ${act(async () => {
+        <button class="grow rinfo" ${act(async () => {
           if (!st.id || st.lat == null) return;
-          // 자료 조각에서 찾고, 없으면 노선 자료로 정류장을 만들어 엶 (전주 등)
-          const s2 = (await B.stopAt(st.id, st.lat, st.lng).catch(() => null)) || { id: st.id, name: st.name, lat: st.lat, lng: st.lng, no: st.no || null, city: r.city, routes: [] };
+          const s2 = await stopOf(st);
           remember(s2); go("stop", s2.id, stopParams(s2));
-        })}>${esc(st.name)}</button>
+        })}><span class="rname ${here ? "here" : ""}">${esc(st.name)}</span>${(() => {
+          const x = rowInfo[i], sub = [st.no ? esc(st.no) : "", x.times ? `${icon("clock", 12)} ${x.times}` : ""].filter(Boolean).join(" · ");
+          return (sub ? `<small class="rsub">${sub}</small>` : "") +
+            (x.eta.length ? `<small class="reta">${x.eta.map((a) => `<b>${a.m < 1 ? "곧 도착" : Math.ceil(a.m) + "분"}</b> ${a.n}정류장`).join(", ")}</small>` : "");
+        })()}</button>
         ${buses.length ? `<span class="plate" style="background:${color}">${esc(buses.map((b) => (busLabel(b) || "버스") + (b.crowd ? " · " + b.crowd : "")).join(", "))}</span>` : ""}
         ${Alight.supported && st.lat != null ? `<button class="mini ${alightOn ? "on" : ""}" ${act(() => { alightOn ? Alight.stop() : Alight.start(st.name, st.lat, st.lng); drawList(); })}>${alightOn ? "알림 끄기" : "내릴 곳"}</button>` : ""}
+        ${st.id && st.lat != null ? `<button class="rstar ${favOn(st) ? "on" : ""}" aria-label="${esc(st.name)} 즐겨찾기" aria-pressed="${favOn(st)}" ${act(async () => {
+          if (favOn(st)) Favorites.stops.remove((x) => B.legacyId(x.id) === B.legacyId(st.id)); else Favorites.toggleStop(await stopOf(st));
+          drawList();
+        })}>${STAR}</button>` : ""}
       </div>`;
     }).join("");
     placeBuses(at, color);
@@ -1006,7 +1021,10 @@ export function routeScreen(root, p, ctx) {
     B.routeDeps(r.id, r.no !== "노선" ? r.no : p.no).then((deps) => {
       const el = alive && root.querySelector("#rtimes");
       const list = B.todayDeps(deps);
-      if (!el || !list.length) return;
+      if (!list.length) return;
+      depFL = [Math.min(...list), Math.max(...list)];
+      drawList();
+      if (!el) return;
       const sn = seoulNow(), now = sn.h * 60 + sn.mi;
       const hm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
       el.innerHTML = `<details class="rtimes"><summary>오늘 기점 출발 시각 ${list.length}회 · ${esc(deps.source || "공식 배차시간표")}</summary><div class="tt">${list.map((m) => `<span class="${m < now ? "past" : ""}">${hm(m)}</span>`).join("")}</div></details>`;
@@ -1095,6 +1113,7 @@ export function routeScreen(root, p, ctx) {
 import { stopsMap, nearbyMarks, openStation, stationAt, BUS_STOP_COLOR } from "./app.js";
 import { thinDots } from "./mapdiff.js";
 import { bottomSheet } from "./sheet.js";
+import { stopRowInfo, clockMinutes } from "./routerows.js";
 export function mapTab(root, p, ctx) {
   const focus = p.lat ? { id: p.id, lat: +p.lat, lng: +p.lng } : null;
   if (ctx.wide) {
