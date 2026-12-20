@@ -1,4 +1,5 @@
 // 지하철: 역 찾기(국토교통부), 역 화면(서울 실시간 도착·시간표·혼잡도·시설), 서울 지하철 노선도 그림.
+import { dataBadge, liveKind } from "./databadge.js";
 import { BASE, getText, xmlRows, esc, seoulNow, isoDay, scheduleDay, pad2, subwayColor, livePoll, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -278,8 +279,8 @@ export function stationScreen(root, p) {
   };
   function liveHtml() {
     // 서울 밖 역은 실시간 도착 자료가 없음: 기다리게 하지 말고 처음부터 알림 (2026-12-20)
-    if (!realtime) return note("이 역은 실시간 도착 없이 시간표만 제공돼요. 아래는 시간표 기준이에요");
-    let h = `<div class="shead live">실시간 도착 <button class="link" ${act(() => { if (!poll) return; live = undefined; liveFailed = false; draw(); poll.now(); })}>↻ 새로고침</button></div>`;
+    if (!realtime) return `<p class="dbrow">${dataBadge("sched")}</p>` + note("이 역은 실시간 도착 없이 시간표만 제공돼요. 아래는 시간표 기준이에요");
+    let h = `<div class="shead live">실시간 도착 ${live && live.length && liveAt ? dataBadge(liveKind(liveAt), liveAt) : ""} <button class="link" ${act(() => { if (!poll) return; live = undefined; liveFailed = false; draw(); poll.now(); })}>↻ 새로고침</button></div>`;
     if (liveFailed) return h + note("실시간 도착을 받지 못했어요. " + tryLater());
     if (live === undefined) return h + note("실시간 도착을 불러오는 중...");
     if (!live || !live.length) return h + note("지금 실시간 도착 정보가 없어요");
@@ -477,7 +478,7 @@ export function lineScreen(root, p, ctx) {
     const st = root.querySelector("#status"), list = root.querySelector("#stops");
     if (!st || !list) return;
     const n = trains ? trains.length : 0;
-    st.innerHTML = `<b>${esc(failed && !trains ? "열차 위치를 받지 못했어요" : !trains ? "열차 위치를 받는 중..." : n ? `운행 중 ${n}대 · 10초마다 새로 (${Math.max(0, Math.round((Date.now() - gotAt) / 1000))}초 전)` : "지금 운행 중인 열차가 없어요")}</b>` +
+    st.innerHTML = (trains && n ? dataBadge(failed ? "late" : liveKind(gotAt), gotAt) : "") + `<b>${esc(failed && !trains ? "열차 위치를 받지 못했어요" : !trains ? "열차 위치를 받는 중..." : n ? `운행 중 ${n}대 · 10초마다 새로 (${Math.max(0, Math.round((Date.now() - gotAt) / 1000))}초 전)` : "지금 운행 중인 열차가 없어요")}</b>` +
       `<small>${esc(`역 ${L.stations.length}개 · 실시간 위치는 서울 열린데이터광장 자료예요`)}</small>`;
     const by = new Map();
     (trains || []).forEach((t) => { if (!by.has(t.at)) by.set(t.at, []); by.get(t.at).push(t); });
@@ -557,7 +558,7 @@ function metroLineScreen(root, p, ctx) {
     if (!L || !alive) return;
     const st = root.querySelector("#status"), list = root.querySelector("#stops");
     if (!st || !list) return;
-    st.innerHTML = `<b>${esc(trains.length ? `운행 중 ${trains.length}대 (시간표 기준)` : "지금 시간표상 운행 중인 열차가 없어요")}</b>` +
+    st.innerHTML = dataBadge("sched") + `<b>${esc(trains.length ? `운행 중 ${trains.length}대 (시간표 기준)` : "지금 시간표상 운행 중인 열차가 없어요")}</b>` +
       `<small>${esc(`역 ${L.stations.length}개 · 실시간 위치가 아니라 시간표로 계산한 자리예요 (지연은 반영 안 됨, 공휴일은 요일 기준)`)}</small>`;
     const by = new Map();
     trains.forEach((t) => { if (!by.has(t.at)) by.set(t.at, []); by.get(t.at).push(t); });

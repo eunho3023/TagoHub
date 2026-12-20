@@ -1,6 +1,7 @@
 // 지도에서 누른 열차를 대중교통 › 기차 탭에서 보여 줌 (사용자 요청 2026-12-08: "기차 누르면 기차 탭으로 넘어가서 뜨게").
 // topis.js 가 열차를 고르면 여기에 넣고 탭으로 옮기고, trips.js 기차 화면이 위에 그림.
 import { esc } from "./core.js";
+import { dataBadge } from "./databadge.js";
 
 let picked = null;
 /**
@@ -28,7 +29,7 @@ export function trainCardHtml(x, act = null) {
     : x.userLate ? "실시간이 아니에요. 계획 시각에 직접 고친 오늘 지연을 더한 자리예요 (이 기기에만, 오늘 하루)."
     : x.avgLate ? "실시간이 아니에요. 계획 시각에 이 열차의 최근 2주 평균 지연을 더한 자리예요 (오늘 늦거나 빠르면 아래에서 고칠 수 있어요)."
     : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요.";
-  return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}${act ? lateCtlHtml(x.lateCtl, act) : ""}${list}<small>${src}</small></div>`;
+  return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}${act ? lateCtlHtml(x.lateCtl, act) : ""}${list}<small>${dataBadge(x.live ? "live" : x.userLate || x.avgLate ? "est" : "sched")} ${src}</small></div>`;
 }
 
 /** 지연을 고칠 역 (열차 카드 정차역을 눌러 고름, 기본은 다음 역) */

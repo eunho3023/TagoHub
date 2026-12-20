@@ -1,4 +1,5 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
+import { dataBadge, liveKind } from "./databadge.js";
 import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -280,7 +281,7 @@ export function stopScreen(root, p) {
       back: true,
       star: { on: Favorites.hasStop(stop), toggle: () => { Favorites.toggleStop(stop); draw(); } },
       action: isWide() ? null : { label: "위치", run: () => go("map", stop.id, { lat: stop.lat, lng: stop.lng }) },
-    }) + (status && both ? note(status) : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
+    }) + (status && both ? note(status) : "") + (both && live && live.state === "ok" && live.at ? `<p class="dbrow">${dataBadge(liveKind(live.at), live.at)}</p>` : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
       const ends = endsOf(r);
       return `<button class="row route" ${act(() => go("route", r.id, { from: stop.id, city: r.city || (/^\d+$/.test(stop.city) ? stop.city : null), no: r.no, type: r.type }))}>
         <span class="grow">${r.type ? `<span class="badge rtype" style="background:${busColor(r.type)}">${esc(String(r.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(r.type)}">${esc(r.no)}</span><small>${esc(ends)}</small></span>
@@ -852,7 +853,9 @@ export function routeScreen(root, p, ctx) {
       if (sp.gap) parts.push(`${r.stops[sp.gap.i].name} → ${r.stops[sp.gap.j].name} 약 ${Math.round(sp.gap.min)}분 버스 없음`);
       spacing = parts.join(" · ");
     }
-    root.querySelector("#status").innerHTML = `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
+    // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선이면 추정 위치, 아니면 실시간 (받은 때와 함께)
+    const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "est" : liveKind(pos.at)) : null;
+    root.querySelector("#status").innerHTML = (kind ? dataBadge(kind, pos.at) : "") + `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
       (shapeMissing ? `<small>노선 길 모양을 아직 받지 못해 지도에는 정류장 사이를 곧게 이었어요. 잠시 뒤 다시 받아요</small>` : "");
     list.innerHTML = r.stops.map((st, i) => {
       const turn = i > 0 && st.upDown && r.stops[i - 1].upDown && st.upDown !== r.stops[i - 1].upDown ? `<div class="turn">회차</div>` : "";
