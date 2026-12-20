@@ -34,7 +34,39 @@ object Amenity {
         // 기업은행 지점: 기업은행_영업점 정보조회 + 브이월드 좌표 (pipeline/build_ibk_branches.py, 2026-12-02)
         "amenity_ibk" to Kind("ibk", "기", 0xFF0B5BAB.toInt()),
     )
-    val LAYERS: Set<String> get() = KINDS.keys
+    /**
+     * 지도 층에서 빼고 지도에서 고른 곳 카드에만 보이는 종류 (2026-12-20 사용자 "휠체어나 정비소도 주소에 보여주고 레이어 지워줘", 웹 amenity.js CARD_KINDS 와 같음).
+     * 예전에 켜 둔 저장값도 LAYERS 에 없어서 그려지지 않음
+     */
+    val CARD = setOf("amenity_wheel", "amenity_repair")
+    val CARD_NAMES = mapOf("amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비")
+    const val CARD_NEAR_M = 60
+    const val CARD_PER_KIND = 3
+    val LAYERS: Set<String> get() = KINDS.keys - CARD
+
+    /** 카드에 보이는 둘레 한 곳: 종류(층 id)·이름·설명(충전기는 자리, 정비소는 전화)·거리 m */
+    data class Near(val layer: String, val name: String, val desc: String, val m: Int)
+
+    /** [list] (층 id, 곳) 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 (가까운 순) */
+    fun nearOf(list: List<Pair<String, Place>>, lat: Double, lng: Double, maxM: Int = CARD_NEAR_M, per: Int = CARD_PER_KIND): List<Near> {
+        val cos = kotlin.math.cos(Math.toRadians(lat))
+        val count = HashMap<String, Int>()
+        return list.map { (layer, p) -> Triple(layer, p, kotlin.math.round(hypot((p.lat - lat) * 110540, (p.lng - lng) * 111320 * cos)).toInt()) }
+            .filter { it.third <= maxM }.sortedBy { it.third }
+            .filter { (layer) -> count.merge(layer, 1, Int::plus)!! <= per }
+            .map { (layer, p, m) ->
+                // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
+                val raw = if (layer == "amenity_repair") p.lines.getOrNull(1) else p.lines.firstOrNull()
+                Near(layer, p.name, raw.orEmpty().split(" · ").filter { it.isNotBlank() && it != p.name }.joinToString(" · "), m)
+            }
+    }
+
+    /** 지도에서 고른 곳 둘레의 카드 종류 (전동휠체어 충전기·정비소) */
+    suspend fun cardNear(lat: Double, lng: Double): List<Near> = coroutineScope {
+        val d = CARD_NEAR_M / 110540.0
+        val got = CARD.map { layer -> async { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3).map { layer to it } } }.awaitAll().flatten()
+        nearOf(got, lat, lng)
+    }
 
     /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
     private const val MAX = 150
@@ -81,7 +113,14 @@ object Amenity {
     }
 
     /** 화면 범위의 한 종류 점 */
-    suspend fun features(layer: String, s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> = coroutineScope {
+    suspend fun features(layer: String, s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
+        val cla = (s + n) / 2
+        val clo = (w + e) / 2
+        return places(layer, s, w, n, e).sortedBy { hypot(it.lat - cla, (it.lng - clo) * 0.8) }.take(MAX).map { feature(layer, it) }
+    }
+
+    /** 화면 범위의 한 종류 곳 (있는 칸만 받고, 받은 칸은 기억) */
+    private suspend fun places(layer: String, s: Double, w: Double, n: Double, e: Double): List<Place> = coroutineScope {
         val kind = KINDS[layer]?.key ?: return@coroutineScope emptyList()
         val have = lock.withLock {
             indexes[kind] ?: get("amenity/$kind/index.json")?.let { body ->
@@ -96,9 +135,6 @@ object Amenity {
                 lock.withLock { tiles[key] } ?: parseTile(layer, t, get("amenity/$key.json")).also { got -> if (got.isNotEmpty()) lock.withLock { tiles[key] = got } }
             }
         }.awaitAll().flatten()
-        val cla = (s + n) / 2
-        val clo = (w + e) / 2
         places.filter { it.lat in s..n && it.lng in w..e }
-            .sortedBy { hypot(it.lat - cla, (it.lng - clo) * 0.8) }.take(MAX).map { feature(layer, it) }
     }
 }

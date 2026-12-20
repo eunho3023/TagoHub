@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PLACE_KINDS, placeTilesIn, placeList, placeDots } from "../site/js/amenity.js";
+import { PLACE_KINDS, placeTilesIn, placeList, placeDots, nearOf, CARD_KINDS } from "../site/js/amenity.js";
 import { KINDS, placeRow, placeTile, span } from "../../../pipeline/build_amenities.mjs";
 
 test("편의시설 칸: 0.2도, 가운데 칸부터", () => {
@@ -52,4 +52,11 @@ test("일방통행(시작점·방향)·횡단보도(신호등 등)", async () =>
     ["보광로60길 일방통행", 37.534116, 126.995378, "서쪽으로 한 방향 · 길이 128m · 폭 6m · 1차로", "02-2199-7755"]);
   assert.deepEqual(placeRow("crosswalk", { ROAD_NM: "발안로", LATITUDE: "37.146235", LONGITUDE: "127.052512", TFCLGHT_YN: "Y", SOND_SGNGNR_YN: "Y", CARTRK_CO: "2", ET: "7", GREEN_SGNGNR_TIME: "30" }),
     ["발안로 횡단보도", 37.146235, 127.052512, "보행자 신호등 · 음향신호기", "2차로 · 길이 7m · 녹색 30초"]);
+});
+
+test("카드 종류(전동휠체어 충전기·정비소): 60m 안, 종류마다 가까운 3곳, (2026-12-20)", () => {
+  const at = (kind, name, dm) => ({ kind, name, lat: 37.5 + dm / 110540, lng: 127, lines: ["1층 현관", "02-000-0000"] });
+  const list = [at("wheel", "먼 곳", 80), at("wheel", "가", 10), at("repair", "정비", 30), at("wheel", "나", 20), at("wheel", "다", 40), at("wheel", "라", 50)];
+  assert.deepEqual(nearOf(list, 37.5, 127).map((x) => [x.kind, x.name, x.m]), [["wheel", "가", 10], ["wheel", "나", 20], ["repair", "정비", 30], ["wheel", "다", 40]]);
+  assert.deepEqual(CARD_KINDS, ["wheel", "repair"]);
 });

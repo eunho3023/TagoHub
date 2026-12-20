@@ -14,9 +14,11 @@ class WhereDetailTest {
         assertEquals("(지번) 효자동2가 1325 · (우) 55065", PublicGeo.Where(road, null, road, lot, "55065").detail())
     }
 
-    /** 이름이 건물·장소 이름이면 도로명 줄도 */
+    /** 이름이 건물·장소 이름이면 도로명 · 지번 · 우편번호를 한 줄로 (도로명 끝 괄호는 뺌) */
     @Test fun buildingName() {
-        assertEquals("$road\n(지번) 효자동2가 1325 · (우) 55065", PublicGeo.Where("전북특별자치도교육청", null, road, lot, "55065").detail())
+        assertEquals("전북특별자치도 전주시 완산구 홍산로 111 · (지번) 효자동2가 1325 · (우) 55065", PublicGeo.Where("전북특별자치도교육청", null, road, lot, "55065").detail())
+        // 괄호만 다른 같은 주소는 다시 쓰지 않음
+        assertEquals("(지번) 효자동2가 1325", PublicGeo.Where("전북특별자치도 전주시 완산구 홍산로 111", null, road, lot, null).detail())
     }
 
     /** 도로명이 없는 땅(지번이 이름)이면 우편번호만, 아무것도 없으면 null */

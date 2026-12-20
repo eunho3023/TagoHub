@@ -6,6 +6,8 @@ import { go, isWide, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
 import { hereStores, shopsHtml } from "./stores.js";
+import { addrLine } from "./addrline.js";
+import { cardPlacesNear, CARD_NAMES } from "./amenity.js";
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
@@ -498,13 +500,6 @@ pickCard.className = "side-card pick-card";
 pickCard.style.zIndex = "650";
 for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "contextmenu", "click"]) pickCard.addEventListener(ev, (e) => e.stopPropagation());
 let pickSeq = 0;
-/** 지번 주소에서 도로명 주소와 같은 앞부분(시·도 시·군·구)을 뺌: "전북특별자치도 전주시 완산구 효자동2가 1325" → "효자동2가 1325" */
-function shortLot(lot, ref) {
-  const a = String(lot).trim().split(/\s+/), b = String(ref || "").trim().split(/\s+/);
-  let i = 0;
-  while (i < a.length - 2 && a[i] === b[i]) i++;
-  return a.slice(i).join(" ");
-}
 MapView.onContext((ll) => {
   const my = ++pickSeq;
   const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
@@ -530,6 +525,9 @@ MapView.onContext((ll) => {
   // 학원·유치원도 들어 있어 "가게" 대신 "입주"로 씀 (2026-12-17 사용자)
   let here = null;
   const shops = hereStores(place.lat, place.lng).then((r) => { here = r; });
+  // 둘레 전동휠체어 충전기·자동차 정비소 (레이어 대신 카드에, amenity.js CARD_KINDS, 2026-12-20 사용자)
+  let near = [];
+  const nearby = cardPlacesNear(place.lat, place.lng).then((v) => { near = v; }).catch(() => {});
   const fill = () => {
     if (my !== pickSeq) return;
     // 상가정보 가게 + 상가정보에 없는 그 주소의 기관·시설 (교육청·어린이집·은행 지점, 2026-12-17)
@@ -540,9 +538,14 @@ MapView.onContext((ll) => {
       if (here.building) place.name = here.building; else if (!named) place.name = here.address;
     }
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
-    const extra = [lot && lot !== place.name && lot !== place.address ? "(지번) " + shortLot(lot, place.address || place.name) : "", zip ? "(우) " + zip : ""].filter(Boolean).join(" · ");
-    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>` +
-      (extra ? `<small class="lot">${esc(extra)}</small>` : "") + `${shopsHtml(list, title)}</div>` +
+    // 도로명 · (지번) · (우) 를 한 줄로 (예전엔 도로명 줄과 지번 줄이 따로, 2026-12-20 사용자)
+    const line = addrLine(place.name, place.address, lot, zip);
+    // 휠체어 충전기는 자리 설명(예: 1층 현관 · 동시 2대), 정비소는 전화. 15m 넘으면 거리
+    // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
+    const desc = (x) => String((x.kind === "repair" ? x.lines[1] : x.lines[0]) || "").split(" · ").filter((s) => s && s !== x.name).join(" · ");
+    const nearHtml = near.map((x) => `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}</small>`).join("");
+    pickCard.innerHTML = `<div><b>${esc(place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}` +
+      nearHtml + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;
@@ -558,6 +561,7 @@ MapView.onContext((ll) => {
   quickly.then(fill);
   naming.then(fill);
   shops.then(fill);
+  nearby.then(fill);
 });
 // 다른 화면으로 가면 고르기 카드는 닫음
 window.addEventListener("hashchange", () => { pickSeq++; pickCard.style.display = "none"; });
