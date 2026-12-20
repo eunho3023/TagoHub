@@ -1,0 +1,30 @@
+# 집 노트북 감시: 국내 중계·자료 갱신(자체 러너)이 멈추면 GitHub 이슈로 알림, 돌아오면 이슈를 닫음 (.github/scripts/home-pc-watch.sh)
+# 실행 위치: GitHub 서버 (노트북이 꺼져도 돎). 비밀값 필요 없음 (기본 GITHUB_TOKEN 으로 실행 기록 읽기·이슈 쓰기)
+# 알림 받는 법: 저장소 주인은 새 이슈를 이메일·GitHub 앱으로 받음 (github.com/settings/notifications 의 Watching)
+name: 집 노트북 감시
+
+on:
+  schedule:
+    - cron: "17,47 * * * *"   # 30분마다 (GitHub 는 몇 분 늦게 시작할 수 있음)
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: home-pc-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: 중계·자료 갱신 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/home-pc-watch.sh

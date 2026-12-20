@@ -73,6 +73,21 @@ internal fun hideDuplicateNumbers(rows: List<StopRouteRow>): List<StopRouteRow> 
     return rows.filter { r -> r.routeNo !in liveNumbers || r.arrivals.isEmpty() || r.arrivals.any { !it.estimated } }
 }
 
+/**
+ * 버스 위치를 새로 못 받아 전에 받은 위치를 보여 주는 중이면 안내 한 줄 (웹 bus.js 의 「n분 전에 받은 위치」와 같음, 2026-12-20).
+ * 노선 화면은 10~15초마다 다시 받으므로 1분이 넘으면 연결이 끊긴 것으로 봄. 버스가 없거나 아직 한 번도 못 받았으면 null.
+ */
+internal fun staleBusNote(at: LocalTime?, now: LocalTime, hasBuses: Boolean): String? {
+    if (at == null || !hasBuses) return null
+    val sec = Math.floorMod(java.time.Duration.between(at, now).seconds, 86_400L)
+    if (sec < STALE_BUS_SEC) return null
+    val min = sec / 60
+    return if (min >= 10) "연결이 불안정해요 · 10분 넘게 새 위치를 못 받았어요" else "연결이 불안정해요 · ${min}분 전에 받은 위치예요 (다시 받는 중)"
+}
+
+/** 버스 위치가 이만큼 오래되면 "연결이 불안정해요" (초) */
+internal const val STALE_BUS_SEC = 60L
+
 /** 지금(분)이 첫차~막차 시간 밖인지. 막차가 자정을 넘기면(첫차보다 이르면) 다음 날로 본다 */
 internal fun outsideService(first: String?, last: String?, nowMin: Int): Boolean {
     fun m(t: String?) = t?.let { Regex("(\\d{1,2}):(\\d{2})").find(it) }?.let { it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt() }

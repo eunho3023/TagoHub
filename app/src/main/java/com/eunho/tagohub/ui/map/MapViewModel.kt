@@ -1522,6 +1522,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var lastFetch: Pair<Double, Double>? = null
     /** 탭을 바꿨다 돌아와도 같은 위치·배율로 (lat, lng, zoom) */
     private var lastView: Triple<Double, Double, Double>? = null
+    /** 지금 지도 배율 (모르면 아주 크게: 레이어 메뉴가 "확대하세요"를 잘못 띄우지 않게) */
+    fun viewZoom(): Double = lastView?.third ?: 99.0
     private var lastLevel = 0
     private var lastBox: DoubleArray? = null
     private var nearbyJob: Job? = null
