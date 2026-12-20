@@ -112,7 +112,8 @@ export function liveTracker() {
         const p = o.prev, dt = p ? (f.at - p.at) / 1000 : 0;
         o.catchV = null;
         // 빠르기를 모르는 버스: 이 자리를 받은 지 얼마 안 됐을 때만 달리는 중으로 봄 (한 번 정하면 다음 자료까지 그대로)
-        o.assume = (now - f.at) / 1000 <= ASSUME_FRESH_S;
+        // win.assume: 정류장 자리만 오는 버스(전주)는 정류장을 지난 때(f.at)부터 늘 달리는 중으로 봄 (멈춤 자리 win.hi 에서 기다림)
+        o.assume = !!(wk && win.assume) || (now - f.at) / 1000 <= ASSUME_FRESH_S;
         o.v = p && p.line === line && o.s0 != null && dt >= 20 && dt <= (stops ? 600 : 180) && o.s0 >= p.s ? Math.min(25, (o.s0 - p.s) / dt) : inst;
       }
       if (o.s0 == null) { o.shown = null; return raw; }

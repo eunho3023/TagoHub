@@ -29,7 +29,9 @@ import { trainStation, trainTrip } from "./traintimes.js";
 import * as Edits from "./edits.js";
 import "./modes.js";
 import { installBadges } from "./databadge.js";
+import { installMarquee } from "./marquee.js";
 installBadges();
+installMarquee();
 import { onboardSeen, showOnboarding } from "./onboard.js";
 
 const TABS = [

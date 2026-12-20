@@ -240,8 +240,9 @@ export function stopScreen(root, p) {
     if (!alive || !stop) return;
     const elapsed = elapsedNow();
     const arr = (live?.list || []).filter((a) => !B.passed(a, elapsed));
-    // 도착이 먼저 오고 노선 목록이 늦으면 3초 뒤엔 도착만으로라도 그림
-    if (live && sums == null && !liveWait) liveWait = setTimeout(() => { waited = true; draw(); }, 3000);
+    // 도착이 먼저 오고 노선 목록이 늦으면 0.7초 뒤엔 도착만으로라도 그림 (나머지 노선은 목록이 오면 덧붙임).
+    // 서울 정류장은 노선 목록을 경기도 자료에서 받아 3초 넘게 걸려, 예전 3초 기다림만큼 도착이 늦게 떴음 (2026-12-21)
+    if (live && sums == null && !liveWait) liveWait = setTimeout(() => { waited = true; draw(); }, LIST_WAIT_MS);
     const both = waited || sums != null;
     // 저상버스만 보기: 차 종류를 주는 지역에서만 (아무 도착도 차 종류가 없으면 거르지 않음)
     const knowsLow = (live?.list || []).some((a) => B.isLowArrival(a) != null);
@@ -639,6 +640,16 @@ export const busLabel = (b) => [str0(b.vehicleNo), b.kind].filter(Boolean).join(
 export const busCaption = (b) => [b.kind, str0(b.vehicleNo)].filter(Boolean).join(" · ") || null;
 const str0 = (v) => (v == null ? "" : String(v).trim());
 
+/** 정류장 화면: 도착을 받은 뒤 노선 목록을 기다리는 시간 */
+const LIST_WAIT_MS = 700;
+/** 정류장 자리만 오는 버스가 그 정류장에 처음 보인 때 (차량 번호 → {key: 차량|정류장, at}), 이 탭 동안 기억 */
+const ARRIVED = new Map();
+try { for (const [k, v] of JSON.parse(sessionStorage.getItem("tagohub.arrived") || "[]")) if (Date.now() - v.at < 3600000) ARRIVED.set(k, v); } catch (e) { /* 없으면 새로 */ }
+let arrivedTimer = 0;
+function saveArrived() {
+  clearTimeout(arrivedTimer);
+  arrivedTimer = setTimeout(() => { try { sessionStorage.setItem("tagohub.arrived", JSON.stringify([...ARRIVED].filter(([, v]) => Date.now() - v.at < 3600000).slice(-300))); } catch (e) { /* 저장 못 하면 이번만 */ } }, 1000);
+}
 /** 정류장 화면이 마지막으로 받은 도착 (정류장 id → {stop, list, at}): 그 정류장에서 연 노선 화면 머리줄을 같은 시간으로 */
 const STOP_LIVE = new Map();
 export function routeScreen(root, p, ctx) {
@@ -709,12 +720,20 @@ export function routeScreen(root, p, ctx) {
     // 받아들인 좌표를 지도 탭과 같은 움직임 계산(klidlive.js)에 넘김: 자료가 오는 사이에도 노선 선을 따라 매초 앞으로
     for (const b of pos.buses || []) {
       const t = track.get(b.vehicleNo);
-      if (t) live.update(b.vehicleNo, { lat: t.a.raw[0], lng: t.a.raw[1], at: b.dataAt || t.at, spd: b.spd, dir: b.dir });
+      if (t) live.update(b.vehicleNo, { lat: t.a.raw[0], lng: t.a.raw[1], at: b.dataAt || (b.atStop && b.nodeId ? arrivedAt(b, now) : t.at), spd: b.spd, dir: b.dir });
     }
     live.keep(new Set(track.keys()));
   };
   // 지도 탭은 버스를 노선 선 따라 매초 앞으로 그리는데 노선 화면은 받은 자리에 세워 둬서, 지도에서 움직이던 버스를 누르면 노선 화면에선 멈춰 보였음 (사용자 보고 2026-12-09)
   const live = liveTracker();
+  // 정류장 자리만 오는 버스(전주, b.atStop): 그 정류장에 처음 보인 때. 화면을 나갔다 들어와도 이어서 (예전엔 다시 정류장으로 돌아가 보였음, 2026-12-21)
+  const arrivedAt = (b, now) => {
+    const key = b.vehicleNo + "|" + b.nodeId, m = ARRIVED.get(b.vehicleNo);
+    if (m && m.key === key) return m.at;
+    ARRIVED.set(b.vehicleNo, { key, at: now });
+    saveArrived();
+    return now;
+  };
   let liveLine = null, liveLineOf = null, liveStops = null, stopM = null, stopMOf = null;
   const lastS = new Map();   // 차량 번호 → 지난번 그린 자리 (선 처음부터 m): 그 사이 꺾이는 곳을 따라 미끄러지게
   /**
@@ -736,7 +755,9 @@ export function routeScreen(root, p, ctx) {
     if (road && stopM && i >= 0 && stopM[i] != null) {
       let j = i + 1;
       while (j < stopM.length && (stopM[j] == null || stopM[j] <= stopM[i])) j++;
-      win = { lo: stopM[i], hi: j < stopM.length ? Math.max(stopM[i], stopM[j] - STOP_GAP_M) : null };
+      // 정류장 자리만 오는 버스는 다음 정류장에 닿기 전(구간의 30%, 15~80m 앞)에서 기다림: 실제로 닿기 전에 먼저 가 서 있었음 (2026-12-21)
+      const gap = j < stopM.length ? (b.atStop ? Math.max(STOP_GAP_M, Math.min(80, (stopM[j] - stopM[i]) * 0.3)) : STOP_GAP_M) : 0;
+      win = { lo: stopM[i], hi: j < stopM.length ? Math.max(stopM[i], stopM[j] - gap) : null, assume: !!b.atStop };
     }
     const q = live.pos(b.vehicleNo, road ? liveLine : null, Date.now(), road ? liveStops : null, win);
     if (!q || q.seg == null) return { xy: onLine(q ? [q.lat, q.lng] : t.a.raw) };
