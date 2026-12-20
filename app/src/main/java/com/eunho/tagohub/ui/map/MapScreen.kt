@@ -1066,6 +1066,8 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 Column(Modifier.weight(1f)) {
                     Text(p.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     p.sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    // 도로명 · (지번) … · (우) … (지도에서 누른 곳)
+                    p.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     val extra = listOfNotNull(p.category, p.phone).joinToString(" · ")
                     if (extra.isNotEmpty()) Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val uri = androidx.compose.ui.platform.LocalUriHandler.current

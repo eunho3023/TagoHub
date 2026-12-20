@@ -27,8 +27,28 @@ object PublicGeo {
 
     private val client by lazy { Http.builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
 
-    /** 꾹 누른 곳 이름·법정동 (좌표 → 주소) */
-    data class Where(val name: String?, val legal: String?)
+    /** 꾹 누른 곳 이름·법정동 (좌표 → 주소), 도로명·지번·우편번호 */
+    data class Where(val name: String?, val legal: String?, val road: String? = null, val parcel: String? = null, val zip: String? = null) {
+        /**
+         * 장소 카드 이름 아래 줄: 도로명(이름과 다르면), "(지번) 효자동2가 1325 · (우) 55065" (카카오·네이버 지도처럼, 2026-12-20 사용자).
+         * 지번은 도로명과 같은 앞부분(시·도 시·군·구)을 뺌. 보여 줄 게 없으면 null
+         */
+        fun detail(): String? {
+            val sub = (road ?: parcel)?.takeIf { it != name }
+            val ref = road ?: name ?: ""
+            val lot = parcel?.takeIf { it != name && it != sub }?.let { "(지번) " + shortLot(it, ref) }
+            val second = listOfNotNull(lot, zip?.let { "(우) $it" }).joinToString(" · ").ifEmpty { null }
+            return listOfNotNull(sub, second).joinToString("\n").ifEmpty { null }
+        }
+    }
+
+    /** 지번 주소에서 도로명 주소와 같은 앞부분을 뺌 ("전북특별자치도 전주시 완산구 효자동2가 1325" → "효자동2가 1325") */
+    fun shortLot(lot: String, ref: String): String {
+        val a = lot.trim().split(Regex("\\s+")); val b = ref.trim().split(Regex("\\s+"))
+        var i = 0
+        while (i < a.size - 2 && i < b.size && a[i] == b[i]) i++
+        return a.drop(i).joinToString(" ")
+    }
 
     private suspend fun get(path: String, vararg q: Pair<String, String?>): Map<*, *>? = withContext(Dispatchers.IO) {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext null
@@ -202,7 +222,8 @@ object PublicGeo {
 
     /** 좌표 → 이름·법정동 (null: 서버에 못 물음) */
     suspend fun where(lat: Double, lng: Double): Where? = get("where", "lat" to "%.6f".format(java.util.Locale.ROOT, lat), "lng" to "%.6f".format(java.util.Locale.ROOT, lng))
-        ?.let { Where(it["name"].str(), it["legal"].str()?.takeIf { c -> c.length == 10 && c.all(Char::isDigit) }) }
+        ?.let { Where(it["name"].str(), it["legal"].str()?.takeIf { c -> c.length == 10 && c.all(Char::isDigit) },
+            it["road"].str(), it["parcel"].str(), it["zip"].str()?.takeIf { z -> z.length == 5 && z.all(Char::isDigit) }) }
 
     /** 주변 주유소 1.5km 가까운 순 (null: 서버에 못 물음) */
     suspend fun gas(lat: Double, lng: Double): List<Place2>? =

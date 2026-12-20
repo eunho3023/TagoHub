@@ -152,7 +152,7 @@ export function vworldAddresses(body) {
 }
 
 /**
- * 브이월드 좌표 → 주소 → {name 꾹 누른 곳 이름, road, parcel, legal 법정동 코드 10자리, region "시·도 시·군·구 동"}.
+ * 브이월드 좌표 → 주소 → {name 꾹 누른 곳 이름, road, parcel, zip 우편번호 5자리, legal 법정동 코드 10자리, region "시·도 시·군·구 동"}.
  * name 은 건물 이름(있으면) → 도로명 → 지번 (카카오 때와 같은 순서)
  */
 export function vworldWhere(body) {
@@ -162,9 +162,10 @@ export function vworldWhere(body) {
   const s = (parcel || road || {}).structure || {};
   const legal = /^\d{10}$/.test(s.level4LC || "") ? s.level4LC : null;
   const building = (road && road.structure && road.structure.detail) || "";
+  const zip = (x) => (x && /^\d{5}$/.test(String(x.zipcode || "")) ? String(x.zipcode) : null);
   return {
     name: building.trim() || (road && road.text) || (parcel && parcel.text) || null,
-    road: (road && road.text) || null, parcel: (parcel && parcel.text) || null, legal,
+    road: (road && road.text) || null, parcel: (parcel && parcel.text) || null, zip: zip(road) || zip(parcel), legal,
     region: [s.level1, s.level2, s.level4L || s.level3].filter(Boolean).join(" ") || null,
   };
 }
@@ -431,13 +432,13 @@ export function pubRequest(pathname, search) {
     // 약 10m 칸으로 맞춰 같은 자리 요청끼리 저장을 같이 씀
     const la = (+lat).toFixed(4), lo = (+lng).toFixed(4);
     return {
-      // where3: 학교 둘레를 눌러도 학교라 하던 답(where2)을 쓰지 않게 (2026-12-08)
-      cacheKey: `where3?lat=${la}&lng=${lo}`, ttl: 86400,
+      // where4: 우편번호·건물 밖 도로명을 넣기 전 답(where3)을 쓰지 않게 (2026-12-20)
+      cacheKey: `where4?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
         // 브이월드가 안 되거나(국내 중계가 멈추면 HTTP 520) 늦으면(중계가 반쯤 고장 나면 20초 넘게) 통계청 SGIS 주소.
         // 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로 (2026-12-17)
         const sgisOn = !!(env.SGIS_KEY && env.SGIS_SECRET);
-        const vw = Promise.resolve().then(() => get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "false", simple: "false" }, env.VWORLD_KEY)));
+        const vw = Promise.resolve().then(() => get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "true", simple: "false" }, env.VWORLD_KEY)));
         vw.catch(() => {});
         let sgis = null;
         const bySgis = async () => {
@@ -461,14 +462,29 @@ export function pubRequest(pathname, search) {
           if (s) return s;
           throw e;
         }
-        const w = vworldWhere(body) || { name: null, road: null, parcel: null, legal: null, region: null };
+        const w = vworldWhere(body) || { name: null, road: null, parcel: null, zip: null, legal: null, region: null };
         const building = vworldBuilding(body);
         const ask = landmarkQueries(building);
-        if (!ask.length) return w;
-        // 브이월드 장소 검색을 누른 자리 둘레로 좁혀 물음 (검색어가 이름에 든 곳만 나옴)
-        // 건물 없는 땅(단지 안·운동장)이면 그 땅에 등록된 건물 이름도 물음 (지번으로 주소 검색 → 건물 이름)
+        // 건물 없는 땅(단지 안·운동장·건물 옆 마당)이면 지번으로 주소 검색: 그 땅에 등록된 건물 이름, 그 땅 대표 지점
         const parcelAsk = !w.road && w.parcel ? get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "10", page: "1",
           query: w.parcel, type: "address", category: "parcel" }, env.VWORLD_KEY)).catch(() => null) : null;
+        // 그 땅 대표 지점(보통 건물 위)으로 주소를 다시 물어 도로명 (교육청 마당을 누르면 "효자동2가 1325"만 나왔음 → "홍산로 111", 2026-12-20 사용자).
+        // 같은 땅(지번이 같은 것)일 때만 씀
+        const roadAsk = parcelAsk ? parcelAsk.then(async (pb) => {
+          const key = parcelKey(w.parcel), it = vwItems(pb).find((x) => parcelKey(x.address && x.address.parcel) === key);
+          const x = num(it && it.point && it.point.x), y = num(it && it.point && it.point.y);
+          if (x == null || y == null) return null;
+          const again = vworldWhere(await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${x},${y}`, type: "both", zipcode: "true", simple: "false" }, env.VWORLD_KEY)));
+          return again && again.road && parcelKey(again.parcel) === key ? again : null;
+        }).catch(() => null) : Promise.resolve(null);
+        // 이름이 지번뿐이면 그 땅 건물 이름·도로명으로
+        const withRoad = async (out) => {
+          const r = await roadAsk;
+          if (!r) return out;
+          return { ...out, road: r.road, zip: out.zip || r.zip, name: !out.name || out.name === w.parcel ? r.name : out.name };
+        };
+        if (!ask.length) return withRoad(w);
+        // 브이월드 장소 검색을 누른 자리 둘레로 좁혀 물음 (검색어가 이름에 든 곳만 나옴)
         const found = await Promise.all(ask.map(([query, m]) => {
           const dy = m / 111000, dx = dy / Math.cos(+la * RAD);
           return get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place",
@@ -477,7 +493,7 @@ export function pubRequest(pathname, search) {
         const parcelName = parcelBuilding(await parcelAsk, w.parcel);
         const name = whereLandmark(found.flatMap(vwItems), +la, +lo, { building, parcel: w.parcel, road: w.road, parcelName });
         // 찾은 게 없고 건물 이름이 "2동"·"본관"처럼 그것만으론 모르는 이름이면 주소로
-        return name ? { ...w, name } : building && w.name === building ? { ...w, name: w.road || w.parcel || building } : w;
+        return withRoad(name ? { ...w, name } : building && w.name === building ? { ...w, name: w.road || w.parcel || building } : w);
       },
     };
   }

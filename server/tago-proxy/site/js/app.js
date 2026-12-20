@@ -498,13 +498,22 @@ pickCard.className = "side-card pick-card";
 pickCard.style.zIndex = "650";
 for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "contextmenu", "click"]) pickCard.addEventListener(ev, (e) => e.stopPropagation());
 let pickSeq = 0;
+/** 지번 주소에서 도로명 주소와 같은 앞부분(시·도 시·군·구)을 뺌: "전북특별자치도 전주시 완산구 효자동2가 1325" → "효자동2가 1325" */
+function shortLot(lot, ref) {
+  const a = String(lot).trim().split(/\s+/), b = String(ref || "").trim().split(/\s+/);
+  let i = 0;
+  while (i < a.length - 2 && a[i] === b[i]) i++;
+  return a.slice(i).join(" ");
+}
 MapView.onContext((ll) => {
   const my = ++pickSeq;
   const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
   let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
+  let lot = null, zip = null;   // 지번 주소·우편번호: 카카오·네이버 지도처럼 도로명 아래 "(지번) … · (우) …" (2026-12-20 사용자)
   const naming = getText("w/pub/where", { lat: place.lat.toFixed(6), lng: place.lng.toFixed(6) }).then((t) => {
     const w = JSON.parse(t) || {};
+    lot = w.parcel || null; zip = w.zip || null;
     // 이름이 "둔산로 100 (둔산동)"처럼 주소뿐이면 이름으로 치지 않음
     if (w.name) { place.name = w.name; named = !(w.road && w.name.startsWith(w.road)); } else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
@@ -523,7 +532,9 @@ MapView.onContext((ll) => {
       if (here.building) place.name = here.building; else if (!named) place.name = here.address;
     }
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
-    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>${shopsHtml(list, title)}</div>` +
+    const extra = [lot && lot !== place.name && lot !== place.address ? "(지번) " + shortLot(lot, place.address || place.name) : "", zip ? "(우) " + zip : ""].filter(Boolean).join(" · ");
+    pickCard.innerHTML = `<div><b>${esc(place.name)}</b><small>${esc(place.address && place.address !== place.name ? place.address : "")}</small>` +
+      (extra ? `<small class="lot">${esc(extra)}</small>` : "") + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;

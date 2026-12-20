@@ -208,6 +208,9 @@ object KakaoExtra {
             .getOrElse { "ERROR" to null }
     }
 
+    /** 지도에서 누른 곳 주소 묶음 (이름·도로명·지번·우편번호), 공공 위치 서버가 꺼져 있으면 null */
+    suspend fun placeWhere(lat: Double, lng: Double): PublicGeo.Where? = if (PublicGeo.on()) PublicGeo.where(lat, lng) else null
+
     /** 지도에서 꾹 누른 곳 이름: 건물 이름 → 도로명 주소 → 지번 주소 */
     suspend fun placeName(lat: Double, lng: Double): String? {
         val cacheKey = "%.5f,%.5f".format(java.util.Locale.ROOT, lat, lng)
