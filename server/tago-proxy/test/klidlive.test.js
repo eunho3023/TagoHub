@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lineOf, project, pointAt, liveTracker, LEAD_MAX_S } from "../site/js/klidlive.js";
+import { lineOf, project, pointAt, liveTracker, LEAD_MAX_S, STOP_GAP_M } from "../site/js/klidlive.js";
 
 // 동쪽으로 1km 갔다가 같은 길로 돌아오는 왕복 노선 (위도 35.5, 경도 0.011° ≈ 1km)
 const E = 0.011;
@@ -84,4 +84,25 @@ test("정류장을 아는 노선 화면: 속도 없는 버스도 다음 정류�
   t.update("o", { lat: 35.5, lng: 129, at });
   const po = t.pos("o", line, at + 180_000, stops);
   assert.ok(Math.abs(po.lng - 129) < 1e-9);
+});
+
+test("정류장 구간: 목록이 지난 정류장이라 하면 GPS 가 늦어도 그 정류장부터, 다음 정류장 앞까지만 (2026-12-21 전주 2번)", () => {
+  const t = liveTracker(), at = 1_000_000, go = line.cum[1];
+  const stops = [0, go * 0.3, go * 0.6, go * 0.9];
+  // GPS 는 0.2 지점(첫 정류장 다음)인데 목록은 0.3 정류장에 있다고 함 → 지도도 0.3 정류장부터
+  t.update("w", { lat: 35.5, lng: 129 + E * 0.2, at, spd: 0, dir: 90 });
+  const win = { lo: stops[1], hi: stops[2] - STOP_GAP_M };
+  const p0 = t.pos("w", line, at, stops, win);
+  assert.ok(p0.s >= stops[1] - 1 && p0.s <= win.hi + 1, `s=${p0.s}`);
+  // 오래 지나도 다음 정류장 앞을 넘지 않음
+  let p; for (let k = 1; k <= 300; k++) p = t.pos("w", line, at + k * 1000, stops, win);
+  assert.ok(p.s <= win.hi + 1);
+  // 돌아오는 길(같은 길)에 붙지 않음: 구간이 가는 길이면 가는 길 위
+  assert.ok(p.s < go);
+});
+
+test("자리와 함께 선 조각 번호·거리도 줌", () => {
+  const q = pointAt(line, line.cum[1] + 5);
+  assert.equal(q.seg, 1);
+  assert.ok(Math.abs(q.s - (line.cum[1] + 5)) < 1e-9);
 });

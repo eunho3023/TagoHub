@@ -24,10 +24,12 @@ export function lineOf(pts) {
  * 점을 선에 붙인 자리(처음부터 거리 m). 왕복 노선은 같은 길을 두 번 지나므로 진행 방향(dir, 도)과 75° 안인 구간을 먼저.
  * SNAP_M 안에 없으면 null
  */
-export function project(line, p, dir = null) {
+export function project(line, p, dir = null, range = null) {
   let best = null, bestD = SNAP_M, any = null, anyD = SNAP_M;
   const { pts, cum } = line;
   for (let i = 1; i < pts.length; i++) {
+    // range [a, b] (선 처음부터 m): 그 구간에 걸친 조각만 (왕복 노선에서 반대쪽 길로 붙지 않게)
+    if (range && (cum[i] < range[0] || cum[i - 1] > range[1])) continue;
     const a = pts[i - 1], b = pts[i];
     const kx = Math.cos(a[0] * toRad);
     const bx = (b[1] - a[1]) * kx, by = b[0] - a[0], px = (p[1] - a[1]) * kx, py = p[0] - a[0];
@@ -50,7 +52,7 @@ export function pointAt(line, s) {
   while (lo < hi) { const m = (lo + hi) >> 1; if (cum[m] < v) lo = m + 1; else hi = m; }
   const a = pts[lo - 1], b = pts[lo], seg = cum[lo] - cum[lo - 1];
   const t = seg > 0 ? (v - cum[lo - 1]) / seg : 0;
-  return { lat: a[0] + (b[0] - a[0]) * t, lng: a[1] + (b[1] - a[1]) * t, dir: brg(a, b) };
+  return { lat: a[0] + (b[0] - a[0]) * t, lng: a[1] + (b[1] - a[1]) * t, dir: brg(a, b), seg: lo - 1, s: v };
 }
 
 /**
@@ -59,6 +61,12 @@ export function pointAt(line, s) {
  * 아직 빠르기를 모르면(처음 본 버스) 받은 지 [ASSUME_FRESH_S] 안일 때만 [ASSUME_MPS](시내버스 평균 약 18km/h)로
  */
 export const STOP_GAP_M = 15, STOP_LEAD_S = 300, ASSUME_MPS = 5, ASSUME_FRESH_S = 120;
+/**
+ * 정류장 구간 win {lo, hi}: 목록이 "이 정류장에 있음"이라 한 정류장 자리(lo)부터 다음 정류장 앞(hi)까지.
+ * GPS 좌표가 정류장 정보보다 늦게 오면 지도 버스가 이미 지난 정류장 앞에서 멈춰 기다렸음 (사용자 보고 2026-12-21 전주 2번):
+ * 받은 자리를 이 구간 안으로 맞춤. 좌표는 구간 앞뒤 [WIN_PAD_M] 안에서만 선에 붙임
+ */
+export const WIN_PAD_M = 40;
 
 /** 새 자리가 앞이면 이 시간(초) 안에 따라잡음 (한 번에 뛰지 않게) / 이보다 멀면 그냥 옮김 */
 export const CATCH_S = 15, JUMP_M = 1500;
@@ -86,16 +94,21 @@ export function liveTracker() {
     /** 이번 목록에 없는 차는 잊음 */
     keep(keys) { for (const k of [...st.keys()]) if (!keys.has(k)) st.delete(k); },
     /** 지금 그릴 자리 {lat, lng, dir}. line 은 lineOf 결과(없으면 받은 자리 그대로), stops 는 정류장 자리(선 처음부터 m, 작은 것부터) */
-    pos(key, line, now = Date.now(), stops = null) {
+    pos(key, line, now = Date.now(), stops = null, win = null) {
       const o = st.get(key);
       if (!o) return null;
       if (o.born == null) o.born = now;
       const f = o.fix, raw = { lat: f.lat, lng: f.lng, dir: Number.isFinite(f.dir) ? f.dir : null };
       if (!line) return raw;
-      if (o.line !== line) {
-        o.line = line;
-        const inst = (f.spd || 0) / 3.6;
-        o.s0 = project(line, [f.lat, f.lng], inst >= MOVING_MPS && Number.isFinite(f.dir) ? f.dir : null);
+      const wk = win && Number.isFinite(win.lo) ? win.lo + ":" + (Number.isFinite(win.hi) ? win.hi : "") : "";
+      if (o.line !== line || o.winKey !== wk) {
+        o.line = line; o.winKey = wk;
+        const inst = (f.spd || 0) / 3.6, dirIn = inst >= MOVING_MPS && Number.isFinite(f.dir) ? f.dir : null;
+        if (wk) {
+          const hi = Number.isFinite(win.hi) ? Math.max(win.lo, win.hi) : line.len;
+          const s = project(line, [f.lat, f.lng], dirIn, [win.lo - WIN_PAD_M, hi + WIN_PAD_M]);
+          o.s0 = s == null ? win.lo : Math.max(win.lo, Math.min(hi, s));
+        } else o.s0 = project(line, [f.lat, f.lng], dirIn);
         const p = o.prev, dt = p ? (f.at - p.at) / 1000 : 0;
         o.catchV = null;
         // 빠르기를 모르는 버스: 이 자리를 받은 지 얼마 안 됐을 때만 달리는 중으로 봄 (한 번 정하면 다음 자료까지 그대로)
@@ -108,7 +121,8 @@ export function liveTracker() {
         const age = Math.max(0, (now - f.at) / 1000), sec = Math.min(STOP_LEAD_S, age);
         const v = o.v >= MOVING_MPS ? o.v : o.assume ? ASSUME_MPS : 0;
         const next = stops.find((x) => x > o.s0 + STOP_GAP_M);
-        const cap = next != null ? Math.max(o.s0, next - STOP_GAP_M) : line.len;
+        let cap = next != null ? Math.max(o.s0, next - STOP_GAP_M) : line.len;
+        if (wk && Number.isFinite(win.hi)) cap = Math.min(cap, Math.max(o.s0, win.hi));
         target = Math.min(cap, o.s0 + v * sec); vNow = v;
       } else {
         const sec = Math.max(0, Math.min(LEAD_MAX_S, (now - f.at) / 1000));

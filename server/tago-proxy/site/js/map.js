@@ -4,7 +4,7 @@
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
-import { reconcile, dotKeys, lineKey } from "./mapdiff.js";
+import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -68,7 +68,8 @@ const NO_POP = /^(cctv|ost|os|station|st|bd|rest|gas|park|bike|pl|ev|acc|rk|sg|d
  * 달리는 버스·열차: 새 자리로 한 번에 뛰지 않고 미끄러져 감 (사용자 보고 2026-12-20 "버스 움직임 버벅여").
  * 걸리는 시간은 지난번 옮긴 뒤 지난 시간 (화면마다 1초·2초·5초 간격으로 다시 그려서 그 사이를 메움), 너무 멀면(1km) 바로
  */
-function glide(m, to) {
+/** via: 지난 자리와 새 자리 사이 노선 선이 꺾이는 점들 → 곧게 가로지르지 않고 선을 따라 (사용자 보고 2026-12-21 "좌회전·우회전 때 선을 안 따라가") */
+function glide(m, to, via = null) {
   const from = m.getLatLng(), now = performance.now();
   const dur = Math.max(250, Math.min(5000, m._glideLast ? now - m._glideLast : 1000));
   m._glideLast = now;
@@ -76,9 +77,10 @@ function glide(m, to) {
   m._glide = 0;
   const far = Math.abs(from.lat - to[0]) > 0.01 || Math.abs(from.lng - to[1]) > 0.01;
   if (REDUCE() || far || document.hidden) { m.setLatLng(to); return; }
+  const at = glidePath([from.lat, from.lng], to, via && via.length ? via : null);
   const step = (t) => {
     const k = Math.min(1, (t - now) / dur);
-    m.setLatLng([from.lat + (to[0] - from.lat) * k, from.lng + (to[1] - from.lng) * k]);
+    m.setLatLng(at(k));
     m._glide = k < 1 ? requestAnimationFrame(step) : 0;
   };
   m._glide = requestAnimationFrame(step);
@@ -372,7 +374,7 @@ async function leafletImpl() {
           if (!same) {
             o._glideTo = [d.lat, d.lng];
             if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo, d.at);
-            else if (d.bus3d) glide(o, o._glideTo); else o.setLatLng(o._glideTo);
+            else if (d.bus3d) glide(o, o._glideTo, d.via); else o.setLatLng(o._glideTo);
           }
           turnDot(o._tagoEl, d);
         });
