@@ -117,14 +117,14 @@ test("주유소: 오피넷에 KATEC 좌표로 묻고, 키가 없으면 500", asy
   assert.equal(miss.status, 500);
 });
 
-test("장소: 브이월드가 오류면 빈 결과를 5분만 저장 (카카오에는 묻지 않음)", async () => {
+test("장소: 브이월드가 오류면 빈 결과를 15초만 저장 (카카오에는 묻지 않음, 예전 5분은 중계가 잠깐 끊겨도 5분간 \"없음\")", async () => {
   const f = fakeFetch([]);
   const res = await handlePub(new Request("https://x/"), new URL("https://x/w/pub/place?q=서울역"), { VWORLD_KEY: "vk", KAKAO_REST_KEY: "kk" }, ctx, { fetcher: f });
   const j = await res.json();
   assert.equal(j.src, "vworld");
   assert.deepEqual(j.places, []);
   assert.equal(j.short, undefined);
-  assert.equal(res.headers.get("Cache-Control"), "public, max-age=300");
+  assert.equal(res.headers.get("Cache-Control"), "public, max-age=15");
   assert.ok(f.calls.every((c) => !c.u.includes("kakao")));
 });
 

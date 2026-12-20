@@ -390,7 +390,7 @@ export function pubRequest(pathname, search) {
     const r = +p.get("r");
     const box = at && r >= 0.5 && r <= 20 ? boxAround(at[0], at[1], r) : null;
     return {
-      cacheKey: "place2?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
+      cacheKey: "place3?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get, ctx) {
         let failed = null;
         const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))
@@ -411,7 +411,8 @@ export function pubRequest(pathname, search) {
           if (flags) await flags.put(downKey, new Response("1", { headers: { "Cache-Control": "public, max-age=300" } })).catch(() => {});
           const places = early ? await early : canName ? await byName() : [];
           // 상가정보 저장분은 검색할수록 쌓이므로 결과는 1분만 저장
-          return { src: places.length ? "sdsc" : "vworld", places: [...places], vwerr: err, ...(serr ? { serr } : {}), ...(places.seen ? { sseen: places.seen } : {}), short: canName ? 60 : true };
+          // 아무것도 못 찾은 실패는 15초만 (예전 5분: 중계가 잠깐 끊겼을 때 "찾은 장소가 없어요" 가 5분 동안 서버·브라우저에 남았음, 2026-12-20 사용자)
+          return { src: places.length ? "sdsc" : "vworld", places: [...places], vwerr: err, ...(serr ? { serr } : {}), ...(places.seen ? { sseen: places.seen } : {}), short: places.length ? 60 : 15 };
         }
         if (down && flags) await flags.delete(downKey).catch(() => {});
         if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
