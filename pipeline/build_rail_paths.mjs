@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { railNet, meters } from "../server/tago-proxy/site/js/railtrains.js";
+import { unspike } from "./unspike.mjs";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const A = path.join(ROOT, "app/src/main/assets");
@@ -328,7 +329,8 @@ for (const s of net.coords.keys()) {
 }
 for (const [a, b] of pairs) {
   const r = res.get(a + "\t" + b);
-  if (r.ok) out.push([a, b, line(r.draw)].join("\t"));
+  // 갈림목·건넘선까지 갔다 되돌아오는 곳은 잘라 냄 (열차 점이 앞뒤로 왔다 갔다 함, pipeline/unspike.mjs)
+  if (r.ok) out.push([a, b, line(unspike(r.draw))].join("\t"));
   // KTX 용 모양 ("KTX:역A \t KTX:역B"): 역을 고속선 본선에 붙인 길. 같은 두 역 사이를 KTX 는 고속선으로, 무궁화는 일반선으로
   // 다니는 곳이 있음 (오송역은 가장 가까운 선로가 충북선이라 대전·동탄에서 오는 KTX 가 고속선으로 역을 지나쳤다가
   // 충북선으로 되돌아와 섰음, 2026-12-09). 한 KTX 의 앞뒤 구간이 같은 점에 붙도록 KTX 가 다니는 구간은 모두 이 방식으로 만듦.
@@ -338,7 +340,7 @@ for (const [a, b] of pairs) {
     const fa = nearHs(net.coords.get(a)) ? null : anchor.get(a) ?? null, fb = nearHs(net.coords.get(b)) ? null : anchor.get(b) ?? null;
     let h = railPath(net.coords.get(a), net.coords.get(b), true, true, true, fa, fb);
     if (!h.ok) h = bestPath(a, b, false, true);
-    if (h.ok && (!r.ok || h.len <= r.len * 1.02 + 200) && line(h.pts) !== (r.ok ? line(r.pts) : "")) out.push(["KTX:" + a, "KTX:" + b, line(h.draw)].join("\t"));
+    if (h.ok && (!r.ok || h.len <= r.len * 1.02 + 200) && line(h.pts) !== (r.ok ? line(r.pts) : "")) out.push(["KTX:" + a, "KTX:" + b, line(unspike(h.draw))].join("\t"));
   }
   if (!r.ok) bad.push(`${a}–${b} ${(meters(net.coords.get(a), net.coords.get(b)) / 1000).toFixed(0)}km ${r.why} ${r.detour ? "돌기 " + r.detour.toFixed(2) : ""}`);
 }

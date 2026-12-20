@@ -19,6 +19,7 @@ import json
 import math
 import os
 import pathlib
+import subprocess
 import sys
 import urllib.parse
 import urllib.request
@@ -368,6 +369,8 @@ def main():
         sys.exit(f"노선이 {len(out)}개뿐이라 쓰지 않음")
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     print(f"{OUT.name}: 노선 {len(out)}개, {OUT.stat().st_size // 1024}KB", flush=True)
+    # 선로 모양에서 갔다 되돌아오는 곳 잘라 내기 (지도 열차 점이 앞뒤로 왔다 갔다 함, 2026-12-20)
+    subprocess.run(["node", str(ROOT / "pipeline/unspike.mjs"), "subway"], check=True)
 
 
 if __name__ == "__main__":
