@@ -81,6 +81,43 @@ function glide(m, to) {
   m._glide = requestAnimationFrame(step);
 }
 
+/**
+ * 열차: 받은 자리(시간표·실시간으로 "지금 있어야 할 곳")를 모아 두고 TRAIN_LAG_MS 늦게 이어 그림.
+ * glide 처럼 "지난번 옮긴 뒤 흐른 시간" 동안 가면, 다른 레이어 때문에 다시 그리는 때가 끼어들 때마다
+ * 두 배로 빨리 갔다가 1초쯤 멈췄다 다시 감 (사용자 제보 2026-12-20 "선을 떨면서 가": 30초마다 되풀이).
+ * 받은 자리는 모두 같은 달리는 길 위의 점이라, 늦게 따라가면 언제 받았든 고른 빠르기로 감
+ */
+const TRAIN_LAG_MS = 3000;
+/** 열차 자리를 다시 그리는 간격 (topis.js TRAIN_TICK_MS) 과 그보다 조금 긴 "한동안 같았음" */
+const TRAIN_STEP_MS = 2000, TRAIN_HOLD_MS = 2500;
+function trainTrail(m, to) {
+  const now = performance.now(), at = m.getLatLng();
+  const last = m._trail ? m._trail[m._trail.length - 1] : [0, at.lat, at.lng];
+  const far = Math.abs(last[1] - to[0]) > 0.01 || Math.abs(last[2] - to[1]) > 0.01;
+  if (REDUCE() || far || document.hidden) {
+    if (m._follow) cancelAnimationFrame(m._follow);
+    m._follow = 0;
+    m._trail = [[now, to[0], to[1]]];
+    m.setLatLng(to);
+    return;
+  }
+  if (!m._trail) m._trail = [[now - TRAIN_LAG_MS, at.lat, at.lng]];
+  // 역에 서 있느라 한동안 자리가 같았으면, 그 자리에 2초 전까지 서 있던 것으로 (떠나자마자 앞으로 튀지 않게)
+  const prev = m._trail[m._trail.length - 1];
+  if (now - prev[0] > TRAIN_HOLD_MS) m._trail.push([now - TRAIN_STEP_MS, prev[1], prev[2]]);
+  m._trail.push([now, to[0], to[1]]);
+  const step = () => {
+    const t = performance.now() - TRAIN_LAG_MS, tr = m._trail;
+    while (tr.length > 1 && tr[1][0] <= t) tr.shift();
+    const a = tr[0], b = tr[1];
+    if (!b) { m.setLatLng([a[1], a[2]]); m._follow = 0; return; }
+    const k = Math.max(0, Math.min(1, (t - a[0]) / Math.max(1, b[0] - a[0])));
+    m.setLatLng([a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]);
+    m._follow = requestAnimationFrame(step);
+  };
+  if (!m._follow) m._follow = requestAnimationFrame(step);
+}
+
 const esc3d = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 function dotEl(d) {
@@ -321,11 +358,15 @@ async function leafletImpl() {
       popSeq = 0;
       dotObjs = reconcile(dotObjs, ds, dotKeys(),
         (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
-        (o) => { if (o._glide) cancelAnimationFrame(o._glide); dotLayer.removeLayer(o); },
+        (o) => { if (o._glide) cancelAnimationFrame(o._glide); if (o._follow) cancelAnimationFrame(o._follow); dotLayer.removeLayer(o); },
         // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게). 버스·열차는 미끄러지게
         (o, d) => {
           const t = o._glideTo || o.getLatLng(), same = Array.isArray(t) ? t[0] === d.lat && t[1] === d.lng : t.lat === d.lat && t.lng === d.lng;
-          if (!same) { o._glideTo = [d.lat, d.lng]; if (d.bus3d || String(d.id).startsWith("tr:")) glide(o, o._glideTo); else o.setLatLng(o._glideTo); }
+          if (!same) {
+            o._glideTo = [d.lat, d.lng];
+            if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo);
+            else if (d.bus3d) glide(o, o._glideTo); else o.setLatLng(o._glideTo);
+          }
           turnDot(o._tagoEl, d);
         });
     },
