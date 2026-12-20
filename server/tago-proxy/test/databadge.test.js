@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agoText, liveKind, dataBadge, KINDS } from "../site/js/databadge.js";
+import { agoText, liveKind, dataBadge, refreshBadge, installBadges, HELP, KINDS } from "../site/js/databadge.js";
 
 const NOW = 1_700_000_000_000;
 
@@ -20,9 +20,25 @@ test("liveKind: 2분이 넘으면 연결 지연", () => {
 });
 
 test("dataBadge: 종류별 문구, 시간표·추정은 시각 없음, 모르는 종류는 빈 문자열", () => {
-  assert.match(dataBadge("live", NOW - 20000, NOW), /class="dbadge live">실시간 · 20초 전</);
+  assert.match(dataBadge("live", NOW - 20000, NOW), /class="dbadge live" data-at="\d+">실시간 · 20초 전</);
   assert.match(dataBadge("late", NOW - 300000, NOW), /연결 지연 · 5분 전/);
   assert.equal(dataBadge("sched", NOW - 20000, NOW), `<span class="dbadge sched">${KINDS.sched}</span>`);
   assert.equal(dataBadge("est", NOW, NOW), `<span class="dbadge est">추정 위치</span>`);
   assert.equal(dataBadge("nope", NOW, NOW), "");
+});
+
+test("refreshBadge: 화면을 다시 그리지 않아도 2분이 지나면 연결 지연으로 바뀜", () => {
+  const el = { dataset: { at: String(NOW - 5000) }, className: "dbadge live", textContent: "실시간 · 방금" };
+  assert.equal(refreshBadge(el, NOW), false);                 // 그대로면 건드리지 않음
+  assert.equal(refreshBadge(el, NOW + 60000), true);          // 1분 뒤: 아직 실시간, 글자만
+  assert.equal(el.textContent, "실시간 · 1분 전");
+  assert.equal(refreshBadge(el, NOW + 200000), true);         // 3분 넘음: 연결 지연
+  assert.equal(el.className, "dbadge late");
+  assert.match(el.textContent, /^연결 지연 · 3분 전$/);
+  assert.equal(refreshBadge({ dataset: {}, className: "dbadge sched", textContent: "시간표" }, NOW), false);  // 시각 없는 배지는 그대로
+});
+
+test("뜻 풀이는 네 종류 모두 있고, installBadges 는 document 가 없으면 아무 일도 안 함", () => {
+  for (const k of Object.keys(KINDS)) assert.ok(HELP[k] && HELP[k].length > 10, k);
+  assert.doesNotThrow(() => installBadges());
 });

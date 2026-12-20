@@ -8,7 +8,7 @@ import { findRide } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
 import { addWalks, walkSteps, cutAlong } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
-import { localPlaces, placeKey } from "./placefallback.js";
+import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { parseStations } from "./stations.js";
 import { shape as routeShape, stopAt, arrivals, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote } from "./transitlive.js";
@@ -45,9 +45,12 @@ export async function searchPlaces(q, near, r = null) {
   // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)
   const body = await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat, ...(r ? { r } : {}) }).then(JSON.parse).catch(() => ({ vwerr: "fetch" }));
   const places = (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
-  // 브이월드가 답을 못 했거나(점검·HTTP 520) 아무것도 못 찾음 → 이 사이트의 역·정류장 자료로 (범위 검색은 그대로)
-  if (places.length || r) return places;
-  const fb = await fallbackPlaces(q, near).catch(() => []);
+  if (places.length) return places;
+  // 범위 검색에서 브이월드가 "없다"고 답했으면 그대로 없음. 못 답한 거면(vwerr) 일반 검색처럼 이 사이트 자료로 (그 범위 안만, 2026-12-20 ChatGPT 점검)
+  if (r && !body.vwerr) return places;
+  // 브이월드가 답을 못 했거나(점검·HTTP 520) 아무것도 못 찾음 → 이 사이트의 역·정류장 자료로
+  let fb = await fallbackPlaces(q, near).catch(() => []);
+  if (r) fb = withinKm(fb, near, Number(r));
   // 브이월드가 답을 못 했는데 이 사이트 자료에도 없음 = "없다"가 아니라 "지금 못 찾았다" (화면이 다르게 안내, 2026-12-20)
   if (!fb.length && body.vwerr) fb.failed = true;
   return fb;

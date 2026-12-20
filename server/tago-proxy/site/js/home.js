@@ -152,10 +152,11 @@ export function render(root, _p, ctx) {
         (f.places == null ? note("장소 찾는 중...") : ps.length ? sectionHead("장소") + `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : "") +
         (ss.length ? sectionHead("정류장") + `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : "") +
         (ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "") +
-        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요") : "") +
+        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요") + (f.placesFailed ? `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>` : "") : "") +
         `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(q)}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
       body.querySelector("#seeall").addEventListener("click", () => { st.done = true; draw(); });
       body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(q, my));
+      body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
       bindRows(f, ps, ss, my);
       return;
     }
@@ -207,12 +208,13 @@ export function render(root, _p, ctx) {
         const r = Math.min(20, Math.max(0.5, meters(b.s, b.w, b.n, b.e) / 2000));
         const f1 = found;
         rebtn.textContent = "찾는 중...";
-        const ps = await searchPlaces(f1.q, { lat: c[0], lng: c[1] }, r.toFixed(1)).catch(() => []);
+        const ps = await searchPlaces(f1.q, { lat: c[0], lng: c[1] }, r.toFixed(1)).catch(() => { const e = []; e.failed = true; return e; });
         if (rebtn) rebtn.textContent = "↻ 현 지도에서 검색";
         if (found !== f1 || !alive) return;
         f1.at = { lat: c[0], lng: c[1] };
         f1.dist = (p) => meters(c[0], c[1], p.lat, p.lng);
         f1.places = ps.filter((pl) => !/정류장|승강장/.test(pl.category || "")).sort((a, z) => f1.dist(a) - f1.dist(z));
+        f1.placesFailed = !!ps.failed && !f1.places.length;
         fitKey = "keep|" + Date.now();   // 지도는 그대로
         draw();
       });

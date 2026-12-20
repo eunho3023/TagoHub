@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localPlaces } from "../site/js/placefallback.js";
+import { localPlaces, withinKm } from "../site/js/placefallback.js";
 
 const groups = [
   { name: "홍대입구", lat: 37.557, lng: 126.924, lines: ["2호선", "공항철도"] },
@@ -22,6 +22,15 @@ test("역 이름은 '역'을 붙이든 말든 찾고, 역이 정류장보다 먼
 test("꼭 맞는 이름 먼저, 그다음 앞이 맞는 것", () => {
   const a = localPlaces("잠실", groups, []);
   assert.deepEqual(a.map((p) => p.name), ["잠실역", "잠실새내역"]);
+});
+
+test("withinKm: 지도 범위(가운데에서 km) 밖은 뺌, 가운데나 반경이 없으면 그대로", () => {
+  const c = { lat: 35.8242, lng: 127.148 };   // 전주
+  const list = [{ name: "가까운", lat: 35.826, lng: 127.15 }, { name: "서울", lat: 37.5665, lng: 126.978 }];
+  assert.deepEqual(withinKm(list, c, 3).map((p) => p.name), ["가까운"]);
+  assert.equal(withinKm(list, c, 500).length, 2);
+  assert.equal(withinKm(list, null, 3).length, 2);
+  assert.equal(withinKm(list, c, 0).length, 2);
 });
 
 test("맞는 것이 없거나 빈 검색어", () => {

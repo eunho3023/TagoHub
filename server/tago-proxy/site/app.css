@@ -414,7 +414,10 @@ textarea:focus { border-color: var(--primary); }
 .dbadge.est { color: #9a5b00; background: #fff1d6; border-color: #f2d49a; }
 .dbadge.sched { color: #475569; background: #eef1f5; border-color: #d5dbe3; }
 .dbadge.late { color: #b42318; background: #fde8e6; border-color: #f5bcb6; }
+.dbadge { cursor: help; }
 .dbrow { margin: 4px 14px 0; }
+.dbhint { position: fixed; z-index: 3000; max-width: 240px; padding: 9px 12px; border-radius: 12px; background: #1f2937; color: #fff; font-size: 13px; line-height: 1.5; box-shadow: 0 4px 14px rgba(0,0,0,.28); pointer-events: none; }
+[data-theme="dark"] .dbhint { background: #e5e7eb; color: #111827; }
 [data-theme="dark"] .dbadge.live { color: #6ee7a0; background: #12331f; border-color: #1f5a37; }
 [data-theme="dark"] .dbadge.est { color: #fbbf5c; background: #3a2a0b; border-color: #6b4a12; }
 [data-theme="dark"] .dbadge.sched { color: #b6c0cf; background: #232a35; border-color: #364152; }

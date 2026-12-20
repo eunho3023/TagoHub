@@ -24,9 +24,70 @@ export const STALE_SEC = 120;
 /** 실시간으로 받은 때(at)로 종류 정하기: 오래됐으면 연결 지연 */
 export const liveKind = (at, now = Date.now()) => (Number.isFinite(at) && (now - at) / 1000 > STALE_SEC ? "late" : "live");
 
-/** 배지 한 개 HTML. at 를 주면 "· 20초 전" 이 붙음 (sched·est 는 시각을 안 붙임) */
+/** 배지 글자: "실시간 · 20초 전" (sched·est 는 시각을 안 붙임) */
+function badgeText(kind, at, now) {
+  const ago = kind === "live" || kind === "late" ? agoText(at, now) : "";
+  return `${KINDS[kind]}${ago ? ` · ${ago}` : ""}`;
+}
+
+/** 배지 한 개 HTML. at 를 주면 "· 20초 전" 이 붙고, 화면을 다시 그리지 않아도 시간이 흘러 바뀜 (data-at, installBadges) */
 export function dataBadge(kind, at = null, now = Date.now()) {
   if (!KINDS[kind]) return "";
-  const ago = kind === "live" || kind === "late" ? agoText(at, now) : "";
-  return `<span class="dbadge ${kind}">${esc(KINDS[kind])}${ago ? ` · ${esc(ago)}` : ""}</span>`;
+  const live = (kind === "live" || kind === "late") && Number.isFinite(at) && at > 0;
+  return `<span class="dbadge ${kind}"${live ? ` data-at="${Math.round(at)}"` : ""}>${esc(badgeText(kind, at, now))}</span>`;
+}
+
+/** 배지를 누르면 보이는 뜻 풀이 */
+export const HELP = {
+  live: "기관이 방금 보내 준 실제 값이에요.",
+  est: "받은 위치에서 계산해 옮겨 그린 자리예요. 실제와 조금 다를 수 있어요.",
+  sched: "정해진 시간표 기준이에요. 실제 운행 지연은 반영되지 않아요.",
+  late: "새로 받지 못해서 전에 받은 값을 보여 주고 있어요. 지금과 다를 수 있어요.",
+};
+
+/** 시간이 흐르면 실시간 → 연결 지연으로, 몇 초 전 글자도 새로 (el: dataset.at 를 가진 요소). 바꿨으면 true */
+export function refreshBadge(el, now = Date.now()) {
+  const at = Number(el?.dataset?.at);
+  if (!Number.isFinite(at) || at <= 0) return false;
+  const kind = liveKind(at, now), text = badgeText(kind, at, now), cls = `dbadge ${kind}`;
+  if (el.textContent === text && el.className === cls) return false;
+  el.className = cls;
+  el.textContent = text;
+  return true;
+}
+
+let installed = false;
+/** 브라우저에서 한 번: 10초마다 배지 새로고침 + 배지를 누르면 뜻 풀이 (시험에서는 document 가 없어 아무 일도 안 함) */
+export function installBadges() {
+  if (installed || typeof document === "undefined") return;
+  installed = true;
+  setInterval(() => {
+    if (document.hidden) return;
+    const now = Date.now();
+    document.querySelectorAll(".dbadge[data-at]").forEach((el) => refreshBadge(el, now));
+  }, 10000);
+  let tip = null, tipFor = null, timer = 0;
+  const drop = () => { clearTimeout(timer); tip?.remove(); tip = null; tipFor = null; };
+  // 캡처 단계: 배지가 눌리는 줄(버튼) 안에 있어도 그 줄의 동작 대신 뜻 풀이만
+  document.addEventListener("click", (e) => {
+    const b = e.target?.closest?.(".dbadge");
+    const same = b && b === tipFor;
+    drop();
+    if (!b) return;
+    e.stopPropagation();
+    e.preventDefault();
+    if (same) return;
+    const kind = Object.keys(KINDS).find((k) => b.classList.contains(k));
+    if (!kind) return;
+    tip = document.createElement("div");
+    tip.className = "dbhint";
+    tip.setAttribute("role", "status");
+    tip.textContent = HELP[kind];
+    document.body.appendChild(tip);
+    tipFor = b;
+    const r = b.getBoundingClientRect();
+    tip.style.top = Math.round(r.bottom + 6) + "px";
+    tip.style.left = Math.round(Math.max(8, Math.min(r.left, window.innerWidth - tip.offsetWidth - 8))) + "px";
+    timer = setTimeout(drop, 5000);
+  }, true);
 }
