@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { upstreamFetch, handleRelay, relayUrl, _reset } from "../src/krrelay.js";
-import { handle, allowedTarget, cronOnce, askUpstream, flaky, pack } from "../../relay/relay.mjs";
+import { handle, allowedTarget, cronOnce, askUpstream, flaky, pack, retry } from "../../relay/relay.mjs";
 import { gunzipSync } from "node:zlib";
 
 /** kr_relay 표 하나만 흉내 내는 D1 */
@@ -309,4 +309,17 @@ test("중계 답 압축: gzip 을 받고 1KB 넘으면 압축, 작은 답·이�
   assert.equal(pre.body, big);
   const buf = pack("gzip", { status: 200, headers: {}, body: Buffer.from(big) });
   assert.equal(gunzipSync(buf.body).toString(), big);
+});
+
+test("중계: 새 터널 주소 알림이 실패하면 몇 번 더 (될 때 멈춤, 끝내 안 되면 false)", async () => {
+  const waits = [];
+  const wait = async (ms) => { waits.push(ms); };
+  let n = 0;
+  assert.equal(await retry(async () => ++n >= 3, 4, 15000, wait), true);
+  assert.equal(n, 3);
+  assert.deepEqual(waits, [15000, 15000]);
+  n = 0; waits.length = 0;
+  assert.equal(await retry(async () => { n++; return false; }, 4, 15000, wait), false);
+  assert.equal(n, 4);
+  assert.equal(waits.length, 3);
 });
