@@ -202,7 +202,7 @@ fun MorePage(
                     com.eunho.tagohub.ui.common.SettingsDivider()
                     com.eunho.tagohub.ui.common.SettingsRow("사용법 보기", onClick = { com.eunho.tagohub.ui.common.Onboarding.show.value = true })
                     com.eunho.tagohub.ui.common.SettingsDivider()
-                    com.eunho.tagohub.ui.common.SettingsRow("공지사항", onClick = onNotices)
+                    com.eunho.tagohub.ui.common.SettingsRow("뉴스", onClick = onNotices)
                     com.eunho.tagohub.ui.common.SettingsDivider()
                     com.eunho.tagohub.ui.common.SettingsRow("앱 제보", onClick = onReport)
                     // 약관 및 정책: 웹 버전과 같은 문서(서버 /legal/)를 브라우저로 엶 — 플레이스토어의 개인정보 처리방침 주소와도 같음

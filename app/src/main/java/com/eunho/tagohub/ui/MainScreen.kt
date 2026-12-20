@@ -298,13 +298,13 @@ private fun NoticesDialog(onClose: () -> Unit) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onClose,
         confirmButton = { androidx.compose.material3.TextButton(onClick = onClose) { Text("닫기") } },
-        title = { Text("공지사항") },
+        title = { Text("뉴스") },
         text = {
             androidx.compose.foundation.lazy.LazyColumn {
                 val l = list
                 when {
                     l == null -> item { }
-                    l.isEmpty() -> item { Text("공지사항이 없어요. (인터넷 연결을 확인하세요)") }
+                    l.isEmpty() -> item { Text("새 소식이 없어요. (인터넷 연결을 확인하세요)") }
                     else -> items(l.size) { i ->
                         val n = l[i]
                         Column(Modifier.padding(vertical = 8.dp)) {

@@ -45,7 +45,7 @@ export function render(root, _p, ctx) {
   let alive = true;
   root.innerHTML = `<div class="homecard">
       <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div></div>
-      <button class="notipill newsbar" id="notice" title="뉴스 · 공지사항"><b>뉴스</b><span>${esc(latestNotice()?.title || "소식을 불러오는 중...")}</span></button>
+      <button class="notipill newsbar" id="notice" title="뉴스 · 제보"><b>뉴스</b><span>${esc(latestNotice()?.title || "소식을 불러오는 중...")}</span></button>
       <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder=" " aria-label="장소, 정류장 이름·번호, 버스·지하철 노선 검색" value="${esc(st.q)}" autocomplete="off">
         <span class="phroll" aria-hidden="true"><span>정류장 이름이나 번호</span><span>버스 번호 (예: 102)</span><span>지하철역·장소·주소</span></span></label>
     </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div><div class="hsheet"><div class="hgrab" aria-label="목록 크기 바꾸기"><i></i></div><div id="body"></div></div>` : `<div id="body"></div>`}`;
