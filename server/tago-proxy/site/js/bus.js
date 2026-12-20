@@ -6,8 +6,6 @@ import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
 import { Favorites, Recent, Usage } from "./store.js";
 import * as B from "./busdata.js";
-import { Alight } from "./alight.js";
-import { Arrive } from "./arrive.js";
 import * as Edits from "./edits.js";
 import { parseTimes, dayKey, busFixPayload } from "./timecalc.js";
 import { tidyRoad, removeKnots } from "./roadline.js";
@@ -789,7 +787,6 @@ export function routeScreen(root, p, ctx) {
   /** 도로 선 위 점을 그 자리 진행 방향 오른쪽으로 (그린 선과 같은 거리) */
   const toRight = (pt, seg) => (road && sideM && seg != null && roadTwoWay?.[seg] ? shiftRight(pt, bearingAt(road, seg), sideM) : pt);
   root.innerHTML = header("노선", null, { back: true }) + skeleton(8, "stops");
-  let paintArrive = () => {};
   const drawMap = () => {
     if (!r) return;
     const color = busColor(r.type);
@@ -922,7 +919,6 @@ export function routeScreen(root, p, ctx) {
       const turn = i > 0 && st.upDown && r.stops[i - 1].upDown && st.upDown !== r.stops[i - 1].upDown ? `<div class="turn">회차</div>` : "";
       const here = p.from && st.id && B.legacyId(st.id) === B.legacyId(p.from);
       const buses = at.get(i) || [];
-      const alightOn = st.lat != null && Alight.isTarget(st.name, st.lat, st.lng);
       return turn + `<div class="rstop" data-i="${i}">
         <button class="dotbtn" ${act(() => { if (st.lat != null) { const xy = snapped?.full[i]?.pt || [st.lat, st.lng]; focusSeq = st.seq; MapView.view(xy[0], xy[1], 17); drawMap(); } })}>
           <span class="rdot ${buses.length ? "bus" : ""}" style="--c:${color}"></span></button>
@@ -936,7 +932,6 @@ export function routeScreen(root, p, ctx) {
             (x.eta.length ? `<small class="reta">${x.eta.map((a) => `<b>${a.m < 1 ? "곧 도착" : Math.ceil(a.m) + "분"}</b> ${a.n}정류장`).join(", ")}</small>` : "");
         })()}</button>
         ${buses.length ? `<span class="plate" style="background:${color}">${esc(buses.map((b) => (busLabel(b) || "버스") + (b.crowd ? " · " + b.crowd : "")).join(", "))}</span>` : ""}
-        ${Alight.supported && st.lat != null ? `<button class="mini ${alightOn ? "on" : ""}" ${act(() => { alightOn ? Alight.stop() : Alight.start(st.name, st.lat, st.lng); drawList(); })}>${alightOn ? "알림 끄기" : "내릴 곳"}</button>` : ""}
         ${st.id && st.lat != null ? `<button class="rstar ${favOn(st) ? "on" : ""}" aria-label="${esc(st.name)} 즐겨찾기" aria-pressed="${favOn(st)}" ${act(async () => {
           if (favOn(st)) Favorites.stops.remove((x) => B.legacyId(x.id) === B.legacyId(st.id)); else Favorites.toggleStop(await stopOf(st));
           drawList();
@@ -944,7 +939,6 @@ export function routeScreen(root, p, ctx) {
       </div>`;
     }).join("");
     placeBuses(at, color);
-    paintArrive();
   };
   // 정류장 목록 위 버스: 목록은 새로 그려도 버스 표는 차량마다 남겨 두고 자리(top)만 바꿔, 다음 정류장으로 미끄러져 내려감
   const busEls = new Map();
@@ -997,7 +991,7 @@ export function routeScreen(root, p, ctx) {
       return;
     }
     root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true }) +
-      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><div class="racts"><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}</div><div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
+      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><div class="racts"><button class="link pad" id="rrefresh">↻ 새로고침</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}</div><div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
     // 폰: 지도 앱처럼 지도가 화면 가득, 노선 이름·운행 줄·정류장 목록은 아래에서 끌어올리는 시트 (사용자 요청 2026-12-21 "웹은 이런식으로",
     // 네이버·카카오 노선 화면). 예전엔 지도 아래 칸이 좁아 정류장 목록이 안 보였음. 넓은 화면은 그대로 (지도는 오른쪽)
     if (!isWide()) {
@@ -1029,11 +1023,7 @@ export function routeScreen(root, p, ctx) {
       const hm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
       el.innerHTML = `<details class="rtimes"><summary>오늘 기점 출발 시각 ${list.length}회 · ${esc(deps.source || "공식 배차시간표")}</summary><div class="tt">${list.map((m) => `<span class="${m < now ? "past" : ""}">${hm(m)}</span>`).join("")}</div></details>`;
     }).catch(() => {});
-    // 도착 알림: 정류장에서 들어왔을 때만 (그 정류장에 이 노선 버스가 5분·90초 안으로 오면 알림)
-    const fromStop = p.from ? known.get(p.from) : null, arriveBtn = root.querySelector("#rarrive");
-    const route0 = { id: r.id, no: r.no !== "노선" ? r.no : p.no || r.no };
-    paintArrive = () => { if (!arriveBtn || !fromStop) return; arriveBtn.hidden = false; arriveBtn.textContent = Arrive.isTarget(fromStop.id, route0) ? "도착 알림 끄기" : "도착 알림 켜기"; };
-    arriveBtn?.addEventListener("click", () => { if (Arrive.isTarget(fromStop.id, route0)) Arrive.stop(); else Arrive.start(fromStop, route0); paintArrive(); });
+    // 하차("내릴 곳")·도착 알림 단추는 뺌: 웹은 화면을 끄거나 다른 앱으로 가면 알림을 받아 볼 수 없음 (사용자 요청 2026-12-21 "웹은 알림 해도 못 보니깐 지워줘")
     let tickNow = () => {};
     // 새로고침: 누르자마자 "다시 받는 중"으로 바꾸고(받지 못했어요가 그대로 남아 안 눌린 것 같았음) 받는 대로 그림
     root.querySelector("#rrefresh")?.addEventListener("click", () => {
