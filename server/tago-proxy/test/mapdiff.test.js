@@ -71,3 +71,15 @@ test("움직이는 점: id 가 같으면 자리만 옮겨 같은 그림을 씀 (
   cur = reconcile(cur, [a, { ...a, lat: 37.6 }, { ...t, id: "x" }, { ...t, id: "x", lat: 1 }], dotKeys(), make, () => {}, move);
   assert.equal(cur.size, 4);
 });
+
+test("미끄러지는 길: 꺾이는 점을 지나며 길이 비율대로", async () => {
+  const { glidePath } = await import("../site/js/mapdiff.js");
+  const at = glidePath([0, 0], [1, 1], [[0, 1]]);   // ㄱ자: 위로 1, 옆으로 1 (적도 근처)
+  assert.deepEqual(at(0), [0, 0]);
+  const mid = at(0.5);
+  assert.ok(Math.abs(mid[0]) < 1e-6 && Math.abs(mid[1] - 1) < 1e-3, JSON.stringify(mid));   // 모서리
+  const q = at(0.75);
+  assert.ok(Math.abs(q[0] - 0.5) < 1e-2 && Math.abs(q[1] - 1) < 1e-6);
+  assert.deepEqual(at(1), [1, 1]);
+  assert.deepEqual(glidePath([0, 0], [2, 0], null)(0.5), [1, 0]);
+});

@@ -58,3 +58,20 @@ export function thinDots(ds, mpp, cellPx = 22, over = THIN_OVER) {
   }
   return out;
 }
+
+/** 미끄러져 가는 길: from → via(꺾이는 점들) → to 를 길이 비율로 (map.js glide) */
+export function glidePath(from, to, via) {
+  const pts = [from, ...(via || []), to], cum = [0];
+  const k = Math.cos((from[0] * Math.PI) / 180);
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], (pts[i][1] - pts[i - 1][1]) * k));
+  const len = cum[cum.length - 1];
+  /** 0~1 → 길을 따라 그만큼 간 자리 */
+  return (f) => {
+    if (!(len > 0) || f >= 1) return to;
+    const v = Math.max(0, f) * len;
+    let i = 1;
+    while (i < pts.length - 1 && cum[i] < v) i++;
+    const seg = cum[i] - cum[i - 1], t = seg > 0 ? (v - cum[i - 1]) / seg : 1;
+    return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
+  };
+}

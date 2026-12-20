@@ -14,7 +14,7 @@ import { tidyRoad, removeKnots } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
-import { liveTracker, lineOf, project as projectLive } from "./klidlive.js";
+import { liveTracker, lineOf, STOP_GAP_M } from "./klidlive.js";
 export { offsetRight };
 
 // 버스 위치는 15초마다 (사용자 요청 2026-11-25: 5초일 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 그 사이는 늦은 만큼 앞으로 움직여 그리고, 새로고침 단추로 바로
@@ -715,18 +715,45 @@ export function routeScreen(root, p, ctx) {
   };
   // 지도 탭은 버스를 노선 선 따라 매초 앞으로 그리는데 노선 화면은 받은 자리에 세워 둬서, 지도에서 움직이던 버스를 누르면 노선 화면에선 멈춰 보였음 (사용자 보고 2026-12-09)
   const live = liveTracker();
-  let liveLine = null, liveLineOf = null, liveStops = null;
-  /** 지금 보일 자리: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)에서 노선 선(도로 모양)을 따라 앞으로 간 곳을 그린 노선 선 위로 */
-  const busXY = (b) => {
+  let liveLine = null, liveLineOf = null, liveStops = null, stopM = null, stopMOf = null;
+  const lastS = new Map();   // 차량 번호 → 지난번 그린 자리 (선 처음부터 m): 그 사이 꺾이는 곳을 따라 미끄러지게
+  /**
+   * 지금 보일 자리 {xy, dir, via}: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)에서 노선 선(도로 모양)을 따라 앞으로 간 곳.
+   * i = 목록에서 이 버스가 있는 정류장 순번 → 지도 버스도 그 정류장과 다음 정류장 사이에 (목록과 지도가 어긋났음, 2026-12-21)
+   */
+  const busXY = (b, i = -1) => {
     const t = track.get(b.vehicleNo);
-    if (!t) return onLine([b.lat, b.lng]);
-    if (road && liveLineOf !== road) {
-      liveLineOf = road; liveLine = lineOf(road);
-      // 정류장 자리 (선 처음부터 m): 버스가 다음 정류장 앞에서 기다리게
-      liveStops = r.stops.filter((s) => s.lat != null).map((s) => projectLive(liveLine, [s.lat, s.lng])).filter((x) => x != null).sort((a, c) => a - c);
+    if (!t) return { xy: onLine([b.lat, b.lng]) };
+    if (road && liveLineOf !== road) { liveLineOf = road; liveLine = lineOf(road); }
+    // 정류장 자리 (선 처음부터 m): 노선 순서대로 붙인 자리(snapStopsFull)라 왕복 노선에서도 오는 길·가는 길이 섞이지 않음
+    if (road && snapped && stopMOf !== snapped) {
+      stopMOf = snapped;
+      const cum = liveLine.cum;
+      stopM = snapped.full.map((x) => (x && x.seg != null ? cum[x.seg] + (cum[x.seg + 1] - cum[x.seg]) * (x.t || 0) : null));
+      liveStops = stopM.filter((x) => x != null).sort((a, c) => a - c);
     }
-    const q = live.pos(b.vehicleNo, road ? liveLine : null, Date.now(), road ? liveStops : null);
-    return onLine(q ? [q.lat, q.lng] : t.a.raw);
+    let win = null;
+    if (road && stopM && i >= 0 && stopM[i] != null) {
+      let j = i + 1;
+      while (j < stopM.length && (stopM[j] == null || stopM[j] <= stopM[i])) j++;
+      win = { lo: stopM[i], hi: j < stopM.length ? Math.max(stopM[i], stopM[j] - STOP_GAP_M) : null };
+    }
+    const q = live.pos(b.vehicleNo, road ? liveLine : null, Date.now(), road ? liveStops : null, win);
+    if (!q || q.seg == null) return { xy: onLine(q ? [q.lat, q.lng] : t.a.raw) };
+    // 선 위 자리를 그 조각의 진행 방향 오른쪽으로 (그린 선과 같이). 예전엔 그린 선에서 가장 가까운 곳에 붙여서
+    // 꺾이는 곳에서 맞은편 줄로 붙거나 모서리를 가로질렀음 (사용자 보고 2026-12-21 "좌회전·우회전 때 선을 안 따라가")
+    const xy = toRight([q.lat, q.lng], q.seg);
+    const prev = lastS.get(b.vehicleNo), via = [];
+    lastS.set(b.vehicleNo, q.s);
+    if (prev != null && prev !== q.s && Math.abs(q.s - prev) < 1500) {
+      const cum = liveLine.cum, up = q.s > prev, lo = Math.min(prev, q.s), hi = Math.max(prev, q.s);
+      const ks = [];
+      for (let k = 1; k < road.length - 1; k++) if (cum[k] > lo && cum[k] < hi) ks.push(k);
+      if (!up) ks.reverse();
+      // 꺾이는 점마다 들어오는 조각·나가는 조각 기준 오른쪽 두 점 (그린 선의 모서리와 같게)
+      for (const k of ks.slice(0, 40)) { const a = toRight(road[k], up ? k - 1 : k), c = toRight(road[k], up ? k : k - 1); via.push(a); if (c[0] !== a[0] || c[1] !== a[1]) via.push(c); }
+    }
+    return { xy, dir: q.dir, via };
   };
   const ON_LINE_M = 100;
   /** 점을 그린 노선 선(drawn) 위 가장 가까운 곳으로. 선이 없거나 [ON_LINE_M] 넘게 멀면 그대로 */
@@ -779,11 +806,16 @@ export function routeScreen(root, p, ctx) {
       const here = p.from && s.id && B.legacyId(s.id) === B.legacyId(p.from), focused = focusSeq === s.seq;
       if (z >= 14 || here || focused) dots.push({ id: "s:" + s.seq, lat: xy[0], lng: xy[1], color: here || focused ? "#D7262E" : color, ring: "#fff", r: here || focused ? 8 : 6, label: focused ? s.name : null });
     });
+    // 목록과 같은 정류장 순번 (busAtStops: 오가는 길에 같은 정류장이 두 번 있으면 방향으로 고름)
+    const listIdx = new Map();
+    for (const [i, list] of B.busAtStops(r.stops, pos?.buses || [])) for (const b of list) if (b.vehicleNo) listIdx.set(b.vehicleNo, i);
     for (const b of pos?.buses || []) {
       if (b.lat == null) continue;
-      const xy = busXY(b);
+      const m = busXY(b, listIdx.get(b.vehicleNo) ?? -1);
       if (B.LowFloor.on() && b.kind && b.kind !== "저상") continue;
-      dots.push({ id: "b:" + b.vehicleNo, lat: xy[0], lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), dir: heading(b.vehicleNo, b.lat, b.lng) } });
+      // 진행 방향은 노선 선의 방향 (선에 붙였을 때). GPS 두 점으로 구한 방향은 꺾인 뒤에도 한동안 예전 방향이었음
+      const hd = heading(b.vehicleNo, b.lat, b.lng);
+      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), dir: m.dir ?? hd } });
     }
     // 좌표가 없는 지역(경기 등): 버스가 있는 정류장 자리에 (폰 앱과 같음)
     for (const [i, list] of B.busAtStops(r.stops, (pos?.buses || []).filter((b) => b.lat == null))) {
@@ -929,7 +961,7 @@ export function routeScreen(root, p, ctx) {
       return;
     }
     root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true }) +
-      `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}<div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
+      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}<div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
     // 공식 배차시간표가 있는 노선(전주·울산·천안·창원·대구·제주·진주·구미·안동·거제): 오늘 기점 출발 시각 전체
     B.routeDeps(r.id, r.no !== "노선" ? r.no : p.no).then((deps) => {
       const el = alive && root.querySelector("#rtimes");
