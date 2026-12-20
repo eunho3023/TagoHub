@@ -234,6 +234,42 @@ object Shapes {
 
     private fun m(a: LatLng, b: LatLng): Double = Geo.meters(a.lat, a.lng, b.lat, b.lng)
 
+    /** 이보다 짧은(m) 고리는 매듭으로 보고 없앰 (작은 회전교차로를 한 바퀴 도는 회차는 이보다 김). 웹 roadline.js KNOT_M 과 같음 */
+    const val KNOT_M = 40.0
+
+    /** 두 선분 p1-p2, p3-p4 가 서로 가로지르면 그 점, 아니면 null (끝점끼리 닿는 것은 뺌) */
+    private fun crossAt(p1: LatLng, p2: LatLng, p3: LatLng, p4: LatLng): LatLng? {
+        fun d(a: LatLng, b: LatLng, c: LatLng) = (b.lng - a.lng) * (c.lat - a.lat) - (b.lat - a.lat) * (c.lng - a.lng)
+        val d1 = d(p3, p4, p1); val d2 = d(p3, p4, p2); val d3 = d(p1, p2, p3); val d4 = d(p1, p2, p4)
+        if (!(d1 * d2 < 0 && d3 * d4 < 0)) return null
+        val t = d1 / (d1 - d2)
+        return LatLng(p1.lat + (p2.lat - p1.lat) * t, p1.lng + (p2.lng - p1.lng) * t)
+    }
+
+    /**
+     * 작은 매듭(선이 [maxM] m 안에서 제 몸을 가로지르는 고리)을 가로지르는 점에서 잘라 냄.
+     * 원래 모양 자료의 정류장 앞 고리(전주 401번 평촌 24m, 사용자 보고 2026-12-20)와, 차로 쪽으로 비켜 그릴 때
+     * 급한 꺾임에서 생기는 매듭. 웹 roadline.js removeKnots 와 같음
+     */
+    fun removeKnots(path: List<LatLng>, maxM: Double = KNOT_M): List<LatLng> {
+        if (path.size < 4) return path
+        var out = path
+        var i = 0
+        while (i < out.size - 3) {
+            var walked = 0.0
+            var j = i + 2
+            while (j < out.size - 1) {
+                walked += m(out[j - 1], out[j])
+                if (walked > maxM) break
+                val x = crossAt(out[i], out[i + 1], out[j], out[j + 1])
+                if (x != null) { out = out.subList(0, i + 1) + x + out.subList(j + 1, out.size); break }
+                j++
+            }
+            i++
+        }
+        return out
+    }
+
     /** path[i] 에서 길을 따라 [dist] m 앞(step 1)·뒤(step -1) 점 (모자라면 끝점) */
     private fun pointAlong(path: List<LatLng>, i: Int, dist: Double, step: Int): LatLng {
         var walked = 0.0

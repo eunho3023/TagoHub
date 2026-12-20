@@ -683,9 +683,10 @@ class VWorldCanvas(
         // 오른쪽 통행이라 진행 방향 오른쪽으로 띄워 그림 (상·하행이면 각자 → 나란히 두 줄, 고른 방향은 진하게)
         val d = ROUTE_LINE_WIDTH_DP * 0.9 * density * metersPerPx()
         val lines: List<Pair<List<LatLng>, Boolean>> = if ((a.parts?.size ?: 0) >= 2) {
-            a.parts!!.mapIndexed { i, p -> PathMath.offsetTwoWay(p, d, a.parts.filterIndexed { j, _ -> j != i }) to (a.strong == null || a.strong == i) }
+            // 비켜 그리면 급한 꺾임에서 작은 매듭이 생겨 없앰 (Shapes.removeKnots)
+            a.parts!!.mapIndexed { i, p -> com.eunho.tagohub.data.Shapes.removeKnots(PathMath.offsetTwoWay(p, d, a.parts.filterIndexed { j, _ -> j != i })) to (a.strong == null || a.strong == i) }
         } else if ((a.shape?.size ?: 0) >= 2) {
-            listOf(PathMath.offsetTwoWay(a.shape!!, d) to true)
+            listOf(com.eunho.tagohub.data.Shapes.removeKnots(PathMath.offsetTwoWay(a.shape!!, d)) to true)
         } else {
             listOf(a.stops.map { LatLng(it.lat, it.lng) } to true)
         }

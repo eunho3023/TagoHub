@@ -305,12 +305,15 @@ async function leafletImpl() {
     },
     lines(ls) {
       let n = 0;
+      // 이미 같은 모양(색·굵기·점선)의 선이 있었으면 확대·축소로 다시 계산한 선이라 그려지는 움직임 없이 바로
+      // (노선 선은 축척마다 차로 쪽으로 비키는 거리가 달라 새로 만듦: 확대할 때마다 선이 사라졌다 다시 그려졌음, 2026-12-20)
+      const had = new Set([...lineObjs.keys()].map((k) => k.split("|").slice(0, 4).join("|")));
       lineObjs = reconcile(lineObjs, ls, lineKey, (l) => {
         const o = [
           ...(l.casing === false ? [] : [L.polyline(l.pts, { color: "#fff", weight: l.width + 4, opacity: 0.9 }).addTo(lineLayer)]),
           L.polyline(l.pts, { color: l.color, weight: l.width, dashArray: l.dash ? "6 6" : null }).addTo(lineLayer),
         ];
-        drawIn(o, Math.min(n++, 6) * 260, !!l.dash);
+        if (!had.has(lineKey({ ...l, pts: [] }).split("|").slice(0, 4).join("|"))) drawIn(o, Math.min(n++, 6) * 260, !!l.dash);
         return o;
       }, (o) => o.forEach((x) => lineLayer.removeLayer(x)));
     },
