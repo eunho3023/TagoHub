@@ -653,11 +653,11 @@ private fun MapLayerSheet(
         // 「건물 가게」 레이어는 뺌 (2026-12-17): 위치를 누르면 나오는 「이 건물 가게」 목록과 겹침
         // 편의시설 (표준데이터, data/Amenity.kt): 공중화장실, 교통약자(전동휠체어 충전기·이동지원센터 예약 전화), 졸음쉼터, 환승센터
         MapLayerOption(listOf("amenity_toilet"), "화장실", Icons.Filled.Wc),
-        MapLayerOption(listOf("amenity_wheel", "amenity_mobility"), "교통약자", Icons.Filled.Accessible),
+        // 전동휠체어 충전기·정비소는 층에서 빼고 지도에서 고른 곳 카드에 (data/Amenity.kt CARD, 2026-12-20 사용자)
+        MapLayerOption(listOf("amenity_mobility"), "교통약자", Icons.Filled.Accessible),
         MapLayerOption(listOf("amenity_drowsy"), "졸음쉼터", Icons.Filled.Hotel),
         MapLayerOption(listOf("amenity_transfer"), "환승센터", Icons.Filled.TransferWithinAStation),
         // 자동차 정비소(영업 중), 버스전용차로(시작점·운영시간) — 표준데이터
-        MapLayerOption(listOf("amenity_repair"), "정비소", Icons.Filled.Build),
         MapLayerOption(listOf("amenity_buslane"), "버스전용차로", Icons.Filled.DirectionsBus),
         // 일방통행(시작점·가는 방향), 횡단보도(신호등·음향신호기 등) — 표준데이터
         MapLayerOption(listOf("amenity_oneway"), "일방통행", Icons.Filled.Warning),
@@ -1090,6 +1090,8 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.Work) }) { Text("회사로 저장") }
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.School) }) { Text("학교로 저장") }
             }
+            // 둘레 전동휠체어 충전기·자동차 정비소 (층 대신 카드에)
+            PlaceNearAmenity(p.lat, p.lng)
             // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
             PlaceBuildingShops(p.lat, p.lng)
             // 주변 찾기: 카카오 카테고리 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)

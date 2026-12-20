@@ -17,6 +17,14 @@ export const PLACE_KINDS = {
 export const PLACE_NAMES = { toilet: "공중화장실", wheel: "전동휠체어 충전기", drowsy: "졸음쉼터", mobility: "교통약자 이동지원센터", transfer: "환승센터",
   repair: "자동차 정비소", buslane: "버스전용차로", oneway: "일방통행", crosswalk: "횡단보도",
   ibk: "기업은행 지점" };   // ibk: 기업은행_영업점 정보조회 + 브이월드 좌표 (pipeline/build_ibk_branches.py, 2026-12-02)
+/**
+ * 지도 레이어 대신 지도에서 고른 곳 카드에만 보이는 종류 (2026-12-20 사용자 "휠체어나 정비소도 주소에 보여주고 레이어 지워줘").
+ * 카드에는 누른 자리에서 [CARD_NEAR_M] 안의 것을 가까운 순으로 종류마다 [CARD_PER_KIND] 곳까지
+ */
+export const CARD_KINDS = ["wheel", "repair"];
+export const CARD_NEAR_M = 60, CARD_PER_KIND = 3;
+/** 카드에 쓰는 짧은 이름 */
+export const CARD_NAMES = { wheel: "전동휠체어 충전", repair: "자동차 정비" };
 /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
 export const PLACE_MAX = 120;
 const MAX_TILES = 12;
@@ -59,4 +67,19 @@ export async function placesIn(kind, b) {
     return tileP.get(key);
   }));
   return lists.flat();
+}
+
+/** [list] 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 → [{kind, name, lines, m}] (가까운 순) */
+export function nearOf(list, lat, lng, maxM = CARD_NEAR_M, per = CARD_PER_KIND) {
+  const cos = Math.cos((lat * Math.PI) / 180), count = {};
+  return (list || []).map((x) => ({ x, m: Math.round(Math.hypot((x.lat - lat) * 110540, (x.lng - lng) * 111320 * cos)) }))
+    .filter((v) => v.m <= maxM).sort((a, b) => a.m - b.m)
+    .filter((v) => (count[v.x.kind] = (count[v.x.kind] || 0) + 1) <= per)
+    .map(({ x, m }) => ({ kind: x.kind, name: x.name, lines: x.lines, m }));
+}
+/** 지도에서 고른 곳 둘레의 카드 종류(전동휠체어 충전기·정비소) */
+export async function cardPlacesNear(lat, lng) {
+  const d = CARD_NEAR_M / 110540, b = { s: lat - d, n: lat + d, w: lng - d * 1.3, e: lng + d * 1.3 };
+  const lists = await Promise.all(CARD_KINDS.map((k) => placesIn(k, b).catch(() => [])));
+  return nearOf(lists.flat(), lat, lng);
 }

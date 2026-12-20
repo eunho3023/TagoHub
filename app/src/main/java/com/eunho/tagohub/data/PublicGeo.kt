@@ -30,17 +30,22 @@ object PublicGeo {
     /** 꾹 누른 곳 이름·법정동 (좌표 → 주소), 도로명·지번·우편번호 */
     data class Where(val name: String?, val legal: String?, val road: String? = null, val parcel: String? = null, val zip: String? = null) {
         /**
-         * 장소 카드 이름 아래 줄: 도로명(이름과 다르면), "(지번) 효자동2가 1325 · (우) 55065" (카카오·네이버 지도처럼, 2026-12-20 사용자).
-         * 지번은 도로명과 같은 앞부분(시·도 시·군·구)을 뺌. 보여 줄 게 없으면 null
+         * 장소 카드 이름 아래 한 줄: 도로명 · (지번) 효자동2가 1325 · (우) 55065 (카카오·네이버 지도처럼, 2026-12-20 사용자).
+         * 예전엔 도로명 줄과 지번 줄이 따로였음 → "주소하고 지번 같으면 하나로 합쳐서" (2026-12-20 사용자, 웹 site/js/addrline.js 와 같음).
+         * 이름이 이미 주소면 다시 쓰지 않고, 지번이 도로명·이름과 같으면 한 번만. 지번을 같이 쓰면 도로명 끝 괄호(동)는 뺌. 보여 줄 게 없으면 null
          */
         fun detail(): String? {
-            val sub = (road ?: parcel)?.takeIf { it != name }
+            val sub = (road ?: parcel)?.takeIf { !sameAddr(it, name) }
             val ref = road ?: name ?: ""
-            val lot = parcel?.takeIf { it != name && it != sub }?.let { "(지번) " + shortLot(it, ref) }
-            val second = listOfNotNull(lot, zip?.let { "(우) $it" }).joinToString(" · ").ifEmpty { null }
-            return listOfNotNull(sub, second).joinToString("\n").ifEmpty { null }
+            val lotRaw = parcel?.takeIf { !sameAddr(it, name) && !sameAddr(it, sub) }
+            val shown = if (sub != null && lotRaw != null) roadOnly(sub) else sub
+            return listOfNotNull(shown, lotRaw?.let { "(지번) " + shortLot(it, ref) }, zip?.let { "(우) $it" }).joinToString(" · ").ifEmpty { null }
         }
     }
+
+    /** 도로명 끝 괄호(동·건물 이름)를 뺌: "홍산로 111 (효자동2가)" → "홍산로 111" */
+    fun roadOnly(road: String): String = road.replace(Regex("\\s*\\([^()]*\\)\\s*$"), "").trim()
+    private fun sameAddr(a: String?, b: String?) = a != null && b != null && roadOnly(a) == roadOnly(b)
 
     /** 지번 주소에서 도로명 주소와 같은 앞부분을 뺌 ("전북특별자치도 전주시 완산구 효자동2가 1325" → "효자동2가 1325") */
     fun shortLot(lot: String, ref: String): String {

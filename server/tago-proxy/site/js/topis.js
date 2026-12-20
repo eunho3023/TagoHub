@@ -12,7 +12,7 @@ import { offsetRight } from "./sideline.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
-import { PLACE_KINDS, PLACE_NAMES, placeDots, placesIn } from "./amenity.js";
+import { PLACE_KINDS, PLACE_NAMES, CARD_KINDS, placeDots, placesIn } from "./amenity.js";
 import { CHIP_KEYS, chipsHtml, chipZoom, chipName, ChipResults, CHIP_LIST_MAX, CHIP_LABEL_MAX } from "./chips.js";
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
@@ -38,7 +38,9 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
   // 편의점·카페·음식점·약국·병원 레이어(상가정보)와 「건물 가게」 레이어는 뺌 (2026-12-17 사용자):
   // 위치를 누르면 그 건물 안 장소가 다 나오고, 분류 찾기는 검색으로 됨
-  ...Object.keys(PLACE_KINDS).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
+  // 전동휠체어 충전기·정비소는 레이어에서 빼고 지도에서 고른 곳 카드에 (amenity.js CARD_KINDS, 2026-12-20 사용자)
+  ...Object.keys(PLACE_KINDS).filter((k) => !CARD_KINDS.includes(k)).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
+const CARD_ONLY = new Set(CARD_KINDS.map((k) => "pl:" + k));
 /**
  * 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬).
  * [store]: 화면마다 따로 저장하는 열쇠 (도로 화면은 지도 탭과 따로). 저장한 적이 없으면 [defaults] 만 켬
@@ -197,7 +199,8 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const list = LAYER_LIST.filter(([k]) => !moved.has(k));
   let chip = null, chipOpen = false;
   // "bd"(건물 가게)는 뺀 레이어, 단추 분류는 예전에 켜 둔 저장값이 있어도 그리지 않고 단추로만
-  const L = (k) => (moved.has(k) ? chip === k : k !== "bd" && !!layers[k]);
+  // 예전에 켜 둔 전동휠체어 충전기·정비소 저장값은 무시 (레이어에서 뺌)
+  const L = (k) => (moved.has(k) ? chip === k : k !== "bd" && !CARD_ONLY.has(k) && !!layers[k]);
   const anyOn = () => !!chip || list.some(([k]) => L(k));
   let on = anyOn();
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
