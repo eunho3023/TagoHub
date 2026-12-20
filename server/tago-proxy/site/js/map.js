@@ -341,7 +341,12 @@ async function leafletImpl() {
   paint();
   let meMark = null, meCircle = null, lineObjs = new Map(), dotObjs = new Map();
   return {
-    view(lat, lng, z) { map.setView([lat, lng], z); },
+    view(lat, lng, z) {
+      // 폰 노선 화면은 아래 절반을 시트가 덮음 → 그 점이 보이는 위쪽 가운데(높이 1/4)에 오게
+      const off = el.closest(".routemap") ? Math.round(el.clientHeight * 0.25) : 0;
+      if (!off) return map.setView([lat, lng], z);
+      map.setView(map.unproject(map.project([lat, lng], z).add([0, off]), z), z);
+    },
     // 위는 분류 단추 줄·「현 지도에서 검색」, 오른쪽은 점 이름표 자리만큼 더 비움
     // 넓은 화면은 왼쪽 칸(420px)이 지도를 덮고 있어 그만큼 더
     fit(pts) {

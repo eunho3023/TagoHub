@@ -280,7 +280,9 @@ export function stopScreen(root, p) {
       back: true,
       star: { on: Favorites.hasStop(stop), toggle: () => { Favorites.toggleStop(stop); draw(); } },
       action: isWide() ? null : { label: "위치", run: () => go("map", stop.id, { lat: stop.lat, lng: stop.lng }) },
-    }) + (status && both ? note(status) : "") + (both && live && live.state === "ok" && live.at ? `<p class="dbrow">${dataBadge(liveKind(live.at), live.at)}</p>` : "") + `<button class="link pad" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link pad" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button>${outsideLinks(stop)}<button class="link pad lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만${B.LowFloor.on() && live && !knowsLow ? " (이 지역은 차 종류를 몰라요)" : ""}</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
+    }) + (status && both ? note(status) : "") + `<div class="sacts">${both && live && live.state === "ok" && live.at ? dataBadge(liveKind(live.at), live.at) : ""}<button class="link" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button><button class="link lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만</button></div>` +
+      // 실시간·새로고침·정류장 시간표·저상버스만은 한 줄로 (사용자 요청 2026-12-21). 다른 사이트 시간표 바로가기·차 종류 모름 안내는 그 아래
+      (B.LowFloor.on() && live && !knowsLow ? note("이 지역은 차 종류를 몰라요 · 저상버스만 거르지 않아요") : "") + `${outsideLinks(stop)}${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
       const ends = endsOf(r);
       return `<button class="row route" ${act(() => go("route", r.id, { from: stop.id, city: r.city || (/^\d+$/.test(stop.city) ? stop.city : null), no: r.no, type: r.type }))}>
         <span class="grow">${r.type ? `<span class="badge rtype" style="background:${busColor(r.type)}">${esc(String(r.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(r.type)}">${esc(r.no)}</span><small>${esc(ends)}</small></span>
@@ -823,7 +825,7 @@ export function routeScreen(root, p, ctx) {
       const xy = at(i);
       if (!xy) return;
       const here = p.from && s.id && B.legacyId(s.id) === B.legacyId(p.from), focused = focusSeq === s.seq;
-      if (z >= 14 || here || focused) dots.push({ id: "s:" + s.seq, lat: xy[0], lng: xy[1], color: here || focused ? "#D7262E" : color, ring: "#fff", r: here || focused ? 8 : 6, label: focused ? s.name : null });
+      if (z >= 14 || here || focused) dots.push({ id: "s:" + s.seq, lat: xy[0], lng: xy[1], color: here || focused ? "#D7262E" : color, ring: "#fff", r: here || focused ? 8 : 6, label: focused || here || z >= 16 ? s.name : null });
     });
     // 목록과 같은 정류장 순번 (busAtStops: 오가는 길에 같은 정류장이 두 번 있으면 방향으로 고름)
     const listIdx = new Map();
@@ -855,6 +857,8 @@ export function routeScreen(root, p, ctx) {
       const seq = d.id.startsWith("s:") ? +d.id.slice(2) : null;
       const idx = seq != null ? r.stops.findIndex((s) => s.seq === seq) : [...B.busAtStops(r.stops, pos?.buses || []).entries()].find(([, l]) => l.some((b) => "b:" + b.vehicleNo === d.id))?.[0];
       root.querySelector(`[data-i="${idx}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      // 노선 정류장 점을 누르면 그 정류장 이름을 지도에 (사용자 요청 2026-12-21 "노선 누르면 정류장 이름 표시". 크게 확대하면(16~) 모든 정류장 이름)
+      if (seq != null && focusSeq !== seq) { focusSeq = seq; drawMap(); }
     });
     // 맞추기 전에 표시: fit 이 moveend 를 바로 부르면 drawMap 이 다시 불려 끝없이 맞추던 것(호출 스택 넘침)을 막음
     if (!fitted && pts.length) { fitted = true; MapView.fit(pts); }
