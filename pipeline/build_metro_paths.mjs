@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { metroData, meters } from "../server/tago-proxy/site/js/railtrains.js";
+import { unspike } from "./unspike.mjs";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const A = path.join(ROOT, "app/src/main/assets");
@@ -102,7 +103,8 @@ for (const [key, x, y] of pairs.values()) {
   const s = data.stations.get(key + ":" + x), e = data.stations.get(key + ":" + y);
   if (!s || !e) continue;
   const r = railPath([s.lat, s.lng], [e.lat, e.lng]);
-  if (r.ok) out.push([key, x, y, r.pts.map(([la, ln]) => la.toFixed(5) + "," + ln.toFixed(5)).join(";")].join("\t"));
+  // 역을 지나쳤다 되돌아오는 곳은 잘라 냄 (pipeline/unspike.mjs)
+  if (r.ok) out.push([key, x, y, unspike(r.pts).map(([la, ln]) => la.toFixed(5) + "," + ln.toFixed(5)).join(";")].join("\t"));
   else bad.push(`${key} ${s.name}–${e.name} ${r.why}${r.detour ? " " + r.detour.toFixed(2) : ""}`);
 }
 out.sort();
