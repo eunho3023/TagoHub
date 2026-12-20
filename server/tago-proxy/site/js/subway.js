@@ -277,7 +277,8 @@ export function stationScreen(root, p) {
     draw();
   };
   function liveHtml() {
-    if (!realtime) return "";
+    // 서울 밖 역은 실시간 도착 자료가 없음: 기다리게 하지 말고 처음부터 알림 (2026-12-20)
+    if (!realtime) return note("이 역은 실시간 도착 없이 시간표만 제공돼요. 아래는 시간표 기준이에요");
     let h = `<div class="shead live">실시간 도착 <button class="link" ${act(() => { if (!poll) return; live = undefined; liveFailed = false; draw(); poll.now(); })}>↻ 새로고침</button></div>`;
     if (liveFailed) return h + note("실시간 도착을 받지 못했어요. " + tryLater());
     if (live === undefined) return h + note("실시간 도착을 불러오는 중...");

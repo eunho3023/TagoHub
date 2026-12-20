@@ -16,9 +16,12 @@ const fireCtx = (ll) => { if (!ll || !ctxCb || Date.now() - ctxAt < 700) return;
 let pendingView = null;
 // 지난번 내 위치 (이 기기 브라우저에만 저장): 지도를 처음부터 그 자리로 열어 바로 보이게
 const LAST_KEY = "tagohub.lastPos";
+// 저장한 자리가 없으면(처음 열었거나 위치를 막음) 대전 한복판 확대 대신 전국이 보이게 (위치를 받으면 거기로 옮김, 2026-12-20)
+let START_ZOOM = 16;
 const START = (() => {
   try { const v = JSON.parse(localStorage.getItem(LAST_KEY)); if (Array.isArray(v) && Number.isFinite(v[0]) && Number.isFinite(v[1])) return v; } catch (e) { /* 없음 */ }
-  return [36.3504, 127.3845];
+  START_ZOOM = 7;
+  return [36.3504, 127.8];
 })();
 let savedAt = 0;
 function saveLast(p) {
@@ -305,7 +308,7 @@ async function leafletImpl() {
   // renderer padding 1: 선(노선·길찾기)을 화면 둘레 한 화면씩 더 그려 둠. 기본(0.1)은 지도를 끄는 동안 화면 밖에 있던 부분이 비어 있다가
   // 손을 떼야 다시 그려져서, 노선 화면에서 지도를 누르고 움직이면 선이 사라졌다 나오는 것처럼 보였음 (2026-11-24)
   // tapHold: 폰·태블릿에서 꾹 누르면 contextmenu (출발·도착·경유 고르기). 안드로이드 크롬은 브라우저도 contextmenu 를 내서 fireCtx 가 한 번만 받음
-  const map = L.map(el, { zoomControl: true, renderer: L.svg({ padding: 1 }), tapHold: true }).setView([START[0], START[1]], 16);
+  const map = L.map(el, { zoomControl: true, renderer: L.svg({ padding: 1 }), tapHold: true }).setView([START[0], START[1]], START_ZOOM);
   const tiles = tileSet(L);
   let base = null, type = "normal";
   /** 지금 지도 종류·밝기에 맞는 그림 층 (브이월드 그림이 안 오면 OpenStreetMap 으로 바꿈) */
