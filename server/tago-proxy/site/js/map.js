@@ -347,7 +347,9 @@ async function leafletImpl() {
     fit(pts) {
       if (!pts.length) return;
       const covered = el.closest("#side") && matchMedia("(min-width: 860px)").matches ? 440 : 0;
-      map.fitBounds(pts, { paddingTopLeft: [40 + covered, 100], paddingBottomRight: [110, 30] });
+      // 폰 노선 화면은 아래 절반을 시트가 덮음 → 그만큼 위쪽에 맞춤
+      const sheet = el.closest(".routemap") ? Math.round(el.clientHeight * 0.5) : 0;
+      map.fitBounds(pts, { paddingTopLeft: [40 + covered, 100], paddingBottomRight: [110, 30 + sheet] });
     },
     lines(ls) {
       let n = 0;

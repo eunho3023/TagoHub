@@ -982,7 +982,26 @@ export function routeScreen(root, p, ctx) {
       return;
     }
     root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true }) +
-      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}<div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
+      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><div class="racts"><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}</div><div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
+    // 폰: 지도 앱처럼 지도가 화면 가득, 노선 이름·운행 줄·정류장 목록은 아래에서 끌어올리는 시트 (사용자 요청 2026-12-21 "웹은 이런식으로",
+    // 네이버·카카오 노선 화면). 예전엔 지도 아래 칸이 좁아 정류장 목록이 안 보였음. 넓은 화면은 그대로 (지도는 오른쪽)
+    if (!isWide()) {
+      const under = root.querySelector(".under-map"), bar = root.querySelector("header.bar");
+      under.classList.remove("rfix");
+      const sh = document.createElement("div");
+      sh.className = "hsheet rsheet";
+      sh.innerHTML = `<div class="hgrab" aria-label="목록 크기 바꾸기"><i></i></div>`;
+      sh.append(bar, under);
+      // 새로고침은 시트 머리 오른쪽 단추로 (목록이 한 줄이라도 더 보이게)
+      const rf = under.querySelector("#rrefresh");
+      if (rf) { rf.className = "bar-act"; rf.textContent = "↻ 새로고침"; bar.append(rf); }
+      root.append(sh);
+      root.classList.add("routemap");
+      const s = bottomSheet({ sheet: sh, host: root, body: under, grab: [sh.querySelector(".hgrab"), bar], topOf: () => 56, start: "half" });
+      // 지도에서 정류장·버스를 누르면 목록이 그 줄로 가도록, 시트가 조금만 보일 때는 절반까지 올림
+      sh.addEventListener("focusin", () => { if (s.state === "peek") s.set("half"); });
+      timers.push(() => { root.classList.remove("routemap"); s.destroy?.(); });
+    }
     // 공식 배차시간표가 있는 노선(전주·울산·천안·창원·대구·제주·진주·구미·안동·거제): 오늘 기점 출발 시각 전체
     B.routeDeps(r.id, r.no !== "노선" ? r.no : p.no).then((deps) => {
       const el = alive && root.querySelector("#rtimes");
@@ -1075,6 +1094,7 @@ export function routeScreen(root, p, ctx) {
 // ── 지도 탭 (좁은 화면: 지도 + 아래 카드 / 넓은 화면: 오른쪽 지도) ──
 import { stopsMap, nearbyMarks, openStation, stationAt, BUS_STOP_COLOR } from "./app.js";
 import { thinDots } from "./mapdiff.js";
+import { bottomSheet } from "./sheet.js";
 export function mapTab(root, p, ctx) {
   const focus = p.lat ? { id: p.id, lat: +p.lat, lng: +p.lng } : null;
   if (ctx.wide) {
