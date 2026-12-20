@@ -608,6 +608,7 @@ fun MapScreen(
             cachedLayers = itsRoadCachedLayers,
             onBaseSelect = vm::setBaseMap,
             onToggle = vm::toggleOverlay,
+            zoom = vm.viewZoom(),
             onDismiss = { baseMenu = false },
         )
     }
@@ -634,8 +635,11 @@ private fun MapLayerSheet(
     cachedLayers: Set<String>,
     onBaseSelect: (BaseMap) -> Unit,
     onToggle: (String) -> Unit,
+    zoom: Double = 99.0,
     onDismiss: () -> Unit,
 ) {
+    // 켜 두었는데 지금 배율에서는 안 그려지는 레이어 (VWorldCanvas.drawMarks 의 최소 배율과 같음, 웹 topis.js farHint 처럼, 2026-12-20)
+    fun far(ids: List<String>) = ids.any { it in overlays && zoom < layerMinZoom(it) }
     val layers = listOf(
         MapLayerOption(listOf("its_cctv"), "CCTV", Icons.Filled.Videocam),
         // 신호등: 위치(전국) + 파란 테두리는 눌러서 실시간 신호(서울·울산)나 신호 계획(인천·대구)
@@ -722,6 +726,12 @@ private fun MapLayerSheet(
                 }
             }
             HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            if (overlays.any { zoom < layerMinZoom(it) }) Text(
+                "지금은 너무 멀리 봐서 켜 둔 정보 중 일부가 안 보여요. 지도를 확대해 보세요.",
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             // 레이어 격자: 한 줄 4개
             FlowRow(
@@ -757,6 +767,11 @@ private fun MapLayerSheet(
                             fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                             color = if (on) blue else MaterialTheme.colorScheme.onSurface,
                         )
+                        if (on && far(option.ids)) Text(
+                            "확대해야 보여요",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 // 마지막 줄 빈칸을 채워 정렬 유지
@@ -764,6 +779,15 @@ private fun MapLayerSheet(
             }
         }
     }
+}
+
+/** 레이어가 지도에 그려지는 최소 배율 (VWorldCanvas.drawMarks: CCTV·교통안전 11, 신호등은 늘, 점은 10,
+ *  소통 선은 받는 범위(가로세로 4도, MapViewModel.ITS_ROAD_MAX_LAT_SPAN) 안이면 보여 대략 8) */
+internal fun layerMinZoom(id: String): Double = when (id) {
+    "traffic_lights" -> 0.0
+    "seoul_flow", "ex_flow" -> 8.0
+    "its_cctv", "utic_safety" -> 11.0
+    else -> 10.0
 }
 
 /** 휴게소 마커 상세: 열면서 주유 가격·편의시설·입점 브랜드·대표 메뉴를 받아 보여줌 */
@@ -1775,6 +1799,9 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     // 운행 시간 안인데 위치를 받아도 버스가 없음: 위치를 보내지 않는 노선일 수 있음 (여수 365-5 초도, 웹 bus.js 와 같은 문구)
     val noLive = buses.isEmpty() && busesAt != null && r?.firstTime != null && r.lastTime != null &&
         TagoTime.inService(r.firstTime, r.lastTime, LocalTime.now().let { it.hour * 60 + it.minute })
+    // 위치를 새로 못 받는 중이면 "n분 전에 받은 위치" (10초마다 다시 셈: 새 위치가 안 와도 글자가 바뀌게)
+    val clock by produceState(LocalTime.now()) { while (true) { kotlinx.coroutines.delay(10_000); value = LocalTime.now() } }
+    val staleNote = com.eunho.tagohub.ui.bus.staleBusNote(busesAt, clock, buses.isNotEmpty())
 
     PanelSurface {
         RouteBandHeader(
@@ -1784,6 +1811,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             detail = listOfNotNull(
                 r?.interval?.let { "배차 ${it}분" },
                 if (noLive) "실시간 위치가 들어오지 않아요 (${if (com.eunho.tagohub.data.NoLiveText.onceADay(r?.firstTime, r?.lastTime)) "하루 1번 ${r?.firstTime}" else "운행 시간 ${r?.firstTime}~${r?.lastTime}"})" else "운행 중 ${buses.size}대",
+                staleNote,
             ).joinToString(" · "),
             color = color,
             onClose = vm::closePanel,

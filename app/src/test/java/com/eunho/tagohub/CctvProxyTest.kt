@@ -15,6 +15,13 @@ class CctvProxyTest {
     }
 
     @Test
+    fun itsCctvHostIsOpenedOverHttps() {
+        assertEquals("https://cctvsec.ktict.co.kr/6/abc?x=1", CctvProxy.wrap("http://cctvsec.ktict.co.kr/6/abc?x=1", "", ""))
+        assertEquals("https://cctvsec.ktict.co.kr/6/abc", CctvProxy.wrap("https://cctvsec.ktict.co.kr/6/abc", "", ""))
+        assertEquals("http://other.example.com/a.m3u8", CctvProxy.https("http://other.example.com/a.m3u8"))
+    }
+
+    @Test
     fun withProxyEncodesTargetAndKey() {
         val wrapped = CctvProxy.wrap(url, "https://cctv.example.com/", "secret key+12")
         assertEquals(
