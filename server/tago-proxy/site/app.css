@@ -224,7 +224,9 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .notipill.newsbar { max-width: none; width: 100%; margin-top: 12px; padding: 8px 12px; font-size: 13px; text-align: left; color: var(--text); }
 .notipill.newsbar b { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--primary); color: #fff; }
 .newsbar + .bigsearch { margin-top: 8px; }
-.homemap .notipill.newsbar { pointer-events: auto; margin: 0 0 8px; box-shadow: 0 2px 8px rgba(0,0,0,.15); border: 0; }
+/* 폰: 지도 위 뉴스 줄 높이 34 + 사이 8 = 42px 만큼 아래 지도 단추들을 내림 (--newsh, 2026-12-21 폰에서 단추가 검색창에 가렸음) */
+.homemap { --newsh: 42px; }
+.homemap .notipill.newsbar { pointer-events: auto; height: 34px; padding: 0 12px; margin: 0 0 8px; box-shadow: 0 2px 8px rgba(0,0,0,.15); border: 0; }
 .bigsearch { display: flex; align-items: center; gap: 8px; margin-top: 12px; background: var(--sv); border-radius: var(--r-search); padding: 0 12px; color: var(--muted); }
 .bigsearch input { border: 0; background: transparent; padding: 14px 0; }
 .tiles { display: flex; gap: 10px; padding: 18px 16px 0; }
@@ -465,7 +467,7 @@ textarea:focus { border-color: var(--primary); }
 .stab.on { color: var(--primary); font-weight: 700; opacity: 1; border-bottom-color: var(--primary); }
 .rebtn { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 645; border: 0; border-radius: 20px; padding: 9px 16px; background: var(--float); color: var(--primary); font-weight: 700; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.22); cursor: pointer; white-space: nowrap; }
 @media (min-width: 860px) { #side .rebtn { left: calc(50% + 214px); } }
-#panel.homemap .rebtn { top: 124px; }
+#panel.homemap .rebtn { top: calc(124px + var(--newsh, 0px)); }
 /* 길찾기: 첫 버스 실시간 도착 (transitlive.js) */
 small.live { color: #1E9E5A; font-weight: 600; }
 
@@ -577,8 +579,8 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .homemap .bigsearch input { padding: 0; height: 100%; font-size: 16px; }
 [data-theme="dark"] .homemap .bigsearch { background: #2A2A2D; }
 /* 지도 위 단추들: 떠 있는 검색창 아래로 */
-.homemap .home-map .leaflet-top, .homemap .home-map .locbtn, .homemap .home-map .chipbar { top: calc(70px + env(safe-area-inset-top)); }
-.homemap .home-map .trafficbtn, .homemap .home-map .layermenu { top: calc(122px + env(safe-area-inset-top)); }
+.homemap .home-map .leaflet-top, .homemap .home-map .locbtn, .homemap .home-map .chipbar { top: calc(70px + var(--newsh, 0px) + env(safe-area-inset-top)); }
+.homemap .home-map .trafficbtn, .homemap .home-map .layermenu { top: calc(122px + var(--newsh, 0px) + env(safe-area-inset-top)); }
 .homemap .home-map .leaflet-bottom { bottom: 180px; }
 .homemap .locbtn { border: 0; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
 .homemap .home-map .leaflet-control-zoom { border: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
