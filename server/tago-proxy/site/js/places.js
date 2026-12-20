@@ -332,12 +332,19 @@ export function directionsScreen(root, p, ctx) {
       pickAt = [+ll[0].toFixed(6), +ll[1].toFixed(6)]; pickName = null;
       const my = ++pickSeq;
       paint();
-      getText("w/pub/where", { lat: pickAt[0].toFixed(6), lng: pickAt[1].toFixed(6) }).then((t) => {
+      // 주소(quick) 먼저, 이어서 건물·장소 이름까지 (app.js 고르기 카드와 같음, 2026-12-20)
+      const ask = (quick) => getText("w/pub/where", { lat: pickAt[0].toFixed(6), lng: pickAt[1].toFixed(6), quick: quick ? 1 : null });
+      let full = false;
+      const take = (t, last) => {
         const w = JSON.parse(t) || {};
-        if (my !== pickSeq) return;
+        if (my !== pickSeq || full) return;
+        if (last) full = true;
         pickName = { name: w.name || w.road || w.parcel || "지도에서 고른 곳", address: w.road || w.parcel || null };
         paint();
-      }).catch(() => { if (my === pickSeq) { pickName = { name: "지도에서 고른 곳", address: null }; paint(); } });
+      };
+      ask(true).then((t) => take(t, false)).catch(() => {})
+        .then(() => ask(false)).then((t) => take(t, true))
+        .catch(() => { if (my === pickSeq && !pickName) { pickName = { name: "지도에서 고른 곳", address: null }; paint(); } });
     });
     paint();
   }

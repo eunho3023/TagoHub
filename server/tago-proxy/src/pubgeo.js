@@ -291,6 +291,21 @@ const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅
  */
 export const WHERE_WAIT_MS = 4500;
 
+/**
+ * 좌표 → 주소 브이월드 답 (getAddress). quick 으로 먼저 물은 답을 잠깐 저장해, 곧이어 오는 전체 물음(건물 이름 찾기)이
+ * 브이월드에 같은 것을 또 묻지 않게 (2026-12-20 "주소가 늦게 뜬다": 주소 먼저, 이름은 뒤에)
+ */
+const WHERE_BODY_TTL = 600;
+async function whereBody(env, get, la, lo) {
+  const cache = typeof caches !== "undefined" ? caches.default : null;
+  const key = cache && new Request(`https://cache.tagohub/pub2/wherebody?lat=${la}&lng=${lo}`);
+  const hit = cache && await cache.match(key).catch(() => null);
+  if (hit) { try { return await hit.json(); } catch (e) { /* 깨진 저장: 새로 물음 */ } }
+  const body = await get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "true", simple: "false" }, env.VWORLD_KEY));
+  if (cache && vworldWhere(body)) await cache.put(key, new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=" + WHERE_BODY_TTL } })).catch(() => {});
+  return body;
+}
+
 /** SGIS 접근 토큰 (몇 시간 쓸 수 있음. 워커가 살아 있는 동안 같이 씀) */
 let sgisToken = null;
 export function resetSgisToken() { sgisToken = null; }
@@ -435,14 +450,16 @@ export function pubRequest(pathname, search) {
     if (!lat || !lng || !COORD.test(lat) || !COORD.test(lng)) return null;
     // 약 10m 칸으로 맞춰 같은 자리 요청끼리 저장을 같이 씀
     const la = (+lat).toFixed(4), lo = (+lng).toFixed(4);
+    // quick=1: 주소(도로명·지번·우편번호)만 바로. 건물·장소 이름은 quick 없이 다시 물어 채움 (2026-12-20 "주소가 늦게 뜬다")
+    const quick = p.get("quick") === "1";
     return {
       // where4: 우편번호·건물 밖 도로명을 넣기 전 답(where3)을 쓰지 않게 (2026-12-20)
-      cacheKey: `where4?lat=${la}&lng=${lo}`, ttl: 86400,
+      cacheKey: `${quick ? "where4q" : "where4"}?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
         // 브이월드가 안 되거나(국내 중계가 멈추면 HTTP 520) 늦으면(중계가 반쯤 고장 나면 20초 넘게) 통계청 SGIS 주소.
         // 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로 (2026-12-17)
         const sgisOn = !!(env.SGIS_KEY && env.SGIS_SECRET);
-        const vw = Promise.resolve().then(() => get(vwUrl("address", { service: "address", request: "getAddress", version: "2.0", crs: "epsg:4326", point: `${lo},${la}`, type: "both", zipcode: "true", simple: "false" }, env.VWORLD_KEY)));
+        const vw = Promise.resolve().then(() => whereBody(env, get, la, lo));
         vw.catch(() => {});
         let sgis = null;
         const bySgis = async () => {
@@ -467,6 +484,7 @@ export function pubRequest(pathname, search) {
           throw e;
         }
         const w = vworldWhere(body) || { name: null, road: null, parcel: null, zip: null, legal: null, region: null };
+        if (quick) return w;
         const building = vworldBuilding(body);
         const ask = landmarkQueries(building);
         // 건물 없는 땅(단지 안·운동장·건물 옆 마당)이면 지번으로 주소 검색: 그 땅에 등록된 건물 이름, 그 땅 대표 지점

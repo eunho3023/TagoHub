@@ -511,13 +511,21 @@ MapView.onContext((ll) => {
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
   let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
   let lot = null, zip = null;   // 지번 주소·우편번호: 카카오·네이버 지도처럼 도로명 아래 "(지번) … · (우) …" (2026-12-20 사용자)
-  const naming = getText("w/pub/where", { lat: place.lat.toFixed(6), lng: place.lng.toFixed(6) }).then((t) => {
+  // 주소(quick)를 먼저 받아 카드에 띄우고, 이어서 건물·장소 이름까지 찾은 답으로 바꿈 (2026-12-20 "주소가 늦게 뜬다").
+  // 서버가 quick 때 받은 브이월드 답을 저장해 둬서 두 번째 물음은 그 뒤 단계만 함
+  const ask = (quick) => getText("w/pub/where", { lat: place.lat.toFixed(6), lng: place.lng.toFixed(6), quick: quick ? 1 : null });
+  let full = false;
+  const take = (t, last) => {
     const w = JSON.parse(t) || {};
+    if (full) return;
+    if (last) full = true;
     lot = w.parcel || null; zip = w.zip || null;
     // 이름이 "둔산로 100 (둔산동)"처럼 주소뿐이면 이름으로 치지 않음
     if (w.name) { place.name = w.name; named = !(w.road && w.name.startsWith(w.road)); } else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
-  }).catch(() => {});
+  };
+  const quickly = ask(true).then((t) => take(t, false)).catch(() => {});
+  const naming = quickly.then(() => ask(false)).then((t) => take(t, true)).catch(() => {});
   // 누른 자리가 건물이면 그 안에 입주한 곳(가게·학원·병원 등)을 층별로 (상가정보, 2026-12-16). 펼침 상자라 카드는 그대로 작게
   // 학원·유치원도 들어 있어 "가게" 대신 "입주"로 씀 (2026-12-17 사용자)
   let here = null;
@@ -547,6 +555,7 @@ MapView.onContext((ll) => {
   MapView.el.appendChild(pickCard);
   pickCard.style.display = "flex";
   fill();
+  quickly.then(fill);
   naming.then(fill);
   shops.then(fill);
 });
