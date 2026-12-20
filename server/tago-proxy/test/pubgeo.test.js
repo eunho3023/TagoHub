@@ -38,7 +38,7 @@ test("브이월드 주소·좌표 → 주소", () => {
   const a = vworldAddresses(vw([{ address: { road: "서울특별시 중구 세종대로 110 (태평로1가)", parcel: "태평로1가 31", bldnm: "서울특별시청" }, point: { x: "126.9779", y: "37.5663" } }]));
   assert.deepEqual(a, [{ name: "서울특별시 중구 세종대로 110 (태평로1가)", address: "태평로1가 31 · 서울특별시청", lat: 37.5663, lng: 126.9779 }]);
   const w = vworldWhere({ response: { status: "OK", result: [{ type: "parcel", text: "충청북도 청주시 상당구 북문로3가 89-1", structure: { level1: "충청북도", level2: "청주시 상당구", level4L: "북문로3가", level4LC: "4311110400" } }] } });
-  assert.deepEqual(w, { name: "충청북도 청주시 상당구 북문로3가 89-1", road: null, parcel: "충청북도 청주시 상당구 북문로3가 89-1", legal: "4311110400", region: "충청북도 청주시 상당구 북문로3가" });
+  assert.deepEqual(w, { name: "충청북도 청주시 상당구 북문로3가 89-1", road: null, parcel: "충청북도 청주시 상당구 북문로3가 89-1", zip: null, legal: "4311110400", region: "충청북도 청주시 상당구 북문로3가" });
   assert.equal(vworldWhere({ response: { status: "NOT_FOUND" } }), null);
 });
 
@@ -67,7 +67,7 @@ test("요청 검사: 이상한 값은 null, 주유소는 500m 칸·반경으로 
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.5&lng=127&r=9000"), null);
   assert.equal(pubRequest("/w/pub/nope", ""), null);
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.50312&lng=127.01088&r=2400").cacheKey, "gas?lat=37.505&lng=127.010&r=2500");
-  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where3?lat=37.5031&lng=127.0109");
+  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where4?lat=37.5031&lng=127.0109");
 });
 
 function fakeFetch(routes) {
@@ -275,6 +275,32 @@ test("/w/pub/where: 건물 이름 없는 학교 땅이면 장소 검색으로 �
   assert.deepEqual(await run(""), { name: "전주중앙초등학교", asked: 6 });
   assert.deepEqual(await run("전주중앙초등학교"), { name: "전주중앙초등학교", asked: 1 });
   assert.deepEqual(await run("2동"), { name: "전주중앙초등학교", asked: 6 });
+});
+
+test("/w/pub/where: 우편번호, 건물 옆 마당(지번만)이면 그 땅 대표 지점으로 도로명", async () => {
+  const P = "전북특별자치도 전주시 완산구 효자동2가 1325", R = "전북특별자치도 전주시 완산구 홍산로 111 (효자동2가)";
+  const st = { level1: "전북특별자치도", level2: "전주시 완산구", level4L: "효자동2가", level4LC: "4511112200" };
+  const parcelOnly = { response: { status: "OK", result: [{ type: "parcel", text: P, zipcode: "55065", structure: st }] } };
+  const onBuilding = { response: { status: "OK", result: [{ type: "parcel", text: P, zipcode: "55065", structure: st }, { type: "road", text: R, zipcode: "55065", structure: { detail: "" } }] } };
+  const asked = [];
+  const get = async (u) => {
+    asked.push(u);
+    if (u.includes("/address?")) return u.includes("point=127.102483%2C35.804163") ? onBuilding : parcelOnly;
+    if (u.includes("category=parcel")) return vw([{ address: { parcel: P, road: "", bldnm: "" }, point: { x: "127.102483", y: "35.804163" } }]);
+    return vw([]);
+  };
+  const w = await pubRequest("/w/pub/where", "?lat=35.80380&lng=127.10290").run({ VWORLD_KEY: "k" }, get);
+  assert.equal(w.road, R);
+  assert.equal(w.parcel, P);
+  assert.equal(w.zip, "55065");
+  assert.equal(w.name, R);
+  assert.ok(asked[0].includes("zipcode=true"));
+  // 대표 지점도 다른 땅이면 도로명을 쓰지 않음
+  const other = { response: { status: "OK", result: [{ type: "parcel", text: "전북특별자치도 전주시 완산구 효자동2가 1400", structure: st }, { type: "road", text: "홍산로 1", structure: {} }] } };
+  const get2 = async (u) => u.includes("/address?") ? (u.includes("point=127.102483%2C35.804163") ? other : parcelOnly) : u.includes("category=parcel") ? vw([{ address: { parcel: P }, point: { x: "127.102483", y: "35.804163" } }]) : vw([]);
+  const w2 = await pubRequest("/w/pub/where", "?lat=35.80380&lng=127.10290").run({ VWORLD_KEY: "k" }, get2);
+  assert.equal(w2.road, null);
+  assert.equal(w2.name, P);
 });
 
 test("누른 곳 이름: 아파트 단지 이름 글자(건물 밖)를 누르면 단지 이름, 단지 안이면 옆 학교보다 그 땅 건물 이름", () => {

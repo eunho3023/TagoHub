@@ -927,7 +927,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 지도에서 고른 곳 (꾹 누른 곳, 정류장·역이 아닌 POI) — 출발·도착으로 쓰기 */
     data class PickedPlace(val name: String, val sub: String?, val lat: Double, val lng: Double, val kind: com.eunho.tagohub.ui.ModeJump.Kind? = null,
                            val category: String? = null, val phone: String? = null, val url: String? = null,
-                           val linkLabel: String? = null)
+                           val linkLabel: String? = null, val detail: String? = null)
 
     /** 장소 카드의 '주변 찾기' 결과 (카카오 카테고리 검색) */
     val nearby = MutableStateFlow<Pair<String, List<com.eunho.tagohub.data.Place2>>?>(null)
@@ -1312,10 +1312,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun updatePickedAddress(p: PickedPlace) {
         viewModelScope.launch {
-            val address = com.eunho.tagohub.data.KakaoExtra.placeName(p.lat, p.lng)
+            val w = com.eunho.tagohub.data.KakaoExtra.placeWhere(p.lat, p.lng)
+            val address = w?.name
             val current = picked.value ?: return@launch
             if (current.lat == p.lat && current.lng == p.lng) {
-                picked.value = current.copy(sub = address ?: "%.5f, %.5f".format(p.lat, p.lng))
+                picked.value = current.copy(sub = address ?: "%.5f, %.5f".format(p.lat, p.lng), detail = w?.detail())
             }
         }
     }
