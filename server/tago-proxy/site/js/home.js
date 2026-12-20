@@ -8,7 +8,7 @@ import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.j
 import * as B from "./busdata.js";
 import { remember } from "./bus.js";
 import { startDirections, searchPlaces } from "./places.js";
-import { latestNotice } from "./more.js";
+import { latestNotice, noticesReady } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
@@ -44,8 +44,8 @@ export function reset() { st.q = ""; st.done = false; st.tab = null; ChipResults
 export function render(root, _p, ctx) {
   let alive = true;
   root.innerHTML = `<div class="homecard">
-      <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div>
-        <button class="notipill" id="notice" title="공지사항 · 제보"><b>공지</b><span>${esc(latestNotice()?.title || "공지사항")}</span></button></div>
+      <div class="brand">${logo()}<div class="grow"><b>타볼까</b><small>원하는 곳 어디든지! 모두가 함께 만들어가는 지도!</small></div></div>
+      <button class="notipill newsbar" id="notice" title="뉴스 · 공지사항"><b>뉴스</b><span>${esc(latestNotice()?.title || "소식을 불러오는 중...")}</span></button>
       <label class="bigsearch">${icon("pin", 20)}<input id="q" type="search" placeholder=" " aria-label="장소, 정류장 이름·번호, 버스·지하철 노선 검색" value="${esc(st.q)}" autocomplete="off">
         <span class="phroll" aria-hidden="true"><span>정류장 이름이나 번호</span><span>버스 번호 (예: 102)</span><span>지하철역·장소·주소</span></span></label>
     </div>${ctx && !ctx.wide ? `<div class="map-slot home-map"></div><div class="hsheet"><div class="hgrab" aria-label="목록 크기 바꾸기"><i></i></div><div id="body"></div></div>` : `<div id="body"></div>`}`;
@@ -55,7 +55,7 @@ export function render(root, _p, ctx) {
   let sheet = null;
   if (sheetEl) {
     root.classList.add("homemap");
-    // 로고·공지 줄은 시트 머리로 (지도 위에는 검색창만)
+    // 로고 줄은 시트 머리로 (지도 위에는 뉴스 줄과 검색창)
     const brand = root.querySelector(".brand");
     sheetEl.insertBefore(brand, body);
     sheet = bottomSheet({ sheet: sheetEl, host: root, body, grab: [sheetEl.querySelector(".hgrab"), brand],
@@ -64,8 +64,10 @@ export function render(root, _p, ctx) {
   }
   /** 시트를 그 자리로 (좁은 화면만) */
   const sheetTo = (s) => { if (sheet && sheet.state !== s) sheet.set(s); };
-  // 공지: 홈 맨 위 로고 줄 오른쪽 (사용자 요청 2026-12-18, 전에는 홈 맨 아래)
+  // 뉴스(공지사항): 검색창 바로 위 한 줄 (사용자 요청 2026-12-21 "공지 말고 뉴스로, 검색창 위로". 전에는 로고 줄 오른쪽)
   root.querySelector("#notice").addEventListener("click", () => go("notices"));
+  // 처음 열 때는 공지를 아직 못 받았을 수 있음 → 받은 뒤 제목 채움 (전에는 "공지사항"으로 남았음)
+  noticesReady().then(() => { const s = alive && root.querySelector("#notice span"); if (s) s.textContent = latestNotice()?.title || "새 소식이 없어요"; });
   const mapSlot = root.querySelector(".home-map");
   let stopMap = null;
   if (mapSlot) { ctx.useMap(mapSlot); stopMap = stopsMap(mapSlot, null); }

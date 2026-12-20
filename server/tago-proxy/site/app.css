@@ -220,6 +220,11 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .notipill { flex: none; display: flex; align-items: center; gap: 6px; max-width: 42%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 12px; cursor: pointer; }
 .notipill b { display: inline; font-size: 12px; font-weight: 700; color: var(--primary); }
 .notipill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 뉴스 줄: 검색창 바로 위 한 줄 (2026-12-21) */
+.notipill.newsbar { max-width: none; width: 100%; margin-top: 12px; padding: 8px 12px; font-size: 13px; text-align: left; color: var(--text); }
+.notipill.newsbar b { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--primary); color: #fff; }
+.newsbar + .bigsearch { margin-top: 8px; }
+.homemap .notipill.newsbar { pointer-events: auto; margin: 0 0 8px; box-shadow: 0 2px 8px rgba(0,0,0,.15); border: 0; }
 .bigsearch { display: flex; align-items: center; gap: 8px; margin-top: 12px; background: var(--sv); border-radius: var(--r-search); padding: 0 12px; color: var(--muted); }
 .bigsearch input { border: 0; background: transparent; padding: 14px 0; }
 .tiles { display: flex; gap: 10px; padding: 18px 16px 0; }
