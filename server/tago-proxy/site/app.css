@@ -721,3 +721,7 @@ small.live { color: #1E9E5A; font-weight: 600; }
   .mdot-wrap.pop, .bar-star.pop svg, #panel.scr-in > * { animation: none; }
   .phroll span { animation: none; } .phroll span:first-child { opacity: 1; }
 }
+/* 잘린 이름 옆으로 흘리기 (js/marquee.js): 멈춤 → 끝까지 → 멈춤 → 처음으로 */
+.marq { text-overflow: clip !important; animation: marq var(--marq-s, 8s) ease-in-out 1.2s infinite; }
+@keyframes marq { 0%, 15% { text-indent: 0; } 50%, 65% { text-indent: var(--marq); } 100% { text-indent: 0; } }
+@media (prefers-reduced-motion: reduce) { .marq { animation: none; text-overflow: ellipsis !important; } }

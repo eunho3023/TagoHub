@@ -545,14 +545,23 @@ export async function stopRoutes(stop, { onNewer = null } = {}) {
     m.p.then((v) => cachePut(key, { at: Date.now(), v }), () => stopRoutesMemo.delete(key));
   }
   const saved = await cacheGet(key);
+  const sig = (l) => l.map((r) => r.id).sort().join(",");
   if (saved && Array.isArray(saved.v) && saved.v.length && Date.now() - saved.at < STOP_ROUTES_KEEP_MS) {
-    const sig = (l) => l.map((r) => r.id).sort().join(",");
     m.p.then((v) => { if (onNewer && sig(v) !== sig(saved.v)) onNewer(v); }).catch(() => {});
     return saved.v;
   }
-  return m.p;
+  // 처음 보는 정류장: 서버(경기 GBIS 등)에 묻는 목록이 [QUICK_ROUTES_MS] 안에 안 오면 자료 파일 목록부터.
+  // 서울 정류장도 같은 자리 경기 정류장 노선을 경기도 자료에 물어(3초 넘게 걸리곤 함) 도착 정보가 그만큼 늦게 떴음 (2026-12-21)
+  const quick = stopRoutesNet(stop, { live: false }).catch(() => []);
+  const first = await Promise.race([m.p.then((v) => ({ v })), new Promise((r) => setTimeout(() => r(null), QUICK_ROUTES_MS))]).catch(() => null);
+  if (first) return first.v;
+  const q = await quick;
+  if (!q.length) return m.p;
+  m.p.then((v) => { if (onNewer && sig(v) !== sig(q)) onNewer(v); }).catch(() => {});
+  return q;
 }
-async function stopRoutesNet(stop) {
+const QUICK_ROUTES_MS = 800;
+async function stopRoutesNet(stop, { live: askLive = true } = {}) {
   const same = await sameSpot(stop);
   const ids = [...new Set([stop, ...same].flatMap((s) => s.routes))];
   const sums = await routeSums(ids);
@@ -566,6 +575,7 @@ async function stopRoutesNet(stop) {
   // 자료 조각에 요약이 없는 노선이 있거나, 같은 자리 정류장 중 노선 목록이 비어 있는 곳(전주시 정류장 등)이 있으면
   // 정류장을 지나는 노선을 서버로 물어 채움 (운행 안 하는 노선도 보이게).
   // 노선 목록이 빈 정류장을 묻지 않으면 그 지역 노선은 실시간 도착이 와야 뒤늦게 따로 나타남
+  if (!askLive) { for (const s of ggSums) if (!seen.has(s.id)) { seen.add(s.id); out.push({ ...s, city: "31" }); } return out; }
   if (!ids.length || ids.some((id) => !sums[id] || ggId(id)) || [stop, ...same].some((s) => !(s.routes || []).length)) {
     const live = await liveStopRoutes(stop, same).catch(() => []);
     for (const s of live) {
@@ -1414,11 +1424,18 @@ export async function towardOf(stop, routes) {
  * 받은 도착 목록 그대로 (옛 TAGO 교통 앱처럼). 예전엔 버스 위치로 "지나간 버스"를 빼고 남은 정류장을 줄였는데(아래 fixByPosition),
  * 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠져서 끔 (2026-12-07 사용자: 옛 앱이 더 정확, 앱과 같이)
  */
-export function refineArrivals(stop, list) { return Promise.resolve(list); }
-export async function fixByPosition(stop, list) {
+export function refineArrivals(stop, list) {
+  // 전주만 버스 위치로 고침: 도착·위치를 같은 기관(전주시 버스정보)이 같은 정류장 번호로 줘서 어긋나지 않음.
+  // 이미 지나간 버스가 "9분 · 9정류장 전"으로 남았음 (사용자 보고 2026-12-21 전주 2번 평화골드클래스)
+  if (/^JUB\d{9}$/.test(stop?.id || "")) return fixByPosition(stop, list, JEONJU_CLAIM_MAX).catch(() => list);
+  return Promise.resolve(list);
+}
+/** 전주: 도착 자료가 이만큼(정류장) 남았다고 해도 위치로 확인 (9정류장 전으로 남은 지난 버스) */
+const JEONJU_CLAIM_MAX = 20;
+export async function fixByPosition(stop, list, claimMax = APPROACH_STOPS) {
   const firsts = new Map();
   for (const a of list) {
-    if (a.prevStops == null || a.prevStops > APPROACH_STOPS || !a.routeId) continue;
+    if (a.prevStops == null || a.prevStops > claimMax || !a.routeId) continue;
     const b = firsts.get(a.routeId);
     if (!b || (a.arrSeconds ?? 1e9) < (b.arrSeconds ?? 1e9)) firsts.set(a.routeId, a);
   }
@@ -1592,7 +1609,8 @@ async function jeonjuPositions(r) {
     if (ch && !files.has(ch)) files.set(ch, cached(`data/names/${ch}.json`).then(parseStops).catch(() => []));
   }
   for (const f of files.values()) for (const s of await f) if (!at.has(s.id)) at.set(s.id, s);
-  return rows.map((b) => { const s = at.get(b.nodeId); return { nodeId: b.nodeId, ord: b.ord, vehicleNo: b.vehicleNo, lat: s ? s.lat : null, lng: s ? s.lng : null, kind: b.kind }; });
+  // atStop: 좌표가 아니라 버스가 있는 정류장 자리 (전주 자료엔 GPS 가 없음). 노선 화면은 그 정류장을 지난 때부터 움직임을 어림
+  return rows.map((b) => { const s = at.get(b.nodeId); return { nodeId: b.nodeId, ord: b.ord, vehicleNo: b.vehicleNo, lat: s ? s.lat : null, lng: s ? s.lng : null, kind: b.kind, atStop: !!s }; });
 }
 /**
  * 노선 버스 위치: {state, buses:[{nodeId, ord, vehicleNo, lat, lng, dataAt, kind}]} (dataAt = 자료 시각 ms, 서울만)

@@ -416,12 +416,16 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     // 받는 대로 칠함 (PAINT_EVERY_MS 에 한 번). 이미 칠한 선은 새 값이 올 때까지 그대로 둠
     let failed = false, paintT = null;
     const paintLater = () => { if (!paintT) paintT = setTimeout(() => { paintT = null; if (alive) onChange(); }, PAINT_EVERY_MS); };
-    const jobs = ask.map((g) => getJson("w/topis/traffic", { links: groups[g].join(",") }).then((v) => {
+    const askGroup = (g) => getJson("w/topis/traffic", { links: groups[g].join(",") }).then((v) => {
       const at = Date.now();
       for (const [id, x] of Object.entries(v || {})) speeds.set(id, [x[0], x[1], at]);
       groupAt.set(g, at);
       paintLater();
-    }).catch(() => { groupAt.delete(g); failed = true; }));
+    }).catch(() => { groupAt.delete(g); failed = true; });
+    // 화면 안 묶음을 먼저 다 받고 나서 둘레 묶음 (한꺼번에 수백 묶음을 물어 화면 안 색이 늦게 칠해졌음, 사용자 보고 2026-12-21 "서울 교통정보가 늦게 떠")
+    const onScreen = new Set(visible.filter((l) => inBox(l, b)).map((l) => l.g));
+    const first = ask.filter((g) => onScreen.has(g)), rest = ask.filter((g) => !onScreen.has(g));
+    const jobs = ask.length ? [Promise.all(first.map(askGroup)).then(() => (alive ? Promise.all(rest.map(askGroup)) : null))] : [];
     if (jobs.length) {
       Promise.all(jobs).then(() => {
         if (!alive) return;

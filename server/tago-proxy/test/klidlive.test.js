@@ -106,3 +106,17 @@ test("자리와 함께 선 조각 번호·거리도 줌", () => {
   assert.equal(q.seg, 1);
   assert.ok(Math.abs(q.s - (line.cum[1] + 5)) < 1e-9);
 });
+
+test("정류장 자리만 오는 버스(전주): 정류장을 지난 때부터 움직이고, 다시 열어도 같은 자리, 다음 정류장 앞에서 기다림", () => {
+  const go = line.cum[1], stops = [0, go * 0.3, go * 0.6, go * 0.9];
+  const arrived = 1_000_000, win = { lo: stops[1], hi: stops[2] - 50, assume: true };
+  const fix = { lat: 35.5, lng: 129 + E * 0.3, at: arrived };
+  const a = liveTracker(); a.update("j", fix);
+  const pa = a.pos("j", line, arrived + 20_000, stops, win);
+  // 화면을 다시 열면(새 추적기) 같은 시각엔 같은 자리 (예전엔 정류장으로 돌아갔음)
+  const b = liveTracker(); b.update("j", fix);
+  const pb = b.pos("j", line, arrived + 20_000, stops, win);
+  assert.ok(Math.abs(pa.s - pb.s) < 1 && pa.s > stops[1] + 50, `${pa.s} ${pb.s}`);
+  let p; for (let k = 21; k <= 400; k++) p = a.pos("j", line, arrived + k * 1000, stops, win);
+  assert.ok(Math.abs(p.s - win.hi) < 1);
+});
