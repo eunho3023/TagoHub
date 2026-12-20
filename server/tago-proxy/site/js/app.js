@@ -479,7 +479,12 @@ export function stopsMap(host, focus) {
       drawBanner(); draw();
       return;
     }
-    picked = null; info = null; moving = null; busDots = []; busPoll?.now(); drawBanner(); draw();
+    // 정류장을 골라 두었을 때만 그 정류장 노선 버스(sb:)를 빼고 화면 버스를 새로 받음.
+    // 예전엔 빈 곳을 누를 때마다 버스를 모두 지웠다가 다시 받아서, 클릭할 때마다 버스가 사라졌다 나타났음 (2026-12-20)
+    const hadStop = !!picked?.name;
+    picked = null; info = null; moving = null;
+    if (hadStop) { busDots = busDots.filter((d) => !String(d.id).startsWith("sb:")); busPoll?.now(); }
+    drawBanner(); draw();
   });
   MapView.ready.then(() => { load(); if (alive) busPoll = livePoll(busTick, MAP_BUS_MS); });
   // 초정밀 버스가 보이면 1초마다 다시 그림 (움직이는 자리)
