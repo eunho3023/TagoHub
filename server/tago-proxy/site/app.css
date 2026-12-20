@@ -628,6 +628,13 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .under-map.rfix > * { flex: none; }
 .under-map.rfix > .rlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .under-map.rfix .rtimes .tt { max-height: 22vh; overflow-y: auto; }
+/* 폰에서 지도(42vh)+운행 줄+단추들이 화면을 다 차지해 정류장 목록이 안 보였음 (2026-12-21 사용자 화면):
+   단추는 한 줄로, 지도는 아래 칸이 최소 340px(목록 약 4줄) 남을 때까지 줄어듦 (지도 최소 140px) */
+.under-map.rfix > .racts { display: flex; flex-wrap: wrap; background: var(--surface); }
+.under-map.rfix > .racts > .link.pad { width: auto; flex: none; }
+.map-slot:has(+ .under-map.rfix) { flex: 0 1 42vh; height: auto; min-height: 140px; }
+.map-slot + .under-map.rfix { flex: 1 1 0; min-height: 340px; }
+.under-map.rfix .rtimes .tt { max-height: 16vh; }
 @media (max-height: 520px) { .under-map.rfix { display: block; overflow-y: auto; } .under-map.rfix > .rlist { overflow: visible; } }
 .rlist .rstop { position: relative; }
 .rlist .rstop::before { content: ""; position: absolute; left: 29px; top: 0; bottom: -1px; width: 3px; margin-left: -1.5px; background: color-mix(in srgb, var(--c) 55%, transparent); }

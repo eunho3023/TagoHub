@@ -982,7 +982,7 @@ export function routeScreen(root, p, ctx) {
       return;
     }
     root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true }) +
-      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}<div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
+      `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><div class="racts"><button class="link pad" id="rrefresh">↻ 새로고침</button><button class="link pad" id="rarrive" hidden></button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}</div><div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
     // 공식 배차시간표가 있는 노선(전주·울산·천안·창원·대구·제주·진주·구미·안동·거제): 오늘 기점 출발 시각 전체
     B.routeDeps(r.id, r.no !== "노선" ? r.no : p.no).then((deps) => {
       const el = alive && root.querySelector("#rtimes");
