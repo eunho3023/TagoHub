@@ -277,6 +277,20 @@ test("/w/pub/where: 건물 이름 없는 학교 땅이면 장소 검색으로 �
   assert.deepEqual(await run("2동"), { name: "전주중앙초등학교", asked: 6 });
 });
 
+test("/w/pub/where?quick=1: 주소만 바로 (브이월드 한 번), 저장 열쇠는 따로 (2026-12-20 주소 먼저)", async () => {
+  const P = "전북특별자치도 전주시 완산구 풍남동3가 67-3";
+  const body = { response: { status: "OK", result: [{ type: "parcel", text: P, zipcode: "55041", structure: { level1: "전북특별자치도", level2: "전주시 완산구", level4L: "풍남동3가", level4LC: "4511111000" } }] } };
+  const asked = [];
+  const get = async (u) => { asked.push(u); return u.includes("/address?") ? body : vw([SCHOOL]); };
+  const job = pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137&quick=1");
+  assert.equal(job.cacheKey, "where4q?lat=35.8149&lng=127.1514");
+  const w = await job.run({ VWORLD_KEY: "k" }, get);
+  assert.equal(w.parcel, P);
+  assert.equal(w.zip, "55041");
+  assert.equal(asked.length, 1);
+  assert.equal(pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137").cacheKey, "where4?lat=35.8149&lng=127.1514");
+});
+
 test("/w/pub/where: 우편번호, 건물 옆 마당(지번만)이면 그 땅 대표 지점으로 도로명", async () => {
   const P = "전북특별자치도 전주시 완산구 효자동2가 1325", R = "전북특별자치도 전주시 완산구 홍산로 111 (효자동2가)";
   const st = { level1: "전북특별자치도", level2: "전주시 완산구", level4L: "효자동2가", level4LC: "4511112200" };
