@@ -129,6 +129,8 @@ const noticesP = getJson("w/notices").then((l) => { if (!Array.isArray(l)) throw
   .then((l) => (notices = sortNotices(l)))
   .catch(() => (notices = []));
 export const latestNotice = () => (notices && notices[0]) || null;
+/** 공지 목록을 다 받으면 끝남 (홈 뉴스 줄이 처음 열 때 아직 못 받았으면 받은 뒤 채움) */
+export const noticesReady = () => noticesP;
 /** 오늘 날짜 (한국 시간) */
 const todayKst = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 
