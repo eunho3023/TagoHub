@@ -15,6 +15,15 @@ test("한국 시각: 브라우저 시간대와 상관없이 (UTC 2026-12-07 01:3
   assert.deepEqual(clockKST(Date.UTC(2026, 11, 6, 15, 0)), { iso: 1, sec: 0, ms: Date.UTC(2026, 11, 6, 15, 0) });   // 일요일 UTC 15시 = 월요일 0시
 });
 
+test("한국 시각은 초 아래까지: 같은 초 안에서도 열차 자리가 고르게 나아감 (지도 점 떨림, 2026-12-20)", () => {
+  assert.equal(clockKST(Date.UTC(2026, 11, 7, 1, 30, 15, 250)).sec, 10 * 3600 + 30 * 60 + 15.25);
+  const net = railNet(TIMETABLE, STATIONS), base = Date.UTC(2026, 11, 7, 1, 30, 0);   // 월 10:30, 101 이 가→다 달리는 중
+  const lng = (ms) => railPositions(net, clockKST(base + ms)).find((p) => p.no === "101").lng;
+  const step = (lng(500) - lng(0)) * 2;   // 1초에 가는 만큼
+  assert.ok(step > 0);
+  for (const ms of [250, 750, 1100, 1900]) assert.ok(Math.abs(lng(ms) - lng(0) - step * ms / 1000) < 1e-9, `${ms}ms`);
+});
+
 test("간선 열차: 직통 구간은 사이 역을 거쳐 가고, 시각 비율만큼 간 자리", () => {
   const net = railNet(TIMETABLE, STATIONS);
   assert.equal(hopPath(net, "가", "다").length, 3);

@@ -90,8 +90,12 @@ function glide(m, to) {
 const TRAIN_LAG_MS = 3000;
 /** 열차 자리를 다시 그리는 간격 (topis.js TRAIN_TICK_MS) 과 그보다 조금 긴 "한동안 같았음" */
 const TRAIN_STEP_MS = 2000, TRAIN_HOLD_MS = 2500;
-function trainTrail(m, to) {
-  const now = performance.now(), at = m.getLatLng();
+/**
+ * [calcAt] = 자리를 계산한 시각 (Date.now, topis.js 점의 at). 계산하고 여기 오기까지 다른 점·선을 그리느라
+ * 0.3~0.5초씩 들쭉날쭉 걸려서, 받은 순간으로 적으면 그만큼 또 빨라졌다 느려졌다 했음 (2026-12-20)
+ */
+function trainTrail(m, to, calcAt) {
+  const now = performance.now() - (calcAt ? Math.max(0, Math.min(5000, Date.now() - calcAt)) : 0), at = m.getLatLng();
   const last = m._trail ? m._trail[m._trail.length - 1] : [0, at.lat, at.lng];
   const far = Math.abs(last[1] - to[0]) > 0.01 || Math.abs(last[2] - to[1]) > 0.01;
   if (REDUCE() || far || document.hidden) {
@@ -364,7 +368,7 @@ async function leafletImpl() {
           const t = o._glideTo || o.getLatLng(), same = Array.isArray(t) ? t[0] === d.lat && t[1] === d.lng : t.lat === d.lat && t.lng === d.lng;
           if (!same) {
             o._glideTo = [d.lat, d.lng];
-            if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo);
+            if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo, d.at);
             else if (d.bus3d) glide(o, o._glideTo); else o.setLatLng(o._glideTo);
           }
           turnDot(o._tagoEl, d);

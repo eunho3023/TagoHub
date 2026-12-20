@@ -7,11 +7,15 @@
 
 import { scheduleIso } from "./holidays.js";
 
-/** 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초, ms} (브라우저 시간대와 상관없이) */
+/**
+ * 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초(소수점 아래 밀리초까지), ms} (브라우저 시간대와 상관없이).
+ * 초 아래를 버리면 열차 자리가 1초씩 끊겨 계산돼, 다시 그리는 순간이 초 안 어디냐에 따라 KTX 는 최대 80m쯤
+ * 앞뒤로 어긋남 → 지도 점이 빨라졌다 느려졌다 떨었음 (사용자 제보 2026-12-20 "새로고침 했는데 아직도 떨림")
+ */
 export function clockKST(ms = Date.now()) {
   const d = new Date(ms + 9 * 3600 * 1000);
   const dow = d.getUTCDay();
-  return { iso: dow === 0 ? 7 : dow, sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds(), ms };
+  return { iso: dow === 0 ? 7 : dow, sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds() + d.getUTCMilliseconds() / 1000, ms };
 }
 
 const R = Math.PI / 180;
@@ -470,7 +474,7 @@ export function metroPositions(data, clock, keys = null) {
         if (!a || !b) break;
         // 역 사이는 선로 모양을 따라 (지도에 노선 색으로 그려진 선 위)
         const { at, dir } = along(metroTrack(data, t.key, a, b), (sec - s[i].dep) / Math.max(1, n.arr - s[i].dep));
-        out.push({ key: t.key, no: t.no, lat: at[0], lng: at[1], dir, from: a, to: b, stopped: false, dest: dest.name, sec: n.arr - sec, stops: s, nextIdx: i + 1 });
+        out.push({ key: t.key, no: t.no, lat: at[0], lng: at[1], dir, from: a, to: b, stopped: false, dest: dest.name, sec: Math.round(n.arr - sec), stops: s, nextIdx: i + 1 });
         break;
       }
     }

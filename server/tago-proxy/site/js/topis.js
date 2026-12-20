@@ -516,7 +516,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
       stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) };
   }
-  /** 화면 안 시간표 열차 점: 간선은 어느 축척에서나, 도시철도는 METRO_ZOOM 부터 */
+  /** 화면 안 시간표 열차 점: 간선은 어느 축척에서나, 도시철도는 METRO_ZOOM 부터. at = 자리를 계산한 시각 (map.js trainTrail 이 그 시각의 자리로 이어 그림) */
   function trainDots(b) {
     trainShown.clear();
     const clock = clockKST(), z = MapView.zoom(), out = [];
@@ -526,7 +526,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (!inB(p.lat, p.lng)) continue;
       const id = "tr:r:" + p.no;
       trainShown.set(id, railInfo(p));
-      out.push({ id, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null });
+      out.push({ id, at: clock.ms, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null });
     }
     if (metro && z >= METRO_ZOOM) {
       for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {
@@ -537,14 +537,14 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         trainShown.set(id, { title: `${line.name} ${p.dest}행`, lines: [`${nm(s0)} ${tm(s0.dep)} 출발 → ${nm(s1)} ${tm(s1.arr)} 도착`, p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`],
           stops: () => p.stops.map((x, k) => ({ name: nm(x), time: tm(k === p.stops.length - 1 ? x.arr : x.dep), past: k < p.nextIdx, next: k === p.nextIdx })) });
         // 버스처럼 열차 모양 안에 노선 이름, 아래에 "OO행" (예전엔 동그라미에 15 축척부터 행선지만)
-        out.push({ id, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행` : null, dir: p.dir } });
+        out.push({ id, at: clock.ms, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행` : null, dir: p.dir } });
       }
     }
     if (seoulLines && z >= METRO_ZOOM) {
       for (const l of seoulInView(b)) {
         const g = seoulGot.get(l.id);
         if (!g) continue;
-        const sec = (Date.now() - g.at) / 1000;
+        const sec = (clock.ms - g.at) / 1000;
         for (const t0 of g.trains) {
           const t = advanceTrain(l, t0, sec);
           seoulShown.set(l.id + ":" + t.no, t);
@@ -558,7 +558,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
             stops: route.length > 1 ? () => route.map((i, k) => ({ name: l.stations[i][0], time: "", past: k < gone, next: k === gone })) : null });
           // 상·하행이 같은 역에 서면 겹쳐서 가는 쪽 오른쪽으로 화면 7px 비킴
           const [la, ln] = sideOf(t, MapView.metersPerPx() * 7);
-          out.push({ id, lat: la, lng: ln, color: l.color, ring: "#fff", r: 8,
+          out.push({ id, at: clock.ms, lat: la, lng: ln, color: l.color, ring: "#fff", r: 8,
             bus3d: { train: true, no: l.name, caption: z >= 14 ? [t.dest && `${t.dest}행`, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · ") || null : null } });
         }
       }
