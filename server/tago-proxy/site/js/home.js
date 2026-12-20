@@ -1,5 +1,6 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { bottomSheet } from "./sheet.js";
+import { dataBadge, liveKind } from "./databadge.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -335,7 +336,7 @@ export function render(root, _p, ctx) {
           <span class="live-eta${soon ? " soon" : ""}" data-live="${i}">${esc(text)}</span></button>`;
       }).join("") + `<button class="live-more" ${act(findNear)}>내 주변 정류장 모두 보기</button>`;
     }
-    const at = L.at ? `<span class="live-at">${new Date(L.at).toTimeString().slice(0, 5)} 기준</span>` : "";
+    const at = L.at ? `<span class="live-at">${new Date(L.at).toTimeString().slice(0, 5)} 기준</span>` + (liveKind(L.at) === "late" ? dataBadge("late", L.at) : "") : "";
     return `<div class="livesec"><div class="livecard">
       <div class="live-head"><span class="live-dot"></span><b>실시간 도착</b>${at}<span class="grow"></span>
         <button class="link" ${act(paintLive)}>새로고침</button></div>
