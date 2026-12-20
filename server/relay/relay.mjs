@@ -22,6 +22,14 @@ import { spawn } from "node:child_process";
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import dns from "node:dns";
+import net from "node:net";
+
+// IPv4 먼저 (2026-12-20): 집 노트북은 IPv6 인터넷이 없는데(로컬 주소만) 주소 조회가 IPv6 를 먼저 줘서 가끔 연결이 실패했음.
+// 터널 확인(/health)이 실패하면 멀쩡한 터널을 끄고 새로 열었고, 새 주소 알림(register)도 실패해 타볼까가 닫힌 옛 주소로 물음 →
+// 브이월드·공공데이터포털이 바로 묻기로 넘어가 실패 (3시간에 터널 13번 다시 띄움, 알림 14번 실패)
+dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamily === "function") net.setDefaultAutoSelectFamily(true);
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PORT = 8792;
@@ -260,6 +268,16 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
   }
 }
 
+/** 될 때까지 몇 번 더 (새 터널 주소 알림: 실패하면 5분 뒤 다음 알림까지 타볼까가 닫힌 옛 주소를 씀) */
+export async function retry(fn, tries = REGISTER_TRIES, gapMs = REGISTER_GAP_MS, wait = (ms) => new Promise((r) => setTimeout(r, ms))) {
+  for (let i = 0; i < tries; i++) {
+    if (await fn()) return true;
+    if (i < tries - 1) await wait(gapMs);
+  }
+  return false;
+}
+export const REGISTER_TRIES = 4, REGISTER_GAP_MS = 15000;
+
 async function register(tunnel, key) {
   try {
     const r = await fetch(SERVER + "/w/relay/register", {
@@ -329,7 +347,7 @@ function startTunnel(key) {
       tunnel = m[0];
       log("터널 열림 (주소를 타볼까에 알림)");
       // 터널이 바로 쓸 수 있게 될 때까지 잠깐 기다렸다 알림
-      setTimeout(() => register(tunnel, key), 5000);
+      setTimeout(() => retry(() => register(tunnel, key)), 5000);
       clearInterval(beat);
       beat = setInterval(() => register(tunnel, key), BEAT_MS);
       clearInterval(check);
@@ -338,7 +356,11 @@ function startTunnel(key) {
         if (ok) { misses = 0; return; }
         misses++;
         log(`터널 확인 실패 ${misses}번`);
-        if (misses >= CHECK_FAILS) { log("터널이 안 닿아 cloudflared 를 다시 띄움"); child.kill(); }
+        if (misses < CHECK_FAILS) return;
+        // 이 기계가 타볼까에도 못 닿으면 인터넷이 잠깐 끊긴 것: 터널을 다시 띄우면 주소만 바뀌고(타볼까는 옛 주소를 씀) 나아지지 않음 (2026-12-20)
+        const online = await fetch(SERVER + "/w/relay/status", { signal: AbortSignal.timeout(10000) }).then((r) => r.ok, () => false);
+        if (!online) { log("타볼까에도 안 닿음: 인터넷이 잠깐 끊긴 것으로 보고 터널은 그대로"); return; }
+        log("터널이 안 닿아 cloudflared 를 다시 띄움"); child.kill();
       }, CHECK_MS);
     }
   };
