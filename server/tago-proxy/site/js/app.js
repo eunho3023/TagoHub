@@ -28,6 +28,8 @@ import { loginScreen } from "./login.js";
 import { trainStation, trainTrip } from "./traintimes.js";
 import * as Edits from "./edits.js";
 import "./modes.js";
+import { installBadges } from "./databadge.js";
+installBadges();
 import { onboardSeen, showOnboarding } from "./onboard.js";
 
 const TABS = [

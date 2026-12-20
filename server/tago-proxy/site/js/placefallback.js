@@ -6,6 +6,13 @@
 export const placeKey = (s) => String(s || "").replace(/\s+/g, "").replace(/역$/, "");
 const dist2 = (a, b) => (a.lat - b.lat) ** 2 + ((a.lng - b.lng) * 0.8) ** 2;
 
+/** 지도 범위 검색(「현 지도에서 검색」): 가운데(near)에서 km 안의 곳만 */
+export function withinKm(list, near, km) {
+  if (!near || !(km > 0)) return list;
+  const cos = Math.cos((near.lat * Math.PI) / 180);
+  return list.filter((p) => Math.hypot((p.lat - near.lat) * 110.54, (p.lng - near.lng) * 111.32 * cos) <= km);
+}
+
 /** 역 묶음([{name, lat, lng, lines}])·정류장([{name, lat, lng}])에서 검색어에 맞는 곳 → 장소 모양 (역 먼저, 꼭 맞는 이름 먼저, 가까운 순) */
 export function localPlaces(q, groups, stops, near, limit = 15) {
   const k = placeKey(q);
