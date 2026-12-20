@@ -23,6 +23,9 @@ check() {
   if [ "$on" = "unknown" ]; then problems+=("중계 상태를 확인하지 못했어요 (사이트 응답: $(echo "$relay" | head -c 120))"); fi
   wait=0
   for wf in $SELF_HOSTED; do
+    # 같은 작업이 노트북에서 돌고 있으면 대기는 정상 (overlays 는 8시간 반복하고 다음 예약이 기다렸다 이어받음)
+    running=$(gh run list -R "$REPO" --workflow "$wf" --status in_progress --limit 1 --json databaseId -q 'length' 2>/dev/null || echo 0)
+    [ "${running:-0}" -gt 0 ] && continue
     for t in $(gh run list -R "$REPO" --workflow "$wf" --status queued --limit 5 --json createdAt -q '.[].createdAt' 2>/dev/null); do
       m=$(( ( $(date -u +%s) - $(date -u -d "$t" +%s) ) / 60 ))
       [ "$m" -gt "$wait" ] && wait=$m
