@@ -75,7 +75,7 @@ export function settings(root) {
       `<div class="seg">${[["auto", "기기 설정"], ["light", "밝게"], ["dark", "어둡게"]].map(([m, l]) => `<button class="${Theme.mode === m ? "on" : ""}" ${act(() => { Theme.set(m); draw(); })}>${l}</button>`).join("")}</div>` +
       sectionHead("정보") +
       `<div class="list"><button class="row" ${act(() => showOnboarding())}><span class="grow"><b>사용법 보기</b><small>처음 열었을 때 나온 안내를 다시 봐요</small></span></button>
-       <button class="row" ${act(() => go("notices"))}><b class="grow">공지사항</b></button>
+       <button class="row" ${act(() => go("notices"))}><b class="grow">뉴스</b></button>
        <button class="row" ${act(() => go("report"))}><span class="grow"><b>앱 제보</b><small>불편한 점이나 틀린 정보를 알려 주세요</small></span></button></div>` +
       accountHtml() +
       // 자료 연결 상태는 관리자만 (일반 사용자에게는 필요 없는 정보)
@@ -164,17 +164,17 @@ export function noticesScreen(root) {
   const alertLine = () => !alerts ? "" : `<small>${alerts.telegram ? "새 후보는 텔레그램으로 알려 드려요" : "텔레그램 알림 꺼짐 (서버 설정 필요)"}${alerts.last ? " · 마지막 확인 " + ago(alerts.last) : ""}</small>`;
   const candsHtml = () => {
     if (!admin() || form) return "";
-    if (cands === false) return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>뉴스를 받지 못했어요. 잠시 뒤 다시 열어 주세요</small></div></div>`;
-    if (cands == null) return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>최근 뉴스를 찾는 중...</small></div></div>`;
+    if (cands === false) return `<div class="list"><div class="row col"><b>뉴스 후보 (기사)</b><small>기사를 받지 못했어요. 잠시 뒤 다시 열어 주세요</small></div></div>`;
+    if (cands == null) return `<div class="list"><div class="row col"><b>뉴스 후보 (기사)</b><small>최근 기사를 찾는 중...</small></div></div>`;
     const off = dismissed(), list = cands.filter((g) => !(Date.now() - (off[g.key] || 0) < DISMISS_MS));
-    return `<div class="list"><div class="row col"><b>공지 후보 (뉴스)</b><small>파업·결항·운행 중단(3일), 요금·노선·개통·막차·우회(7일) 기사 · 관리자만 보여요 · 확인하고 공지로 써 주세요</small>${alertLine()}</div>` +
+    return `<div class="list"><div class="row col"><b>뉴스 후보 (기사)</b><small>파업·결항·운행 중단(3일), 요금·노선·개통·막차·우회(7일) 기사 · 관리자만 보여요 · 확인하고 공지로 써 주세요</small>${alertLine()}</div>` +
       (!list.length ? `<div class="row col"><small>지금은 후보가 없어요</small></div>` : list.map((g) => {
         const i = cands.indexOf(g);
         const tagHtml = g.kind ? `<span class="${g.urgent ? "red" : "blue"}">[${g.urgent ? "긴급" : "안내"} · ${esc(g.kind)}]</span> ` : "";
         return `<div class="row col"><b>${tagHtml}${esc(g.title)}</b>
-          <small>${esc(g.sources.join(", "))} 등 ${g.count}건${g.latest ? " · " + ago(g.latest) : ""}${posted(g) ? " · <span class=\"blue\">최근 공지 있음</span>" : ""}</small>
+          <small>${esc(g.sources.join(", "))} 등 ${g.count}건${g.latest ? " · " + ago(g.latest) : ""}${posted(g) ? " · <span class=\"blue\">최근 뉴스 있음</span>" : ""}</small>
           ${g.items.map((x) => x.link ? `<small><a href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}${x.source ? " (" + esc(x.source) + ")" : ""}</a></small>` : "").join("")}
-          <div class="flexrow"><button class="mini" ${act(() => dismiss(i))}>무시</button><span class="grow"></span><button class="mini" ${act(() => writeFrom(i))}>공지로 쓰기</button></div></div>`;
+          <div class="flexrow"><button class="mini" ${act(() => dismiss(i))}>무시</button><span class="grow"></span><button class="mini" ${act(() => writeFrom(i))}>뉴스로 쓰기</button></div></div>`;
       }).join("")) + `</div>`;
   };
   function dismiss(i) {
@@ -202,10 +202,10 @@ export function noticesScreen(root) {
         <button class="btn" ${saving ? "disabled" : ""} ${act(save)}>${saving ? "저장하는 중..." : form.id != null || form.key ? "고쳐 올리기" : "올리기"}</button></div>
       ${err ? `<p class="note">${esc(err)}</p>` : ""}</div>`;
   const draw = () => {
-    root.innerHTML = header("공지사항", null, { back: true, action: { label: "제보하기", run: () => go("report") } }) +
-      (admin() && !form ? `<div class="list"><button class="row" ${act(() => { form = { date: todayKst(), title: "", body: "" }; draw(); })}><b class="blue grow">+ 공지 쓰기</b><small>관리자</small></button></div>` : "") +
+    root.innerHTML = header("뉴스", null, { back: true, action: { label: "제보하기", run: () => go("report") } }) +
+      (admin() && !form ? `<div class="list"><button class="row" ${act(() => { form = { date: todayKst(), title: "", body: "" }; draw(); })}><b class="blue grow">+ 뉴스 쓰기</b><small>관리자</small></button></div>` : "") +
       (form ? formHtml() : "") + candsHtml() +
-      (notices == null ? note("공지사항을 불러오는 중...") : !notices.length ? note("공지사항이 없어요") :
+      (notices == null ? note("뉴스를 불러오는 중...") : !notices.length ? note("새 소식이 없어요") :
         `<div class="list">${notices.map((n, i) => `<div class="row col"><b>${esc(n.title)}</b>${n.date ? `<small>${esc(n.date)}</small>` : ""}${n.body ? `<p class="notice-body">${esc(n.body)}</p>` : ""}${admin() && !form && (n.id != null || n.key) ? `<button class="mini" ${act(() => { const x = notices[i]; form = { id: x.id ?? null, key: x.id == null ? x.key : null, date: x.date || todayKst(), title: x.title, body: x.body || "" }; draw(); root.scrollTop = 0; })}>고치기</button>` : ""}</div>`).join("")}</div>`);
     if (form) {
       const bind = (sel, k) => { const el = root.querySelector(sel); if (el) el.oninput = () => { form[k] = el.value; }; };
@@ -229,7 +229,7 @@ export function noticesScreen(root) {
     send({ ...(form.id != null ? { id: form.id } : form.key ? { key: form.key } : {}), date: form.date, title: form.title, body: form.body });
   }
   function remove() {
-    if (saving || !form || !confirm("이 공지를 지울까요? 앱과 웹에서 모두 사라져요.")) return;
+    if (saving || !form || !confirm("이 뉴스를 지울까요? 앱과 웹에서 모두 사라져요.")) return;
     send(form.id != null ? { id: form.id, delete: true } : { key: form.key, delete: true });
   }
   draw();
