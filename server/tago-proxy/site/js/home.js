@@ -151,7 +151,7 @@ export function render(root, _p, ctx) {
         (f.places == null ? note("장소 찾는 중...") : ps.length ? sectionHead("장소") + `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : "") +
         (ss.length ? sectionHead("정류장") + `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : "") +
         (ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "") +
-        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note("찾는 장소·정류장·노선이 없어요") : "") +
+        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요") : "") +
         `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(q)}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
       body.querySelector("#seeall").addEventListener("click", () => { st.done = true; draw(); });
       body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(q, my));
@@ -165,7 +165,9 @@ export function render(root, _p, ctx) {
     let list = "", pins = [];
     if (st.tab === "place") {
       const ps = places.slice(0, 15);
-      list = f.places == null ? note("장소 찾는 중...") : ps.length ? `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : note("찾은 장소가 없어요. 지도를 옮겨 「현 지도에서 검색」을 눌러 보세요");
+      list = f.places == null ? note("장소 찾는 중...") : ps.length ? `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>`
+        : f.placesFailed ? note("장소 검색이 지금 잘 안 돼요. 서버가 잠깐 답하지 못했어요. 잠시 뒤에 다시 눌러 주세요") + `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>`
+        : note("찾은 장소가 없어요. 지도를 옮겨 「현 지도에서 검색」을 눌러 보세요");
       pins = ps.map((pl, i) => ({ id: "sp:p:" + i, lat: pl.lat, lng: pl.lng, color: PIN, ring: "#fff", r: 9, label: i < 10 ? pl.name : null, labelColor: PIN }));
     } else if (st.tab === "stop") {
       const ss = f.stops.slice(0, 60);
@@ -177,6 +179,7 @@ export function render(root, _p, ctx) {
     body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장", f.stops.length)}</div>` +
       (f.at && st.tab !== "route" ? `<p class="muted chipnote">지도 가운데에서 가까운 순</p>` : "") + list;
     body.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; draw(); }));
+    body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
     // 결과가 처음 나올 때(검색어·탭이 바뀔 때)만 줄이 차례로 떠오름 (사용법 안내 2쪽처럼). 장소가 늦게 와서 다시 그릴 때는 그대로
     const ek = q + "|" + st.tab + "|" + (st.tab === "place" ? f.places != null : 1);
     if (ek !== enterKey) { enterKey = ek; staggerIn(body.querySelector(".list")); }
@@ -246,8 +249,9 @@ export function render(root, _p, ctx) {
         found = { q: st.q.trim(), at, stops, routes, lines, places: null, dist };
         // 장소 (공공 장소 검색 /w/pub/place): 받는 대로 채움. 버스 정류장·승강장은 「정류장」에 있으니 뺌
         const f0 = found;
-        searchPlaces(st.q, at).catch(() => []).then((ps) => {
+        searchPlaces(st.q, at).catch(() => { const e = []; e.failed = true; return e; }).then((ps) => {
           f0.places = ps.filter((pl) => !/정류장|승강장/.test(pl.category || ""));
+          f0.placesFailed = !!ps.failed && !f0.places.length;
           if (found === f0 && alive && st.q.trim() === f0.q) draw();
         });
       }

@@ -220,11 +220,14 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const menu = document.createElement("div");
   menu.className = "layermenu";
   menu.style.display = "none";
+  // 켜 놓았는데 지도가 너무 멀면 점이 안 그려짐: 고장이 아니라는 안내 (2026-12-20)
+  const ZMIN = { event: EVENT_ZOOM, risk: RISK_ZOOM, signal: SIG_ZOOM, dam: DAM_ZOOM, ferry: FERRY_ZOOM, river: RIVER_ZOOM, exflow: EXFLOW_ZOOM, traffic: TRAFFIC_ZOOM, cctv: CCTV_ZOOM, rest: REST_ZOOM };
+  const farHint = (k) => (L(k) && ZMIN[k] && MapView.zoom() < ZMIN[k] ? `<small class="zhint">지금은 너무 멀리 봐서 안 보여요 · 지도를 확대해 보세요</small>` : "");
   const drawMenu = () => {
     const type = MapView.mapType();
     menu.innerHTML = `<b>지도 종류</b><div class="seg">${[["normal", "일반"], ["sky", "위성"]].map(([t, l]) =>
       `<button type="button" data-type="${t}" class="${type === t ? "on" : ""}">${l}</button>`).join("")}</div>` +
-      `<b>레이어</b>` + list.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}</span></label>`).join("");
+      `<b>레이어</b>` + list.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}${farHint(k)}</span></label>`).join("");
   };
   for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "wheel"]) { btn.addEventListener(ev, (e) => e.stopPropagation()); menu.addEventListener(ev, (e) => e.stopPropagation()); }
   btn.addEventListener("click", (e) => {

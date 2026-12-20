@@ -47,7 +47,10 @@ export async function searchPlaces(q, near, r = null) {
   const places = (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
   // 브이월드가 답을 못 했거나(점검·HTTP 520) 아무것도 못 찾음 → 이 사이트의 역·정류장 자료로 (범위 검색은 그대로)
   if (places.length || r) return places;
-  return fallbackPlaces(q, near).catch(() => []);
+  const fb = await fallbackPlaces(q, near).catch(() => []);
+  // 브이월드가 답을 못 했는데 이 사이트 자료에도 없음 = "없다"가 아니라 "지금 못 찾았다" (화면이 다르게 안내, 2026-12-20)
+  if (!fb.length && body.vwerr) fb.failed = true;
+  return fb;
 }
 
 /** 대중교통 한 구간: 공공 자료(국가교통DB GTFS)로 먼저, 하나도 못 찾으면 카카오 */
@@ -385,7 +388,7 @@ export function directionsScreen(root, p, ctx) {
     const other = dir.editing === "to" ? dir.from : dir.to;
     const r = await searchPlaces(q, other).catch(() => []);
     if (my !== seq || !alive) return;
-    out.innerHTML = r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
+    out.innerHTML = !r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
       ${pl.category ? `<small class="cat">${esc(pl.category)}</small>` : ""}<button class="mini" ${act((e, t) => { HomeWork.saveHome(pl); t.textContent = "집 ✓"; })}>집</button><button class="mini" ${act((e, t) => { HomeWork.saveWork(pl); t.textContent = "회사 ✓"; })}>회사</button><button class="mini" ${act((e, t) => { HomeWork.saveSchool(pl); t.textContent = "학교 ✓"; })}>학교</button></div>`).join("")}</div>` : note("찾는 장소가 없어요");
   }
   draw();

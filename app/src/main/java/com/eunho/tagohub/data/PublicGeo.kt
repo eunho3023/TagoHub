@@ -191,10 +191,18 @@ object PublicGeo {
         }
 
     /** 장소 이름 검색 (null: 서버에 못 물음) */
-    suspend fun places(q: String, near: LatLng?, r: Double? = null): List<Place2>? =
-        get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString(),
+    suspend fun places(q: String, near: LatLng?, r: Double? = null): List<Place2>? {
+        val root = get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString(),
             // r(km): 지도 가운데 둘레 그 반경 안만 (「현 지도에서 검색」, 서버가 0.5~20 으로 자름)
-            "r" to r?.let { "%.1f".format(java.util.Locale.ROOT, it) })?.let { parsePlaces(it) }
+            "r" to r?.let { "%.1f".format(java.util.Locale.ROOT, it) })
+        val list = root?.let { parsePlaces(it) }
+        // 서버가 브이월드에 못 물었거나(vwerr) 서버에 못 닿았는데 빈 결과 = "없다"가 아니라 "지금 못 찾았다" (2026-12-20)
+        placesDown = root == null || (root["vwerr"] != null && list.isNullOrEmpty())
+        return list
+    }
+
+    /** 방금 한 장소 검색이 "없음"이 아니라 "못 찾음"이었는지 (검색 화면이 다른 문구를 보이려고) */
+    @Volatile var placesDown = false
 
     /** AI 장소 검색 결과: 찾은 곳, 검색어와 설명, ai=false 면 AI 없이 꾸밈말만 빼고 찾음, 실패면 error (busy·fail) */
     data class AiPlaces(val places: List<Place2>, val queries: List<String>, val explain: String?, val error: String? = null, val ai: Boolean = true)

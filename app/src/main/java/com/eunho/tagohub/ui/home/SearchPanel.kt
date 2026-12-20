@@ -131,11 +131,13 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
     val progress by vm.busProgress.collectAsStateWithLifecycle()
     val names by vm.cityNames.collectAsStateWithLifecycle()
     var settled by remember { mutableStateOf("") }
+    var placesDown by remember(query, scope) { mutableStateOf(false) }
     val places by produceState(emptyList<Place2>(), query, scope) {
         value = emptyList()
         if (scope == SearchScope.All && query.isNotBlank()) {
             kotlinx.coroutines.delay(300)
             value = vm.searchPlaces(query)
+            placesDown = value.isEmpty() && com.eunho.tagohub.data.PublicGeo.placesDown
         }
     }
     val stations = remember(query, scope) { if (scope != SearchScope.Bus && query.isNotBlank()) vm.searchStations(query, 10) else emptyList() }
@@ -240,7 +242,8 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
         }
         val nothing = settled == query && progress == null && places.isEmpty() && stations.isEmpty() &&
             (scope == SearchScope.Subway || (busResult as? Load.Ok)?.value?.let { it.stops.isEmpty() && it.routes.isEmpty() } == true)
-        if (nothing) MessageBox("검색 결과가 없어요.")
+        // 서버가 장소를 못 찾아 온 것이면 "없다"고 하지 않고 다시 해 보라고 (역·정류장은 앱 안 자료로 찾음)
+        if (nothing) MessageBox(if (placesDown) "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 보세요. (역·정류장 이름은 찾을 수 있어요)" else "검색 결과가 없어요.")
     }
 }
 

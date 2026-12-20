@@ -407,6 +407,7 @@ textarea:focus { border-color: var(--primary); }
 .layerrow { display: flex; align-items: center; gap: 8px; padding: 5px 0; cursor: pointer; }
 .layerrow input { width: 18px; height: 18px; accent-color: var(--primary); flex: none; }
 .layerrow small { display: block; color: var(--muted); font-size: 12px; }
+.layerrow .zhint { color: var(--soon); font-weight: 700; }
 
 /* CCTV 영상 창 (roadlayers.js playCctv) */
 .cctvmodal { position: fixed; inset: 0; z-index: 2000; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
