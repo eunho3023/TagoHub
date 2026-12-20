@@ -3867,7 +3867,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val named = st.map { LatLng(it.lat!!, it.lng!!) to it.name }
         // 정류장 사이 길 고치기(회차 길 등)를 먼저 끼우고 다듬음
         val fixed = com.eunho.tagohub.data.SegFixes.apply(shape, st.map { it.nodeId to LatLng(it.lat!!, it.lng!!) })
-        return com.eunho.tagohub.data.Shapes.straighten(com.eunho.tagohub.data.Shapes.despike(fixed, named), named)
+        return com.eunho.tagohub.data.Shapes.removeKnots(com.eunho.tagohub.data.Shapes.straighten(com.eunho.tagohub.data.Shapes.despike(fixed, named), named))
     }
 
     /** 회차 정류장 순번 (패널 목록에 회차 표시). 나눌 수 없으면 null */

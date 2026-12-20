@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { despike, roundCorners, tidyRoad, straighten, trimToStops, routeEnds } from "../site/js/roadline.js";
+import { despike, roundCorners, tidyRoad, straighten, trimToStops, routeEnds, removeKnots } from "../site/js/roadline.js";
 
 // 큰길: 서쪽에서 동쪽으로 (a → b → c)
 const a = [35.80, 127.10], b = [35.80, 127.1010], c = [35.80, 127.1020], e = [35.80, 127.1035];
@@ -171,4 +171,19 @@ test("가상 기종점(같은 자리, 옆 정류장에서 10km 넘게)은 빼고
   // 첫·끝이 다르면(울산역(종점)처럼 먼 길을 달려가는 진짜 종점) 그대로
   const far = [35.55, 129.14, "울산역(종점)"];
   assert.deepEqual(routeEnds([a, b, c, far]), [a, far]);
+});
+
+test("작은 매듭(40m 안에서 제 몸을 가로지르는 고리)은 가로지르는 점에서 잘라 내고, 큰 고리(회차)는 남김", () => {
+  // 동쪽으로 가다 정류장 앞에서 둘레 약 24m 고리를 돌고 계속 동쪽 (전주 401번 평촌)
+  const k = 0.00004;   // 약 4m
+  const knot = [[35.5, 127], [35.5, 127 + 10 * k], [35.5, 127 + 12 * k], [35.5 - 2 * k, 127 + 13 * k], [35.5 - 3 * k, 127 + 11 * k], [35.5 + k, 127 + 11 * k], [35.5 + k, 127 + 20 * k], [35.5 + k, 127 + 30 * k]];
+  const out = removeKnots(knot);
+  assert.equal(out.length, knot.length - 2);   // 고리 점 셋을 빼고 가로지르는 점 하나
+  assert.ok(Math.abs(out[2][0] - 35.5) < 1e-9 && Math.abs(out[2][1] - (127 + 11 * k)) < 1e-9);
+  assert.deepEqual(out[0], knot[0]);
+  assert.deepEqual(out[out.length - 1], knot[knot.length - 1]);
+  // 둘레 약 120m 고리는 그대로 (회전교차로·회차)
+  const K = 0.0002;
+  const loop = [[35.5, 127], [35.5, 127 + 10 * K], [35.5, 127 + 12 * K], [35.5 - 2 * K, 127 + 13 * K], [35.5 - 3 * K, 127 + 11 * K], [35.5 + K, 127 + 11 * K], [35.5 + K, 127 + 20 * K]];
+  assert.deepEqual(removeKnots(loop), loop);
 });

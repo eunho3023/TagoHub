@@ -9,7 +9,7 @@ import { Alight } from "./alight.js";
 import { Arrive } from "./arrive.js";
 import * as Edits from "./edits.js";
 import { parseTimes, dayKey, busFixPayload } from "./timecalc.js";
-import { tidyRoad } from "./roadline.js";
+import { tidyRoad, removeKnots } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
@@ -752,7 +752,8 @@ export function routeScreen(root, p, ctx) {
       // 같은 길을 오가는 구간만 오른쪽으로 (한 바퀴 도는 골목 구간은 도로 한가운데)
       if (road && twoWayOf !== road) { twoWayOf = road; roadTwoWay = twoWayMask(road); }
       const simp = road ? simplifyLine(road, mpp * 0.7) : null;
-      drawn = sideM && simp ? offsetRight(simp, twoWayMask(simp).map((t) => (t ? sideM : 0))) : linesOf;
+      // 비켜 그리면 급한 꺾임에서 작은 매듭이 생겨 없앰 (roadline.js removeKnots)
+      drawn = sideM && simp ? removeKnots(offsetRight(simp, twoWayMask(simp).map((t) => (t ? sideM : 0)))) : linesOf;
     }
     // 레이어(소통 선)는 노선 선 아래에. 같은 선은 지도가 그대로 둠 (map.js)
     // 길 모양을 아직 못 받았으면(서버가 처음 만드는 중) 정류장을 곧게 이은 선은 가는 점선으로, 화살표 없이 (진짜 길처럼 보였음, 2026-11-30 구례 1-1)

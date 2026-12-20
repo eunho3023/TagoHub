@@ -362,10 +362,40 @@ export function applySegFixes(line, stops = [], fixes = SEG_FIXES) {
   return out;
 }
 
-/** 그리기 전 다듬기 (정류장 사이 길 고치기를 끼우고, 골목 들르기 없애고, 곧은 길 펴고, 모서리 둥글게). [stops]: 노선 정류장 [[위도, 경도, 이름, id]...] */
+/** 이보다 짧은(m) 고리는 매듭으로 보고 없앰 (작은 회전교차로를 한 바퀴 도는 회차는 이보다 김) */
+export const KNOT_M = 40;
+/** 두 선분 p1-p2, p3-p4 가 서로 가로지르면 그 점, 아니면 null (끝점끼리 닿는 것은 뺌) */
+function crossAt(p1, p2, p3, p4) {
+  const d = (a, b, c) => (b[1] - a[1]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[1] - a[1]);
+  const d1 = d(p3, p4, p1), d2 = d(p3, p4, p2), d3 = d(p1, p2, p3), d4 = d(p1, p2, p4);
+  if (!(d1 * d2 < 0 && d3 * d4 < 0)) return null;
+  const t = d1 / (d1 - d2);
+  return [p1[0] + (p2[0] - p1[0]) * t, p1[1] + (p2[1] - p1[1]) * t];
+}
+/**
+ * 작은 매듭(선이 [maxM] m 안에서 제 몸을 가로지르는 고리)을 가로지르는 점에서 잘라 냄.
+ * 원래 모양 자료에 정류장 앞에서 24m 고리가 있었고(전주 401번 평촌, 사용자 보고 2026-12-20), 모서리를 둥글게 하거나
+ * 차로 쪽으로 비켜 그릴 때도 급한 꺾임에서 4~25m 매듭이 생겼음. 앱 Shapes.removeKnots 와 같음
+ */
+export function removeKnots(line, maxM = KNOT_M) {
+  if (!line || line.length < 4) return line;
+  let out = line;
+  for (let i = 0; i < out.length - 3; i++) {
+    let walked = 0;
+    for (let j = i + 2; j < out.length - 1; j++) {
+      walked += meters(out[j - 1], out[j]);
+      if (walked > maxM) break;
+      const x = crossAt(out[i], out[i + 1], out[j], out[j + 1]);
+      if (x) { out = [...out.slice(0, i + 1), x, ...out.slice(j + 1)]; break; }
+    }
+  }
+  return out;
+}
+
+/** 그리기 전 다듬기 (정류장 사이 길 고치기를 끼우고, 골목 들르기 없애고, 곧은 길 펴고, 모서리 둥글게, 작은 매듭 없앰). [stops]: 노선 정류장 [[위도, 경도, 이름, id]...] */
 export function tidyRoad(line, stops = []) {
   if (!line || line.length < 2) return line;
-  const out = roundCorners(straighten(despike(applySegFixes(line, stops), stops), stops));
+  const out = removeKnots(roundCorners(straighten(despike(applySegFixes(line, stops), stops), stops)));
   if (stops.length < 2) return out;
   const [first, last] = routeEnds(stops);
   return trimToStops(out, first, last, 100, stops);
