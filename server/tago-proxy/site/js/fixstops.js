@@ -43,17 +43,22 @@ export function fixStopsScreen(root, p, ctx) {
       .then((t) => { toward.set(s.id, t || null); if (alive) drawAll(); });
   }
   const towardText = (s) => { const t = toward.get(s.id); return t ? t + " 방면" : ""; };
+  /** 노선 모드: 선 위의 점에 붙지 않은 정류장 */
+  const looseStops = () => rt.stops.filter((st, i) => st.lat != null && !rt.at.has(i) && !rt.pts.some((q) => same(q, [st.lat, st.lng])));
+  /** 자동·저장된 선에 정류장 점을 넣어 고칠 점으로 (정류장 순번 → 선 위의 점은 rt.at) */
+  const withStops = (line) => E.passStops(line, rt.stops, 80, rt.at);
   const drawRoute = () => {
     MapView.lines([{ pts: rt.pts, color: rt.color, width: 5 }]);
     const b = MapView.bounds();
     const inView = b ? rt.pts.map((q, i) => [q, i]).filter(([q]) => q[0] >= b.s && q[0] <= b.n && q[1] >= b.w && q[1] <= b.e) : [];
     const dots = [];
-    // 선에 아직 안 붙은 정류장은 회색 (누르면 그 자리에 선을 붙임)
-    const onLine = (st) => rt.pts.some((q) => same(q, [st.lat, st.lng]));
-    const stopsIn = b ? rt.stops.filter((st) => st.lat != null && st.lat >= b.s && st.lat <= b.n && st.lng >= b.w && st.lng <= b.e && !onLine(st)) : [];
+    // 선에 아직 안 붙은 정류장만 회색 (누르면 그 자리에 선을 붙임). 길가에 찍힌 정류장은 선 위의 점에 붙어 있음 (rt.at):
+    // 예전엔 정류장 좌표와 선 위 점이 같은 자리여야만 붙은 것으로 봐서, 선 바로 옆 정류장이 모두 회색으로 남았음 (2026-12-22)
+    const loose = new Set(looseStops()), onStops = new Set(rt.at.values());
+    const stopsIn = b ? rt.stops.filter((st) => st.lat != null && st.lat >= b.s && st.lat <= b.n && st.lng >= b.w && st.lng <= b.e && loose.has(st)) : [];
     if (MapView.zoom() >= 14 || stopsIn.length <= 120) stopsIn.forEach((st) => dots.push({ id: "s:" + rt.stops.indexOf(st), lat: st.lat, lng: st.lng, color: "#9aa3b2", ring: "#fff", r: 6 }));
     // 선 위 점: 정류장 자리 점은 노선 색으로 크게, 고른 점은 빨강
-    const isStop = (q) => rt.stops.some((st) => st.lat != null && same(q, [st.lat, st.lng]));
+    const isStop = (q) => onStops.has(q) || rt.stops.some((st) => st.lat != null && same(q, [st.lat, st.lng]));
     if (inView.length <= MAX_DOTS) for (const [q, i] of inView) {
       const st = isStop(q);
       dots.push({ id: "v:" + i, lat: q[0], lng: q[1], color: i === rt.sel ? "#D7262E" : st ? rt.color : "#fff", ring: i === rt.sel ? "#fff" : st ? "#fff" : rt.color, r: i === rt.sel ? 8 : st ? 7 : 5 });
@@ -109,12 +114,12 @@ export function fixStopsScreen(root, p, ctx) {
     if (!box) return;
     if (rt) {
       box.innerHTML = !rt.pts ? note(rt.err || "노선 정보를 받는 중...") + `<div class="toolrow"><button class="link" ${act(() => closeRoute())}>← 정류장 고치기로</button></div>` :
-        note(`「${rt.no}」 노선 모양 고치기 · 정차하는 정류장은 처음부터 선 위의 점(노선 색)이에요. 점을 누르고 → 옮길 곳을 누르면 옮겨지고, 점을 고르지 않고 선 가까이를 누르면 점이 새로 생겨요. 회색 정류장 점을 누르면 선이 정류장에 딱 붙어요.`) +
+        note(`「${rt.no}」 노선 모양 고치기 · 정차하는 정류장은 처음부터 선 위의 점(노선 색)이에요. 점을 누르고 → 옮길 곳을 누르면 옮겨지고, 점을 고르지 않고 선 가까이를 누르면 점이 새로 생겨요. 회색 점은 선에서 멀어 아직 안 붙은 정류장이에요. 누르면 선이 정류장까지 이어져요.`) +
         (msg ? `<p class="note"><b>${esc(msg)}</b></p>` : "") +
         mapPick() + `<div class="toolrow">
           <button class="link" ${act(() => closeRoute())}>← 정류장 고치기로</button>
-          ${rt.sel >= 0 ? `<button class="link" ${act(() => { if (rt.pts.length > 2) { rt.pts.splice(rt.sel, 1); rt.sel = -1; drawAll(); } })}>고른 점 지우기</button>` : ""}
-          <button class="link" ${act(() => { rt.pts = E.passStops(E.simplify(rt.orig, TOL_M), rt.stops); rt.sel = -1; msg = "자동으로 만든 모양으로 돌렸어요 (저장해야 반영돼요)"; drawAll(); })}>처음 모양으로</button>
+          ${rt.sel >= 0 ? `<button class="link" ${act(() => { if (rt.pts.length > 2) { const [q] = rt.pts.splice(rt.sel, 1); for (const [i, v] of rt.at) if (v === q) rt.at.delete(i); rt.sel = -1; drawAll(); } })}>고른 점 지우기</button>` : ""}
+          <button class="link" ${act(() => { rt.pts = withStops(E.simplify(rt.orig, TOL_M)); rt.sel = -1; msg = "자동으로 만든 모양으로 돌렸어요 (저장해야 반영돼요)"; drawAll(); })}>처음 모양으로</button>
           ${rt.hasEdit ? `<button class="link" ${act(() => resetRoute())}>고친 모양 지우기</button>` : ""}
           <span class="grow"></span>
           <button class="btn" ${act(() => saveRoute())} ${busy ? "disabled" : ""}>${busy ? "저장 중..." : "노선 모양 저장"}</button>
@@ -179,7 +184,7 @@ export function fixStopsScreen(root, p, ctx) {
 
   /** 노선 모드로: 노선 정류장·자동 모양(지도에 보이는 선과 같게)·저장된 고친 모양을 받아 선 위 점으로 */
   async function openRoute(id, city, no) {
-    rt = { id, city, no: no || "노선", color: "#2563eb", stops: [], orig: [], pts: null, sel: -1, hasEdit: false };
+    rt = { id, city, no: no || "노선", color: "#2563eb", stops: [], orig: [], pts: null, at: new Map(), sel: -1, hasEdit: false };
     const mine = rt;
     msg = ""; drawAll();
     const all = await E.ready(true);
@@ -194,7 +199,7 @@ export function fixStopsScreen(root, p, ctx) {
     rt.orig = auto && auto.length >= 2 ? despike(applySegFixes(auto, stopInfo), stopInfo) : r.stops.filter((st) => st.lat != null).map((st) => [st.lat, st.lng]);
     const fix = all.bus[r.id] || all.bus[B.legacyId(r.id)];
     rt.hasEdit = !!fix;
-    rt.pts = E.passStops(fix ? B.decodePolyline(String(fix), 5) : E.simplify(rt.orig, TOL_M), rt.stops);
+    rt.pts = withStops(fix ? B.decodePolyline(String(fix), 5) : E.simplify(rt.orig, TOL_M));
     rt.saved = JSON.stringify(rt.pts);
     if (rt.pts.length) MapView.fit(rt.pts);
     drawAll();
@@ -205,9 +210,9 @@ export function fixStopsScreen(root, p, ctx) {
     if (!ll || busy || !rt || !rt.pts) return;
     const b = MapView.bounds();
     const finger = b ? Math.max(2, Math.min(60, E.dist([b.s, b.w], [b.s, b.e]) * 0.02)) : 10;
-    const snap = onStop ? ll : E.nearestStop(rt.stops, ll, finger);
+    const snap = onStop ? ll : E.nearestStop(looseStops(), ll, finger);   // 이미 붙은 정류장은 선 위 점으로 보이므로 원래 자리로 끌어당기지 않음
     const q = snap || ll;
-    if (rt.sel >= 0) { rt.pts[rt.sel] = q; rt.sel = -1; }
+    if (rt.sel >= 0) { const was = rt.pts[rt.sel]; for (const [i, v] of rt.at) if (v === was) rt.at.set(i, q); rt.pts[rt.sel] = q; rt.sel = -1; }
     else E.insertNear(rt.pts, q, snap ? 600 : 80);   // 정류장은 선에서 좀 떨어져 있어도 가까운 구간 사이에 넣음
     msg = snap ? "정류장에 연결했어요" : ""; drawAll();
   }
@@ -221,7 +226,7 @@ export function fixStopsScreen(root, p, ctx) {
   async function resetRoute() {
     if (busy || !rt) return;
     busy = true; drawBar();
-    try { await E.save("bus", rt.id, null); rt.hasEdit = false; rt.pts = E.passStops(E.simplify(rt.orig, TOL_M), rt.stops); rt.sel = -1; msg = "고친 모양을 지웠어요. 원래 자료로 보여요."; }
+    try { await E.save("bus", rt.id, null); rt.hasEdit = false; rt.pts = withStops(E.simplify(rt.orig, TOL_M)); rt.sel = -1; msg = "고친 모양을 지웠어요. 원래 자료로 보여요."; }
     catch (e) { msg = e.message || "지우지 못했어요"; }
     busy = false; drawAll();
   }

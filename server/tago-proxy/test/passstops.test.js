@@ -35,3 +35,28 @@ test("80m 넘게 떨어진 정류장은 넣지 않음", () => {
   const line = [[35.0, 127.0], [35.0, 127.01]];
   assert.equal(passStops(line, [{ lat: 35.001, lng: 127.005 }]).length, 2);
 });
+
+test("길가 정류장도 선 위의 점에 붙은 것으로 알려 줌 (회색으로 남지 않게)", () => {
+  const line = [[35.0, 127.0], [35.0, 127.01]], at = new Map();
+  // 15m 옆, 바로 옆자리 정류장(같은 점으로 합쳐짐), 80m 밖
+  const out = passStops(line, [{ lat: 35.00013, lng: 127.005 }, { lat: 35.00013, lng: 127.00501 }, { lat: null }, { lat: 35.002, lng: 127.008 }], 80, at);
+  assert.deepEqual([...at.keys()], [0, 1]);
+  for (const q of at.values()) assert.ok(out.includes(q), "돌려준 선 안의 점");
+  assert.equal(at.get(0), at.get(1));
+});
+
+test("순서가 어긋난 정류장은 선 전체에서 다시 찾음", () => {
+  const line = [[35.0, 127.0], [35.0, 127.01]], at = new Map();
+  const out = passStops(line, [127.008, 127.002, 127.009].map((lng) => ({ lat: 35.0001, lng })), 80, at);
+  assert.equal(at.size, 3);
+  assert.deepEqual(out.map((q) => +q[1].toFixed(4)), [127, 127.002, 127.008, 127.009, 127.01]);
+  assert.equal(out.indexOf(at.get(1)), 1);
+});
+
+test("길 양쪽 정류장은 각자 가까운 차로에 붙음 (먼저 지나는 차로 한 곳에 몰리지 않게)", () => {
+  // 임실 201번 병무청: 위쪽 차로로 내려갔다가 돌아 아래쪽 차로(20m 아래)로 올라옴
+  const line = [[35.0002, 127.0], [35.0002, 127.01], [35.0, 127.01], [35.0, 127.0]], at = new Map();
+  passStops(line, [{ lat: 35.00025, lng: 127.005 }, { lat: 34.99995, lng: 127.0051 }], 80, at);
+  assert.equal(at.get(0)[0], 35.0002);
+  assert.equal(at.get(1)[0], 35.0);
+});

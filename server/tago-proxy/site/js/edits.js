@@ -180,32 +180,58 @@ export function insertNear(pts, p, maxM = 80) {
   pts.push(p); return pts.length - 1;
 }
 
-/**
- * 선이 정류장(노선 순서대로)을 지나게: 정류장마다 선의 가까운 구간(maxM 안)에 정류장 좌표 점을 넣음 (가까운 점이 3m 안이면 그 점을 옮김).
- * 앞 정류장보다 뒤쪽 구간에서만 찾음. 앱 EditPath.passStops 와 같음. 새 목록을 돌려줌
- */
-export function passStops(line, stops, maxM = 80) {
-  const out = line.slice();
-  if (out.length < 2) return out;
-  let cur = 0;
-  for (const st of stops) {
-    if (st.lat == null) continue;
-    const s = [st.lat, st.lng];
-    let best = -1, bd = maxM;
-    for (let k = cur; k < out.length - 1; k++) {
-      const d = toSeg(s, out[k], out[k + 1]).d;
-      if (d <= bd) { bd = d; best = k; } else if (best >= 0 && d > bd + 30) break;
+/** 정류장마다 선 위 자리 [{i, k(구간), t, d}] (maxM 안): 노선 순서를 지키면서 떨어진 거리의 합이 가장 작게. 순서가 어긋난 자료는 그 정류장만 가장 가까운 곳.
+ *  예전엔 앞에서부터 하나씩 골라, 길 양쪽 정류장이 먼저 지나는 차로 한 곳에 함께 붙었음 (2026-12-22 임실 201번 병무청) */
+function stopSpots(line, stops, maxM) {
+  const near = [];
+  // 살아 있는 갈래: 자리(pos)가 뒤일수록 값(cost)이 작은 것만. 건너뛴 정류장은 maxM 만큼 손해
+  let live = [{ pos: -1, cost: 0, spot: null, prev: null }];
+  stops.forEach((st, i) => {
+    if (st.lat == null) return;
+    const s = [st.lat, st.lng], h = [];
+    for (let k = 0; k < line.length - 1; k++) h.push({ i, k, ...toSeg(s, line[k], line[k + 1]) });
+    // 가까워졌다 멀어지는 자리마다 후보 하나
+    const spots = h.filter((x, k) => x.d <= maxM && !(k && h[k - 1].d <= x.d) && !(k + 1 < h.length && h[k + 1].d < x.d));
+    if (!spots.length) return;
+    near.push(spots);
+    const next = live.map((v) => ({ ...v, cost: v.cost + maxM }));
+    for (const x of spots) {
+      const pos = x.k + x.t;
+      let from = null;
+      for (const v of live) if (v.pos <= pos + 1e-9 && (!from || v.cost < from.cost)) from = v;
+      if (from) next.push({ pos, cost: from.cost + x.d, spot: x, prev: from });
     }
-    if (best < 0) continue;
+    next.sort((a, b) => a.pos - b.pos || a.cost - b.cost);
+    live = [];
+    for (const v of next) if (!live.length || v.cost < live[live.length - 1].cost - 1e-9) live.push(v);
+  });
+  const got = new Map();
+  for (let v = live[live.length - 1]; v; v = v.prev) if (v.spot) got.set(v.spot.i, v.spot);
+  return near.map((spots) => got.get(spots[0].i) || spots.reduce((a, b) => (b.d < a.d ? b : a)));
+}
+
+/**
+ * 선이 정류장(노선 순서대로)을 지나게: 정류장마다 선의 가까운 자리(maxM 안, stopSpots)에 점을 넣음 (3m 안에 점이 있으면 그 점을 씀).
+ * 새 목록을 돌려줌. at(Map)을 주면 정류장 순번 → 선 위의 그 점(돌려준 목록 안의 같은 배열)을 채움
+ */
+export function passStops(line, stops, maxM = 80, at = new Map()) {
+  at.clear();
+  const pts = line.slice();
+  if (pts.length < 2) return pts;
+  const used = new Set(), add = pts.map(() => []);
+  // 원래 있던 점을 정류장 점으로 (이미 다른 정류장 점이면 함께 씀)
+  const take = (k, p) => { if (!used.has(k)) { used.add(k); pts[k] = p; } return pts[k]; };
+  for (const { i, k, t, d } of stopSpots(line, stops, maxM).sort((x, y) => x.k - y.k || x.t - y.t || x.i - y.i)) {
     // 정류장이 선에서 3m 넘게 떨어져 있으면 정류장 좌표 대신 선 위 가장 가까운 자리를 넣음: 예전엔 길가(또는 길 밖)에 찍힌 정류장 좌표를
     // 그대로 넣어 선이 V자로 꺾였음 (2026-11-26 전주 104번 송천동종점, 동부대로에서 35m 아래로 내려갔다 올라옴). 정류장 점은 그릴 때 선 위로 옮김
-    const a = out[best], b = out[best + 1], t = toSeg(s, a, b).t;
-    const p = bd <= 3 ? s : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-    if (dist(a, p) <= 3) { out[best] = p; cur = best; }
-    else if (dist(b, p) <= 3) { out[best + 1] = p; cur = best + 1; }
-    else { out.splice(best + 1, 0, p); cur = best + 1; }
+    const a = line[k], b = line[k + 1], last = add[k][add[k].length - 1];
+    const p = d <= 3 ? [stops[i].lat, stops[i].lng] : [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    if (dist(a, p) <= 3) at.set(i, take(k, p));
+    else if (dist(b, p) <= 3) at.set(i, take(k + 1, p));
+    else if (last && dist(last, p) <= 3) at.set(i, last);
+    else { add[k].push(p); at.set(i, p); }
   }
-  return out;
+  return pts.flatMap((q, k) => [q, ...add[k]]);
 }
 
 /** 누른 곳에서 maxM 안의 가장 가까운 정류장 자리 [위도,경도] (없으면 null) — 선을 정류장에 딱 붙이기 */
