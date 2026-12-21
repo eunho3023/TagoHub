@@ -24,6 +24,11 @@ test("실시간: 걸어서 닿은 뒤 오는 첫 버스로 기다림을 고침",
   assert.equal(r.totalTime, 1800);
   assert.equal(r.steps[1].live.sec, 540);
   assert.equal(L.waitText(r.steps[1]), "9분 뒤 도착 · 4정거장 전 (실시간)");
+  // 화면에 두면 지난 만큼 줄고, 2분 넘으면 몇 분 전 자료인지 붙음
+  const at = r.steps[1].live.at;
+  assert.equal(L.waitText(r.steps[1], at + 60e3), "8분 뒤 도착 · 4정거장 전 (실시간)");
+  assert.equal(L.waitText(r.steps[1], at + 200e3), "5분 뒤 도착 (3분 전 실시간 자료)");
+  assert.equal(L.waitText(r.steps[1], at + 600e3), "곧 도착 (10분 전 실시간 자료)");
   // 두 번 고치지 않음
   assert.equal(L.applyLive(r, [{ routeId: "SEB100100409", arrSeconds: 260 }]), false);
 });

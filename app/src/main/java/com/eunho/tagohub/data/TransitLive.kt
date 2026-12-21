@@ -32,7 +32,7 @@ object TransitLive {
      * 고친 뒤: firstWaitSec = 첫 버스가 정류장에 오기까지(지금부터), fixedMinutes = 어림 기다림과 정류장까지 걷기를 뺀 나머지
      * → minutes(= fixedMinutes + firstWaitSec) 는 걷기 + 실제 기다림 + 타는 시간
      */
-    fun apply(p: TripPlan, arrivals: List<BusArrival>): TripPlan? {
+    fun apply(p: TripPlan, arrivals: List<BusArrival>, nowMs: Long = System.currentTimeMillis()): TripPlan? {
         if (!eligible(p)) return null
         val leg = p.legs.first()
         val reach = (p.walkStartM / WALK_MPS).toInt()
@@ -41,6 +41,19 @@ object TransitLive {
             .firstOrNull { it.arrSeconds!! >= reach - SLACK_S } ?: return null
         val arr = max(next.arrSeconds!!, reach)
         val rest = p.fixedMinutes!! * 60 - p.estWaitSec!! - reach
-        return p.copy(fixedMinutes = max(1, ceil(rest / 60.0).toInt()), firstWaitSec = arr, estWaitSec = null)
+        return p.copy(fixedMinutes = max(1, ceil(rest / 60.0).toInt()), firstWaitSec = arr, firstWaitAt = nowMs, estWaitSec = null)
+    }
+
+    /** 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (웹 transitlive.js STALE_SEC 과 같음) */
+    const val STALE_S = 120
+
+    /**
+     * 경로 카드의 첫 버스 문구 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 값 그대로 멈춰 있었음).
+     * 받은 뒤 지난 만큼 줄이고, 2분 넘게 지났으면 "(n분 전 자료)"
+     */
+    fun firstWaitText(sec: Int, at: Long?, nowMs: Long = System.currentTimeMillis()): String {
+        val gone = if (at == null) 0L else max(0L, (nowMs - at) / 1000)
+        val left = max(0L, sec - gone).toInt()
+        return "첫 버스 " + com.eunho.tagohub.core.Fmt.arrival(left) + if (gone > STALE_S) " (${gone / 60}분 전 자료)" else ""
     }
 }

@@ -105,6 +105,7 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .row:hover { background: color-mix(in srgb, var(--sv) 60%, var(--surface)); }
 .row b { font-size: 16px; font-weight: 600; display: block; }
 .row.col { flex-direction: column; align-items: stretch; gap: 4px; }
+.row.walkhint { color: var(--primary); background: var(--pcont); } .row.walkhint b { color: inherit; } .row.walkhint small { color: var(--muted); }
 .row.col p { margin: 4px 0 0; }
 .row .plain { text-align: left; }
 .row .cat { font-size: 12px; white-space: nowrap; }

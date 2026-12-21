@@ -2851,6 +2851,22 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
             }
         }
         if (mode == PlanMode.Transit) {
+            // 가까우면 걷기 안내 (누르면 도보 탭으로, 웹과 같은 규칙)
+            com.eunho.tagohub.data.WalkHint.of(modeMinutes[PlanMode.Walk], modeMinutes[PlanMode.Transit])?.let { hint ->
+                androidx.compose.material3.Surface(
+                    onClick = { t.selectMode(PlanMode.Walk) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.AutoMirrored.Filled.DirectionsWalk, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Spacer(Modifier.width(10.dp))
+                        Text(hint.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Text("도보 길 보기", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
             Box(Modifier.weight(1f)) {
                 LoadView(
                     plans,
@@ -3126,6 +3142,10 @@ private fun PlanSortSheet(current: PlanSort, onPick: (PlanSort) -> Unit, onDismi
 @Composable
 private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: () -> Unit) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
+    // 실시간 첫 버스: 10초마다 지난 만큼 줄여 보여 줌
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis(), p.firstWaitAt) {
+        while (p.firstWaitAt != null) { kotlinx.coroutines.delay(10_000); value = System.currentTimeMillis() }
+    }
     val clock = remember { java.time.format.DateTimeFormatter.ofPattern("a h:mm", java.util.Locale.KOREAN) }
     Surface(
         onClick = onClick,
@@ -3191,7 +3211,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             p.legs.drop(1).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.boardName }?.let { "$it 환승" },
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
             "걷기 ${p.walkMinutes}분",
-            p.firstWaitSec?.let { "첫 버스 ${Fmt.arrival(it)}" },
+            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now) },
             p.fare?.let { "요금 " + fareText(p, it) },
             p.source,
         ).filter { it.isNotBlank() }

@@ -68,3 +68,16 @@ export async function walkSteps(r, base) {
   return changed;
 }
 
+
+/**
+ * 가까운 곳: 걷는 게 대중교통만큼 빠르면 목록 위에 "걸어서 약 N분" 안내 (2026-12-21 전국 길찾기 점검에서 1km 구간은 걷기가 더 빨랐음).
+ * walkMin: 도보 탭의 분, transitMin: 가장 빠른 대중교통 분(없으면 null). 걷기 40분 넘으면 안내 안 함.
+ * → {text, faster} 또는 null
+ */
+export function walkHint(walkMin, transitMin) {
+  if (walkMin == null || walkMin > 40) return null;
+  if (transitMin == null) return { text: `걸어서 약 ${walkMin}분이면 가요`, faster: true };
+  if (walkMin < transitMin) return { text: `걸어서 약 ${walkMin}분 · 대중교통(${transitMin}분)보다 빨라요`, faster: true };
+  if (walkMin <= transitMin + 3) return { text: `걸어서 약 ${walkMin}분 · 대중교통과 비슷해요`, faster: false };
+  return null;
+}
