@@ -1,0 +1,161 @@
+package com.eunho.tagohub.data
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import kotlin.math.floor
+import kotlin.math.hypot
+
+/**
+ * 국도·지방도 소통 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?" → "앱에도 넣어줘"). 웹 site/js/exflow.js 와 같은 자료·기준.
+ *  - 링크 모양: 서버 data/files/road_links/<칸>.json (pipeline/build_road_links.py, 0.5도 칸, 일반국도·국가지원지방도·지방도)
+ *  - 실시간 속도: 서버 /w/its/roadflow?tile=칸 (국가교통정보센터 소통을 국내 중계가 칸별로 골라 줌, 2분 저장)
+ * 같은 등급으로 이어진 링크는 한 선으로 합쳐 그림 수를 줄이고, 한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행을 나란히.
+ */
+object RoadFlow {
+    const val LAYER = "road_flow"
+    const val TILE = 0.5
+    /** 이보다 넓게 보면 받지 않음 (확대 11 언저리, 칸이 너무 많아짐) */
+    const val MAX_SPAN = 0.7
+    /** 한 번에 받는 칸 수 (가운데에서 가까운 순) */
+    const val TILES_MAX = 9
+    private const val SPEED_KEEP_MS = 2 * 60_000L
+    private const val SIDE_M = 5.0
+
+    /** 시속 → 등급 (국도·지방도: 40 이상 원활 · 20 이상 서행 · 그 밑 정체, 웹 roadGrade 와 같음). 0 자료 없음 */
+    fun grade(kmh: Int?): Int = when {
+        kmh == null || kmh <= 0 -> 0
+        kmh >= 40 -> 1
+        kmh >= 20 -> 2
+        else -> 3
+    }
+
+    fun tileKey(lat: Double, lng: Double): String = "${floor(lng / TILE).toInt()}_${floor(lat / TILE).toInt()}"
+
+    /** 화면 (남, 서, 북, 동) 에 걸친 칸 열쇠 (가운데에서 가까운 순, [max] 개까지). [have] 가 있으면 그 안의 칸만 */
+    fun tilesIn(s: Double, w: Double, n: Double, e: Double, have: Set<String>? = null, max: Int = TILES_MAX): List<String> {
+        val cy = (s + n) / 2
+        val cx = (w + e) / 2
+        val out = ArrayList<Pair<String, Double>>()
+        for (y in floor(s / TILE).toInt()..floor(n / TILE).toInt()) for (x in floor(w / TILE).toInt()..floor(e / TILE).toInt()) {
+            val k = "${x}_$y"
+            if (have != null && k !in have) continue
+            out += k to hypot((y + 0.5) * TILE - cy, ((x + 0.5) * TILE - cx) * 0.8)
+        }
+        return out.sortedBy { it.second }.take(max).map { it.first }
+    }
+
+    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>)
+
+    /** 칸 파일 {"l": [[링크, 시작 노드, 끝 노드, 폴리라인], …]} */
+    fun parseLinks(text: String?): List<Link> {
+        val arr = runCatching { JSONObject(text ?: return emptyList()).getJSONArray("l") }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { i ->
+            val r = arr.optJSONArray(i) ?: return@mapNotNull null
+            val pts = Polyline.decode(r.optString(3), 5)
+            if (pts.size < 2) null else Link(r.optString(0), r.optString(1), r.optString(2), pts)
+        }
+    }
+
+    /** 속도 답 {"t": …, "s": {링크: 시속}} */
+    fun parseSpeeds(text: String?): Map<String, Int> {
+        val s = runCatching { JSONObject(text ?: return emptyMap()).getJSONObject("s") }.getOrNull() ?: return emptyMap()
+        return s.keys().asSequence().associateWith { s.optInt(it) }.filterValues { it > 0 }
+    }
+
+    /** 칸 하나의 모양·속도 → 같은 등급으로 이어진 링크를 합친 선 [(등급, 점들, 링크 하나)] (웹 linkSegments 와 같음: 자료 없는 링크는 앞뒤 이웃의 나은 등급) */
+    fun segments(links: List<Link>, speeds: Map<String, Int>): List<Triple<Int, List<LatLng>, Link>> {
+        if (speeds.isEmpty()) return emptyList()
+        val byFn = links.groupBy { it.fn }
+        val byTn = links.groupBy { it.tn }
+        val own = { l: Link -> grade(speeds[l.id]) }
+        val gradeOf = LinkedHashMap<Link, Int>()
+        for (l in links) {
+            var g = own(l)
+            if (g == 0) g = ((byTn[l.fn].orEmpty() + byFn[l.tn].orEmpty()).map(own).filter { it > 0 }.minOrNull() ?: 0)
+            if (g > 0) gradeOf[l] = g
+        }
+        val used = HashSet<Link>()
+        val out = ArrayList<Triple<Int, List<LatLng>, Link>>()
+        for ((l, g) in gradeOf) {
+            if (!used.add(l)) continue
+            val pts = ArrayList(l.pts)
+            var cur = l
+            while (true) {
+                val nx = byFn[cur.tn].orEmpty().firstOrNull { it !in used && gradeOf[it] == g } ?: break
+                used += nx; pts.addAll(nx.pts.drop(1)); cur = nx
+            }
+            cur = l
+            while (true) {
+                val pv = byTn[cur.fn].orEmpty().firstOrNull { it !in used && gradeOf[it] == g } ?: break
+                used += pv; pts.addAll(0, pv.pts.dropLast(1)); cur = pv
+            }
+            out += Triple(g, pts, l)
+        }
+        return out
+    }
+
+    // ── 받기 ──
+    private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(65, TimeUnit.SECONDS).build() }
+    @Volatile private var index: Set<String>? = null
+    private val shapes = HashMap<String, List<Link>>()
+    private val speedMemo = HashMap<String, Pair<Long, Map<String, Int>>>()
+
+    private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext null
+        val url = "$base/$path".toHttpUrlOrNull() ?: return@withContext null
+        runCatching {
+            client.newCall(Request.Builder().url(url).build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+        }.getOrNull()
+    }
+
+    private suspend fun tileIndex(): Set<String> {
+        index?.let { return it }
+        val text = get("data/files/road_links/index.json") ?: return emptySet()
+        val arr = runCatching { JSONObject(text).getJSONArray("tiles") }.getOrNull() ?: return emptySet()
+        return (0 until arr.length()).map { arr.getString(it) }.toSet().also { if (it.isNotEmpty()) index = it }
+    }
+
+    private suspend fun tileLinks(key: String): List<Link> {
+        synchronized(shapes) { shapes[key] }?.let { return it }
+        val ls = withContext(Dispatchers.Default) { parseLinks(get("data/files/road_links/$key.json")) }
+        if (ls.isNotEmpty()) synchronized(shapes) { shapes[key] = ls }
+        return ls
+    }
+
+    private suspend fun tileSpeeds(key: String): Map<String, Int> {
+        val now = System.currentTimeMillis()
+        synchronized(speedMemo) { speedMemo[key]?.takeIf { now - it.first < SPEED_KEEP_MS }?.second }?.let { return it }
+        val sp = parseSpeeds(get("w/its/roadflow?tile=$key"))
+        if (sp.isNotEmpty()) synchronized(speedMemo) { speedMemo[key] = now to sp }
+        return sp.ifEmpty { synchronized(speedMemo) { speedMemo[key]?.second }.orEmpty() }
+    }
+
+    /** 지도 층: 화면 (남, 서, 북, 동) 에 걸친 칸의 소통 선. 너무 넓게 보면 빈 목록 */
+    suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
+        if (n - s > MAX_SPAN * 1.6 || e - w > MAX_SPAN * 2) return emptyList()
+        val keys = tilesIn(s, w, n, e, tileIndex())
+        if (keys.isEmpty()) return emptyList()
+        val perTile = coroutineScope { keys.map { k -> async { tileLinks(k) to tileSpeeds(k) } }.awaitAll() }
+        return withContext(Dispatchers.Default) {
+            perTile.flatMap { (ls, sp) ->
+                segments(ls, sp).map { (g, pts, l) ->
+                    val mid = pts[pts.size / 2]
+                    val kmh = sp[l.id]
+                    ItsRoadFeature(
+                        "$LAYER:$g:${l.id}", LAYER, "국도·지방도 소통",
+                        listOfNotNull(kmh?.let { "$it km/h" }, when (g) { 1 -> "원활"; 2 -> "서행"; else -> "정체" }, "국가교통정보센터").joinToString(" · "),
+                        mid.lat, mid.lng,
+                        path = PathMath.offsetMeters(pts, SIDE_M),
+                    )
+                }
+            }
+        }
+    }
+}

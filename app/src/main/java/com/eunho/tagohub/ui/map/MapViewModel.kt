@@ -670,7 +670,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     it.lat in (box[0] - latMargin)..(box[2] + latMargin) &&
                         it.lng in (box[1] - lngMargin)..(box[3] + lngMargin) &&
                         !(hideUnderSeoul && com.eunho.tagohub.data.SeoulTopis.covers(getApplication<android.app.Application>(), it.lat, it.lng))
-                }.take(if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW) ITS_ROAD_MAX_FLOW_LINES else ITS_ROAD_MAX_PER_LAYER)
+                }.take(if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.RoadFlow.LAYER) ITS_ROAD_MAX_FLOW_LINES else ITS_ROAD_MAX_PER_LAYER)
                 counts[id] = features.size
                 features
             }.take(ITS_ROAD_MAX_MARKERS)
@@ -681,7 +681,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun persistItsRoadCache(id: String, features: List<ItsRoadFeature>, bounds: DoubleArray) {
         // 실시간 소통·돌발·따릉이 대수는 저장해 두면 오래된 것이 보이므로 저장하지 않음
-        if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.SeoulTopis.ACC || id == com.eunho.tagohub.data.SeoulTopis.BIKE) return
+        if (id == "ex_flow" || id == com.eunho.tagohub.data.RoadFlow.LAYER || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.SeoulTopis.ACC || id == com.eunho.tagohub.data.SeoulTopis.BIKE) return
         val saved = features.asSequence().filter {
             it.lat in bounds[0]..bounds[2] && it.lng in bounds[1]..bounds[3]
         }.take(ITS_ROAD_CACHE_MAX_FEATURES).toList()
@@ -4114,6 +4114,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             com.eunho.tagohub.data.SeoulTopis.FLOW,
             com.eunho.tagohub.data.SeoulTopis.ACC,
             com.eunho.tagohub.data.SeoulTopis.BIKE,
+            // 국도·지방도 소통 (국가교통정보센터, data/RoadFlow.kt): 확대했을 때 화면 둘레 칸만
+            com.eunho.tagohub.data.RoadFlow.LAYER,
             // 주차장 (전국주차장정보표준데이터, data/Parking.kt)
             com.eunho.tagohub.data.Parking.LAYER,
             // 전기차 충전소 (한국전력, data/EvCharger.kt): 지금 충전 가능한 대수
