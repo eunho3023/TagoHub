@@ -159,24 +159,23 @@ export function askUpstream(target, headers, fetcher = fetch, { hedgeMs = HEDGE_
 }
 
 /**
- * 고속도로 소통 (2026-12-18): 한국도로공사 실시간 소통(odtraffic)이 12-08 부터 16건에서 멈춰 웹 고속도로가 회색이 됨.
- * 국가교통정보센터 소통(trafficInfo, 9443 포트라 Cloudflare 가 못 부름)은 전국을 한 번에 39만 줄·76MB 로 줘서,
- * 여기서 받아 고속도로("…고속도로") 링크의 속도만 {t, s: {링크 번호: 시속}} 로 줄여 돌려줌 (2026-12-18 잰 것: 1만 5천 개, 250KB).
- * 76MB 를 자주 받지 않게 2분 동안 저장하고, 받는 중이면 같은 결과를 기다림.
+ * 도로 소통: 국가교통정보센터 소통(trafficInfo)은 9443 포트라 Cloudflare 가 못 불러서 여기서 받아 {t, s: {링크 번호: 시속}} 로 줄여 줌.
+ * 전국을 한 번에 받으면 39만 줄·76MB 라 노트북 무선(2026-12-22 잰 것 초당 180KB)으로는 150초 안에 못 받아 밤새 실패했음.
+ * 그래서 0.5도 칸만 받음 (한 칸 1~5MB, 그 칸 링크가 빠짐없이 옴). 칸마다 2분 저장, 30분까지는 받아 둔 것을 바로 주고 뒤에서 새로 받음.
+ * 칸 없이 물으면(고속도로 전국) 새로 받지 않고 최근 30분 안에 받은 칸들의 고속도로만 모아 줌 (나머지는 타볼까가 도로공사 검지기로 칠함)
  */
-// 노트북 회선으로는 76MB 받는 데 80~90초 걸림 (2026-12-18 잰 것) → 타볼까가 60초 안에 못 받아 예전 자료로 갔음.
-// 그래서 받아 둔 것을 바로 주고(30분까지), 2분 넘었으면 뒤에서 새로 받음. 최근 30분 안에 찾은 적이 있으면 2분마다 미리 받아 둠
-export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, staleMs: 30 * 60 * 1000, timeoutMs: 150000 };
-let flowMemo = null;   // { at, out, pending }
-let flowAsk = { at: 0, target: null, fetcher: null }, flowTimer = null;
+export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, staleMs: 30 * 60 * 1000, timeoutMs: 120000, atOnce: 2 };
+const flowTiles = new Map();   // 칸 → { at, out, pending }
+let flowBusy = 0;
+const flowWait = [];
 /** 시험용: 받아 둔 소통을 [ms] 만큼 오래된 것으로 */
-export function _ageFlow(ms) { if (flowMemo) flowMemo.at -= ms; }
-export function _resetFlow() { flowMemo = null; flowAsk = { at: 0, target: null, fetcher: null }; clearInterval(flowTimer); flowTimer = null; roadIds = null; }
+export function _ageFlow(ms) { for (const m of flowTiles.values()) if (m.at) m.at -= ms; }
+export function _resetFlow() { flowTiles.clear(); roadIds = null; }
 
 /**
- * 국도·지방도 소통 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"): 같은 76MB 안에 국도·지방도 링크 속도도 있음 (9만 개 남짓).
+ * 국도·지방도 소통 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"): 같은 자료에 국도·지방도 링크 속도도 있음 (전국 9만 개 남짓).
  * 어느 링크가 국도·지방도인지는 이름으로 못 가려서, 타볼까가 올려 둔 링크 목록(pipeline/build_road_links.py → ids.tsv, 0.5도 칸마다)을
- * 하루에 한 번 받아 그 링크만 칸별로 모아 둠. 칸 하나만 달라고 하면(/itsflow?tile=칸) 그 칸 속도만 줌
+ * 하루에 한 번 받아 그 링크만 칸별로 모아 둠. /itsflow?tile=칸 은 {t, s: 그 칸 국도·지방도, h: 그 칸 고속도로}
  */
 export const ROAD_IDS = { url: SERVER + "/data/files/road_links/ids.tsv", keepMs: 24 * 3600 * 1000, retryMs: 10 * 60 * 1000 };
 export const TILE_RE = /^\d{3}_\d{2}$/;
@@ -191,6 +190,12 @@ export function parseRoadIds(text) {
   }
   return map;
 }
+/** 링크 목록에 있는 칸들 */
+let flowKeysOf = null, flowKeySet = null;
+function flowKeys(map) {
+  if (flowKeysOf !== map) { flowKeysOf = map; flowKeySet = new Set(map.values()); }
+  return flowKeySet;
+}
 /** 시험용: 링크 목록을 바로 넣음 */
 export function _setRoadIds(map) { roadIds = { at: Date.now(), map }; }
 /** 링크 목록 (하루 저장, 못 받으면 10분 뒤 다시, 받아 둔 게 있으면 그대로) */
@@ -202,7 +207,7 @@ async function loadRoadIds(fetcher = fetch) {
   const old = roadIds && roadIds.map;
   const pending = (async () => {
     try {
-      const r = await fetcher(ROAD_IDS.url, { signal: AbortSignal.timeout(30000) });
+      const r = await fetcher(ROAD_IDS.url, { signal: AbortSignal.timeout(90000) });
       if (!r.ok) throw new Error("HTTP " + r.status);
       const map = parseRoadIds(await r.text());
       if (!map.size) throw new Error("empty");
@@ -245,35 +250,53 @@ export function compactItsFlow(text, ids = null) {
   return ids ? { t, s, r } : { t, s };
 }
 
-function refreshFlow(target, fetcher) {
-  if (flowMemo && flowMemo.pending) return flowMemo.pending;
-  const pending = (async () => {
-    const r = await fetcher(target, { signal: AbortSignal.timeout(ITS_FLOW.timeoutMs) });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    const out = compactItsFlow(await r.text(), roadIds && roadIds.map);
-    if (!Object.keys(out.s).length) throw new Error("empty");
-    flowMemo = { at: Date.now(), out };
-    return out;
-  })();
-  flowMemo = { ...(flowMemo || {}), pending };
-  pending.catch((e) => log(`고속도로 소통 받기 실패 ${e.name}`)).finally(() => { if (flowMemo && flowMemo.pending === pending) delete flowMemo.pending; });
-  return pending;
+/** 소통 주소 [target] 의 범위를 칸 [tile](경도_위도, 0.5도)로 좁힘 */
+export function tileTarget(target, tile) {
+  const [x, y] = tile.split("_").map(Number);
+  const u = new URL(target);
+  for (const [k, v] of [["minX", x / 2], ["maxX", (x + 1) / 2], ["minY", y / 2], ["maxY", (y + 1) / 2]]) u.searchParams.set(k, String(v));
+  return u.href;
+}
+/** 한 번에 ITS_FLOW.atOnce 칸까지만 받음 (느린 무선에서 버스 위치 답까지 늦어지지 않게) */
+async function flowTurn(job) {
+  if (flowBusy >= ITS_FLOW.atOnce) await new Promise((r) => flowWait.push(r)); else flowBusy++;
+  try { return await job(); } finally { const next = flowWait.shift(); if (next) next(); else flowBusy--; }
 }
 
-async function itsFlow(target, fetcher, now = Date.now()) {
-  flowAsk = { at: now, target, fetcher };
-  if (!flowTimer) {
-    flowTimer = setInterval(() => {
-      const a = flowAsk;
-      if (a.target && Date.now() - a.at < ITS_FLOW.staleMs && !(flowMemo && Date.now() - flowMemo.at < ITS_FLOW.keepMs)) refreshFlow(a.target, a.fetcher).catch(() => {});
-    }, ITS_FLOW.keepMs);
-    if (flowTimer.unref) flowTimer.unref();
-  }
-  const age = flowMemo && flowMemo.out ? now - flowMemo.at : Infinity;
-  if (age < ITS_FLOW.keepMs) return flowMemo.out;
-  const p = refreshFlow(target, fetcher);
-  if (age < ITS_FLOW.staleMs) { p.catch(() => {}); return flowMemo.out; }
+function refreshFlow(target, tile, fetcher) {
+  const memo = flowTiles.get(tile) || {};
+  if (memo.pending) return memo.pending;
+  flowTiles.set(tile, memo);
+  memo.pending = flowTurn(async () => {
+    const t0 = Date.now();
+    const r = await fetcher(tileTarget(target, tile), { signal: AbortSignal.timeout(ITS_FLOW.timeoutMs) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const text = await r.text();
+    if (!/"items"/.test(text)) throw new Error("bad body");
+    const ids = roadIds && roadIds.map;
+    const all = compactItsFlow(text, ids);
+    memo.out = { t: all.t, s: (all.r && all.r[tile]) || {}, h: all.s, roads: !!ids };
+    memo.at = Date.now();
+    log(`도로 소통 받음 ${tile} ${Math.round(text.length / 1024)}KB ${memo.at - t0}ms`);
+    return memo.out;
+  });
+  memo.pending.catch((e) => log(`도로 소통 받기 실패 ${tile} ${e.name}`)).finally(() => { delete memo.pending; });
+  return memo.pending;
+}
+
+/** 칸 하나의 소통 {t, s, h, roads} */
+async function itsFlow(target, tile, fetcher, now = Date.now()) {
+  const m = flowTiles.get(tile);
+  const age = m && m.out ? now - m.at : Infinity;
+  if (age < ITS_FLOW.keepMs && (m.out.roads || !(roadIds && roadIds.map))) return m.out;
+  const p = refreshFlow(target, tile, fetcher);
+  if (age < ITS_FLOW.staleMs) { p.catch(() => {}); return m.out; }
   return p;
+}
+/** 최근 30분 안에 받은 칸들의 고속도로 {t, s} */
+function flowHighways(now = Date.now()) {
+  const got = [...flowTiles.values()].filter((m) => m.out && now - m.at < ITS_FLOW.staleMs).sort((a, b) => a.at - b.at);
+  return { t: got.length ? got[got.length - 1].out.t : null, s: Object.assign({}, ...got.map((m) => m.out.h)) };
 }
 
 /** 보낼 답을 gzip 으로 (요청이 gzip 을 받고, 1KB 넘고, 아직 압축 안 된 답만). Cloudflare(타볼까)는 받으면서 자동으로 풂 */
@@ -300,18 +323,20 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
     if (!ok || (tile != null && !TILE_RE.test(tile))) return { status: 400, headers: {}, body: "bad target" };
     const t0 = Date.now();
     try {
-      // 국도·지방도 칸: 링크 목록부터 (처음이면 받음). 받아 둔 소통이 목록 없이 만든 것이면 뒤에서 새로 받게 함 (그동안은 빈 칸)
-      if (tile != null && (await loadRoadIds()) && flowMemo && flowMemo.out && !flowMemo.out.r && !flowMemo.pending) flowMemo.at = Math.min(flowMemo.at, Date.now() - ITS_FLOW.keepMs - 1);
-      const out = await itsFlow(target, fetcher);
-      if (tile != null) {
-        const s = (out.r && out.r[tile]) || {};
-        log(`국도·지방도 소통 ${tile} ${Object.keys(s).length}개 ${Date.now() - t0}ms`);
-        return { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200", ...(out.r ? {} : { "X-Relay-Pending": "1" }) }, body: JSON.stringify({ t: out.t, s }) };
+      const headers = { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200" };
+      if (tile == null) {
+        const out = flowHighways(t0);
+        log(`고속도로 소통 ${Object.keys(out.s).length}개`);
+        return { status: 200, headers, body: JSON.stringify(out) };
       }
-      log(`고속도로 소통 ${Object.keys(out.s).length}개 ${Date.now() - t0}ms`);
-      return { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200" }, body: JSON.stringify({ t: out.t, s: out.s }) };
+      const ids = await loadRoadIds();
+      // 도로가 없는 칸(바다 등)은 묻지 않음
+      if (ids && !flowKeys(ids).has(tile)) return { status: 200, headers, body: JSON.stringify({ t: null, s: {}, h: {} }) };
+      const out = await itsFlow(target, tile, fetcher);
+      log(`국도·지방도 소통 ${tile} ${Object.keys(out.s).length}개 ${Date.now() - t0}ms`);
+      return { status: 200, headers: { ...headers, ...(out.roads ? {} : { "X-Relay-Pending": "1" }) }, body: JSON.stringify({ t: out.t, s: out.s, h: out.h }) };
     } catch (e) {
-      log(`고속도로 소통 실패 ${e.name} ${Date.now() - t0}ms`);
+      log(`도로 소통 실패 ${tile} ${e.name} ${Date.now() - t0}ms`);
       return { status: 502, headers: { "X-Relay-Upstream": "0" }, body: "relay upstream failed" };
     }
   }
