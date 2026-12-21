@@ -31,8 +31,9 @@ import build_incheon_shapes as ic  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # 공식 경로가 따로 있는 지역, 시외·고속·공항.
 # 인천·대구는 전용 자료(build_incheon_shapes·build_daegu_shapes)가 있지만 인천 136개·대구 20개 노선만 들어 있어서
-# 나머지는 지도에 짐작한 선으로 나왔음 (2026-12-21 시도별 점검: 대구 경로 9%, 인천 38%) → 여기서도 만들고, 전용 자료가 있으면 그것을 씀
-SKIP = ("SEB", "GGB", "JUB", "F")
+# 나머지는 지도에 짐작한 선으로 나왔음 (2026-12-21 시도별 점검: 대구 경로 9%, 인천 38%) → 여기서도 만들고, 전용 자료가 있으면 그것을 씀.
+# 경기도 GBIS 경로이력(gbis_shapes)이 2026-10 것이라 지금 노선 3,035개 중 995개는 경로가 없었음 → gbis_shapes 가 없는 경기 노선만 여기서
+SKIP = ("SEB", "JUB", "F")
 MATCHED_SHARE = 0.9
 MARGIN_M = 8000.0       # 지역 정류장 범위 바깥으로 이만큼 도로망을 더 읽음
 RANK_WEIGHT = {"101": 1.5}   # 고속국도: 시내버스는 잘 안 다님 (지름길로 쓰지 않게)
@@ -564,6 +565,12 @@ def route_groups(db_path, only=None):
     """{지역: {노선 id: [(위도, 경도)...]}} (SKIP 지역 빼고)"""
     db = sqlite3.connect(db_path)
     region = {rid: (reg or city or "?") for rid, reg, city in db.execute("SELECT id, region, city FROM routes")}
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "gbis_routes" in tables:
+        official = {r for (r,) in db.execute("SELECT id FROM gbis_shapes")} if "gbis_shapes" in tables else set()
+        for (rid,) in db.execute("SELECT id FROM gbis_routes"):
+            if rid not in official:
+                region.setdefault(rid, "경기")
     per = {}
     for rid, la, ln in db.execute("""SELECT rs.route_id, COALESCE(s.lat, rs.lat), COALESCE(s.lng, rs.lng) FROM route_stops rs
                                      LEFT JOIN stops s ON s.id = rs.stop_id ORDER BY rs.route_id, rs.seq"""):
