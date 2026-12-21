@@ -29,8 +29,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import build_incheon_shapes as ic  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# 공식 경로가 따로 있거나 이미 공공 자료로 만드는 지역, 시외·고속·공항
-SKIP = ("SEB", "GGB", "JUB", "ICB", "DGB", "F")
+# 공식 경로가 따로 있는 지역, 시외·고속·공항.
+# 인천·대구는 전용 자료(build_incheon_shapes·build_daegu_shapes)가 있지만 인천 136개·대구 20개 노선만 들어 있어서
+# 나머지는 지도에 짐작한 선으로 나왔음 (2026-12-21 시도별 점검: 대구 경로 9%, 인천 38%) → 여기서도 만들고, 전용 자료가 있으면 그것을 씀
+SKIP = ("SEB", "GGB", "JUB", "F")
 MATCHED_SHARE = 0.9
 MARGIN_M = 8000.0       # 지역 정류장 범위 바깥으로 이만큼 도로망을 더 읽음
 RANK_WEIGHT = {"101": 1.5}   # 고속국도: 시내버스는 잘 안 다님 (지름길로 쓰지 않게)
