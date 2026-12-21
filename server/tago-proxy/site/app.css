@@ -611,7 +611,9 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .routemap > .map-slot { position: absolute; inset: 0; height: auto; min-height: 0; border: 0; }
 .rsheet { background: var(--surface); z-index: 1001; }
 .rsheet > header.bar { position: static; background: none; color: var(--text); border-bottom: 1px solid var(--line); padding: 0 16px 10px; touch-action: none; user-select: none; cursor: grab; }
-.rsheet > .under-map { flex: 1; min-height: 0; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
+.rsheet > .under-map { flex: 1; min-height: 0; }
+.rsheet > .under-map > #status { touch-action: none; user-select: none; }
+.rsheet .rlist { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: 12px; }
 .routemap .map-slot .side-card { bottom: calc(50% + 8px); }
 
 /* ── 정류장·노선 화면 움직임 (디자인 개편 3단계, ui.js skeleton·rollText·staggerIn) ── */

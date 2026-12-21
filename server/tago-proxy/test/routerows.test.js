@@ -13,3 +13,10 @@ test("노선 화면 정류장 줄: 첫차~막차는 기점 시각 + 걸리는 �
   assert.equal(clockMinutes("0550"), 350);
   assert.equal(stopRowInfo([0, 90], [], [clockMinutes("23:00"), clockMinutes("23:50")])[1].times, "00:30~01:20");   // 자정 넘김
 });
+
+test("기점에 서 있는 버스: 출발까지 남은 분을 더하고, 모르면 빼고 셈", async () => {
+  const { stopRowInfo } = await import("../site/js/routerows.js");
+  const cum = [0, 2, 4];
+  assert.deepEqual(stopRowInfo(cum, [0], null, 10)[2].eta, [{ n: 2, m: 14 }]);
+  assert.deepEqual(stopRowInfo(cum, [0], null, null)[2].eta, []);
+});
