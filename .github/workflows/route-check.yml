@@ -1,0 +1,25 @@
+# 전국 대중교통 길찾기 점검: 배포된 타볼까 자료(data/transit)로 시도마다 대표 구간을 웹과 같은 길찾기로 돌려 봄
+# (server/tago-proxy/tools/route_check.mjs). 경로가 안 나오거나 걷기보다 훨씬 느리거나 너무 빠른 구간이 있으면 실패 → 깃허브가 메일을 보냄.
+# 결과 표는 실행 Summary 에 나옴. 실행 위치: GitHub 서버 (배포된 사이트만 읽음, 비밀값 필요 없음)
+name: 전국 길찾기 점검
+
+on:
+  schedule:
+    - cron: "0 22 * * 0"   # 매주 월요일 07:00 (한국 시간) — 일요일 자료 갱신·배포 뒤
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: 시도별 대표 구간 길찾기
+        working-directory: server/tago-proxy
+        run: node tools/route_check.mjs --base https://tabolkka.pages.dev/
