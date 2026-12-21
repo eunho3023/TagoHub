@@ -517,6 +517,7 @@ def fill_local_times(db_path, yangsan_rows, jeju_sets):
 ANDONG_TT = "https://bus.andong.go.kr/api/hp/busTimetable"          # 노선마다 출발 시각 목록 (holidayType 1 평일, 2 휴일), 키 없음
 GEOJE_TT = "https://bis.geoje.go.kr/main/busServiceInfo.do?action=busSchedule"   # 노선마다 시간표 표 (평일·휴일 칸), 양식(POST) + _csrf
 NAJU_LINES = "http://121.147.206.212/json/lineApi"                  # 나주 BIS 노선 정보 API (첫차·막차·배차), 키 없음
+COUNTY_BIS = {"담양": "http://bis.damyang.go.kr", "화순": "http://bis.hwasun.go.kr"}   # 군 버스정보 노선 상세(첫차·막차). 광주 TAGO 에 '담양2-1'·'화순218' 로 들어간 군 노선용, 키 없음
 
 
 def andong_info(items):
@@ -571,6 +572,54 @@ def naju_info(lines):
         gap = round(sum(nums[:2]) / len(nums[:2])) if nums else None
         out["NJB" + lid] = (f, l, gap if gap and gap >= 5 else None)
     return out
+
+
+def county_bis_times(details):
+    """군 버스정보 [(노선명 '[007]2-1(광주종합버스터미널~…)', 첫차 '07시 50분', 막차)] → {노선 번호: (첫차, 막차)}.
+    같은 번호의 갈래·방향 중 가장 이른 첫차·가장 늦은 막차. 비어 있는 '시 분'·'00시 00분' 은 뺌"""
+    out = {}
+    for name, f, l in details:
+        m = re.match(r"\[\d+\]\s*([^(\s]+)", str(name or ""))
+        f, l = (_hm(re.sub(r"(\d+)\s*시\s*(\d+)\s*분", r"\1:\2", str(x or ""))) for x in (f, l))
+        if not m or not f or not l or f == l == "00:00":
+            continue
+        a = out.get(m.group(1))
+        out[m.group(1)] = (min(a[0], f, key=_late), max(a[1], l, key=_late)) if a else (f, l)
+    return out
+
+
+def fetch_county_bis(base, get=_http):
+    """군 버스정보(담양·화순 같은 틀): 노선 목록 → 노선마다 상세. [(노선명, 첫차, 막차)]"""
+    try:
+        lines = json.loads(get(base + "/busmap/lineSearchList", data=b"").decode("utf-8")).get("list") or []
+    except Exception as e:
+        print(f"{base} 노선 목록: 못 받음 ({type(e).__name__})", flush=True)
+        return []
+    out = []
+    for it in lines:
+        try:
+            d = json.loads(get(base + "/busmap/lineDetail", data=urllib.parse.urlencode({"LINE_ID": it.get("LINE_ID")}).encode()).decode("utf-8")).get("detail") or {}
+        except Exception:
+            continue
+        out.append((it.get("LINE_NAME"), d.get("FIRST_RUN_TIME"), d.get("LAST_RUN_TIME")))
+        time.sleep(0.05)
+    return out
+
+
+def county_info(db, county, times):
+    """{노선 번호: (첫차, 막차)} → 광주 TAGO 의 그 군 노선(번호 '담양2-1')에 {노선 id: (첫차, 막차, None)}"""
+    return {rid: (*times[no[len(county):]], None) for rid, no in db.execute("SELECT id, no FROM routes WHERE id LIKE 'KJB%' AND no LIKE ?", (county + "%",))
+            if no[len(county):] in times}
+
+
+def static_times(path):
+    """옮겨 둔 CSV(노선번호,평일첫차,평일막차) → {노선 번호: (첫차, 막차)}"""
+    import csv
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {r["노선번호"].strip(): (r["평일첫차"].strip(), r["평일막차"].strip()) for r in csv.DictReader(f) if r.get("평일첫차")}
+    except OSError:
+        return {}
 
 
 def fetch_andong(get=_http):
@@ -647,7 +696,7 @@ def static_city_info(db, prefix, path, city=None):
 
 
 def fill_city_times(db_path):
-    """안동·거제·나주 시청 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
+    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
     db = sqlite3.connect(db_path)
     geoje_ids = [rid[3:] for (rid,) in db.execute("SELECT r.id FROM routes r LEFT JOIN route_info i ON i.id = r.id WHERE r.id LIKE 'GJB%' AND r.city = '38090' "
                                                      "AND (i.id IS NULL OR (i.first IS NULL AND i.last IS NULL))")]
@@ -665,6 +714,9 @@ def fill_city_times(db_path):
         "사천": fill_route_info(db, static_city_info(db, "SAB", STATIC_TIMES / "sacheon.csv", "38060")),
         # 청송군 누리집 버스터미널별 시내버스 출발 시각 (static_times/README.md). 영덕은 누리집 표가 저작자표시-비영리-변경금지라 웹에서 원본 링크만
         "청송": fill_route_info(db, static_city_info(db, "YDB", STATIC_TIMES / "cheongsong.csv", "37330")),
+        # 담양·화순 군 버스정보 노선 상세 (못 받으면 옮겨 둔 사본 static_times/damyang.csv·hwasun.csv)
+        **{c: fill_route_info(db, county_info(db, c, county_bis_times(fetch_county_bis(base)) or static_times(STATIC_TIMES / f)))
+           for c, base, f in (("담양", COUNTY_BIS["담양"], "damyang.csv"), ("화순", COUNTY_BIS["화순"], "hwasun.csv"))},
     }
     db.commit()
     db.close()

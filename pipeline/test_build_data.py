@@ -873,6 +873,32 @@ def test_static_city_times():
     assert real["GYB1"] == ("07:02", "19:50", None) and real["GYB3"] == ("06:55", "22:35", None)
 
 
+def test_county_bis_times():
+    """담양·화순 군 버스정보: 같은 번호 갈래 중 가장 이른·늦은 시각, 빈 시각 뺌, 광주 TAGO '담양2-1' 에 번호로 맞춤, 못 받으면 사본"""
+    rows = [("[007]2-1(광주종합버스터미널~구산)", "07시 50분", "20시 00분"), ("[008]2-1(구산~광주종합버스터미널)", "07시 10분", "19시 50분"),
+            ("[019]3-1(담양터미널~대인광장)", "시 분", "시 분"), ("[208]", "00시 00분", "00시 00분"), ("[158]311(광주터미널~목포대)", "06시 20분", "00시 30분")]
+    t = bd.county_bis_times(rows)
+    assert t == {"2-1": ("07:10", "20:00"), "311": ("06:20", "00:30")}
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE routes(id TEXT PRIMARY KEY, no TEXT)")
+    db.executemany("INSERT INTO routes VALUES (?, ?)", [("KJB704", "담양2-1"), ("KJB712", "담양2-1"), ("KJB714", "담양3-1"), ("KJB1", "2-1"), ("KJB9", "화순2-1")])
+    assert bd.county_info(db, "담양", t) == {"KJB704": ("07:10", "20:00", None), "KJB712": ("07:10", "20:00", None)}
+    calls = []
+    def get(url, data=None):
+        calls.append(url)
+        if url.endswith("lineSearchList"):
+            return json.dumps({"list": [{"LINE_ID": 7, "LINE_NAME": "[007]2-1(광주~구산)"}]}).encode()
+        assert data == b"LINE_ID=7"
+        return json.dumps({"detail": {"FIRST_RUN_TIME": "07시 50분", "LAST_RUN_TIME": "20시 00분"}}).encode()
+    assert bd.fetch_county_bis("http://x", get) == [("[007]2-1(광주~구산)", "07시 50분", "20시 00분")]
+    def bad(url, data=None):
+        raise OSError("down")
+    assert bd.fetch_county_bis("http://x", bad) == []
+    dy, hs = bd.static_times(bd.STATIC_TIMES / "damyang.csv"), bd.static_times(bd.STATIC_TIMES / "hwasun.csv")
+    assert dy["2-1"] == ("07:10", "20:00") and len(dy) >= 30 and len(hs) >= 10 and "218" in hs
+    assert bd.static_times("없는 파일.csv") == {}
+
+
 def test_add_route_only_stops():
     """노선 정류장 순서에만 있는 정류장(익산 ISB 등)을 정류장 표에: 도시는 노선 것, 좌표·이름 없는 것은 뺌"""
     db = sqlite3.connect(":memory:")
@@ -1058,6 +1084,6 @@ def test_route_changes():
 
 
 if __name__ == "__main__":
-    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh, test_clean_no, test_route_changes):
+    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_county_bis_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh, test_clean_no, test_route_changes):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")
