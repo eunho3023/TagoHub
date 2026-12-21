@@ -350,3 +350,14 @@ test("중계: 새 터널 주소 알림이 실패하면 몇 번 더 (될 때 멈�
   assert.equal(n, 4);
   assert.equal(waits.length, 3);
 });
+
+test("터널 주소가 두 조각으로 나뉘어 와도 알아봄 (잘린 주소·cloudflared 쪽 주소는 안 씀)", async () => {
+  const { tunnelFinder } = await import("../../relay/relay.mjs");
+  const find = tunnelFinder();
+  assert.equal(find("INF Requesting new quick Tunnel on trycloudflare.com...\n"), null);
+  assert.equal(find("INF |  https://source-equip"), null);
+  assert.equal(find("ment-has.trycloudflare.com"), null);          // 아직 더 올 수 있음
+  assert.equal(find("   |\n"), "https://source-equipment-has.trycloudflare.com");
+  assert.equal(find("INF Registered tunnel connection\n"), "https://source-equipment-has.trycloudflare.com");
+  assert.equal(tunnelFinder()('failed: Post "https://api.trycloudflare.com/tunnel": timeout\n'), null);
+});

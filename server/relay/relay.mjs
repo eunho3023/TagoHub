@@ -401,14 +401,33 @@ function findCloudflared() {
   return tries.find((p) => existsSync(p)) || "cloudflared";
 }
 
+/**
+ * cloudflared 가 찍는 글에서 터널 주소 찾기: 조각(chunk)을 이어 붙여 봄 → 주소 또는 null.
+ * 예전엔 조각마다 따로 찾아서, 주소가 두 조각에 걸쳐 오면 못 알아봤음 → 터널은 열렸는데 타볼까에 알리지 않고
+ * 확인도 시작하지 않아 4시간 넘게 중계가 끊겨 있었음 (2026-12-22 03:15~07:30)
+ */
+export function tunnelFinder() {
+  let tail = "";
+  return (chunk) => {
+    tail = (tail + chunk).slice(-4000);
+    // 주소 뒤에 다른 글자(빈칸·줄바꿈·|)가 와야 다 온 것. api.trycloudflare.com 은 오류 글에 나오는 cloudflared 쪽 주소
+    const all = [...tail.matchAll(/https:\/\/([a-z0-9-]+)\.trycloudflare\.com(?=[^a-z0-9.-])/g)].filter((m) => m[1] !== "api");
+    return all.length ? all[all.length - 1][0] : null;
+  };
+}
+/** 이 안에 터널 주소를 못 받으면 cloudflared 를 다시 띄움 (ms) */
+export const OPEN_WAIT_MS = 90000;
+
 function startTunnel(key) {
   let tunnel = null, beat = null, check = null, misses = 0;
   const exe = findCloudflared();
   const child = spawn(exe, ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${PORT}`], { windowsHide: true });
-  const onData = (buf) => {
-    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(buf.toString());
-    if (m && m[0] !== tunnel) {
-      tunnel = m[0];
+  const opening = setTimeout(() => { if (!tunnel) { log("터널 주소를 못 받아 cloudflared 를 다시 띄움"); child.kill(); } }, OPEN_WAIT_MS);
+  const onData = (find) => (buf) => {
+    const url = find(buf.toString());
+    if (url && url !== tunnel) {
+      tunnel = url;
+      clearTimeout(opening);
       log("터널 열림 (주소를 타볼까에 알림)");
       // 터널이 바로 쓸 수 있게 될 때까지 잠깐 기다렸다 알림
       setTimeout(() => retry(() => register(tunnel, key)), 5000);
@@ -428,13 +447,14 @@ function startTunnel(key) {
       }, CHECK_MS);
     }
   };
-  child.stdout.on("data", onData);
-  child.stderr.on("data", onData);
+  child.stdout.on("data", onData(tunnelFinder()));
+  child.stderr.on("data", onData(tunnelFinder()));
   // 못 띄웠을 때(error)와 끝났을 때(exit) 둘 다 올 수 있어서 한 번만 다시 띄움 (못 띄우면 1분 뒤)
   let again = false;
   const restart = (why, ms) => {
     if (again) return;
     again = true;
+    clearTimeout(opening);
     clearInterval(beat);
     clearInterval(check);
     log(`${why}, ${ms / 1000}초 뒤 다시`);
