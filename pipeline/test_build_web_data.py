@@ -63,6 +63,11 @@ def test_build_small_db():
         # 노선이 안 서는 서울 정류장 SEB3 은 검색·칸 파일 모두에서 빠짐 (pipeline/stop_spots.py)
         assert not (out / f"names/{ord('폐'):x}.json").exists()
         assert not any(r[0] == "SEB3" for r in t) and m["hiddenStops"] == 1
+        # 시도별 점검: 전주(35010) → 전북. 숨긴 정류장은 빼고, 노선은 정류장 순서·첫막차·실시간을 셈
+        jb = m["sido"]["전북"]
+        assert (jb["stops"], jb["routes"], jb["seq"], jb["times"], jb["realtime"]) == (2, 1, 1, 1, 1), jb
+        assert m["sido"]["경기"]["gbis"] == 2 and m["sido"]["서울"]["routes"] == 0
+        assert bw.sido_of("TS305", {"TS305": "35010"}) == "전북" and bw.sido_of("GG") == ""
         assert json.loads((out / f"routesum/{bw.bucket('R1')}.json").read_text(encoding="utf-8"))["R1"] == ["104", "송천동", "평화동", "일반", "06:00", "23:00", 15, 20, 25]
         # 경기 노선(gbis_routes)도 요약에 번호·기점·종점만 (정류장 목록·시간표 없음), routes 표에 있는 노선은 그대로
         assert json.loads((out / f"routesum/{bw.bucket('GGB200000085')}.json").read_text(encoding="utf-8"))["GGB200000085"] == ["3000", "수원역", "강남역", None, None, None, None, None, None]

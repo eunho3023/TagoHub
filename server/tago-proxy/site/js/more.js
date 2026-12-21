@@ -37,6 +37,9 @@ function ago(ms) {
   const m = Math.max(0, Math.round((Date.now() - ms) / 60000));
   return m < 1 ? "방금" : m < 60 ? m + "분 전" : m < 1440 ? Math.round(m / 60) + "시간 전" : Math.round(m / 1440) + "일 전";
 }
+/** 시도를 행정 순서로 (서울·부산·…·제주) */
+const SIDO_ORDER = ["서울", "부산", "대구", "인천", "광주", "대전", "울산", "세종", "경기", "강원", "충북", "충남", "전북", "전남", "경북", "경남", "제주"];
+export const sidoOrder = (list) => [...list].sort((a, b) => (SIDO_ORDER.indexOf(a.name) + 1 || 99) - (SIDO_ORDER.indexOf(b.name) + 1 || 99));
 export function settings(root) {
   let adminMsg = "";
   // 자료 연결 상태: 서버가 30분마다 각 제공처(TAGO·서울·경기·전주·제주·카카오)에 작은 요청을 보내 본 결과 (서버 src/health.js)
@@ -51,6 +54,27 @@ export function settings(root) {
     const bad = list.filter((c) => !c.ok && !c.optional).length;
     return sectionHead("자료 연결 상태") + `<div class="list">${list.map((c) => `<div class="row"><span class="grow"><b>${c.ok ? "✅" : "⚠️"} ${esc(c.label)}</b><small>${c.ok ? "정상" : (c.optional ? "아직 쓰지 않음 · " : "") + esc(c.msg || "고장") + (c.failSince ? " · " + ago(c.failSince) + "부터" : "")}</small></span></div>`).join("")}</div>` +
       note((bad ? `${bad}곳이 지금 잘 안 돼요. 그곳 정보는 늦거나 보이지 않을 수 있어요. ` : "모든 제공처와 잘 연결돼 있어요. ") + (health.at ? ago(health.at) + " 확인 · 30분마다 확인해요" : ""));
+  };
+  // 시도별 자료 (서버 src/coverage.js): 버스 자료(일주일마다)의 정류장·노선·시간표·경로 수 + 도로 소통 수신률(1분에 한 칸씩 확인)
+  let cov = null, covFail = false;
+  if (Edits.isAdmin()) getJson("w/coverage").then((v) => { cov = v; draw(); }).catch(() => { covFail = true; draw(); });
+  const covHtml = () => {
+    const head = sectionHead("시도별 자료");
+    if (covFail) return head + note("점검 결과를 받지 못했어요");
+    if (!cov) return head + note("확인 중...");
+    const p = (x) => (x == null ? "-" : x + "%");
+    const man = (x) => (x >= 10000 ? (x / 10000).toFixed(1).replace(/\.0$/, "") + "만" : String(x));
+    const rows = sidoOrder(cov.sido || []).map((r) => {
+      const all = r.routes + (r.gbis || 0);
+      const road = r.road ? (r.road.pct == null ? "도로 확인 전" : `도로 소통 ${r.road.pct}%` + (r.road.checked < r.road.tiles ? ` (${r.road.checked}/${r.road.tiles}칸)` : "")) : "";
+      const bus = `정류장 ${man(r.stops)} · 노선 ${man(all)}` + (r.routes ? ` · 순서 ${p(r.pct.seq)} · 첫막차 ${p(r.pct.times)} · 실시간 ${p(r.pct.realtime)}` : "") + (all ? ` · 경로 ${p(r.pct.shape)}` : "");
+      return `<div class="row"><span class="grow"><b>${r.warn.length ? "⚠️" : "✅"} ${esc(r.name)}</b><small>${esc([bus, road].filter(Boolean).join(" · "))}</small>${r.warn.length ? `<small>${esc(r.warn.join(" · "))}</small>` : ""}</span></div>`;
+    });
+    const bad = (cov.sido || []).filter((r) => r.warn.length).length;
+    return head + `<div class="list">${rows.join("")}</div>` +
+      note([bad ? `${bad}곳에 눈여겨볼 것이 있어요` : "모든 시도 자료가 고루 있어요",
+        cov.hasBus ? `버스 자료 ${cov.built ? ago(cov.built) : ""} 만듦${cov.stale ? " · 열흘 넘게 안 바뀜, 자료 갱신 확인 필요" : " · 일주일마다 새로"}` : "버스 자료 점검은 다음 자료 갱신부터 보여요",
+        `도로 소통 ${cov.roadChecked}/${cov.roadTiles}칸 확인` + (cov.roadAt ? ` · 마지막 ${ago(cov.roadAt)}` : "") + " · 1분에 한 칸씩"].join(" · "));
   };
   // 관리자 키: 맞는 키를 넣은 브라우저에서만 노선 모양·정류장 위치 고치기 단추가 보임 (키는 배포한 컴퓨터의 local.properties EDIT_ADMIN_KEY)
   // 아이디 계정: 폰 앱과 같은 아이디. 개발자 아이디면 지도 고치기
@@ -79,7 +103,7 @@ export function settings(root) {
        <button class="row" ${act(() => go("report"))}><span class="grow"><b>앱 제보</b><small>불편한 점이나 틀린 정보를 알려 주세요</small></span></button></div>` +
       accountHtml() +
       // 자료 연결 상태는 관리자만 (일반 사용자에게는 필요 없는 정보)
-      (Edits.isAdmin() ? healthHtml() : "") +
+      (Edits.isAdmin() ? healthHtml() + covHtml() : "") +
       adminHtml() +
       sectionHead("약관 및 정책") +
       `<div class="list">${[["legal/terms.html", "이용약관"], ["legal/privacy.html", "개인정보 처리방침"], ["legal/sources.html", "정보 제공처", "교통 자료·지도를 제공하는 기관"], ["legal/licenses.html", "오픈소스 라이선스"]]

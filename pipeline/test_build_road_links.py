@@ -48,6 +48,13 @@ def test_bridges_skip_city_and_uturn():
     assert br.bridges(cand, {"L1", "R"}, hops=5) == set()
 
 
+def test_nearest_sido_and_counts():
+    near = br.NearestSido([(36.35, 127.38, "대전"), (36.60, 127.00, "충남")])
+    assert near(36.36, 127.40) == "대전" and near(36.58, 127.02) == "충남"
+    tiles = {"254_72": [["A", "1", "2", "", 0], ["B", "2", "3", "", 0], ["C", "3", "4", "", 0]]}
+    assert br.sido_counts(tiles, {"A", "B"}, {"A": "대전", "B": "충남"}) == {"254_72": {"대전": 1, "충남": 1}}
+
+
 if __name__ == "__main__":
     n = 0
     for k, f in list(globals().items()):
