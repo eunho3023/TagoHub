@@ -34,4 +34,18 @@ class RoadFlowTest {
         assertEquals(listOf(127.2, 127.3), red.second.map { it.lng })
         assertEquals(emptyList<Any>(), RoadFlow.segments(links, emptyMap()))
     }
+
+    @Test
+    fun highway_itsFirst_thenDetector_fillOneHop() {
+        fun l(id: String, fn: String, tn: String, a: Double, vds: String?) = RoadFlow.Link(id, fn, tn, listOf(LatLng(36.0, a), LatLng(36.0, a + 0.1)), vds = vds)
+        val ls = listOf(l("a", "1", "2", 127.0, "V1"), l("b", "2", "3", 127.1, null), l("c", "3", "4", 127.2, "V2"))
+        val speeds = mapOf("a" to 90)
+        val ex = mapOf("V1" to 3, "V2" to 3)
+        assertEquals(1, com.eunho.tagohub.data.HighwayFlow.gradeOf(ls[0], speeds, ex))   // 국가교통정보센터 시속이 먼저
+        assertEquals(3, com.eunho.tagohub.data.HighwayFlow.gradeOf(ls[2], speeds, ex))   // 없으면 검지기 등급
+        assertEquals(0, com.eunho.tagohub.data.HighwayFlow.gradeOf(ls[1], speeds, ex))
+        // b 는 자료 없어 바로 앞뒤(a 원활, c 정체) 중 나은 등급 → a·b 원활 한 선, c 정체
+        val segs = RoadFlow.segmentsBy(ls, { com.eunho.tagohub.data.HighwayFlow.gradeOf(it, speeds, ex) }, 0)
+        assertEquals(listOf(1 to 3, 3 to 2), segs.map { it.first to it.second.size })
+    }
 }

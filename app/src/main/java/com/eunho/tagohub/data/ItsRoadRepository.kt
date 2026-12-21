@@ -318,6 +318,8 @@ class ItsRoadRepository(
         // 한국도로공사 위치 데이터(휴게소·영업소·IC·전광표지판): 전국 목록을 받아 지도 범위만
         // 고속도로 소통: 화면 둘레만, 좁으면 고속도로 위로 이은 선 (선 가운데가 범위 밖이어도 걸치면 보임)
         if (layer == ExMapLayers.FLOW) {
+            // 웹과 같은 링크 선 (국가교통정보센터 + 도로공사, data/HighwayFlow.kt). 서버를 못 쓰면 예전처럼 도로공사 검지기 사이 선
+            HighwayFlow.features(south, west, north, east).takeIf { it.isNotEmpty() }?.let { return it }
             return ExMapLayers.flowIn(doubleArrayOf(south, west, north, east)).filter { f ->
                 f.path?.any { it.lat in south..north && it.lng in west..east } ?: (f.lat in south..north && f.lng in west..east)
             }
