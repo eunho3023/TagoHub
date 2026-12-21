@@ -70,6 +70,8 @@ fun RouteDiagramView(
     modifier: Modifier = Modifier,
     /** k 번째 → k+1 번째 정류장 사이 걸리는 초: 고른 정류장으로 오는 버스 옆에 "몇 정류장 전 · 몇 분" (null 이면 안 씀) */
     segSec: ((Int) -> Double)? = null,
+    /** 기점에 서 있는 버스가 출발할 때까지 남은 초 (RouteLive.approachAt) */
+    originWait: ((Long) -> Double?)? = null,
 ) {
     val context = LocalContext.current
     val editOn by MapEdits.editing.collectAsStateWithLifecycle()   // 설정에서 지도 고치기를 시작했을 때만
@@ -106,7 +108,7 @@ fun RouteDiagramView(
             onReset = { save(null) },
         )
         DiagramCanvas(
-            stops, draft ?: cells, color, busMotions, focusedNodeId, onStop, Modifier.fillMaxWidth().weight(1f), segSec,
+            stops, draft ?: cells, color, busMotions, focusedNodeId, onStop, Modifier.fillMaxWidth().weight(1f), segSec, originWait,
             editing = draft != null,
             selected = sel,
             onEditTap = { hit, col, row ->
@@ -196,6 +198,7 @@ private fun DiagramCanvas(
     onStop: (RouteStop) -> Unit,
     modifier: Modifier,
     segSec: ((Int) -> Double)?,
+    originWait: ((Long) -> Double?)?,
     /** 배치도 고치는 중: 누르면 정류장 열기 대신 [onEditTap] (누른 정류장 번호 또는 null, 칸, 줄) */
     editing: Boolean = false,
     selected: Int? = null,
@@ -335,7 +338,7 @@ private fun DiagramCanvas(
                     drawCircle(Color(0xFFFFB300), radius = 7.dp.toPx(), center = p)
                     // 고른 정류장으로 오는 버스: 위에 "3정류장 전 · 5분"
                     if (focusIdx >= 0 && segSec != null) {
-                        RouteLive.approachAt(m, at, focusIdx, segSec)?.let { a ->
+                        RouteLive.approachAt(m, at, focusIdx, segSec, originWait)?.let { a ->
                             val t = measurer.measure(
                                 RouteLive.approachText(a, short = true),
                                 TextStyle(fontSize = 10.sp, color = Color.White, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),

@@ -188,6 +188,9 @@ sealed class BusDest {
         /** 노선 정류장 순번 → (첫차, 막차) 예상 도착 시각(분). 전주 노선만 */
         val stopTimes = MutableStateFlow<Map<Int, Pair<Int, Int>>>(emptyMap())
 
+        /** 오늘 기점 출발 시각(분)과, 첫차 시각만 아는지 (기점에 서 있는 버스의 출발 대기 시간: RouteLive.originWaitSec) */
+        val originDeps = MutableStateFlow<Pair<List<Int>, Boolean>?>(null)
+
         /** 차량별로 정류장 순번이 줄어든(옛 데이터) 응답이 연속으로 온 횟수 */
         internal val backOrd = HashMap<String, Int>()
 

@@ -88,4 +88,18 @@ class PreferPositionTest {
     fun allAwayListsEveryBusBehindTheStopNearestFirst() {
         assertEquals(listOf(0, 2, 7), RouteLive.allAway(10, listOf(3, 10, 8, 12)))
     }
+
+    /** 기점에 서 있는 버스: 다음 출발까지 남은 초를 더하고, 모르면 빼고 셈 (웹 routerows.js 와 같음) */
+    @Test
+    fun approachAt_addsOriginWait() {
+        val m = RouteLive.Motion(0, 0f, 0, 0.0)
+        val seg: (Int) -> Double = { 120.0 }
+        assertEquals(120.0, RouteLive.approachAt(m, 0L, 1, seg)!!.sec, 0.01)
+        assertEquals(720.0, RouteLive.approachAt(m, 0L, 1, seg) { 600.0 }!!.sec, 0.01)
+        assertNull(RouteLive.approachAt(m, 0L, 1, seg) { null })
+        // 첫차 시각만 알면 첫차 전에만, 시간표가 있으면 다음 출발
+        assertEquals(120.0, RouteLive.originWaitSec(listOf(542), true, 540 * 60)!!, 0.01)
+        assertNull(RouteLive.originWaitSec(listOf(542), true, 600 * 60))
+        assertEquals(300.0, RouteLive.originWaitSec(listOf(542, 605, 700), false, 600 * 60)!!, 0.01)
+    }
 }
