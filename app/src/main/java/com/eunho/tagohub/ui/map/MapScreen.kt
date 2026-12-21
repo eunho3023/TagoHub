@@ -1422,11 +1422,7 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
     val liveNote by d.note.collectAsStateWithLifecycle()
     val others by d.others.collectAsStateWithLifecycle()
     val direction by d.direction.collectAsStateWithLifecycle()
-    // 정류장 주변 상권 이름 (상가정보 주요상권, 서버 /w/pub/zone): "강남역8번 출구 상권 근처"
-    val zone by produceState<String?>(null, d.stop.nodeId) {
-        val la = d.stop.lat; val lo = d.stop.lng
-        value = if (la != null && lo != null) com.eunho.tagohub.data.PublicGeo.zone(la, lo)?.label else null
-    }
+    // 정류장 주변 상권 이름("○○ 상권 근처")은 뺌: 늦게 와서 제목 줄이 한 번 더 바뀌고 꼭 필요한 정보가 아님 (사용자 요청 2026-12-21)
     // 같은 자리 다른 시군 정류장까지 번호를 모두: "30690 · 3110313"
     val numbers = (listOf(d.stop) + others).mapNotNull { it.nodeNo }.distinct()
         .mapIndexed { i, no -> if (i == 0 && direction != null) "$no (${direction} 방면)" else no }
@@ -1441,7 +1437,7 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
     PanelSurface {
         PanelHeader(
             title = d.stop.name.replace(Regex("\\.지하철(\\d+호선)$"), " (\$1)"),   // "당산역.지하철2호선" → "당산역 (2호선)"
-            subtitle = listOfNotNull(numbers, zone).joinToString(" · ").ifEmpty { null },
+            subtitle = numbers,
             color = ModeColor.Bus,
             onClose = vm::closePanel,
             switchLabel = if (hasRoute) "노선 보기" else null,
