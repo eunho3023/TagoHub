@@ -653,7 +653,7 @@ function saveArrived() {
 /** 정류장 화면이 마지막으로 받은 도착 (정류장 id → {stop, list, at}): 그 정류장에서 연 노선 화면 머리줄을 같은 시간으로 */
 const STOP_LIVE = new Map();
 export function routeScreen(root, p, ctx) {
-  let depFL = null;   // 공식 배차시간표의 오늘 첫·막 출발 (분)
+  let depFL = null, depList = null;   // 공식 배차시간표의 오늘 첫·막 출발, 출발 시각들 (분)
   let r = null, pos = null, road = null, snapped = null, alive = true, fitted = false, focusSeq = null, linesOf = null, refreshing = false;
   // 지도에서 방금 받은 이 노선 버스 위치가 있으면 처음부터 그것으로 (노선 정보를 받는 동안에도 "받는 중..." 대신, 사용자 보고 2026-12-09)
   { const seen = B.recentPositions(p.id); if (seen) pos = { ...seen.got, at: seen.at }; }
@@ -759,6 +759,8 @@ export function routeScreen(root, p, ctx) {
       // 정류장 자리만 오는 버스는 다음 정류장에 닿기 전(구간의 30%, 15~80m 앞)에서 기다림: 실제로 닿기 전에 먼저 가 서 있었음 (2026-12-21)
       const gap = j < stopM.length ? (b.atStop ? Math.max(STOP_GAP_M, Math.min(80, (stopM[j] - stopM[i]) * 0.3)) : STOP_GAP_M) : 0;
       win = { lo: stopM[i], hi: j < stopM.length ? Math.max(stopM[i], stopM[j] - gap) : null, assume: !!b.atStop };
+      // 기점(첫 정류장)에 있는 정류장 자리만 오는 버스는 출발 대기: 첫차 출발 전인데 움직여 보였음 (사용자 보고 2026-12-21 386번 09:02 첫차)
+      if (b.atStop && i === 0) win = { lo: stopM[0], hi: stopM[0], assume: false };
     }
     const q = live.pos(b.vehicleNo, road ? liveLine : null, Date.now(), road ? liveStops : null, win);
     if (!q || q.seg == null) return { xy: onLine(q ? [q.lat, q.lng] : t.a.raw) };
@@ -872,7 +874,10 @@ export function routeScreen(root, p, ctx) {
     // 정류장마다 첫차~막차·오는 버스 (공식 배차시간표를 받았으면 그 첫·막 출발, 아니면 노선 요약의 첫차·막차)
     const fl0 = depFL || (r.sum ? [clockMinutes(r.sum.first), clockMinutes(r.sum.last)] : null);
     const fl = fl0 && fl0[0] != null ? [fl0[0], fl0[1] != null && fl0[1] < fl0[0] ? fl0[1] + 1440 : fl0[1]] : null;
-    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl);
+    // 기점에 서 있는 버스가 출발할 때까지 남은 분: 배차시간표의 다음 출발, 없으면 첫차 전일 때만 첫차까지 (모르면 null: 그 버스는 도착 계산에서 뺌)
+    const nowMin = B.kstMinute();
+    const nextDep = depList ? depList.find((t) => t >= nowMin) : fl && nowMin < fl[0] ? fl[0] : null;
+    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl, nextDep != null ? nextDep - nowMin : null);
     const at = B.busAtStops(r.stops, pos?.buses || []);
     const status = !pos ? "버스 위치를 받는 중..." : pos.stale ? `연결이 불안정해요 · ${Math.max(1, Math.round((Date.now() - pos.at) / 60000))}분 전에 받은 위치예요 (다시 받는 중)` : refreshing && pos.state !== "ok" ? "버스 위치를 다시 받는 중..." : pos.state === "unsupported" ? "이 노선의 실시간 버스 위치는 웹 버전에서 볼 수 없어요" :
       pos.state === "failed" ? "버스 위치를 받지 못했어요" : pos.buses.length ? `운행 중 ${pos.buses.length}대 · 15초마다 새로` :
@@ -912,7 +917,8 @@ export function routeScreen(root, p, ctx) {
       const near = new Map();
       for (const x of sp.bunched) { const k = r.stops[x.j].name; near.set(k, (near.get(k) || 1) + 1); }
       const parts = [...near].slice(0, 2).map(([name, n]) => `${name} 부근 ${n}대 연달아`);
-      if (sp.gap) parts.push(`${r.stops[sp.gap.i].name} → ${r.stops[sp.gap.j].name} 약 ${Math.round(sp.gap.min)}분 버스 없음`);
+      // 뒤차(i)와 앞차(j) 사이가 비어 있음: "A → B 약 26분 버스 없음"이 무슨 뜻인지 몰랐음 (사용자 질문 2026-12-21) → 간격이라고 풀어 씀
+      if (sp.gap) parts.push(`${r.stops[sp.gap.i].name}~${r.stops[sp.gap.j].name} 사이엔 버스 없음 · 앞뒤 차 간격 약 ${Math.round(sp.gap.min)}분`);
       spacing = parts.join(" · ");
     }
     // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선이면 추정 위치, 아니면 실시간 (받은 때와 함께)
@@ -1000,7 +1006,7 @@ export function routeScreen(root, p, ctx) {
     // 네이버·카카오 노선 화면). 예전엔 지도 아래 칸이 좁아 정류장 목록이 안 보였음. 넓은 화면은 그대로 (지도는 오른쪽)
     if (!isWide()) {
       const under = root.querySelector(".under-map"), bar = root.querySelector("header.bar");
-      under.classList.remove("rfix");
+      // 시트 안에서도 노선 이름·운행 줄·기점 출발 시각 줄은 고정, 정류장 목록만 움직임 (사용자 요청 2026-12-21)
       const sh = document.createElement("div");
       sh.className = "hsheet rsheet";
       sh.innerHTML = `<div class="hgrab" aria-label="목록 크기 바꾸기"><i></i></div>`;
@@ -1010,7 +1016,9 @@ export function routeScreen(root, p, ctx) {
       if (rf) { rf.className = "bar-act"; rf.textContent = "↻ 새로고침"; bar.append(rf); }
       root.append(sh);
       root.classList.add("routemap");
-      const s = bottomSheet({ sheet: sh, host: root, body: under, grab: [sh.querySelector(".hgrab"), bar], topOf: () => 56, start: "half" });
+      // 끝까지 올리면 지도를 다 덮는 전체 화면, 끝까지 내리면 노선 화면을 나감 (사용자 요청 2026-12-21)
+      const s = bottomSheet({ sheet: sh, host: root, body: under.querySelector(".rlist"), grab: [sh.querySelector(".hgrab"), bar, under.querySelector("#status"), under.querySelector("#rtimes")],
+        topOf: () => 0, start: "half", onDismiss: () => { if (!alive) return; if (history.length > 1) history.back(); else go("home"); } });
       // 지도에서 정류장·버스를 누르면 목록이 그 줄로 가도록, 시트가 조금만 보일 때는 절반까지 올림
       sh.addEventListener("focusin", () => { if (s.state === "peek") s.set("half"); });
       timers.push(() => { root.classList.remove("routemap"); s.destroy?.(); });
@@ -1021,6 +1029,7 @@ export function routeScreen(root, p, ctx) {
       const list = B.todayDeps(deps);
       if (!list.length) return;
       depFL = [Math.min(...list), Math.max(...list)];
+      depList = list;
       drawList();
       if (!el) return;
       const sn = seoulNow(), now = sn.h * 60 + sn.mi;

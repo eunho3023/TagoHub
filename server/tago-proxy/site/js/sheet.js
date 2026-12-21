@@ -25,7 +25,7 @@ export function pickSnap(h, v, snaps) {
  * sheet: 시트 칸, host: 시트가 들어 있는 칸(높이 기준), body: 스크롤되는 내용, grab: 끄는 손잡이·머리줄들,
  * topOf(): 전체일 때 위에서 비울 높이 (떠 있는 검색창 아래까지). onChange(state)
  */
-export function bottomSheet({ sheet, host, body, grab = [], topOf = () => 0, start = "half", onChange = () => {} }) {
+export function bottomSheet({ sheet, host, body, grab = [], topOf = () => 0, start = "half", onChange = () => {}, onDismiss = null }) {
   let state = start, h = 0, snaps = null;
   const measure = () => { snaps = snapHeights(host.clientHeight, topOf()); sheet.style.height = snaps.full + "px"; };
   const place = (px, animate) => {
@@ -61,6 +61,8 @@ export function bottomSheet({ sheet, host, body, grab = [], topOf = () => 0, sta
     dragging = false;
     const [t0, y0] = last[0], [t1, y1] = last[last.length - 1];
     const v = t1 > t0 ? (y0 - y1) / (t1 - t0) : 0;
+    // 조금 자리보다 더 끌어내리면(또는 조금에서 아래로 튕기면) 닫기 (노선 화면: 화면 나가기, 사용자 요청 2026-12-21)
+    if (onDismiss && (h < snaps.peek - 60 || (state === "peek" && v < -0.45 && h < snaps.peek))) { onDismiss(); return; }
     set(pickSnap(h, v, snaps));
   };
 
