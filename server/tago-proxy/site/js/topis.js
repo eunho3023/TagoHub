@@ -9,7 +9,7 @@ import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight } from "./sideline.js";
-import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow } from "./exflow.js";
+import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, CARD_KINDS, placeDots, placesIn } from "./amenity.js";
@@ -469,10 +469,10 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const side = Math.max(1, Math.round(156543.03 * Math.cos((36.5 * Math.PI) / 180) / 2 ** z * 3));
     const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
     const its = !!exNow.s && Array.isArray(exStatic);
-    const key = [box.s, box.n, box.w, box.e, exNow.t, side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
+    const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
     if (key !== exKey) {
       exKey = key;
-      exLines = (its ? linkSegments(exStatic, exNow.s, box) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
+      exLines = (its ? linkSegments(exStatic, exNow.s, box, highwayGrade(exNow.v)) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
         .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
     }
     return exLines;

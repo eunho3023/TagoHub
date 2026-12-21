@@ -140,16 +140,24 @@ export const exflowNow = () => getJson("w/ex/flow");
 
 /** 시속 → 등급 (서버 exFlowGrade 와 같은 기준: 70 이상 원활, 40 이상 서행, 그 밑 정체) */
 export const speedGrade = (v) => (!(v > 0) ? 0 : v >= 70 ? 1 : v >= 40 ? 2 : 3);
+/**
+ * 고속도로 링크 등급: 국가교통정보센터 시속이 있으면 그것, 없으면 붙여 둔 도로공사 검지기의 등급 ([ex] = 서버 v {검지기: [등급, 시속, 구간]}).
+ * 국가교통정보센터는 고속도로 본선의 42% 남짓만 줘서 (2026-12-21 전국 점검) 나머지를 도로공사로 채움
+ */
+export const highwayGrade = (ex) => (v, l) => speedGrade(v) || (ex && l && l.vds && ex[l.vds] ? ex[l.vds][0] || 0 : 0);
 
-/** ex_links.json {l: [[링크, 시작 노드, 끝 노드, 폴리라인, 시내]]} → [{id, fn, tn, pts, c, s, n, w, e}] (c: 광역시도면 1, road_links 만) */
+/**
+ * 링크 모양 {l: [[링크, 시작 노드, 끝 노드, 폴리라인, 다섯째]]} → [{id, fn, tn, pts, c, vds, s, n, w, e}].
+ * 다섯째 값: road_links 는 광역시도면 1 (c), ex_links 는 같은 방향 가장 가까운 도로공사 검지기 번호 (vds)
+ */
 export function decodeLinks(json) {
   const out = [];
-  for (const [id, fn, tn, poly, c] of (json && json.l) || []) {
+  for (const [id, fn, tn, poly, x] of (json && json.l) || []) {
     const pts = decodePolyline(poly, 5);
     if (pts.length < 2) continue;
     let s = 90, n = -90, w = 180, e = -180;
     for (const [la, ln] of pts) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
-    out.push({ id, fn, tn, pts, c: c ? 1 : 0, s, n, w, e });
+    out.push({ id, fn, tn, pts, c: x === 1 ? 1 : 0, vds: typeof x === "string" && x ? x : null, s, n, w, e });
   }
   return out;
 }
@@ -159,7 +167,7 @@ export function decodeLinks(json) {
  * 그래도 없으면 그리지 않음 (회색으로 덮지 않음). 같은 등급으로 이어진 링크는 한 선으로 합침.
  */
 export function linkSegments(links, speeds, box, gradeOf = speedGrade, bridge = 0) {
-  if (!speeds || !Object.keys(speeds).length) return [];
+  if (!speeds) return [];
   const own = (l) => gradeOf(speeds[l.id], l);
   const byFn = new Map(), byTn = new Map();
   for (const l of links) {
