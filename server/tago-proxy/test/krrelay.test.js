@@ -295,6 +295,33 @@ test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크
   _resetFlow();
 });
 
+test("중계 /itsflow?tile=: 국도·지방도 링크 목록에 든 링크만 칸별로, 고속도로 답은 그대로", async () => {
+  const { compactItsFlow, parseRoadIds, _setRoadIds, _resetFlow } = await import("../../relay/relay.mjs");
+  const ids = parseRoadIds("254_71\t2000000001,2000000002\n253_70\t3000000001\nbad\t1\n");
+  assert.equal(ids.size, 3);
+  assert.equal(ids.get("3000000001"), "253_70");
+  const body = JSON.stringify({ body: { items: [
+    { roadName: "경부고속도로", linkId: "1220012300", speed: "87.4", createdDate: "20261221110000" },
+    { roadName: "호남로", linkId: "2000000001", speed: "52.6", createdDate: "20261221110000" },
+    { roadName: "모악로", linkId: "3000000001", speed: "18", createdDate: "20261221110000" },
+    { roadName: "우림로", linkId: "4000000001", speed: "30", createdDate: "20261221110000" },
+  ] } });
+  assert.deepEqual(compactItsFlow(body, ids), { t: "202612211100", s: { 1220012300: 87 }, r: { "254_71": { 2000000001: 53 }, "253_70": { 3000000001: 18 } } });
+  assert.deepEqual(compactItsFlow(body), { t: "202612211100", s: { 1220012300: 87 } });
+  _resetFlow();
+  _setRoadIds(ids);
+  const u = (await import("../src/proxy.js")).itsFlowUrl("abc");
+  const fetcher = async () => new Response(body, { status: 200 });
+  const req = (q) => ({ url: "/itsflow?u=" + encodeURIComponent(u) + q, method: "GET", headers: { "x-relay-key": KEY } });
+  const t = await handle(req("&tile=254_71"), KEY, fetcher);
+  assert.equal(t.status, 200);
+  assert.deepEqual(JSON.parse(t.body), { t: "202612211100", s: { 2000000001: 53 } });
+  assert.deepEqual(JSON.parse((await handle(req("&tile=255_72"), KEY, fetcher)).body).s, {});
+  assert.deepEqual(JSON.parse((await handle(req(""), KEY, fetcher)).body), { t: "202612211100", s: { 1220012300: 87 } });   // 칸 없으면 예전처럼 고속도로만 (r 은 안 보냄)
+  assert.equal((await handle(req("&tile=../x"), KEY, fetcher)).status, 400);
+  _resetFlow();
+});
+
 test("중계 답 압축: gzip 을 받고 1KB 넘으면 압축, 작은 답·이미 압축된 답·gzip 못 받는 쪽은 그대로", () => {
   const big = JSON.stringify({ body: { items: Array.from({ length: 200 }, (_, i) => ({ bizesNm: "가게" + i, lat: 37.5, lon: 127 })) } });
   const out = pack("gzip, br", { status: 200, headers: { "Content-Type": "application/json" }, body: big });

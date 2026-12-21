@@ -158,9 +158,9 @@ export function decodeLinks(json) {
  * 링크 속도 → 칠할 선 [{pts, grade}] (box 안만). 자료 없는 링크는 앞뒤로 이어진 링크 중 자료 있는 것의 등급(둘이면 나은 것),
  * 그래도 없으면 그리지 않음 (회색으로 덮지 않음). 같은 등급으로 이어진 링크는 한 선으로 합침.
  */
-export function linkSegments(links, speeds, box) {
+export function linkSegments(links, speeds, box, gradeOf = speedGrade) {
   if (!speeds || !Object.keys(speeds).length) return [];
-  const own = (l) => speedGrade(speeds[l.id]);
+  const own = (l) => gradeOf(speeds[l.id]);
   const byFn = new Map(), byTn = new Map();
   for (const l of links) {
     if (l.n < box.s || l.s > box.n || l.e < box.w || l.w > box.e) continue;
@@ -197,6 +197,48 @@ export function linkSegments(links, speeds, box) {
   }
   return out;
 }
+
+// ── 국도·지방도 소통 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?") ──
+// 같은 국가교통정보센터 소통에서 일반국도·국가지원지방도·지방도 링크 속도를 0.5도 칸마다 (서버 /w/its/roadflow?tile=, 2분 저장).
+// 링크 모양도 칸마다 data/files/road_links/<칸>.json (pipeline/build_road_links.py). 9만 개 남짓이라 확대했을 때 화면 둘레 칸만 받음
+
+/** 이 확대부터 국도·지방도도 그림 (고속도로는 EXFLOW_ZOOM 부터) */
+export const ROADFLOW_ZOOM = 11;
+/** 한 번에 받는 칸 수 (넓은 화면에서 너무 많이 받지 않게, 가운데에서 가까운 순) */
+export const ROADFLOW_TILES_MAX = 9;
+/**
+ * 국도·지방도 시속 → 등급: 신호·마을 구간이 섞여 고속도로보다 느린 게 보통이라 기준을 낮춤
+ * (40 이상 원활 · 20 이상 서행 · 그 밑 정체, 서울시 교통정보 일반도로 30/15 와 고속도로 70/40 사이)
+ */
+export const roadGrade = (v) => (!(v > 0) ? 0 : v >= 40 ? 1 : v >= 20 ? 2 : 3);
+export const roadTileKey = (lat, lng, T = 0.5) => `${Math.floor(lng / T)}_${Math.floor(lat / T)}`;
+/** 화면 [box] 에 걸친 칸 열쇠들 (가운데에서 가까운 순, [max] 개까지). [have] 가 있으면 그 안에 있는 칸만 */
+export function roadTilesIn(box, have = null, max = ROADFLOW_TILES_MAX, T = 0.5) {
+  const out = [];
+  const cy = (box.s + box.n) / 2, cx = (box.w + box.e) / 2;
+  for (let y = Math.floor(box.s / T); y <= Math.floor(box.n / T); y++) {
+    for (let x = Math.floor(box.w / T); x <= Math.floor(box.e / T); x++) {
+      const k = `${x}_${y}`;
+      if (have && !have.has(k)) continue;
+      out.push([k, Math.hypot((y + 0.5) * T - cy, ((x + 0.5) * T - cx) * 0.8)]);
+    }
+  }
+  return out.sort((a, b) => a[1] - b[1]).slice(0, max).map((a) => a[0]);
+}
+let roadIndexP = null;
+const roadShapeP = new Map();
+/** 링크 모양이 있는 칸들 (Set, 한 번만) */
+export function roadTileIndex() {
+  if (!roadIndexP) roadIndexP = cachedText("data/files/road_links/index.json").then((t) => new Set(JSON.parse(t).tiles || [])).catch(() => { roadIndexP = null; return new Set(); });
+  return roadIndexP;
+}
+/** 칸 하나의 링크 모양 (칸마다 한 번) */
+export function roadTileLinks(key) {
+  if (!roadShapeP.has(key)) roadShapeP.set(key, cachedText(`data/files/road_links/${key}.json`).then((t) => decodeLinks(JSON.parse(t))).catch(() => { roadShapeP.delete(key); return []; }));
+  return roadShapeP.get(key);
+}
+/** 칸 하나의 지금 속도 {t, s} */
+export const roadTileNow = (key) => getJson("w/its/roadflow", { tile: key });
 
 let linksP = null;
 /** 고속도로 링크 모양 (한 번만) */

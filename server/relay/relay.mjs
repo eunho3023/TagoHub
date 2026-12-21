@@ -171,22 +171,78 @@ let flowMemo = null;   // { at, out, pending }
 let flowAsk = { at: 0, target: null, fetcher: null }, flowTimer = null;
 /** 시험용: 받아 둔 소통을 [ms] 만큼 오래된 것으로 */
 export function _ageFlow(ms) { if (flowMemo) flowMemo.at -= ms; }
-export function _resetFlow() { flowMemo = null; flowAsk = { at: 0, target: null, fetcher: null }; clearInterval(flowTimer); flowTimer = null; }
+export function _resetFlow() { flowMemo = null; flowAsk = { at: 0, target: null, fetcher: null }; clearInterval(flowTimer); flowTimer = null; roadIds = null; }
 
-/** trafficInfo JSON 글 → {t, s}: 길 이름에 "고속도로"가 든 줄만. 큰 글을 통째로 풀지 않고 한 줄씩 정규식으로 */
-export function compactItsFlow(text) {
-  const s = {};
+/**
+ * 국도·지방도 소통 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"): 같은 76MB 안에 국도·지방도 링크 속도도 있음 (9만 개 남짓).
+ * 어느 링크가 국도·지방도인지는 이름으로 못 가려서, 타볼까가 올려 둔 링크 목록(pipeline/build_road_links.py → ids.tsv, 0.5도 칸마다)을
+ * 하루에 한 번 받아 그 링크만 칸별로 모아 둠. 칸 하나만 달라고 하면(/itsflow?tile=칸) 그 칸 속도만 줌
+ */
+export const ROAD_IDS = { url: SERVER + "/data/files/road_links/ids.tsv", keepMs: 24 * 3600 * 1000, retryMs: 10 * 60 * 1000 };
+export const TILE_RE = /^\d{3}_\d{2}$/;
+let roadIds = null;   // { at, map: Map(링크 → 칸), pending }
+/** ids.tsv ("칸\t링크,링크,…" 줄들) → Map(링크 → 칸) */
+export function parseRoadIds(text) {
+  const map = new Map();
+  for (const line of String(text).split("\n")) {
+    const [tile, ids] = line.trim().split("\t");
+    if (!TILE_RE.test(tile || "") || !ids) continue;
+    for (const id of ids.split(",")) if (id) map.set(id, tile);
+  }
+  return map;
+}
+/** 시험용: 링크 목록을 바로 넣음 */
+export function _setRoadIds(map) { roadIds = { at: Date.now(), map }; }
+/** 링크 목록 (하루 저장, 못 받으면 10분 뒤 다시, 받아 둔 게 있으면 그대로) */
+async function loadRoadIds(fetcher = fetch) {
+  const now = Date.now();
+  if (roadIds && roadIds.map && now - roadIds.at < ROAD_IDS.keepMs) return roadIds.map;
+  if (roadIds && roadIds.pending) return roadIds.pending;
+  if (roadIds && !roadIds.map && now - roadIds.at < ROAD_IDS.retryMs) return null;
+  const old = roadIds && roadIds.map;
+  const pending = (async () => {
+    try {
+      const r = await fetcher(ROAD_IDS.url, { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const map = parseRoadIds(await r.text());
+      if (!map.size) throw new Error("empty");
+      roadIds = { at: Date.now(), map };
+      log(`국도·지방도 링크 목록 ${map.size}개`);
+      return map;
+    } catch (e) {
+      log(`국도·지방도 링크 목록 받기 실패 ${e.name}`);
+      roadIds = { at: Date.now(), map: old || null };
+      if (old) roadIds.at = Date.now() - ROAD_IDS.keepMs + ROAD_IDS.retryMs;
+      return old || null;
+    }
+  })();
+  roadIds = { ...(roadIds || { at: 0 }), pending };
+  return pending;
+}
+
+/**
+ * trafficInfo JSON 글 → {t, s, r}: s 는 길 이름에 "고속도로"가 든 줄, r 은 [ids](링크 → 칸)에 든 링크를 {칸: {링크: 시속}} 로.
+ * 큰 글을 통째로 풀지 않고 한 줄씩 정규식으로. [ids] 가 없으면 r 없음
+ */
+export function compactItsFlow(text, ids = null) {
+  const s = {}, r = {};
   let t = null;
   const re = /\{[^{}]*?"roadName"\s*:\s*"([^"]*)"[^{}]*?\}/g;
   for (const m of text.matchAll(re)) {
-    if (!m[1].includes("고속도로")) continue;
+    const hw = m[1].includes("고속도로");
+    if (!hw && !ids) continue;
     const row = m[0];
-    const id = /"linkId"\s*:\s*"?(\d+)"?/.exec(row), sp = /"speed"\s*:\s*"?([\d.]+)"?/.exec(row);
-    if (!id || !sp) continue;
-    s[id[1]] = Math.round(parseFloat(sp[1]));
+    const id = /"linkId"\s*:\s*"?(\d+)"?/.exec(row);
+    if (!id) continue;
+    const tile = hw ? null : ids.get(id[1]);
+    if (!hw && !tile) continue;
+    const sp = /"speed"\s*:\s*"?([\d.]+)"?/.exec(row);
+    if (!sp) continue;
+    const v = Math.round(parseFloat(sp[1]));
+    if (hw) s[id[1]] = v; else (r[tile] || (r[tile] = {}))[id[1]] = v;
     if (!t) { const c = /"createdDate"\s*:\s*"?(\d{12,14})"?/.exec(row); if (c) t = c[1].slice(0, 12); }
   }
-  return { t, s };
+  return ids ? { t, s, r } : { t, s };
 }
 
 function refreshFlow(target, fetcher) {
@@ -194,7 +250,7 @@ function refreshFlow(target, fetcher) {
   const pending = (async () => {
     const r = await fetcher(target, { signal: AbortSignal.timeout(ITS_FLOW.timeoutMs) });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const out = compactItsFlow(await r.text());
+    const out = compactItsFlow(await r.text(), roadIds && roadIds.map);
     if (!Object.keys(out.s).length) throw new Error("empty");
     flowMemo = { at: Date.now(), out };
     return out;
@@ -240,12 +296,20 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
     const target = url.searchParams.get("u") || "";
     let ok = false;
     try { const t = new URL(target); ok = t.protocol === "https:" && t.hostname === ITS_CCTV.host && t.port === ITS_CCTV.port && t.pathname === ITS_FLOW.target; } catch { /* 아래 */ }
-    if (!ok) return { status: 400, headers: {}, body: "bad target" };
+    const tile = url.searchParams.get("tile");
+    if (!ok || (tile != null && !TILE_RE.test(tile))) return { status: 400, headers: {}, body: "bad target" };
     const t0 = Date.now();
     try {
+      // 국도·지방도 칸: 링크 목록부터 (처음이면 받음). 받아 둔 소통이 목록 없이 만든 것이면 뒤에서 새로 받게 함 (그동안은 빈 칸)
+      if (tile != null && (await loadRoadIds()) && flowMemo && flowMemo.out && !flowMemo.out.r && !flowMemo.pending) flowMemo.at = Math.min(flowMemo.at, Date.now() - ITS_FLOW.keepMs - 1);
       const out = await itsFlow(target, fetcher);
+      if (tile != null) {
+        const s = (out.r && out.r[tile]) || {};
+        log(`국도·지방도 소통 ${tile} ${Object.keys(s).length}개 ${Date.now() - t0}ms`);
+        return { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200", ...(out.r ? {} : { "X-Relay-Pending": "1" }) }, body: JSON.stringify({ t: out.t, s }) };
+      }
       log(`고속도로 소통 ${Object.keys(out.s).length}개 ${Date.now() - t0}ms`);
-      return { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200" }, body: JSON.stringify(out) };
+      return { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "X-Relay-Upstream": "200" }, body: JSON.stringify({ t: out.t, s: out.s }) };
     } catch (e) {
       log(`고속도로 소통 실패 ${e.name} ${Date.now() - t0}ms`);
       return { status: 502, headers: { "X-Relay-Upstream": "0" }, body: "relay upstream failed" };
