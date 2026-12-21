@@ -79,6 +79,9 @@ jobs:
       - name: 웹 자료 만드는 프로그램 시험 (파이썬)
         run: python3 pipeline/test_build_web_data.py
 
+      - name: 자료 점검 (지난번과 견줌) 시험 (파이썬)
+        run: python3 pipeline/test_check_data.py
+
       - name: 국도·지방도 소통 링크 잇기 시험 (파이썬)
         run: python3 pipeline/test_build_road_links.py
 

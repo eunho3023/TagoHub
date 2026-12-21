@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: "0 11 * * 0"   # 매주 일요일 20:00 (한국 시간) = 11:00 UTC. 노트북이 꺼져 있으면 켜질 때까지 기다림(최대 24시간)
   workflow_dispatch:        # Actions 탭에서 'Run workflow' 로 바로 실행 (휴대폰으로 눌러도 됨, 노트북만 켜져 있으면)
+    inputs:
+      force:
+        description: "자료 점검에서 크게 나빠진 곳이 있어도 올림 (노선 개편 등 일부러 줄어든 경우)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write           # Release 에 파일 올리기
@@ -44,6 +49,7 @@ jobs:
           python pipeline/test_build_web_data.py
           python pipeline/test_build_national_shapes.py
           python pipeline/test_stop_spots.py
+          python pipeline/test_check_data.py
 
       - name: 앱 파일 새로 만들기 (지하철 시간표·휴게소·항공 소요시간·울산 교차로)
         # 노선 DB 의 files 표에 넣어 앱이 같이 받음. 실패해도 노선 DB 는 만듦 (앱은 앱 안 파일 그대로)
@@ -95,11 +101,24 @@ jobs:
             echo "No NODELINKDATA.zip at $zip - national route shapes left as before"
           fi
 
+      - name: 자료 점검 (지난번과 시도별로 견줌)
+        # 정류장·노선 수가 10% 넘게 줄거나 정류장 순서·첫차막차·실시간 비율이 5%p 넘게 떨어진 시도가 있으면 여기서 멈춤
+        # → 올리기를 건너뛰어 앱·웹은 지난 자료 그대로, 깃허브가 실패 메일을 보냄. 결과 표는 이 실행의 Summary 에 나옴
+        # 일부러 줄어든 것이면 Run workflow 에서 force 를 켜고 다시 돌림
+        run: |
+          shapes=""
+          if [ -f pipeline/out/bus_route_shapes_kr.tsv.gz ] && [ -f pipeline/out/prev_shapes_kr.tsv.gz ]; then
+            shapes="--new-shapes pipeline/out/bus_route_shapes_kr.tsv.gz --old-shapes pipeline/out/prev_shapes_kr.tsv.gz"
+          fi
+          force=""
+          if [ "${{ inputs.force }}" = "true" ]; then force="--force"; fi
+          python pipeline/check_data.py --new pipeline/out/bus_stops.db --old pipeline/out/prev_bus_stops.db $shapes --report pipeline/out/data_check.json $force
+
       - name: Release(data-latest)에 올리기
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view data-latest >/dev/null 2>&1 || gh release create data-latest --title "TagoHub stop and route data" --notes "Auto-updated by pipeline/build_data.py" --latest=false
-          gh release upload data-latest pipeline/out/bus_stops.db.gz pipeline/out/manifest.json --clobber
+          gh release upload data-latest pipeline/out/bus_stops.db.gz pipeline/out/manifest.json pipeline/out/data_check.json --clobber
           if [ -f pipeline/out/bus_route_shapes_kr.tsv.gz ]; then gh release upload data-latest pipeline/out/bus_route_shapes_kr.tsv.gz --clobber; fi
           cat pipeline/out/manifest.json
