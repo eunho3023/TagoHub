@@ -249,4 +249,14 @@ class ShapeTest {
         val piled = (0 until 5).flatMap { listOf(LatLng(37.5, 127.0), LatLng(37.5, 127.02)) }
         assertTrue(!Shapes.fitsStops(piled, stops))
     }
+
+    /** 순환 노선 고리가 종점 밖 회차 지점에서 시작·끝나면 돌리지 않고 첫~끝 정류장 사이만 (전주 2번 유턴 길, 웹과 같음) */
+    @Test
+    fun trimToStops_skipsTurnaroundSpur() {
+        val line = listOf(LatLng(35.8, 127.1), LatLng(35.8, 127.103), LatLng(35.8, 127.106), LatLng(35.803, 127.106), LatLng(35.803, 127.103), LatLng(35.8001, 127.1029), LatLng(35.8001, 127.1001))
+        val stops = listOf(LatLng(35.8, 127.103), LatLng(35.8, 127.106), LatLng(35.803, 127.106), LatLng(35.803, 127.103), LatLng(35.8001, 127.1029))
+        val out = Shapes.trimToStops(line, stops[0], stops[4], 100.0, stops)
+        assertTrue(out.all { it.lng > 127.102 })
+        assertTrue(Math.abs(out.first().lng - 127.103) < 0.0002 && Math.abs(out.last().lng - 127.1029) < 0.0002)
+    }
 }

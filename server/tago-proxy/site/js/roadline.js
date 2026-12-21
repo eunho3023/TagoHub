@@ -437,16 +437,20 @@ export function trimToStops(line, first, last, maxM = 100, stops = null) {
   const gap = (p, q) => Math.hypot((p[1] - q[1]) * 111320 * Math.cos((p[0] * Math.PI) / 180), (p[0] - q[0]) * 110540);
   // 순환 노선(첫·끝 정류장이 같은 자리)인데 선이 닫힌 고리(처음과 끝이 30m 안)이고 선 처음이 종점에서 멀면:
   // 종점에서 시작해 종점에서 끝나게 고리를 돌림 (전주 49번: 종점 150m 옆에서 시작한 공식 그림)
-  if (gap(first, last) <= maxM && gap(line[0], line[n]) <= 30 && gap(line[0], first) > maxM) {
-    let k = -1, best = Infinity;
-    for (let i = 0; i < n; i++) { const d = foot(i, first).d; if (d < best) { best = d; k = i; } }
-    if (k >= 0 && best <= maxM) { const f = foot(k, first).pt; return [f, ...line.slice(k + 1), ...line.slice(1, k + 1), f]; }
-  }
+  // 단, 보통 자르기(첫 정류장 ~ 끝 정류장)로 정류장이 다 남으면 그쪽: 전주 2번 순환은 선이 종점 서쪽 200m 회차 지점에서 시작·끝나는
+  // 고리라 돌리면 끝 정류장을 지나 회차 길(유턴)까지 그려져 밭을 가로지르는 것처럼 보였음 (사용자 지적, 2026-12-21)
+  const rotate = gap(first, last) <= maxM && gap(line[0], line[n]) <= 30 && gap(line[0], first) > maxM;
   let a = -1;
   for (let i = 0; i < n; i++) if (foot(i, first).d <= maxM) { a = i; break; }
   let b = -1;
   for (let i = n - 1; i >= 0; i--) if (foot(i, last).d <= maxM) { b = i; break; }
-  if (a < 0 && b < 0) return line;
+  const rotated = () => {
+    let k = -1, best = Infinity;
+    for (let i = 0; i < n; i++) { const d = foot(i, first).d; if (d < best) { best = d; k = i; } }
+    if (k >= 0 && best <= maxM) { const f = foot(k, first).pt; return [f, ...line.slice(k + 1), ...line.slice(1, k + 1), f]; }
+    return null;
+  };
+  if (a < 0 && b < 0) return (rotate && rotated()) || line;
   const near = (l, p) => {
     const kx = 111320 * Math.cos((p[0] * Math.PI) / 180), ky = 110540;
     for (let i = 0; i < l.length - 1; i++) {
@@ -456,16 +460,18 @@ export function trimToStops(line, first, last, maxM = 100, stops = null) {
     }
     return false;
   };
-  const keep = (out) => {
-    if (!stops || stops.length < 3) return out;
+  const covers = (out) => {
+    if (!stops || stops.length < 3) return true;
     const had = stops.filter((p) => near(line, p));
-    return had.filter((p) => near(out, p)).length >= had.length * 0.9 ? out : line;
+    return had.filter((p) => near(out, p)).length >= had.length * 0.9;
   };
+  // 고리를 돌릴 수 있는 순환 노선은 보통 자르기가 정류장을 놓칠 때만 돌림 (정류장을 안 주면 예전처럼 돌림)
+  const keep = (out) => (rotate ? (stops && stops.length >= 3 && covers(out) ? out : rotated() || line) : covers(out) ? out : line);
   if (a >= 0) while (a + 1 < n && foot(a + 1, first).d < foot(a, first).d) a++;
   if (b >= 0) while (b - 1 >= 0 && foot(b - 1, last).d < foot(b, last).d) b--;
   if (a < 0) return keep([...line.slice(0, b + 1), foot(b, last).pt]);
   if (b < 0) return keep([foot(a, first).pt, ...line.slice(a + 1)]);
   const fa = foot(a, first), fb = foot(b, last);
-  if (b < a || (a === b && fb.t <= fa.t)) return line;
+  if (b < a || (a === b && fb.t <= fa.t)) return (rotate && rotated()) || line;
   return keep([fa.pt, ...line.slice(a + 1, b + 1), fb.pt]);
 }

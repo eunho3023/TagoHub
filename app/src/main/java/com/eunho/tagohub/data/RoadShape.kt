@@ -597,31 +597,36 @@ object Shapes {
         }
         fun gap(p: LatLng, q: LatLng) = Math.hypot((p.lng - q.lng) * 111_320.0 * Math.cos(Math.toRadians(p.lat)), (p.lat - q.lat) * 110_540.0)
         // 순환 노선(첫·끝 정류장이 같은 자리)인데 선이 닫힌 고리(처음과 끝이 30m 안)이고 선 처음이 종점에서 멀면:
-        // 종점에서 시작해 종점에서 끝나게 고리를 돌림 (전주 49번, 웹과 같음)
-        if (gap(first, last) <= maxM && gap(line.first(), line.last()) <= 30.0 && gap(line.first(), first) > maxM) {
-            val k = (0 until line.lastIndex).minByOrNull { foot(it, first).second }
-            if (k != null && foot(k, first).second <= maxM) {
-                val f = foot(k, first).first
-                return listOf(f) + line.subList(k + 1, line.size) + line.subList(1, k + 1) + f
-            }
+        // 종점에서 시작해 종점에서 끝나게 고리를 돌림 (전주 49번, 웹과 같음).
+        // 단, 보통 자르기로 정류장이 다 남으면 그쪽: 전주 2번 순환은 선이 종점 밖 회차 지점에서 시작·끝나는 고리라
+        // 돌리면 끝 정류장을 지나 회차 길(유턴)까지 그려졌음 (사용자 지적, 2026-12-21)
+        val rotate = gap(first, last) <= maxM && gap(line.first(), line.last()) <= 30.0 && gap(line.first(), first) > maxM
+        fun rotated(): List<LatLng>? {
+            val k = (0 until line.lastIndex).minByOrNull { foot(it, first).second } ?: return null
+            if (foot(k, first).second > maxM) return null
+            val f = foot(k, first).first
+            return listOf(f) + line.subList(k + 1, line.size) + line.subList(1, k + 1) + f
         }
         // 첫 정류장: 앞에서부터 처음 maxM 안에 드는 선분, 그 뒤로 더 가까워지면 거기까지 (끝 정류장은 뒤에서부터).
         // 한쪽 끝만 찾으면 그쪽만 자름 (웹 trimToStops 와 같음, 2026-12-17 전국 검사)
         var a = (0 until line.lastIndex).firstOrNull { foot(it, first).second <= maxM } ?: -1
         var b = (line.lastIndex - 1 downTo 0).firstOrNull { foot(it, last).second <= maxM } ?: -1
-        if (a < 0 && b < 0) return line
-        // 자른 선이 원래 곁에 있던 정류장의 90% 이상을 지나야 함 (아니면 그대로)
-        fun keep(out: List<LatLng>): List<LatLng> {
-            if (stops == null || stops.size < 3) return out
+        if (a < 0 && b < 0) return (if (rotate) rotated() else null) ?: line
+        // 자른 선이 원래 곁에 있던 정류장의 90% 이상을 지나야 함 (아니면 그대로, 돌릴 수 있는 고리면 돌림)
+        fun covers(out: List<LatLng>): Boolean {
+            if (stops == null || stops.size < 3) return true
             val had = stops.filter { project(line, it).second <= maxM }
-            return if (had.count { project(out, it).second <= maxM } >= had.size * 0.9) out else line
+            return had.count { project(out, it).second <= maxM } >= had.size * 0.9
         }
+        fun keep(out: List<LatLng>): List<LatLng> =
+            if (rotate) { if (stops != null && stops.size >= 3 && covers(out)) out else rotated() ?: line }
+            else if (covers(out)) out else line
         if (a >= 0) while (a + 1 < line.lastIndex && foot(a + 1, first).second < foot(a, first).second) a++
         if (b >= 0) while (b - 1 >= 0 && foot(b - 1, last).second < foot(b, last).second) b--
         if (a < 0) return keep(line.subList(0, b + 1) + foot(b, last).first)
         if (b < 0) return keep(listOf(foot(a, first).first) + line.subList(a + 1, line.size))
         val fa = foot(a, first); val fb = foot(b, last)
-        if (b < a || (a == b && fb.third <= fa.third)) return line
+        if (b < a || (a == b && fb.third <= fa.third)) return (if (rotate) rotated() else null) ?: line
         val out = ArrayList<LatLng>(b - a + 3)
         out += fa.first
         for (i in a + 1..b) out += line[i]
