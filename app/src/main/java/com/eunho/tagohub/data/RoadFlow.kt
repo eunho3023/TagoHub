@@ -57,15 +57,18 @@ object RoadFlow {
         return out.sortedBy { it.second }.take(max).map { it.first }
     }
 
-    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>, val city: Boolean = false)
+    /** 링크 한 방향. [city]: 광역시도 (road_links 다섯째 값 1), [vds]: 붙여 둔 도로공사 검지기 (ex_links 다섯째 값) */
+    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>, val city: Boolean = false, val vds: String? = null)
 
-    /** 칸 파일 {"l": [[링크, 시작 노드, 끝 노드, 폴리라인, 시내(1)], …]} */
+    /** 칸 파일 {"l": [[링크, 시작 노드, 끝 노드, 폴리라인, 시내(1) 또는 검지기 번호], …]} (고속도로 ex_links.json 도 같은 꼴) */
     fun parseLinks(text: String?): List<Link> {
         val arr = runCatching { JSONObject(text ?: return emptyList()).getJSONArray("l") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val r = arr.optJSONArray(i) ?: return@mapNotNull null
             val pts = Polyline.decode(r.optString(3), 5)
-            if (pts.size < 2) null else Link(r.optString(0), r.optString(1), r.optString(2), pts, r.optInt(4) == 1)
+            val x = r.opt(4)
+            if (pts.size < 2) null
+            else Link(r.optString(0), r.optString(1), r.optString(2), pts, city = x is Number && x.toInt() == 1, vds = (x as? String)?.takeIf { it.isNotBlank() })
         }
     }
 
@@ -80,11 +83,16 @@ object RoadFlow {
      * 국가교통정보센터가 한두 링크 걸러 자료를 줘서 점선처럼 끊겨 보였음 (2026-12-21 사용자) → 자료 없는 링크는
      * 앞뒤로 [BRIDGE] 링크 안에 자료 있는 링크가 둘 다 있을 때 나은 등급으로 이음
      */
-    fun segments(links: List<Link>, speeds: Map<String, Int>): List<Triple<Int, List<LatLng>, Link>> {
-        if (speeds.isEmpty()) return emptyList()
+    fun segments(links: List<Link>, speeds: Map<String, Int>): List<Triple<Int, List<LatLng>, Link>> =
+        if (speeds.isEmpty()) emptyList() else segmentsBy(links, { l -> grade(speeds[l.id], l.city) }, BRIDGE)
+
+    /**
+     * [own] 등급으로 같은 등급끼리 이은 선. [bridge] > 0 이면 자료 없는 링크를 앞뒤 [bridge] 링크 안 자료가 둘 다 있을 때만 이음,
+     * 0 이면 (고속도로, 웹 linkSegments 기본) 바로 앞이나 뒤 링크 중 나은 등급
+     */
+    fun segmentsBy(links: List<Link>, own: (Link) -> Int, bridge: Int): List<Triple<Int, List<LatLng>, Link>> {
         val byFn = links.groupBy { it.fn }
         val byTn = links.groupBy { it.tn }
-        val own = { l: Link -> grade(speeds[l.id], l.city) }
         fun reach(l: Link, d: Int, fwd: Boolean): Int {
             var best = 0
             for (m in (if (fwd) byFn[l.tn] else byTn[l.fn]).orEmpty()) {
@@ -97,10 +105,12 @@ object RoadFlow {
         val gradeOf = LinkedHashMap<Link, Int>()
         for (l in links) {
             var g = own(l)
-            if (g == 0) {
-                val a = reach(l, BRIDGE, false)
-                val b = if (a > 0) reach(l, BRIDGE, true) else 0
+            if (g == 0 && bridge > 0) {
+                val a = reach(l, bridge, false)
+                val b = if (a > 0) reach(l, bridge, true) else 0
                 g = if (a > 0 && b > 0) minOf(a, b) else 0
+            } else if (g == 0) {
+                g = (byTn[l.fn].orEmpty() + byFn[l.tn].orEmpty()).map(own).filter { it > 0 }.minOrNull() ?: 0
             }
             if (g > 0) gradeOf[l] = g
         }
