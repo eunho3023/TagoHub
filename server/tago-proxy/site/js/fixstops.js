@@ -73,7 +73,7 @@ export function fixStopsScreen(root, p, ctx) {
       const at = posOf(s), on = sel && sel.id === s.id, moved = moves.has(s.id), pick = joinPick.has(s.id);
       const tw = towardText(s), near = MapView.zoom() >= TOWARD_ZOOM;
       dots.push({ id: s.id, lat: at[0], lng: at[1], color: on ? "#D7262E" : pick ? "#16A34A" : moved ? "#E08A00" : "#2F7CF6", ring: "#fff", r: on || pick ? 11 : 8, bus: true,
-        label: on || pick ? s.name + (tw ? " · " + tw : "") : near && tw ? "→ " + toward.get(s.id) : null, labelUp: on || pick });
+        label: on || pick ? s.name + (tw ? " · " + tw : "") : near && tw ? "→ " + toward.get(s.id) : null, labelUp: on || pick, labelPass: true });
     }
     MapView.lines(lines);
     MapView.dots(dots, (d) => {
@@ -111,7 +111,7 @@ export function fixStopsScreen(root, p, ctx) {
       box.innerHTML = !rt.pts ? note(rt.err || "노선 정보를 받는 중...") + `<div class="toolrow"><button class="link" ${act(() => closeRoute())}>← 정류장 고치기로</button></div>` :
         note(`「${rt.no}」 노선 모양 고치기 · 정차하는 정류장은 처음부터 선 위의 점(노선 색)이에요. 점을 누르고 → 옮길 곳을 누르면 옮겨지고, 점을 고르지 않고 선 가까이를 누르면 점이 새로 생겨요. 회색 정류장 점을 누르면 선이 정류장에 딱 붙어요.`) +
         (msg ? `<p class="note"><b>${esc(msg)}</b></p>` : "") +
-        `<div class="toolrow">
+        mapPick() + `<div class="toolrow">
           <button class="link" ${act(() => closeRoute())}>← 정류장 고치기로</button>
           ${rt.sel >= 0 ? `<button class="link" ${act(() => { if (rt.pts.length > 2) { rt.pts.splice(rt.sel, 1); rt.sel = -1; drawAll(); } })}>고른 점 지우기</button>` : ""}
           <button class="link" ${act(() => { rt.pts = E.passStops(E.simplify(rt.orig, TOL_M), rt.stops); rt.sel = -1; msg = "자동으로 만든 모양으로 돌렸어요 (저장해야 반영돼요)"; drawAll(); })}>처음 모양으로</button>
@@ -155,9 +155,27 @@ export function fixStopsScreen(root, p, ctx) {
     h += `<div class="toolrow"><span class="grow muted">${moves.size ? `${moves.size}곳 옮김 (저장 전)` : ""}</span>
       ${moves.size ? `<button class="link" ${act(() => { moves.clear(); sel = null; drawAll(); })}>모두 취소</button>` : ""}
       <button class="btn" ${act(() => saveAll())} ${busy || !moves.size ? "disabled" : ""}>${busy ? "저장 중..." : "저장"}</button></div>`;
-    box.innerHTML = h;
+    box.innerHTML = mapPick() + h;
   };
   const drawAll = () => { drawMap(); drawBar(); };
+  /** 지도 고르기 (카카오 · 브이월드): 바꾸면 페이지를 다시 읽으므로 저장 안 한 것이 있으면 먼저 물음, 보던 자리·노선은 주소로 이어 감 */
+  const mapPick = () => {
+    const cur = MapView.engine() === "kakao" ? "kakao" : "vworld";
+    const pick = (v) => {
+      // 이미 그 지도로 보이면 고른 것만 기억 (카카오를 못 불러 브이월드로 보이는데 브이월드를 누른 경우)
+      if (v === cur) { if (MapView.editMap() !== v) { MapView.setEditMap(v, null, false); drawBar(); } return; }
+      if ((moves.size || (rt && rt.pts && JSON.stringify(rt.pts) !== rt.saved)) && !confirm("지도를 바꾸면 저장하지 않은 고침이 없어져요. 바꿀까요?")) return;
+      const c = MapView.center();
+      const back = rt ? `#/fixstops?route=${encodeURIComponent(rt.id)}&city=${encodeURIComponent(rt.city || "")}&no=${encodeURIComponent(rt.no || "")}`
+        : c ? `#/fixstops${sel ? "/" + encodeURIComponent(sel.id) : ""}?lat=${c[0].toFixed(6)}&lng=${c[1].toFixed(6)}` : null;
+      MapView.setEditMap(v, back);
+    };
+    const nw = 'style="white-space:nowrap"';
+    return `<div class="toolrow"><span class="muted" ${nw}>지도</span>
+      <button class="${cur === "kakao" ? "btn" : "link"}" ${nw} ${act(() => pick("kakao"))}>카카오</button>
+      <button class="${cur === "vworld" ? "btn" : "link"}" ${nw} ${act(() => pick("vworld"))}>브이월드</button></div>` +
+      (MapView.editMap() === "kakao" && cur !== "kakao" ? `<p class="note">카카오 지도를 불러오지 못해 브이월드로 보여요.</p>` : "");
+  };
 
   /** 노선 모드로: 노선 정류장·자동 모양(지도에 보이는 선과 같게)·저장된 고친 모양을 받아 선 위 점으로 */
   async function openRoute(id, city, no) {
@@ -177,6 +195,7 @@ export function fixStopsScreen(root, p, ctx) {
     const fix = all.bus[r.id] || all.bus[B.legacyId(r.id)];
     rt.hasEdit = !!fix;
     rt.pts = E.passStops(fix ? B.decodePolyline(String(fix), 5) : E.simplify(rt.orig, TOL_M), rt.stops);
+    rt.saved = JSON.stringify(rt.pts);
     if (rt.pts.length) MapView.fit(rt.pts);
     drawAll();
   }
@@ -195,7 +214,7 @@ export function fixStopsScreen(root, p, ctx) {
   async function saveRoute() {
     if (busy || !rt || !rt.pts || rt.pts.length < 2) return;
     busy = true; msg = ""; drawBar();
-    try { await E.save("bus", rt.id, rt.pts.map((q) => [+q[0].toFixed(5), +q[1].toFixed(5)])); rt.hasEdit = true; msg = "노선 모양을 저장했어요. 웹과 폰 앱에서 모두 이 모양으로 보여요."; }
+    try { await E.save("bus", rt.id, rt.pts.map((q) => [+q[0].toFixed(5), +q[1].toFixed(5)])); rt.hasEdit = true; rt.saved = JSON.stringify(rt.pts); msg = "노선 모양을 저장했어요. 웹과 폰 앱에서 모두 이 모양으로 보여요."; }
     catch (e) { msg = e.message || "저장하지 못했어요"; }
     busy = false; drawBar();
   }
