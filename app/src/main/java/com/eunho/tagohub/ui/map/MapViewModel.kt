@@ -2770,6 +2770,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val schedule = if (day != DayKind.Weekday) (Graph.jeonju.schedule(d.routeId) as? TagoResult.Success)?.data else null
             val starts = JeonjuTimetable.startsFor(day, courses, schedule)
             if (starts.isEmpty()) return
+            d.originDeps.value = starts.filter { it.startSeq == stops.first().ord }.map { it.minute }.sorted().takeIf { it.isNotEmpty() }?.let { it to false }
             val mins = RouteTravel.minutesFn(d.routeId, stops) { a, b -> TripPlanner.minutesBetween(line, a, b) }
             d.stopTimes.value = stops.associate { st ->
                 val t = JeonjuTimetable.stopTimes(starts, listOf(st.ord), mins)
@@ -2781,6 +2782,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val first = JeonjuTimetable.parseClock(info.firstTime) ?: return
         var last = JeonjuTimetable.parseClock(info.lastTime) ?: return
         if (last < first) last += 1440
+        d.originDeps.value = listOf(first) to true
         val startOrd = stops.firstOrNull()?.ord ?: return
         val mins = RouteTravel.minutesFn(d.routeId, stops) { a, b -> TripPlanner.minutesBetween(line, a, b) }
         d.stopTimes.value = stops.associate { st ->

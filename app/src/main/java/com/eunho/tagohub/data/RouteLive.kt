@@ -188,11 +188,28 @@ object RouteLive {
      * 위치가 고정인 버스(GPS·정류장에 서 있음)는 위치 자료가 바뀌지 않는 동안에도 받은 뒤 지난 시간만큼 남은 시간을 줄인다
      * (사용자 신고 2026-12-04: 새로고침을 눌러야만 남은 시간이 바뀜). 정류장 수는 위치 자료대로 둔다.
      */
-    fun approachAt(m: Motion, nowMs: Long, focus: Int, segSec: (Int) -> Double): Approach? {
+    fun approachAt(m: Motion, nowMs: Long, focus: Int, segSec: (Int) -> Double, originWait: ((Long) -> Double?)? = null): Approach? {
         val a = approach(m.fraction(nowMs), focus, segSec) ?: return null
+        // 기점(첫 정류장)에 서 있는 버스는 출발할 때까지 남은 초를 더함, 모르면 뺌 (첫차 출발 전인데 다음 정류장에 "1정류장 전 · 2분 후"로
+        // 보였음, 사용자 보고 2026-12-21 전주 386번. 웹 routerows.js 와 같음). [originWait] 를 안 주면 예전처럼
+        if (originWait != null && !m.animated && m.from == 0 && m.fraction(nowMs) < 0.001f && !a.waiting) {
+            val w = originWait(nowMs) ?: return null
+            return a.copy(sec = a.sec + w)
+        }
         if (m.animated || a.waiting || a.stops <= 0) return a
         val age = ((nowMs - m.seenMs) / 1000.0).coerceAtLeast(0.0)
         return a.copy(sec = (a.sec - age).coerceAtLeast(0.0))
+    }
+
+    /**
+     * 기점에서 다음 출발까지 남은 초. [deps] 는 오늘 기점 출발 시각(분), [firstOnly] 면 첫차 시각만 알아 첫차 전일 때만 셈.
+     * 모르면 null (그 버스는 도착 계산에서 뺌)
+     */
+    fun originWaitSec(deps: List<Int>?, firstOnly: Boolean, nowSec: Int): Double? {
+        val list = deps?.takeIf { it.isNotEmpty() } ?: return null
+        val nowMin = nowSec / 60.0
+        val next = if (firstOnly) list.min().takeIf { it >= nowMin } else list.filter { it >= nowMin }.minOrNull()
+        return next?.let { (it * 60.0 - nowSec).coerceAtLeast(0.0) }
     }
 
     /** 정류장 목록을 순번·정류장 ID 로 한 번만 찾도록 만든 색인 */
