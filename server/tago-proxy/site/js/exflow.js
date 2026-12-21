@@ -234,7 +234,7 @@ export const ROADFLOW_TILES_MAX = 9;
  */
 export const roadGrade = (v, l) => (!(v > 0) ? 0 : l && l.c ? (v >= 30 ? 1 : v >= 15 ? 2 : 3) : v >= 40 ? 1 : v >= 20 ? 2 : 3);
 /** 국도·지방도 빈 링크를 앞뒤 몇 링크까지 보고 이을지 (pipeline/build_road_links.py BRIDGE_HOPS 와 같게) */
-export const ROAD_BRIDGE = 3;
+export const ROAD_BRIDGE = 5;
 export const roadTileKey = (lat, lng, T = 0.5) => `${Math.floor(lng / T)}_${Math.floor(lat / T)}`;
 /** 화면 [box] 에 걸친 칸 열쇠들 (가운데에서 가까운 순, [max] 개까지). [have] 가 있으면 그 안에 있는 칸만 */
 export function roadTilesIn(box, have = null, max = ROADFLOW_TILES_MAX, T = 0.5) {

@@ -29,7 +29,7 @@ object RoadFlow {
     private const val SIDE_M = 5.0
 
     /** 빈 링크를 앞뒤 몇 링크까지 보고 이을지 (pipeline/build_road_links.py BRIDGE_HOPS, 웹 ROAD_BRIDGE 와 같게) */
-    const val BRIDGE = 3
+    const val BRIDGE = 5
 
     /**
      * 시속 → 등급 (웹 roadGrade 와 같음). 0 자료 없음.

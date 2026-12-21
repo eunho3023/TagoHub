@@ -30,7 +30,7 @@ RANKS = {"103", "104", "105", "106"}
 CITY = "104"
 # 서울 시내 도로는 서울시 교통정보(TOPIS) 층이 따로 칠함 (웹 topis.js SEOUL 과 같은 범위) → 광역시도(104)는 이 안을 뺌
 SEOUL = (37.41, 37.72, 126.76, 127.19)
-BRIDGE_HOPS = 3
+BRIDGE_HOPS = 5
 SIMPLIFY_M = 10.0
 TILE = 0.5
 
