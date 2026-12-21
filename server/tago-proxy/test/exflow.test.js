@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments, ROAD_BRIDGE } = await import("../site/js/exflow.js");
+const { splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments, ROAD_BRIDGE, highwayGrade, decodeLinks } = await import("../site/js/exflow.js");
 
 test("고속도로 소통 응답 줄이기: 검지기마다 나쁜 등급(같으면 느린 것), 등급 0 은 뺌, 구간 이름", () => {
   const o = exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [
@@ -146,4 +146,19 @@ test("국도·지방도 빈 링크 잇기: 앞뒤 3링크 안에 자료가 둘 �
   assert.equal(roadGrade(35, { c: 1 }), 1);
   assert.equal(roadGrade(35, { c: 0 }), 2);
   assert.equal(roadGrade(12, { c: 1 }), 3);
+});
+
+test("고속도로: 국가교통정보센터 속도가 없는 링크는 붙여 둔 도로공사 검지기 등급으로", () => {
+  const ls = decodeLinks({ l: [["1", "a", "b", "_p~iF~ps|U_ulLnnqC", "0010VDE00100"], ["2", "c", "d", "_p~iF~ps|U_ulLnnqC", 1]] });
+  assert.equal(ls[0].vds, "0010VDE00100");
+  assert.equal(ls[0].c, 0);
+  assert.equal(ls[1].vds, null);
+  assert.equal(ls[1].c, 1);
+  const g = highwayGrade({ "0010VDE00100": [3, 25, "Z"] });
+  assert.equal(g(90, ls[0]), 1);   // 국가교통정보센터 시속이 먼저
+  assert.equal(g(undefined, ls[0]), 3);
+  assert.equal(g(undefined, ls[1]), 0);
+  assert.equal(highwayGrade(null)(undefined, ls[0]), 0);
+  const all = { s: -90, n: 90, w: -180, e: 180 };
+  assert.equal(linkSegments([ls[0]], {}, all, g)[0].grade, 3);
 });

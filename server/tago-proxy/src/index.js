@@ -487,18 +487,24 @@ async function itsFlow(env) {
 
 /**
  * 웹 고속도로 소통 2분 저장: 국가교통정보센터 링크 속도 먼저 (한국도로공사 실시간 소통이 2026-12-08 부터 16건에서 멈춤),
- * 못 받으면 예전처럼 한국도로공사 구간 소통을 검지기별 등급·속도로 줄여서 (proxy.js exFlowCompact)
+ * 못 받으면 예전처럼 한국도로공사 구간 소통을 검지기별 등급·속도로 줄여서 (proxy.js exFlowCompact).
+ * 둘 다 받으면 같이 줌 {t, s, src: "its", v, vt}: 국가교통정보센터는 고속도로 본선의 42% 남짓만 속도를 줘서 (2026-12-21 전국 점검)
+ * 웹이 나머지 링크를 붙여 둔 검지기(ex_links.json 다섯째 값)의 도로공사 등급으로 칠함
  */
 async function exFlowWeb(env, ctx) {
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   const cache = caches.default, key = new Request("https://cache.tagohub/ex/flow");
   const hit = await cache.match(key);
   if (hit) { const out = new Response(hit.body, hit); out.headers.set("X-Cache", "HIT"); return out; }
-  const its = await itsFlow(env);
+  const exFlow = () => upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env)
+    .then((r) => r.text()).then(exFlowCompact);
+  const [its, ex] = await Promise.all([itsFlow(env), env.EX_API_KEY ? exFlow().catch(() => null) : null]);
   if (!its && !env.EX_API_KEY) return new Response("server key missing", { status: 500, headers });
   try {
-    const body = its ? JSON.stringify(its)
-      : JSON.stringify(exFlowCompact(await (await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env)).text()));
+    // 도로공사 자료는 검지기가 열 개 넘게 올 때만 (멈췄을 때 16건만 왔음)
+    const exOk = ex && Object.keys(ex.v || {}).length > 10 ? ex : null;
+    const body = its ? JSON.stringify(exOk ? { ...its, v: exOk.v, vt: exOk.t } : its)
+      : JSON.stringify(exOk || exFlowCompact(await (await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env)).text()));
     const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=120", "X-Cache": "MISS" } });
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
