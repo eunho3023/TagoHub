@@ -1,13 +1,16 @@
 """국도·지방도 소통 선 모양 (2026-12-21): 국가교통정보센터 소통(링크 번호마다 속도)을 그릴 일반국도·국가지원지방도·지방도 링크.
 
 고속도로(build_ex_links.py)와 같은 방법이지만 링크가 9만 개 넘어 한 파일로는 너무 커서(7MB 남짓) 0.5도 칸으로 나눔.
-국토교통부 표준노드링크에서 ROAD_RANK 103(일반국도)·105(국가지원지방도)·106(지방도) 본선 링크만 (연결로 뺌),
+국토교통부 표준노드링크에서 ROAD_RANK 103(일반국도)·104(특별·광역시도)·105(국가지원지방도)·106(지방도) 본선 링크만 (연결로 뺌),
 --its 로 국가교통정보센터 소통 전국 응답(trafficInfo JSON)을 주면 그 안에 속도가 있는 링크만 남김 (자료 없는 링크는 칠할 게 없음).
+다만 국도·지방도는 국가교통정보센터가 한두 링크 걸러 자료를 줘서 점선처럼 끊겨 보였음 (2026-12-21 사용자 "나오다 말고 끊기고") →
+자료 없는 링크라도 같은 길(등급·이름이 같은 링크)을 따라 앞뒤 BRIDGE_HOPS 링크 안에 자료 있는 링크가 둘 다 있으면 넣음 (지도가 앞뒤 등급으로 이어 칠함).
+광역시도(104)는 교차로마다 갈래가 많아 잇지 않고 자료 있는 링크만, 칸 파일에 표시(다섯째 값 1)해 시내 기준(30·15km/h)으로 칠함.
 
 나오는 것 (--out 폴더):
-  <tx>_<ty>.json  {"l": [[링크, 시작 노드, 끝 노드, 선(구글 폴리라인 1e-5)], …]}   tx = floor(경도 / 0.5), ty = floor(위도 / 0.5), 링크 가운데 점 기준
+  <tx>_<ty>.json  {"l": [[링크, 시작 노드, 끝 노드, 선(구글 폴리라인 1e-5), 시내(1)·아니면 0], …]}   tx = floor(경도 / 0.5), ty = floor(위도 / 0.5), 링크 가운데 점 기준
   index.json      {"T": 0.5, "tiles": ["253_70", …]}
-  ids.tsv         칸마다 한 줄 "<칸>\t<링크>,<링크>,…" (국내 중계 relay.mjs 가 받아 소통 76MB 에서 이 링크만 칸별로 골라 줌)
+  ids.tsv         칸마다 한 줄 "<칸>\t<링크>,<링크>,…" (자료 있는 링크만. 국내 중계 relay.mjs 가 받아 소통 76MB 에서 이 링크만 칸별로 골라 줌)
 
   python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --its <trafficInfo.json> --out pipeline/cache/road_links
 """
@@ -23,7 +26,11 @@ from build_car_tiles import read_links  # noqa: E402
 from build_walk_tiles import simplify  # noqa: E402
 from build_web_data import encode_polyline  # noqa: E402
 
-RANKS = {"103", "105", "106"}
+RANKS = {"103", "104", "105", "106"}
+CITY = "104"
+# 서울 시내 도로는 서울시 교통정보(TOPIS) 층이 따로 칠함 (웹 topis.js SEOUL 과 같은 범위) → 광역시도(104)는 이 안을 뺌
+SEOUL = (37.41, 37.72, 126.76, 127.19)
+BRIDGE_HOPS = 3
 SIMPLIFY_M = 10.0
 TILE = 0.5
 
@@ -32,21 +39,47 @@ def tile_of(lat, lng):
     return f"{math.floor(lng / TILE)}_{math.floor(lat / TILE)}"
 
 
+def bridges(cand, data, hops=BRIDGE_HOPS):
+    """자료 없는 링크 중 같은 길(등급·이름이 같고 되돌아가지 않는 링크)을 따라 앞뒤 [hops] 링크 안에 자료 있는 링크가 둘 다 있는 것 (시내 도로 빼고)"""
+    outs, ins = {}, {}
+    for k, v in cand.items():
+        outs.setdefault(v[0], []).append(k)
+        ins.setdefault(v[1], []).append(k)
+
+    def same(o, v):
+        w = cand[o]
+        return w[3] == v[3] and w[5] == v[5]
+
+    def walk(k, d, forward):
+        v = cand[k]
+        for o in (outs.get(v[1], []) if forward else ins.get(v[0], [])):
+            w = cand[o]
+            if not same(o, v) or (w[1] == v[0] if forward else w[0] == v[1]):
+                continue
+            if o in data or (d > 1 and walk(o, d - 1, forward)):
+                return True
+        return False
+
+    return {k for k, v in cand.items() if k not in data and v[3] != CITY and walk(k, hops, False) and walk(k, hops, True)}
+
+
 def build(links, keep_ids=None):
-    """→ {칸: [[링크, 시작, 끝, 폴리라인], …]}"""
+    """→ ({칸: [[링크, 시작, 끝, 폴리라인, 시내], …]}, 자료 있는 링크 모음)"""
+    cand = {lid: v for lid, v in links.items() if v[3] in RANKS and not v[4]}
+    data = set(cand) if keep_ids is None else {k for k in cand if k in keep_ids}
+    use = data | (bridges(cand, data) if keep_ids is not None else set())
     tiles = {}
-    for lid, (fn, tn, spd, rank, conn, name, xs, ys) in links.items():
-        if rank not in RANKS or conn:
-            continue
-        if keep_ids is not None and lid not in keep_ids:
-            continue
+    for lid in use:
+        fn, tn, spd, rank, conn, name, xs, ys = cand[lid]
         keep = simplify(xs, ys, SIMPLIFY_M)
         pts = [ic.grs80_to_wgs84(xs[k], ys[k]) for k in keep]
         mid = pts[len(pts) // 2]
-        tiles.setdefault(tile_of(mid[0], mid[1]), []).append([lid, fn, tn, encode_polyline(pts, 5)])
+        if rank == CITY and SEOUL[0] < mid[0] < SEOUL[1] and SEOUL[2] < mid[1] < SEOUL[3]:
+            continue
+        tiles.setdefault(tile_of(mid[0], mid[1]), []).append([lid, fn, tn, encode_polyline(pts, 5), 1 if rank == CITY else 0])
     for v in tiles.values():
         v.sort()
-    return tiles
+    return tiles, data
 
 
 def its_ids(path):
@@ -56,7 +89,7 @@ def its_ids(path):
     return {str(it.get("linkId")) for it in items if it.get("linkId")}
 
 
-def write(tiles, out):
+def write(tiles, out, data=None):
     os.makedirs(out, exist_ok=True)
     for name in os.listdir(out):
         if name.endswith(".json") or name == "ids.tsv":
@@ -72,7 +105,9 @@ def write(tiles, out):
         json.dump({"T": TILE, "tiles": keys}, f, separators=(",", ":"))
     with open(os.path.join(out, "ids.tsv"), "w", encoding="utf-8", newline="\n") as f:
         for k in keys:
-            f.write(k + "\t" + ",".join(l[0] for l in tiles[k]) + "\n")
+            ids = [l[0] for l in tiles[k] if data is None or l[0] in data]
+            if ids:
+                f.write(k + "\t" + ",".join(ids) + "\n")
     return size
 
 
@@ -83,10 +118,10 @@ def main():
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     links, _ = read_links(a.nodelink)
-    tiles = build(links, its_ids(a.its) if a.its else None)
-    size = write(tiles, a.out)
+    tiles, data = build(links, its_ids(a.its) if a.its else None)
+    size = write(tiles, a.out, data)
     n = sum(len(v) for v in tiles.values())
-    print(f"국도·지방도 링크 {n:,}개, 칸 {len(tiles)}개 → {a.out} ({size / 1e6:.1f}MB)")
+    print(f"국도·지방도·광역시도 링크 {n:,}개 (자료 있는 것 {len(data):,}), 칸 {len(tiles)}개 → {a.out} ({size / 1e6:.1f}MB)")
 
 
 if __name__ == "__main__":

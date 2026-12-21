@@ -141,15 +141,15 @@ export const exflowNow = () => getJson("w/ex/flow");
 /** 시속 → 등급 (서버 exFlowGrade 와 같은 기준: 70 이상 원활, 40 이상 서행, 그 밑 정체) */
 export const speedGrade = (v) => (!(v > 0) ? 0 : v >= 70 ? 1 : v >= 40 ? 2 : 3);
 
-/** ex_links.json {l: [[링크, 시작 노드, 끝 노드, 폴리라인]]} → [{id, fn, tn, pts, s, n, w, e}] */
+/** ex_links.json {l: [[링크, 시작 노드, 끝 노드, 폴리라인, 시내]]} → [{id, fn, tn, pts, c, s, n, w, e}] (c: 광역시도면 1, road_links 만) */
 export function decodeLinks(json) {
   const out = [];
-  for (const [id, fn, tn, poly] of (json && json.l) || []) {
+  for (const [id, fn, tn, poly, c] of (json && json.l) || []) {
     const pts = decodePolyline(poly, 5);
     if (pts.length < 2) continue;
     let s = 90, n = -90, w = 180, e = -180;
     for (const [la, ln] of pts) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
-    out.push({ id, fn, tn, pts, s, n, w, e });
+    out.push({ id, fn, tn, pts, c: c ? 1 : 0, s, n, w, e });
   }
   return out;
 }
@@ -158,19 +158,32 @@ export function decodeLinks(json) {
  * 링크 속도 → 칠할 선 [{pts, grade}] (box 안만). 자료 없는 링크는 앞뒤로 이어진 링크 중 자료 있는 것의 등급(둘이면 나은 것),
  * 그래도 없으면 그리지 않음 (회색으로 덮지 않음). 같은 등급으로 이어진 링크는 한 선으로 합침.
  */
-export function linkSegments(links, speeds, box, gradeOf = speedGrade) {
+export function linkSegments(links, speeds, box, gradeOf = speedGrade, bridge = 0) {
   if (!speeds || !Object.keys(speeds).length) return [];
-  const own = (l) => gradeOf(speeds[l.id]);
+  const own = (l) => gradeOf(speeds[l.id], l);
   const byFn = new Map(), byTn = new Map();
   for (const l of links) {
     if (l.n < box.s || l.s > box.n || l.e < box.w || l.w > box.e) continue;
     (byFn.get(l.fn) || byFn.set(l.fn, []).get(l.fn)).push(l);
     (byTn.get(l.tn) || byTn.set(l.tn, []).get(l.tn)).push(l);
   }
+  // [bridge] > 0 (국도·지방도): 자료 없는 링크는 앞뒤로 [bridge] 링크 안에 자료 있는 링크가 둘 다 있을 때만 (나은 등급) — 띄엄띄엄 오는 자료를 이음
+  const reach = (l, d, fwd) => {
+    let best = 0;
+    for (const m of (fwd ? byFn.get(l.tn) : byTn.get(l.fn)) || []) {
+      if ((fwd ? m.tn : m.fn) === (fwd ? l.fn : l.tn)) continue;   // 되돌아가는 반대 방향 링크
+      const g = own(m) || (d > 1 ? reach(m, d - 1, fwd) : 0);
+      if (g && (!best || g < best)) best = g;
+    }
+    return best;
+  };
   const grade = new Map();
   for (const ls of byFn.values()) for (const l of ls) {
     let g = own(l);
-    if (!g) {
+    if (!g && bridge) {
+      const a = reach(l, bridge, false), b = a ? reach(l, bridge, true) : 0;
+      g = a && b ? Math.min(a, b) : 0;
+    } else if (!g) {
       const near = [...(byTn.get(l.fn) || []), ...(byFn.get(l.tn) || [])].map(own).filter(Boolean);
       g = near.length ? Math.min(...near) : 0;
     }
@@ -208,9 +221,12 @@ export const ROADFLOW_ZOOM = 11;
 export const ROADFLOW_TILES_MAX = 9;
 /**
  * 국도·지방도 시속 → 등급: 신호·마을 구간이 섞여 고속도로보다 느린 게 보통이라 기준을 낮춤
- * (40 이상 원활 · 20 이상 서행 · 그 밑 정체, 서울시 교통정보 일반도로 30/15 와 고속도로 70/40 사이)
+ * (40 이상 원활 · 20 이상 서행 · 그 밑 정체, 서울시 교통정보 일반도로 30/15 와 고속도로 70/40 사이).
+ * 광역시 시내 큰길(링크 c=1)은 서울시 교통정보 일반도로와 같게 30 · 15
  */
-export const roadGrade = (v) => (!(v > 0) ? 0 : v >= 40 ? 1 : v >= 20 ? 2 : 3);
+export const roadGrade = (v, l) => (!(v > 0) ? 0 : l && l.c ? (v >= 30 ? 1 : v >= 15 ? 2 : 3) : v >= 40 ? 1 : v >= 20 ? 2 : 3);
+/** 국도·지방도 빈 링크를 앞뒤 몇 링크까지 보고 이을지 (pipeline/build_road_links.py BRIDGE_HOPS 와 같게) */
+export const ROAD_BRIDGE = 3;
 export const roadTileKey = (lat, lng, T = 0.5) => `${Math.floor(lng / T)}_${Math.floor(lat / T)}`;
 /** 화면 [box] 에 걸친 칸 열쇠들 (가운데에서 가까운 순, [max] 개까지). [have] 가 있으면 그 안에 있는 칸만 */
 export function roadTilesIn(box, have = null, max = ROADFLOW_TILES_MAX, T = 0.5) {
