@@ -54,6 +54,13 @@ export function shiftRight(p, deg, m) {
   return [p[0] + (m * Math.cos(a)) / 110540, p[1] + (m * Math.sin(a)) / (111320 * Math.cos((p[0] * Math.PI) / 180))];
 }
 /**
+ * 도로 소통 선을 옆으로 비킬 m: 상·하행 선이 겹치지 않게 길 가운데에서 2px 자리가 되도록, 선이 이미 가운데에서 [haveM] 떨어진 만큼 뺌.
+ * 확대하면 0 (선 자료가 이미 제 차로). 예전엔 이미 벌어진 선을 늘 3px 더 밀어 도로 밖에 그렸음 (2026-12-22 사용자 "교통상황이 도로를 벗어나는데")
+ */
+export function flowSide(zoom, haveM, lat = 36.5) {
+  return Math.max(0, Math.round((156543.03 * Math.cos((lat * Math.PI) / 180) / 2 ** zoom) * 2 - haveM));
+}
+/**
  * 선을 진행 방향 오른쪽으로 m 미터 평행 이동 (폰 앱 core/OffsetLine 과 같은 방법). 꼭짓점마다 다르게 하려면 m 에 배열.
  * 꺾이는 점은 양쪽 조각 법선의 평균 방향으로 옮기고, 아주 뾰족한 곳은 2m 까지로 제한
  */

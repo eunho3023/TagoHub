@@ -29,3 +29,11 @@ test("꼭짓점마다 다른 거리로 비키기", () => {
   assert.equal(offsetRight(east, east.map(() => 0)), east);
   assert.ok(MAX_SIDE_M <= 3);
 });
+
+test("소통 선은 확대하면 옆으로 밀지 않고, 멀리서는 상·하행이 겹치지 않을 만큼만", async () => {
+  const { flowSide } = await import("../site/js/sideline.js");
+  assert.equal(flowSide(18, 2), 0);
+  assert.equal(flowSide(17, 2), 0);
+  assert.equal(flowSide(15, 2), 6);      // 길 가운데에서 2px(약 8m) 자리
+  assert.ok(flowSide(12, 2) > 50);
+});

@@ -8,7 +8,7 @@ import { placeFix, trainFixes, ready as editsReady } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
-import { offsetRight } from "./sideline.js";
+import { offsetRight, flowSide } from "./sideline.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { dataBadge, liveKind } from "./databadge.js";
@@ -467,7 +467,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const b = MapView.bounds();
     if (!L("exflow") || !exNow || !(exNow.v || exNow.s) || !exStatic || !b || MapView.zoom() < EXFLOW_ZOOM) return [];
     const z = MapView.zoom();
-    const side = Math.max(1, Math.round(156543.03 * Math.cos((36.5 * Math.PI) / 180) / 2 ** z * 3));
+    const side = flowSide(z, 3);   // 선 자료가 이미 제 차로 (pipeline/lane_side.py)
     const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
     const its = !!exNow.s && Array.isArray(exStatic);
     const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
@@ -481,7 +481,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   /** 국도·지방도 소통 선 (칸마다 따로 이음, 칸 경계에서 선이 끊겨도 색은 같음) */
   function roadflowLines() {
     if (!L("exflow") || !roadKeys.length || MapView.zoom() < ROADFLOW_ZOOM) return [];
-    const side = Math.max(1, Math.round(156543.03 * Math.cos((36.5 * Math.PI) / 180) / 2 ** MapView.zoom() * 3));
+    const side = flowSide(MapView.zoom(), 2);
     const key = roadKeys.map((k) => k + ":" + ((roadNow.get(k) || {}).t || "") + ":" + ((roadShapes.get(k) || []).length)).join(",") + "|" + side;
     if (key !== roadKey) {
       roadKey = key;
@@ -627,9 +627,10 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     lines() {
       const ex = exflowLines().concat(roadflowLines());
       if (!L("traffic") || !visible.length) return ex;
-      // 비키는 거리는 확대 단계로만 정함 (서울 위도에서 3px): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
+      // 비키는 거리는 확대 단계로만 정함 (flowSide): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
       // 수천 개 선을 모두 지우고 새로 그렸음 (map.js 는 꼭짓점이 같은 선만 그대로 둠)
-      const side = Math.max(0.5, Math.round(156543.03 * Math.cos((37.55 * Math.PI) / 180) / 2 ** MapView.zoom() * 3 * 2) / 2);
+      // 서울 링크도 상·하행이 12m 벌어져 있음 (길 가운데에서 6m)
+      const side = flowSide(MapView.zoom(), 6, 37.55);
       const out = [];
       for (const l of visible) {
         const s = speeds.get(l.id), color = s && Date.now() - (s[2] || 0) < SPEED_KEEP_MS ? speedColor(l.div, s[0]) : null;

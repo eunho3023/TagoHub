@@ -23,15 +23,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_incheon_shapes as ic  # noqa: E402
 from build_car_tiles import read_links  # noqa: E402
-from build_walk_tiles import simplify  # noqa: E402
 from build_web_data import encode_polyline, sido_of  # noqa: E402
+from lane_side import LaneSide, read_lanes  # noqa: E402
 
 RANKS = {"103", "104", "105", "106"}
 CITY = "104"
 # 서울 시내 도로는 서울시 교통정보(TOPIS) 층이 따로 칠함 (웹 topis.js SEOUL 과 같은 범위) → 광역시도(104)는 이 안을 뺌
 SEOUL = (37.41, 37.72, 126.76, 127.19)
 BRIDGE_HOPS = 5
-SIMPLIFY_M = 10.0
 TILE = 0.5
 
 
@@ -101,17 +100,37 @@ def stops_sido(db_path):
     return out
 
 
-def build(links, keep_ids=None, where=None, sido=None):
+def poly(side, lid):
+    """링크 → 차로 자리로 옮긴 선 (위경도 점들). 예전엔 10m 까지 줄여 굽은 길에서 선이 길을 벗어났음"""
+    return [ic.grs80_to_wgs84(x, y) for x, y in zip(*side.shape(lid))]
+
+
+def reshape(links, lanes, out):
+    """만들어 둔 [out] 폴더의 링크 목록은 그대로 두고 선 모양만 다시 (국가교통정보센터 응답 없이)"""
+    files = {n: json.load(open(os.path.join(out, n), encoding="utf-8")) for n in os.listdir(out) if n.endswith(".json") and n != "index.json"}
+    side = LaneSide(links, [r[0] for v in files.values() for r in v["l"] if r[0] in links], lanes)
+    size = 0
+    for n, v in files.items():
+        for r in v["l"]:
+            if r[0] in links:
+                r[3] = encode_polyline(poly(side, r[0]), 5)
+        with open(os.path.join(out, n), "w", encoding="utf-8") as f:
+            json.dump(v, f, ensure_ascii=False, separators=(",", ":"))
+        size += os.path.getsize(os.path.join(out, n))
+    return sum(len(v["l"]) for v in files.values()), size
+
+
+def build(links, keep_ids=None, where=None, sido=None, lanes=None):
     """→ ({칸: [[링크, 시작, 끝, 폴리라인, 시내], …]}, 자료 있는 링크 모음).
     [sido] (위도, 경도 → 시도) 를 주면 [where] 에 자료 있는 링크마다 시도를 적음"""
     cand = {lid: v for lid, v in links.items() if v[3] in RANKS and not v[4]}
     data = set(cand) if keep_ids is None else {k for k in cand if k in keep_ids}
     use = data | (bridges(cand, data) if keep_ids is not None else set())
     tiles = {}
+    side = LaneSide(links, use, lanes or {})
     for lid in use:
-        fn, tn, spd, rank, conn, name, xs, ys = cand[lid]
-        keep = simplify(xs, ys, SIMPLIFY_M)
-        pts = [ic.grs80_to_wgs84(xs[k], ys[k]) for k in keep]
+        fn, tn, rank = cand[lid][0], cand[lid][1], cand[lid][3]
+        pts = poly(side, lid)
         mid = pts[len(pts) // 2]
         if rank == CITY and SEOUL[0] < mid[0] < SEOUL[1] and SEOUL[2] < mid[1] < SEOUL[3]:
             continue
@@ -172,10 +191,16 @@ def main():
     ap.add_argument("--its", help="국가교통정보센터 소통 전국 응답 (속도 있는 링크만 남김)")
     ap.add_argument("--out", required=True)
     ap.add_argument("--stops", help="버스 정류장 DB (주면 index.json 에 칸·시도별 링크 수, 시도별 점검용)")
+    ap.add_argument("--reshape", action="store_true", help="--out 의 링크 목록은 그대로, 선 모양만 다시")
     a = ap.parse_args()
     links, _ = read_links(a.nodelink)
+    lanes = read_lanes(a.nodelink)
+    if a.reshape:
+        n, size = reshape(links, lanes, a.out)
+        print(f"선 모양만 다시: 링크 {n:,}개 → {a.out} ({size / 1e6:.1f}MB)")
+        return
     where = {}
-    tiles, data = build(links, its_ids(a.its) if a.its else None, where, NearestSido(stops_sido(a.stops)) if a.stops else None)
+    tiles, data = build(links, its_ids(a.its) if a.its else None, where, NearestSido(stops_sido(a.stops)) if a.stops else None, lanes)
     size = write(tiles, a.out, data, where)
     n = sum(len(v) for v in tiles.values())
     print(f"국도·지방도·광역시도 링크 {n:,}개 (자료 있는 것 {len(data):,}), 칸 {len(tiles)}개 → {a.out} ({size / 1e6:.1f}MB)")

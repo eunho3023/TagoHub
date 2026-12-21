@@ -19,11 +19,10 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_incheon_shapes as ic  # noqa: E402
 from build_car_tiles import read_links  # noqa: E402
-from build_walk_tiles import simplify  # noqa: E402
 from build_web_data import encode_polyline  # noqa: E402
+from lane_side import LaneSide, read_lanes  # noqa: E402
 
 RANKS = {"101", "102"}
-SIMPLIFY_M = 8.0
 # 링크 가운데에서 이 거리 안, 진행 방향이 이만큼 맞는(코사인) 검지기만
 VDS_NEAR_M = 1500.0
 VDS_COS = 0.5
@@ -77,18 +76,17 @@ def nearest_vds(pts, heads, grid, cell=VDS_NEAR_M):
     return best
 
 
-def build(links, vds=None):
+def build(links, vds=None, lanes=None):
     heads = vds_heading(vds) if vds else {}
     grid = {}
     for k, (x, y, _, _) in heads.items():
         grid.setdefault((int(x // VDS_NEAR_M), int(y // VDS_NEAR_M)), []).append(k)
     out = []
-    for lid, (fn, tn, spd, rank, conn, name, xs, ys) in links.items():
-        if rank not in RANKS or conn:
-            continue
-        keep = simplify(xs, ys, SIMPLIFY_M)
-        pts = [ic.grs80_to_wgs84(xs[k], ys[k]) for k in keep]
-        row = [lid, fn, tn, encode_polyline(pts, 5)]
+    use = [k for k, v in links.items() if v[3] in RANKS and not v[4]]
+    side = LaneSide(links, use, lanes or {})
+    for lid in use:
+        pts = [ic.grs80_to_wgs84(x, y) for x, y in zip(*side.shape(lid))]
+        row = [lid, links[lid][0], links[lid][1], encode_polyline(pts, 5)]
         if heads:
             row.append(nearest_vds(pts, heads, grid))
         out.append(row)
@@ -107,7 +105,7 @@ def main():
     if a.vds and os.path.exists(a.vds):
         with open(a.vds, encoding="utf-8") as f:
             vds = {k: (float(v[0]), float(v[1])) for k, v in json.load(f).items()}
-    data = build(links, vds)
+    data = build(links, vds, read_lanes(a.nodelink))
     if vds:
         n = sum(1 for r in data["l"] if len(r) > 4 and r[4])
         print(f"검지기를 붙인 링크 {n:,}개 / {len(data['l']):,}")
