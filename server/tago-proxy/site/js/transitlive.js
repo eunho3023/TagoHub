@@ -45,7 +45,8 @@ export function waitText(s, now = Date.now()) {
   if (s.sched != null) return `${hhmm(s.sched)} 출발 (시간표)`;
   if (s.live) {
     // 받은 뒤 지난 만큼 줄여 보여 줌. 2분 넘게 지났으면 몇 분 전 자료인지 함께 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 숫자 그대로 멈춰 있었음)
-    const gone = s.live.at ? Math.max(0, (now - s.live.at) / 1000) : 0;
+    // 지난 시간은 초 단위로 내림 (받자마자 그리면 몇 밀리초 지나 9분이 8분으로 보이던 것)
+    const gone = s.live.at ? Math.max(0, Math.floor((now - s.live.at) / 1000)) : 0;
     const m = Math.floor((s.live.sec - gone) / 60);
     if (gone > STALE_SEC) return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` (${Math.floor(gone / 60)}분 전 실시간 자료)`;
     return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
