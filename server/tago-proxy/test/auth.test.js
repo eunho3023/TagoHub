@@ -153,7 +153,22 @@ test("로그인 실패 10번이면 15분 막힘, 아이디 찾기는 주소마�
   await call(env, fb, "register", { idToken: await fb.token({ sub: "U1", email: "me@x.com" }), username: "eunho" });
   for (let i = 0; i < 10; i++) assert.equal((await call(env, fb, "login", { username: "eunho", password: "bad" }))[0], 401);
   assert.equal((await call(env, fb, "login", { username: "eunho", password: "secret12" }))[0], 429);
+  // 남이 틀려도 다른 주소의 진짜 주인은 로그인됨
+  assert.equal((await call(env, fb, "login", { username: "eunho", password: "secret12" }, "5.5.5.5"))[0], 200);
   for (let i = 0; i < 30; i++) assert.equal((await call(env, fb, "find", { email: "a@b.co" }, "9.9.9.9"))[0], 200);
   assert.equal((await call(env, fb, "find", { email: "a@b.co" }, "9.9.9.9"))[0], 429);
   assert.equal((await call(env, fb, "find", { email: "a@b.co" }, "8.8.8.8"))[0], 200);
+});
+
+test("주소 하나에서 여러 아이디로 30번 틀리면 그 주소 로그인 막힘, 아이디 확인은 주소마다 120번", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  fb.passwords.set("me@x.com", "secret12");
+  await call(env, fb, "register", { idToken: await fb.token({ sub: "U1", email: "me@x.com" }), username: "eunho" });
+  for (let i = 0; i < 30; i++) assert.equal((await call(env, fb, "login", { username: "user" + i, password: "bad" }, "7.7.7.7"))[0], 401);
+  assert.equal((await call(env, fb, "login", { username: "eunho", password: "secret12" }, "7.7.7.7"))[0], 429);
+  assert.equal((await call(env, fb, "login", { username: "eunho", password: "secret12" }, "6.6.6.6"))[0], 200);
+  for (let i = 0; i < 120; i++) assert.equal((await call(env, fb, "check", { username: "name" + i }, "4.4.4.4"))[0], 200);
+  assert.equal((await call(env, fb, "check", { username: "name999" }, "4.4.4.4"))[0], 429);
+  assert.equal((await call(env, fb, "check", { username: "name999" }, "3.3.3.3"))[0], 200);
 });
