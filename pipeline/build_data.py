@@ -681,7 +681,7 @@ STATIC_TIMES = HERE / "static_times"   # 자동으로 못 받는 지자체 첫�
 
 
 def gtfs_info(path):
-    """옮겨 둔 GTFS 노선별 첫차·막차 CSV(노선id,도시,평일첫차,평일막차) → {노선 id: (첫차, 막차, None)}"""
+    """옮겨 둔 노선 id 별 첫차·막차 CSV(노선id,[도시,]평일첫차,평일막차) → {노선 id: (첫차, 막차, None)} (GTFS·울산)"""
     import csv
     try:
         with open(path, encoding="utf-8") as f:
@@ -706,7 +706,7 @@ def static_city_info(db, prefix, path, city=None):
 
 
 def fill_city_times(db_path):
-    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송·곡성·무안 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
+    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송·곡성·무안·원주·영암·함평·제주·울산 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
     db = sqlite3.connect(db_path)
     geoje_ids = [rid[3:] for (rid,) in db.execute("SELECT r.id FROM routes r LEFT JOIN route_info i ON i.id = r.id WHERE r.id LIKE 'GJB%' AND r.city = '38090' "
                                                      "AND (i.id IS NULL OR (i.first IS NULL AND i.last IS NULL))")]
@@ -730,6 +730,14 @@ def fill_city_times(db_path):
         # 담양·화순 군 버스정보 노선 상세 (못 받으면 옮겨 둔 사본 static_times/damyang.csv·hwasun.csv)
         **{c: fill_route_info(db, county_info(db, c, county_bis_times(fetch_county_bis(base)) or static_times(STATIC_TIMES / f)))
            for c, base, f in (("담양", COUNTY_BIS["담양"], "damyang.csv"), ("화순", COUNTY_BIS["화순"], "hwasun.csv"))},
+        # 원주시 교통정보센터 시간표(평일), 영암군 누리집 농어촌버스 운행계통, 함평군 누리집 100번 표·함평군 버스정보 500번,
+        # 제주 버스정보 누리집 노선별 시간표 (static_times/README.md)
+        "원주": fill_route_info(db, static_city_info(db, "WJB", STATIC_TIMES / "wonju.csv", "32020")),
+        "영암": fill_route_info(db, static_city_info(db, "MPB", STATIC_TIMES / "yeongam.csv", "36410")),
+        "함평": fill_route_info(db, static_city_info(db, "HPB", STATIC_TIMES / "hampyeong.csv", "36430")),
+        "제주": fill_route_info(db, static_city_info(db, "JEB", STATIC_TIMES / "jeju.csv", "39")),
+        # 울산 교통정보센터 배차시간표 (노선 id 가 TAGO 와 같아 id 로 맞춤)
+        "울산": fill_route_info(db, gtfs_info(STATIC_TIMES / "ulsan.csv")),
         # 마지막: 위 자료에도 없으면 국가교통DB 전국 GTFS 시간표 (GTFS 가 잘 맞는 39개 시군만, pipeline/gtfs_times.py)
         "GTFS": fill_route_info(db, gtfs_info(STATIC_TIMES / "gtfs_routes.csv")),
     }
