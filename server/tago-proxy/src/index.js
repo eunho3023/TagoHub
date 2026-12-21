@@ -19,6 +19,7 @@ import { handleNotices } from "./notices.js";
 import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
 import { MEM_LIMIT } from "./memlimit.js";
+import { coverageStep, handleCoverage } from "./coverage.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
 import { noteUse, useReport } from "./usage.js";
@@ -45,7 +46,13 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   // 버스 위치 모으기·노선 모양 만들기도 중계를 거침: 바로 물어서 실패가 성공보다 많았음 (2026-11-23 bad 250, hits 240)
   await pollCron(env, viaRelay).catch(() => null);
   await shapeCron(env, viaRelay).catch(() => null);
-  return { poll: true, shape: true };
+  // 시도별 자료 점검: 국도·지방도 소통 한 칸 (src/coverage.js, 바깥 요청 1번)
+  const cov = await coverageStep(env, async (t) => {
+    const r = await roadFlowWeb(new URL("https://x/w/its/roadflow?tile=" + t), env, { waitUntil: (p) => p && p.catch && p.catch(() => 0) });
+    if (!r.ok) return null;
+    return { s: (await r.json()).s, pending: r.headers.get("X-Relay-Pending") === "1" };
+  }, now).catch(() => null);
+  return { poll: true, shape: true, cov };
 }
 
 /** 두 글자가 같은지 (걸린 시간으로 맞힐 수 없게 끝까지 비교) */
@@ -184,6 +191,7 @@ async function web(request, url, env, ctx) {
   if (url.pathname === "/w/batch") return webBatch(request, url, env, ctx);
   // 자료 제공처 연결 상태 (src/health.js, 30분마다 확인한 기록)
   if (url.pathname === "/w/health") return handleHealth(env);
+  if (url.pathname === "/w/coverage") return handleCoverage(env);
   if (env.WEB_LIMIT && (url.pathname.startsWith("/w/shape/") || url.pathname.startsWith("/w/log/") || url.pathname.startsWith("/w/poll/") || url.pathname.startsWith("/w/gps/") || url.pathname.startsWith("/w/topis/"))) {
     // 서울 교통은 화면 하나에 작은 요청을 30~40개씩 한꺼번에 보내서, 다른 기능(노선 모양 등)과 한도를 나누지 않게 따로 셈
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
@@ -540,7 +548,7 @@ async function roadFlowWeb(url, env, ctx) {
     if (!r.ok) throw new Error("HTTP " + r.status);
     const body = await r.text();
     const pending = r.headers.get("X-Relay-Pending") === "1";
-    const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": `public, max-age=${pending ? 20 : 120}`, "X-Cache": "MISS" } });
+    const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": `public, max-age=${pending ? 20 : 120}`, "X-Cache": "MISS", ...(pending ? { "X-Relay-Pending": "1" } : {}) } });
     if (!pending) ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch {

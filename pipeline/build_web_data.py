@@ -36,6 +36,49 @@ SKIP_FILES = {"bus_stops.db"}
 MAX_FILE = 25 * 1024 * 1024
 
 
+# TAGO 도시코드 앞 두 자리 → 시도 (시도별 자료 점검, 서버 /w/coverage · 웹 설정 "시도별 자료")
+SIDO = {"11": "서울", "21": "부산", "22": "대구", "23": "인천", "24": "광주", "25": "대전", "26": "울산", "12": "세종",
+        "31": "경기", "32": "강원", "33": "충북", "34": "충남", "35": "전북", "36": "전남", "37": "경북", "38": "경남", "39": "제주"}
+
+
+def sido_of(city, alias=None) -> str:
+    """도시코드(교통안전공단 TS… 이면 대응표로 TAGO 코드) → 시도 이름, 모르면 """""
+    c = str((alias or {}).get(city, city) or "")
+    return SIDO.get(c[:2], "") if c[:2].isdigit() else ""
+
+
+def sido_summary(db, tables, gone, shape_ids) -> dict:
+    """시도마다 {stops: 보이는 정류장, routes: 노선, seq: 정류장 순서 있는 노선, times: 첫차·막차(또는 요일 시간표) 있는 노선,
+    shape: 실제 도로 경로 있는 노선, realtime: 실시간 위치 받는 노선, gbis: 경기 버스정보 노선(정류장 순서는 서버가 실시간으로)}"""
+    alias = dict(db.execute("SELECT code, tago FROM city_alias")) if "city_alias" in tables else {}
+    out = {n: {"stops": 0, "routes": 0, "seq": 0, "times": 0, "shape": 0, "realtime": 0, "gbis": 0} for n in SIDO.values()}
+    for sid, city in db.execute("SELECT id, city FROM stops"):
+        n = sido_of(city, alias)
+        if n and sid not in gone:
+            out[n]["stops"] += 1
+    seq = {r for r, c in db.execute("SELECT route_id, count(*) FROM route_stops GROUP BY route_id") if c >= 2}
+    timed = set()
+    if "route_info" in tables:
+        timed |= {r for r, f, l in db.execute("SELECT id, first, last FROM route_info") if f or l}
+    if "route_schedule" in tables:
+        timed |= {r for (r,) in db.execute("SELECT DISTINCT id FROM route_schedule")}
+    for rid, city, rt in db.execute("SELECT id, city, realtime FROM routes"):
+        n = sido_of(city, alias)
+        if not n:
+            continue
+        o = out[n]
+        o["routes"] += 1
+        o["seq"] += rid in seq
+        o["times"] += rid in timed
+        o["shape"] += rid in shape_ids
+        o["realtime"] += bool(rt)
+    if "gbis_routes" in tables:
+        for (rid,) in db.execute("SELECT id FROM gbis_routes"):
+            out["경기"]["gbis"] += 1
+            out["경기"]["shape"] += rid in shape_ids
+    return out
+
+
 def bucket(route_id: str) -> int:
     h = 0x811C9DC5
     for b in route_id.encode("utf-8"):
@@ -280,6 +323,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         shapes[bucket(rid)].setdefault(rid, encode_polyline(pts))
     for b, g in shapes.items():
         dump(out / "shapes" / f"{b}.json", g)
+    sido = sido_summary(db, tables, gone, {rid for g in shapes.values() for rid in g})
     cities = {c: n for c, n in db.execute("SELECT code, name FROM cities")}
     # 교통안전공단 정류장(TS… 시군) → TAGO 도시코드 대응표 (앱 StopDb.tagoCity 와 같음)
     alias = {c: t for c, t in db.execute("SELECT code, tago FROM city_alias")} if "city_alias" in tables else {}
@@ -312,7 +356,9 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 "spots": len(set(spot.values())),
                 "routeBuckets": len(groups), "files": copied, "buckets": BUCKETS,
                 # 지난주 DB 와 견준 지역별 노선 바뀜 (build_data.route_changes) → 서버 /w/health
-                "routeChanges": changes}
+                "routeChanges": changes,
+                # 시도별 정류장·노선·시간표·경로 수 (sido_summary) → 서버 /w/coverage
+                "sido": sido}
     dump(out / "manifest.json", manifest)
     total = sum(1 for _ in out.rglob("*") if _.is_file())
     if total > 19000:

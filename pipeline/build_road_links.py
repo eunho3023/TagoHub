@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_incheon_shapes as ic  # noqa: E402
 from build_car_tiles import read_links  # noqa: E402
 from build_walk_tiles import simplify  # noqa: E402
-from build_web_data import encode_polyline  # noqa: E402
+from build_web_data import encode_polyline, sido_of  # noqa: E402
 
 RANKS = {"103", "104", "105", "106"}
 CITY = "104"
@@ -63,8 +63,47 @@ def bridges(cand, data, hops=BRIDGE_HOPS):
     return {k for k, v in cand.items() if k not in data and v[3] != CITY and walk(k, hops, False) and walk(k, hops, True)}
 
 
-def build(links, keep_ids=None):
-    """→ ({칸: [[링크, 시작, 끝, 폴리라인, 시내], …]}, 자료 있는 링크 모음)"""
+class NearestSido:
+    """정류장 위치로 가장 가까운 정류장의 시도 (링크가 어느 시도에 있는지, 시도별 점검용). 0.05° 칸으로 찾음"""
+    G = 0.05
+
+    def __init__(self, stops):
+        self.grid = {}
+        for lat, lng, sido in stops:
+            if sido:
+                self.grid.setdefault((int(lat / self.G), int(lng / self.G)), []).append((lat, lng, sido))
+
+    def __call__(self, lat, lng):
+        gy, gx = int(lat / self.G), int(lng / self.G)
+        for r in range(0, 8):
+            best = None
+            for dy in range(-r, r + 1):
+                for dx in range(-r, r + 1):
+                    if max(abs(dy), abs(dx)) != r:
+                        continue
+                    for y, x, n in self.grid.get((gy + dy, gx + dx), ()):
+                        d = (y - lat) ** 2 + ((x - lng) * 0.8) ** 2
+                        if best is None or d < best[0]:
+                            best = (d, n)
+            if best:
+                return best[1]
+        return ""
+
+
+def stops_sido(db_path):
+    """버스 정류장 DB → [(위도, 경도, 시도)]"""
+    import sqlite3
+    c = sqlite3.connect(db_path)
+    tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    alias = dict(c.execute("SELECT code, tago FROM city_alias")) if "city_alias" in tables else {}
+    out = [(lat, lng, sido_of(city, alias)) for lat, lng, city in c.execute("SELECT lat, lng, city FROM stops") if lat and lng]
+    c.close()
+    return out
+
+
+def build(links, keep_ids=None, where=None, sido=None):
+    """→ ({칸: [[링크, 시작, 끝, 폴리라인, 시내], …]}, 자료 있는 링크 모음).
+    [sido] (위도, 경도 → 시도) 를 주면 [where] 에 자료 있는 링크마다 시도를 적음"""
     cand = {lid: v for lid, v in links.items() if v[3] in RANKS and not v[4]}
     data = set(cand) if keep_ids is None else {k for k in cand if k in keep_ids}
     use = data | (bridges(cand, data) if keep_ids is not None else set())
@@ -77,6 +116,8 @@ def build(links, keep_ids=None):
         if rank == CITY and SEOUL[0] < mid[0] < SEOUL[1] and SEOUL[2] < mid[1] < SEOUL[3]:
             continue
         tiles.setdefault(tile_of(mid[0], mid[1]), []).append([lid, fn, tn, encode_polyline(pts, 5), 1 if rank == CITY else 0])
+        if sido is not None and where is not None and lid in data:
+            where[lid] = sido(mid[0], mid[1])
     for v in tiles.values():
         v.sort()
     return tiles, data
@@ -89,7 +130,18 @@ def its_ids(path):
     return {str(it.get("linkId")) for it in items if it.get("linkId")}
 
 
-def write(tiles, out, data=None):
+def sido_counts(tiles, data, where):
+    """칸마다 자료 있는 링크 수를 시도별로 {칸: {시도: 수}} (서버 /w/coverage 가 칸별 수신률을 시도로 모음)"""
+    out = {}
+    for k, rows in tiles.items():
+        for l in rows:
+            if data is None or l[0] in data:
+                n = where.get(l[0]) or "?"
+                out.setdefault(k, {})[n] = out.get(k, {}).get(n, 0) + 1
+    return out
+
+
+def write(tiles, out, data=None, where=None):
     os.makedirs(out, exist_ok=True)
     for name in os.listdir(out):
         if name.endswith(".json") or name == "ids.tsv":
@@ -102,7 +154,10 @@ def write(tiles, out, data=None):
             json.dump({"l": tiles[k]}, f, ensure_ascii=False, separators=(",", ":"))
         size += os.path.getsize(p)
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
-        json.dump({"T": TILE, "tiles": keys}, f, separators=(",", ":"))
+        idx = {"T": TILE, "tiles": keys}
+        if where:
+            idx["n"] = sido_counts(tiles, data, where)
+        json.dump(idx, f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(out, "ids.tsv"), "w", encoding="utf-8", newline="\n") as f:
         for k in keys:
             ids = [l[0] for l in tiles[k] if data is None or l[0] in data]
@@ -116,10 +171,12 @@ def main():
     ap.add_argument("--nodelink", required=True)
     ap.add_argument("--its", help="국가교통정보센터 소통 전국 응답 (속도 있는 링크만 남김)")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--stops", help="버스 정류장 DB (주면 index.json 에 칸·시도별 링크 수, 시도별 점검용)")
     a = ap.parse_args()
     links, _ = read_links(a.nodelink)
-    tiles, data = build(links, its_ids(a.its) if a.its else None)
-    size = write(tiles, a.out, data)
+    where = {}
+    tiles, data = build(links, its_ids(a.its) if a.its else None, where, NearestSido(stops_sido(a.stops)) if a.stops else None)
+    size = write(tiles, a.out, data, where)
     n = sum(len(v) for v in tiles.values())
     print(f"국도·지방도·광역시도 링크 {n:,}개 (자료 있는 것 {len(data):,}), 칸 {len(tiles)}개 → {a.out} ({size / 1e6:.1f}MB)")
 
