@@ -904,6 +904,14 @@ def test_county_bis_times():
     g = bd.gtfs_info(bd.STATIC_TIMES / "gtfs_routes.csv")
     assert len(g) >= 5000 and all(len(f) == 5 and len(l) == 5 and f[2] == ":" and gap is None for f, l, gap in g.values())
     assert bd.gtfs_info("없는 파일.csv") == {}
+    # 원주·영암·함평·제주(번호로)와 울산(노선 id 로) 옮겨 둔 시간표
+    wj, ya, hp, je = (bd.static_times(bd.STATIC_TIMES / f) for f in ("wonju.csv", "yeongam.csv", "hampyeong.csv", "jeju.csv"))
+    assert len(wj) >= 55 and wj["2"] == ("06:00", "20:45") and "7(공영)" in wj and not any("(" in k and "공영" not in k for k in wj)
+    assert len(ya) >= 60 and ya["101"] == ("05:40", "21:20") and set(hp) == {"100", "500"}
+    assert je["3001"] == ("22:00", "00:25") and "900" in je   # 심야버스는 자정 넘어 막차
+    us = bd.gtfs_info(bd.STATIC_TIMES / "ulsan.csv")
+    assert len(us) >= 40 and all(k.startswith("USB") for k in us)
+    assert all(len(f) == 5 and f[2] == ":" for f, l in [*wj.values(), *ya.values(), *hp.values(), *je.values()])
 
 
 def test_add_route_only_stops():
