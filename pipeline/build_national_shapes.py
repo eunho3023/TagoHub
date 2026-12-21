@@ -326,12 +326,88 @@ def far_line(a, b, roads):
     return [a] + seg + [b] if seg else None
 
 
-def route_line(stops, roads, extra=None):
+# ── 전주 시내버스 공식 길 빌려 쓰기 (2026-12-22) ──
+# 임실 201~203번처럼 전주 시내로 들어오는 이웃 시군 버스는 정류장 사이를 가장 짧은 도로로 이어서, 병무청 → 동부시장을
+# 큰길(기린대로 → 충경로) 대신 골목으로 그렸음. 같은 두 정류장을 잇따라 서는 전주 노선이 있으면 그 공식 길 조각을 씀
+KNOWN_STOP_M = 30.0    # 같은 정류장으로 보는 거리 (길 건너편 정류장은 순서가 달라 짝이 안 맞음)
+KNOWN_LINE_M = 45.0    # 정류장이 공식 길에서 이보다 멀면 그 구간은 안 씀
+KNOWN_LIMITS = (1.6, 150.0)   # 조각 길이는 직선의 1.6배+150m 까지 (공식 그림이 엉뚱하게 도는 곳은 안 씀)
+
+
+def stop_places(stops, line):
+    """정류장마다 촘촘한 선 line 에서 지나는 자리(점 번호). 차례가 뒤로 가지 않으면서 정류장과의 거리 제곱 합이 가장 작게.
+    같은 길을 갔다 돌아와도 제 방향 자리를 고름. KNOWN_LINE_M 안에 자리가 없는 정류장은 None"""
+    best, back = [(0.0, -1, None)], []     # best: (지금까지 합, 점 번호, 바로 앞 후보) — 점 번호 차례, 합은 줄어듦
+    for si, p in enumerate(stops):
+        near = [ic.meters(p, q) for q in line]
+        cand = [i for i, d in enumerate(near) if d <= KNOWN_LINE_M and (i == 0 or d <= near[i - 1]) and (i + 1 == len(near) or d < near[i + 1])]
+        now = []
+        for i in cand:
+            prev = [b for b in best if b[1] <= i]
+            if prev:
+                b = min(prev, key=lambda t: t[0])
+                back.append((i, si, b[2]))
+                now.append((b[0] + near[i] ** 2, i, len(back) - 1))
+        if now:
+            best = now
+    out = [None] * len(stops)
+    k = min(best, key=lambda t: t[0])[2]
+    while k is not None:
+        i, si, k = back[k]
+        out[si] = i
+    return out
+
+
+class KnownLines:
+    """전주 노선의 공식 길을 잇따른 정류장 짝마다 잘라 둔 것. between(a, b): 그 두 정류장 사이 공식 길, 없으면 None"""
+
+    CELL = 0.0005   # 약 50m (KNOWN_STOP_M 보다 크게)
+
+    def __init__(self, routes, lines):
+        """routes {노선 id: [정류장 (위도, 경도)...]}, lines {노선 id: [(위도, 경도)...]}"""
+        self.at, self.segs = {}, {}
+        for rid, line in sorted(lines.items()):
+            stops = routes.get(rid)
+            if not stops or len(line) < 2:
+                continue
+            d = dense(line)
+            where = stop_places(stops, d)
+            for a, b, i, j in zip(stops, stops[1:], where, where[1:]):
+                if i is None or j is None or j <= i:
+                    continue
+                seg = d[i:j + 1]
+                straight = ic.meters(a, b)
+                if sum(ic.meters(p, q) for p, q in zip(seg, seg[1:])) > straight * KNOWN_LIMITS[0] + KNOWN_LIMITS[1]:
+                    continue
+                self.segs.setdefault((a, b), []).append(seg)
+        for a, b in self.segs:
+            for p in (a, b):
+                self.at.setdefault((int(p[0] / self.CELL), int(p[1] / self.CELL)), set()).add(p)
+        # 같은 짝을 지나는 노선이 여럿이면 길이가 가운데인 것 (한 노선만 엉뚱하게 도는 그림을 피함)
+        for k, v in self.segs.items():
+            v.sort(key=lambda g: sum(ic.meters(p, q) for p, q in zip(g, g[1:])))
+            self.segs[k] = simplify(v[(len(v) - 1) // 2], 1.0)
+
+    def _near(self, p):
+        y, x = int(p[0] / self.CELL), int(p[1] / self.CELL)
+        got = [(ic.meters(p, q), q) for dy in (-1, 0, 1) for dx in (-1, 0, 1) for q in self.at.get((y + dy, x + dx), ())]
+        return sorted(t for t in got if t[0] <= KNOWN_STOP_M)
+
+    def between(self, a, b):
+        near_b = self._near(b)
+        got = [(da + db, self.segs[(p, q)]) for da, p in self._near(a) for db, q in near_b if (p, q) in self.segs] if near_b else []
+        return list(min(got, key=lambda t: t[0])[1]) if got else None
+
+
+def route_line(stops, roads, extra=None, known=None):
     """정류장 차례대로 도로로 이은 선, 도로로 이은 칸의 몫, 도로를 못 찾아 직선으로 남은 가장 긴 도로 밖 길이(m) (build_daegu_shapes.route_line 과 같은 모양).
-    extra(도로중심선): 표준노드링크로 못 이은 정류장 사이만 이것으로 (도로 밖 길이도 촘촘한 이것으로 잼)"""
+    extra(도로중심선): 표준노드링크로 못 이은 정류장 사이만 이것으로 (도로 밖 길이도 촘촘한 이것으로 잼).
+    known(KnownLines): 전주 공식 길이 있는 정류장 사이는 도로를 찾지 않고 그 길 그대로"""
     pts, matched, gap = [], 0, 0.0
     for a, b in zip(stops, stops[1:]):
-        seg = pair_line(a, b, roads) if ic.meters(a, b) > 30 else [a, b]
+        seg = known.between(a, b) if known is not None else None
+        if not seg:
+            seg = pair_line(a, b, roads) if ic.meters(a, b) > 30 else [a, b]
         if not seg and extra is not None:
             seg = pair_line(a, b, extra)
         if not seg:
@@ -647,6 +723,21 @@ def main(argv=None):
         out.flush()
         mark.flush()
         ok += len(carried)
+        # 전주 공식 길을 먼저: 전주 시내로 들어오는 이웃 시군 노선이 그 길을 빌려 씀 (known)
+        jj = {ln.split("\t", 1)[0]: ln for ln in carried if ln.startswith("JUB")}
+        if JEONJU_DONE not in done:
+            if not a.only or "전주" in a.only.split(","):
+                jj = jeonju_lines(net, centers, a.db, a.jeonju_key, prev, log=lambda m: print(m, flush=True))
+                for ln in jj.values():
+                    out.write(ln + "\n")
+                ok += len(jj)
+                out.flush()
+                mark.write(JEONJU_DONE + "\n")
+                mark.flush()
+            else:
+                jj = {rid: ln for rid, ln in prev.items() if rid.startswith("JUB")}   # 다른 지역만 만들 때는 지난 전주 길
+        known = KnownLines(jeonju_stops(a.db), {rid: line_points(ln) for rid, ln in jj.items()})
+        print(f"전주 공식 길: 노선 {len(jj)}개에서 정류장 사이 {len(known.segs)}칸 (이웃 시군 노선이 빌려 씀)", flush=True)
         for reg, routes in sorted(groups.items(), key=lambda t: -len(t[1])):
             if reg in done:
                 continue
@@ -659,7 +750,7 @@ def main(argv=None):
                 if len(stops) < 2:
                     continue
                 tried += 1
-                line, share, gap = route_line(stops, roads, extra)
+                line, share, gap = route_line(stops, roads, extra, known)
                 if accept(line, share, gap, stops):
                     out.write(ic.tsv_line(rid, simplify(line)) + "\n")
                     got += 1
@@ -675,14 +766,6 @@ def main(argv=None):
             del roads, extra
             gc.collect()
             print(f"{reg}: 노선 {len(routes)}개 중 {got}개 (도로 {n_roads}개, 중심선 {n_extra}개, {time.time() - t1:.0f}초)", flush=True)
-        if (not a.only or "전주" in a.only.split(",")) and JEONJU_DONE not in done:
-            jj = jeonju_lines(net, centers, a.db, a.jeonju_key, prev, log=lambda m: print(m, flush=True))
-            for ln in jj.values():
-                out.write(ln + "\n")
-            ok += len(jj)
-            out.flush()
-            mark.write(JEONJU_DONE + "\n")
-            mark.flush()
     print(f"전국 노선 길: {tried}개 중 저장 {ok}개 (그중 지난 길 그대로 {kept}개) → {a.out}", flush=True)
     return 0
 
