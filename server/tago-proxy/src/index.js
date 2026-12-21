@@ -18,6 +18,7 @@ import { handleTimefix } from "./timefix.js";
 import { handleNotices } from "./notices.js";
 import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
+import { MEM_LIMIT } from "./memlimit.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
 import { noteUse, useReport } from "./usage.js";
@@ -60,6 +61,8 @@ export default {
     // D1 읽은 줄 수 세기 (src/d1count.js → /w/health "서버 저장소 오늘 읽기")
     const rawDb = env && env.DB;
     if (rawDb && !rawDb.__counted) env = { ...env, DB: countingDb(rawDb) };
+    // Pages 에는 Rate Limiting 바인딩이 없음 → 메모리 한도로 (src/memlimit.js)
+    if (env && !env.WEB_LIMIT) env = { ...env, WEB_LIMIT: MEM_LIMIT };
     try {
       return await route(request, env, ctx);
     } catch (e) {
