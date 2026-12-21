@@ -11,6 +11,7 @@ import { decodePolyline } from "./busdata.js";
 import { offsetRight } from "./sideline.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
+import { dataBadge, liveKind } from "./databadge.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, CARD_KINDS, placeDots, placesIn } from "./amenity.js";
 import { CHIP_KEYS, chipsHtml, chipZoom, chipName, ChipResults, CHIP_LIST_MAX, CHIP_LABEL_MAX } from "./chips.js";
@@ -204,7 +205,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const L = (k) => (moved.has(k) ? chip === k : k !== "bd" && !CARD_ONLY.has(k) && !!layers[k]);
   const anyOn = () => !!chip || list.some(([k]) => L(k));
   let on = anyOn();
-  let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, parks = [], parkSeq = 0;
+  let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, bikeGot = 0, parks = [], parkSeq = 0;
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
@@ -319,7 +320,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     // 공영자전거(서울 따릉이 + 대전·세종·창원 등): 서울 밖도 있음. 서버가 1분 저장하므로 1분마다
     if (L("bike") && MapView.zoom() >= BIKE_ZOOM && now - bikeAt > 60000) {
       bikeAt = now;
-      getJson("w/topis/bike").then((v) => { bikes = Array.isArray(v) ? v : []; if (alive) onChange(); }).catch(() => { bikeAt = 0; });
+      getJson("w/topis/bike").then((v) => { bikes = Array.isArray(v) ? v : []; bikeGot = Date.now(); if (alive) onChange(); }).catch(() => { bikeAt = 0; });
     }
     // 주차장: 고정 자료라 칸마다 한 번만 받음. 지도를 옮기는 사이 먼저 물은 것이 늦게 오면 버림 (마지막에 물은 것만)
     if (L("park") && b && MapView.zoom() >= PARKING_ZOOM) {
@@ -782,7 +783,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         const x = bikes.find((v) => "bike:" + v.id === id);
         if (!x) return null;
         const now = x.bikes == null ? "실시간 대수 없음" : `대여 가능 ${x.bikes}대`;
-        return `<div><b>${esc(x.name)}</b><small>${now}${x.racks > 0 ? " · 거치대 " + x.racks : ""}</small>${x.info ? `<small>${esc(x.info)}</small>` : ""}</div>`;
+        // 대수는 실시간: 받은 때를 배지로 (2026-12-21 "몇 분 전 자료" 점검, 서버가 1분 저장)
+        const badge = x.bikes != null && bikeGot ? dataBadge(liveKind(bikeGot), bikeGot) + " " : "";
+        return `<div><b>${esc(x.name)}</b><small>${badge}${now}${x.racks > 0 ? " · 거치대 " + x.racks : ""}</small>${x.info ? `<small>${esc(x.info)}</small>` : ""}</div>`;
       }
       return null;
     },

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addWalks } from "../site/js/transitwalk.js";
+import { addWalks, walkHint } from "../site/js/transitwalk.js";
 
 const bus = (no, stops, points) => ({ type: "BUS", guidance: null, distance: 1000, time: 300, stops, vehicles: [no], points });
 const from = { name: "영생고", lat: 35.8160, lng: 127.0933 }, to = { name: "동암고등학교", lat: 35.8060, lng: 127.1012 };
@@ -28,4 +28,14 @@ test("이미 걷기 단계가 있으면 겹쳐 넣지 않음", () => {
   const w = { type: "WALKING", distance: 100, time: 90, stops: [], vehicles: [], points: [[35.8160, 127.0933], [35.8150, 127.0940]] };
   const steps = addWalks([w, bus("6002", ["가", "나"], [[35.8150, 127.0940], [35.8070, 127.0990]])], from, to);
   assert.deepEqual(steps.map((s) => s.type), ["WALKING", "BUS", "WALKING"]);
+});
+
+test("walkHint: 걷기가 빠르거나 비슷하면 안내, 멀면 안 함", () => {
+  assert.equal(walkHint(null, 20), null);
+  assert.equal(walkHint(45, 60), null);            // 걷기 40분 넘음
+  assert.equal(walkHint(30, 20), null);            // 대중교통이 훨씬 빠름
+  assert.deepEqual(walkHint(18, 24), { text: "걸어서 약 18분 · 대중교통(24분)보다 빨라요", faster: true });
+  assert.equal(walkHint(22, 20).faster, false);    // 3분 안: 비슷
+  assert.equal(walkHint(26, 26).text, "걸어서 약 26분 · 대중교통과 비슷해요");
+  assert.equal(walkHint(10, null).text, "걸어서 약 10분이면 가요");   // 대중교통 경로 없음
 });

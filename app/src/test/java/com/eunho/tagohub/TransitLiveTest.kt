@@ -29,6 +29,17 @@ class TransitLiveTest {
         assertNull(TransitLive.apply(p, listOf(arr("SEB100100409", "421", 260))))   // 두 번 고치지 않음
     }
 
+    @Test fun 첫_버스_문구는_지난_만큼_줄고_오래되면_몇_분_전() {
+        val at = 1_000_000L
+        assertEquals("첫 버스 9분 00초", TransitLive.firstWaitText(540, at, at))
+        assertEquals("첫 버스 8분 00초", TransitLive.firstWaitText(540, at, at + 60_000))
+        assertEquals("첫 버스 5분 40초 (3분 전 자료)", TransitLive.firstWaitText(540, at, at + 200_000))
+        assertEquals("첫 버스 곧 도착 (10분 전 자료)", TransitLive.firstWaitText(540, at, at + 600_000))
+        assertEquals("첫 버스 9분 00초", TransitLive.firstWaitText(540, null, at + 600_000))
+        val p = TransitLive.apply(plan(), listOf(arr("SEB100100409", "421", 540)), at)!!
+        assertEquals(at, p.firstWaitAt)
+    }
+
     @Test fun 기다림이_늘고_줄면_시간도() {
         assertEquals(30 + 16, TransitLive.apply(plan(), listOf(arr("", "421", 1500)))!!.minutes)   // 번호로, 기다림 21분
         assertEquals(25, TransitLive.apply(plan(), listOf(arr("SEB100100409", "421", 230)))!!.minutes)   // 닿자마자 탐

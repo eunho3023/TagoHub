@@ -33,16 +33,21 @@ export function applyLive(r, list, slack = 30) {
   const wait = Math.max(0, next.arrSeconds - reach);
   r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
   s.wait = wait;
-  s.live = { sec: next.arrSeconds, prev: next.prevStops ?? null };
+  s.live = { sec: next.arrSeconds, prev: next.prevStops ?? null, at: Date.now() };   // at: 받은 때 (화면에 오래 두면 줄여 보여 줌)
   return true;
 }
 
 const hhmm = (sec) => { const m = Math.floor(sec / 60) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
 /** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 지하철 시간표면 "08:42 출발 (시간표)", 아니면 "배차 약 8분" */
-export function waitText(s) {
+/** 실시간 도착을 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (databadge.STALE_SEC 과 같음) */
+export const STALE_SEC = 120;
+export function waitText(s, now = Date.now()) {
   if (s.sched != null) return `${hhmm(s.sched)} 출발 (시간표)`;
   if (s.live) {
-    const m = Math.floor(s.live.sec / 60);
+    // 받은 뒤 지난 만큼 줄여 보여 줌. 2분 넘게 지났으면 몇 분 전 자료인지 함께 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 숫자 그대로 멈춰 있었음)
+    const gone = s.live.at ? Math.max(0, (now - s.live.at) / 1000) : 0;
+    const m = Math.floor((s.live.sec - gone) / 60);
+    if (gone > STALE_SEC) return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` (${Math.floor(gone / 60)}분 전 실시간 자료)`;
     return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
   }
   return s.headway ? `배차 약 ${Math.max(1, Math.round(s.headway / 60))}분` : "";

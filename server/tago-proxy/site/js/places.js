@@ -6,7 +6,7 @@
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
 import { findRide } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
-import { addWalks, walkSteps, cutAlong } from "./transitwalk.js";
+import { addWalks, walkSteps, cutAlong, walkHint } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { parseStations } from "./stations.js";
@@ -283,16 +283,19 @@ export function directionsScreen(root, p, ctx) {
     if (!dir.routes) load();
     if (dir.mode !== "transit") { drawRide(html); return; }
     if (!dir.routes) { root.innerHTML = html + skeleton(4, "trips"); return; }
-    if (!dir.routes.length) { root.innerHTML = html + note(MESSAGES[dir.status] || "경로를 받지 못했어요. " + tryLater()); return; }
+    // 가까우면 걷기 안내 (누르면 도보 탭으로)
+    const wh = walkHint(minutesOf("walk"), minutesOf("transit"));
+    const walkRow = wh ? `<div class="list"><button class="row walkhint" ${act(() => { dir.mode = "walk"; dir.picked = null; draw(); })}>${icon("walk", 18)}<span class="grow"><b>${esc(wh.text)}</b><small>도보 길 보기</small></span></button></div>` : "";
+    if (!dir.routes.length) { root.innerHTML = html + walkRow + note(MESSAGES[dir.status] || "경로를 받지 못했어요. " + tryLater()); return; }
     const r = dir.routes[dir.picked];
     if (r) {
       html += `<button class="link pad" ${act(() => { dir.picked = null; draw(); })}>← 다른 경로</button><div class="map-slot"></div>
         <div class="list tl"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · " + (r.pub ? "요금 약 " : "") + won(r.fare) + (r.pub ? " (교통카드 성인)" : "") : ""}</div>
         <div class="step start"><span class="sico" style="--c:#2E9E5B">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.from.name)}</b><small>출발</small></span></div>
-        ${r.steps.map((s) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
+        ${r.steps.map((s, si) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}` :
-          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${r.pub && waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}">${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
+          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${r.pub && waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}"${s.live ? ` data-w="${dir.picked}:${si}"` : ""}>${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
         <div class="step end"><span class="sico" style="--c:#D7262E">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.to.name)}</b><small>도착</small></span></div>
         ${note(r.pub ? timeNote(r) : "카카오 대중교통 길찾기 결과예요")}</div>`;
       root.innerHTML = html;
@@ -308,12 +311,12 @@ export function directionsScreen(root, p, ctx) {
       MapView.fit([...r.steps.flatMap((s) => s.points), ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
       return;
     }
-    root.innerHTML = html + `<div class="list">${dir.routes.map((x, i) => {
+    root.innerHTML = html + walkRow + `<div class="list">${dir.routes.map((x, i) => {
       const total = Math.max(1, x.steps.reduce((a, s) => a + s.time, 0));
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
         <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + (x.pub ? "약 " : "") + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
         <span class="bar8">${x.steps.map((s) => { const mn = Math.ceil(s.time / 60), f = Math.max(1, s.time) / total; return `<i${s.type === "WALKING" ? ' class="w"' : ""} style="flex:${f};background:${stepColor(s.type)}">${f > 0.12 && mn > 0 ? `<em>${mn}분</em>` : ""}</i>`; }).join("")}</span>
-        <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live">${esc(waitText(f))}</small>` : ""; })()}</button>`;
+        <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live"${f.live ? ` data-w="${i}:${x.steps.indexOf(f)}"` : ""}>${esc(waitText(f))}</small>` : ""; })()}</button>`;
     }).join("")}</div>`;
     if (enteredList !== dir.routes) { enteredList = dir.routes; staggerIn(root.querySelector(".list:last-of-type")); }
   }
@@ -397,5 +400,13 @@ export function directionsScreen(root, p, ctx) {
   draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
   const offReturn = onReturn(() => { if (alive && dir.status === "ERROR" && dir.routes && !dir.routes.length) { dir.routes = null; draw(); } });
-  return () => { alive = false; offReturn(); MapView.onTap(null); };
+  // 실시간 도착 문구는 화면을 다시 그리지 않고 30초마다 글자만 새로 (지난 만큼 줄이고, 오래되면 "n분 전 실시간 자료")
+  const waitTimer = setInterval(() => {
+    if (!alive || document.hidden || !dir.routes) return;
+    root.querySelectorAll("small[data-w]").forEach((el) => {
+      const [ri, si] = el.dataset.w.split(":").map(Number), st = dir.routes[ri]?.steps[si];
+      if (st?.live) { const t = waitText(st); if (el.textContent !== t) el.textContent = t; }
+    });
+  }, 30000);
+  return () => { alive = false; clearInterval(waitTimer); offReturn(); MapView.onTap(null); };
 }
