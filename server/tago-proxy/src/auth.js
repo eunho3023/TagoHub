@@ -25,6 +25,12 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const FAIL_MAX = 10;
 const FAIL_WINDOW = 15 * 60;
 const LOOK_MAX = 30;
+/** 주소(IP) 하나에서 15분에 틀린 로그인 (아이디 상관없이). 넘으면 그 주소 로그인을 모두 막음 */
+const IP_FAIL_MAX = 30;
+/** 아이디 하나에 여러 주소를 합쳐 15분에 틀린 로그인 (여러 주소로 나눠 비밀번호를 맞추는 것 막기) */
+const USER_FAIL_MAX = 100;
+/** 아이디 쓸 수 있는지 묻기: 주소마다 15분에 (가입 화면에서 칠 때마다 물으니 넉넉히) */
+const CHECK_MAX = 120;
 const JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 
 const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: HEAD });
@@ -164,9 +170,14 @@ export function passwordOkRule(pw) {
   return typeof pw === "string" && pw.length >= 8 && pw.length <= 128 && /[A-Za-z]/.test(pw) && /\d/.test(pw);
 }
 
-async function failed(db, key, now) {
+async function failed(db, key, now, max = FAIL_MAX) {
   const row = await db.prepare("SELECT n, until FROM auth_fail WHERE key = ?").bind(key).first();
-  return !!row && row.until > now && row.n >= FAIL_MAX;
+  return !!row && row.until > now && row.n >= max;
+}
+
+/** 요청한 주소(IP)를 줄여 가린 값 (주소를 그대로 저장하지 않게) */
+async function ipKey(request) {
+  return (await sha(request.headers.get("CF-Connecting-IP") || "unknown")).slice(0, 16);
 }
 
 async function noteFail(db, key, now) {
@@ -190,6 +201,10 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
   const now = Math.floor(Date.now() / 1000);
 
   if (op === "check") {
+    // 아이디 목록을 자동으로 훑지 못하게 주소마다 15분에 CHECK_MAX 번
+    const ck = "chk:" + (await ipKey(request));
+    if (await failed(db, ck, now, CHECK_MAX)) return json({ error: "too many" }, 429);
+    await noteFail(db, ck, now);
     const u = normUsername(body.username);
     if (!u) return json({ error: "bad username" }, 400);
     const row = await db.prepare("SELECT 1 AS x FROM accounts WHERE username = ?").bind(u).first();
@@ -216,14 +231,25 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
     const u = normUsername(body.username);
     const pw = String(body.password || "");
     if (!u || !pw) return json({ error: "wrong" }, 401);
-    if (await failed(db, "login:" + u, now)) return json({ error: "too many" }, 429);
+    // 실패는 (아이디, 주소)마다 센다: 아이디만으로 세면 남이 일부러 틀려 진짜 주인 로그인까지 막을 수 있었음 (2026-12-21 진단).
+    // 주소 하나의 전체 실패와 아이디 하나의 전체 실패(여러 주소 합)도 따로 막음
+    const ip = await ipKey(request);
+    const mine = "login:" + u + ":" + ip;
+    if (await failed(db, mine, now) || await failed(db, "loginip:" + ip, now, IP_FAIL_MAX) || await failed(db, "login:" + u, now, USER_FAIL_MAX)) {
+      return json({ error: "too many" }, 429);
+    }
     const row = await db.prepare("SELECT email FROM accounts WHERE username = ?").bind(u).first();
     let ok = null;
     if (row) {
       try { ok = await passwordOk(row.email, pw, env, fetcher); } catch { return json({ error: "server" }, 502); }
     }
-    if (!ok) { await noteFail(db, "login:" + u, now); return json({ error: "wrong" }, 401); }
-    await db.prepare("DELETE FROM auth_fail WHERE key = ?").bind("login:" + u).run();
+    if (!ok) {
+      await noteFail(db, mine, now);
+      await noteFail(db, "loginip:" + ip, now);
+      if (row) await noteFail(db, "login:" + u, now);
+      return json({ error: "wrong" }, 401);
+    }
+    await db.prepare("DELETE FROM auth_fail WHERE key = ?").bind(mine).run();
     if (!body.web) return json({ email: row.email });
     return json({ email: row.email, username: u, dev: devIds(env).has(u), idToken: ok.idToken, refreshToken: ok.refreshToken });
   }
@@ -246,7 +272,7 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
 
   // 아이디 찾기·비밀번호 확인은 주소(IP)마다 15분에 30번까지 (남의 연락처로 아이디를 훑지 못하게)
   if (op === "find" || op === "reset" || op === "resetmail" || op === "signup") {
-    const ip = "look:" + (await sha(request.headers.get("CF-Connecting-IP") || "unknown")).slice(0, 16);
+    const ip = "look:" + (await ipKey(request));
     const row = await db.prepare("SELECT n, until FROM auth_fail WHERE key = ?").bind(ip).first();
     if (row && row.until > now && row.n >= LOOK_MAX) return json({ error: "too many" }, 429);
     await noteFail(db, ip, now);

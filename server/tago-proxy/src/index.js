@@ -81,6 +81,11 @@ async function route(request, env, ctx) {
     if (!env.APP_TOKEN || request.headers.get("X-TagoHub-Token") !== env.APP_TOKEN) {
       return new Response("forbidden", { status: 403 });
     }
+    // 앱 공통 토큰은 APK 안에 있어 뽑아낼 수 있음 (2026-12-21 진단) → 토큰이 맞아도 주소(IP)마다 분당 한도
+    if (env.WEB_LIMIT) {
+      const { success } = await env.WEB_LIMIT.limit({ key: "app:" + (request.headers.get("CF-Connecting-IP") || "unknown") });
+      if (!success) return new Response("too many requests", { status: 429, headers: { "Retry-After": "60" } });
+    }
     if (url.pathname.startsWith("/log/")) return handleLog(request, url, env, ctx);
     // 앱이 만든 노선 모양 나눠 쓰기 (src/appshape.js)
     if (url.pathname.startsWith("/appshape/")) return handleAppShape(request, url, env);
