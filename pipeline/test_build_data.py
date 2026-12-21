@@ -900,6 +900,10 @@ def test_county_bis_times():
     gs, ma = bd.static_times(bd.STATIC_TIMES / "gokseong.csv"), bd.static_times(bd.STATIC_TIMES / "muan.csv")
     assert len(gs) >= 130 and gs["곡성-백곡"] == ("07:20", "19:20") and len(ma) >= 80 and "210-1" in ma
     assert all("05:00" <= f <= l <= "21:00" for f, l in [*gs.values(), *ma.values()])
+    # 국가교통DB GTFS 첫차·막차 (믿을 만한 시군만, gtfs_times.py): 형식 HH:MM, 빈 노선만 채움
+    g = bd.gtfs_info(bd.STATIC_TIMES / "gtfs_routes.csv")
+    assert len(g) >= 5000 and all(len(f) == 5 and len(l) == 5 and f[2] == ":" and gap is None for f, l, gap in g.values())
+    assert bd.gtfs_info("없는 파일.csv") == {}
 
 
 def test_add_route_only_stops():

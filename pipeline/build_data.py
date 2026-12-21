@@ -680,6 +680,16 @@ def fetch_geoje(line_ids=None, days=False):
 STATIC_TIMES = HERE / "static_times"   # 자동으로 못 받는 지자체 첫차·막차를 공개 화면에서 옮겨 둔 것 (README 참고)
 
 
+def gtfs_info(path):
+    """옮겨 둔 GTFS 노선별 첫차·막차 CSV(노선id,도시,평일첫차,평일막차) → {노선 id: (첫차, 막차, None)}"""
+    import csv
+    try:
+        with open(path, encoding="utf-8") as f:
+            return {r["노선id"].strip(): (r["평일첫차"].strip(), r["평일막차"].strip(), None) for r in csv.DictReader(f) if r.get("평일첫차")}
+    except OSError:
+        return {}
+
+
 def static_city_info(db, prefix, path, city=None):
     """옮겨 둔 노선 번호별 첫차·막차 CSV → {노선 id: (첫차, 막차, None)} (같은 번호의 갈래 모두).
     city 를 주면 그 도시 노선만 (영양·청송·영덕처럼 노선 id 앞글자를 같이 쓰는 곳)"""
@@ -720,6 +730,8 @@ def fill_city_times(db_path):
         # 담양·화순 군 버스정보 노선 상세 (못 받으면 옮겨 둔 사본 static_times/damyang.csv·hwasun.csv)
         **{c: fill_route_info(db, county_info(db, c, county_bis_times(fetch_county_bis(base)) or static_times(STATIC_TIMES / f)))
            for c, base, f in (("담양", COUNTY_BIS["담양"], "damyang.csv"), ("화순", COUNTY_BIS["화순"], "hwasun.csv"))},
+        # 마지막: 위 자료에도 없으면 국가교통DB 전국 GTFS 시간표 (GTFS 가 잘 맞는 39개 시군만, pipeline/gtfs_times.py)
+        "GTFS": fill_route_info(db, gtfs_info(STATIC_TIMES / "gtfs_routes.csv")),
     }
     db.commit()
     db.close()
