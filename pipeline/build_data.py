@@ -696,7 +696,7 @@ def static_city_info(db, prefix, path, city=None):
 
 
 def fill_city_times(db_path):
-    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
+    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송·곡성·무안 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
     db = sqlite3.connect(db_path)
     geoje_ids = [rid[3:] for (rid,) in db.execute("SELECT r.id FROM routes r LEFT JOIN route_info i ON i.id = r.id WHERE r.id LIKE 'GJB%' AND r.city = '38090' "
                                                      "AND (i.id IS NULL OR (i.first IS NULL AND i.last IS NULL))")]
@@ -714,6 +714,9 @@ def fill_city_times(db_path):
         "사천": fill_route_info(db, static_city_info(db, "SAB", STATIC_TIMES / "sacheon.csv", "38060")),
         # 청송군 누리집 버스터미널별 시내버스 출발 시각 (static_times/README.md). 영덕은 누리집 표가 저작자표시-비영리-변경금지라 웹에서 원본 링크만
         "청송": fill_route_info(db, static_city_info(db, "YDB", STATIC_TIMES / "cheongsong.csv", "37330")),
+        # 곡성군·무안군 누리집 군내버스 시간표에서 옮김 (static_times/README.md). TAGO 노선 번호로 맞춤
+        "곡성": fill_route_info(db, static_city_info(db, "GSB", STATIC_TIMES / "gokseong.csv", "36320")),
+        "무안": fill_route_info(db, static_city_info(db, "MPB", STATIC_TIMES / "muan.csv", "36420")),
         # 담양·화순 군 버스정보 노선 상세 (못 받으면 옮겨 둔 사본 static_times/damyang.csv·hwasun.csv)
         **{c: fill_route_info(db, county_info(db, c, county_bis_times(fetch_county_bis(base)) or static_times(STATIC_TIMES / f)))
            for c, base, f in (("담양", COUNTY_BIS["담양"], "damyang.csv"), ("화순", COUNTY_BIS["화순"], "hwasun.csv"))},

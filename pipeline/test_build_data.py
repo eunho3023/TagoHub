@@ -897,6 +897,9 @@ def test_county_bis_times():
     dy, hs = bd.static_times(bd.STATIC_TIMES / "damyang.csv"), bd.static_times(bd.STATIC_TIMES / "hwasun.csv")
     assert dy["2-1"] == ("07:10", "20:00") and len(dy) >= 30 and len(hs) >= 10 and "218" in hs
     assert bd.static_times("없는 파일.csv") == {}
+    gs, ma = bd.static_times(bd.STATIC_TIMES / "gokseong.csv"), bd.static_times(bd.STATIC_TIMES / "muan.csv")
+    assert len(gs) >= 130 and gs["곡성-백곡"] == ("07:20", "19:20") and len(ma) >= 80 and "210-1" in ma
+    assert all("05:00" <= f <= l <= "21:00" for f, l in [*gs.values(), *ma.values()])
 
 
 def test_add_route_only_stops():
