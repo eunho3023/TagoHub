@@ -291,6 +291,14 @@ if (Test-Path $exLinks) {
     Copy-Item $exLinks -Destination (Join-Path $dist 'data\files\ex_links.json') -Force
     Write-Host "  고속도로 소통 링크 모양 같이 올림"
 }
+# 국도·지방도 소통 링크 모양 (0.5도 칸마다, pipeline/build_road_links.py → pipeline/cache/road_links). ids.tsv 는 국내 중계가 받아 링크를 고름
+$roadLinks = Join-Path $PSScriptRoot '..\..\pipeline\cache\road_links'
+if (Test-Path (Join-Path $roadLinks 'index.json')) {
+    $to = Join-Path $dist 'data\files\road_links'
+    New-Item -ItemType Directory $to -Force | Out-Null
+    Copy-Item (Join-Path $roadLinks '*') -Destination $to -Force
+    Write-Host "  국도·지방도 소통 링크 모양 $(@(Get-ChildItem $to -File).Count)개 같이 올림"
+}
 Copy-Item (Join-Path $pub '_headers') -Destination $dist -Force
 # 표 자료(.tsv·.csv)는 text/plain 으로: Cloudflare 는 tsv·csv 를 압축하지 않아 원래 크기 그대로 나갔음
 # (지하철 열차 metro_trains.tsv 1.7MB → 압축 0.5MB, 기차 시간표 0.34MB → 0.07MB, 2026-12-08). 파일마다 한 줄씩 (Pages 규칙 100개 한도 안)

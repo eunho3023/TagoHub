@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { splitHalf, neighbourChains, flowSegments } = await import("../site/js/exflow.js");
+const { splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments } = await import("../site/js/exflow.js");
 
 test("고속도로 소통 응답 줄이기: 검지기마다 나쁜 등급(같으면 느린 것), 등급 0 은 뺌, 구간 이름", () => {
   const o = exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [
@@ -119,4 +119,18 @@ test("고속도로 소통(ITS): 링크 속도로 색, 같은 등급 이은 링�
   // 자료가 아예 없으면 아무것도 안 그림 (전국 회색 없음), 앞뒤 자료도 없는 링크는 안 그림
   assert.deepEqual(linkSegments(links, {}, box), []);
   assert.equal(linkSegments(links, { 1: 90 }, box).length, 1);
+});
+
+test("국도·지방도 소통: 등급 기준(40·20), 0.5도 칸 열쇠, 화면에 걸친 칸은 가운데부터·있는 칸만·최대 개수", () => {
+  assert.deepEqual([roadGrade(0), roadGrade(45), roadGrade(40), roadGrade(25), roadGrade(19)], [0, 1, 1, 2, 3]);
+  assert.equal(roadTileKey(35.82, 127.15), "254_71");
+  const box = { s: 35.7, n: 36.1, w: 126.9, e: 127.3 };
+  assert.deepEqual(roadTilesIn(box), ["254_71", "253_71", "254_72", "253_72"]);
+  assert.deepEqual(roadTilesIn(box, new Set(["253_72", "999_99"])), ["253_72"]);
+  assert.equal(roadTilesIn({ s: 34, n: 38, w: 126, e: 130 }).length, 9);
+  // 등급 기준을 바꿔 칠함: 시속 30 은 고속도로면 정체, 국도면 서행
+  const links = [{ id: "1", fn: 1, tn: 2, pts: [[35.8, 127.1], [35.81, 127.1]], s: 35.8, n: 35.81, w: 127.1, e: 127.1 }];
+  const all = { s: -90, n: 90, w: -180, e: 180 };
+  assert.equal(linkSegments(links, { 1: 30 }, all)[0].grade, 3);
+  assert.equal(linkSegments(links, { 1: 30 }, all, roadGrade)[0].grade, 2);
 });

@@ -197,6 +197,7 @@ async function web(request, url, env, ctx) {
   }
   if (url.pathname === "/w/poll/status") return new Response(JSON.stringify(await pollStatus(env)), { headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   if (url.pathname === "/w/ex/flow") return exFlowWeb(env, ctx);
+  if (url.pathname === "/w/its/roadflow") return roadFlowWeb(url, env, ctx);
   if (url.pathname.startsWith("/w/ex/")) return exWeb(request, url, env, ctx);
   // 서울시 교통정보(TOPIS): 실시간 도로 소통·돌발·교통량 (src/seoultraffic.js)
   if (url.pathname.startsWith("/w/topis/")) return handleSeoulTraffic(url, env, ctx);
@@ -500,6 +501,33 @@ async function exFlowWeb(env, ctx) {
       : JSON.stringify(exFlowCompact(await (await upstreamFetch(exUrl("odtraffic/trafficAmountByRealtime", "1", env.EX_API_KEY), { headers: { "User-Agent": MOBILE_UA, Accept: "application/json" } }, env)).text()));
     const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=120", "X-Cache": "MISS" } });
     ctx.waitUntil(cache.put(key, out.clone()));
+    return out;
+  } catch {
+    return new Response("{\"code\":\"ERROR\",\"message\":\"upstream fetch failed\"}", { status: 502, headers });
+  }
+}
+
+/**
+ * 웹 국도·지방도 소통 (2026-12-21): 0.5도 칸 하나의 링크 속도 {t, s: {링크: 시속}} (국내 중계 /itsflow?tile= 가 76MB 에서 골라 줌).
+ * 칸마다 2분 저장. 중계가 아직 링크 목록 없이 받은 소통뿐이면(X-Relay-Pending) 빈 칸을 저장하지 않음
+ */
+async function roadFlowWeb(url, env, ctx) {
+  const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
+  const tile = url.searchParams.get("tile") || "";
+  if (!/^\d{3}_\d{2}$/.test(tile)) return new Response("bad tile", { status: 400, headers });
+  const cache = caches.default, key = new Request("https://cache.tagohub/its/roadflow/" + tile);
+  const hit = await cache.match(key);
+  if (hit) { const out = new Response(hit.body, hit); out.headers.set("X-Cache", "HIT"); return out; }
+  const u = itsFlowUrl(env.ITS_API_KEY);
+  const base = u && env.RELAY_KEY ? await relayUrl(env).catch(() => null) : null;
+  if (!base) return new Response("{\"code\":\"ERROR\",\"message\":\"relay unavailable\"}", { status: 502, headers });
+  try {
+    const r = await fetch(base + "/itsflow?tile=" + tile + "&u=" + encodeURIComponent(u), { headers: { "X-Relay-Key": env.RELAY_KEY }, signal: AbortSignal.timeout(60000) });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const body = await r.text();
+    const pending = r.headers.get("X-Relay-Pending") === "1";
+    const out = new Response(body, { status: 200, headers: { ...headers, "Cache-Control": `public, max-age=${pending ? 20 : 120}`, "X-Cache": "MISS" } });
+    if (!pending) ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch {
     return new Response("{\"code\":\"ERROR\",\"message\":\"upstream fetch failed\"}", { status: 502, headers });

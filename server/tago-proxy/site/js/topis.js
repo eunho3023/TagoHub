@@ -9,7 +9,7 @@ import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight } from "./sideline.js";
-import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments } from "./exflow.js";
+import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, linkSegments, ROADFLOW_ZOOM, roadGrade, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, CARD_KINDS, placeDots, placesIn } from "./amenity.js";
@@ -31,7 +31,8 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["warn", "기상특보", "시·도·바다 구역마다 (기상청, 5분마다) · 빨강 경보 · 주황 주의보 · 회색 예비특보"],
   ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
   ["river", "하천 수위", "홍수 기준 수위 대비 (한강홍수통제소, 10분마다) · 노랑 관심 · 주황 주의 · 빨강 경보 · 보라 심각"],
-  ["exflow", "고속도로 소통", "구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체"],
+  // 국도·지방도도 같은 레이어로 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"). 열쇠는 저장된 켜짐을 살리려고 그대로 exflow
+  ["exflow", "도로 소통", "고속도로·국도·지방도 구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체 · 국도·지방도는 더 확대하면"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
@@ -207,6 +208,9 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exKey = "", exLines = [];
+  // 국도·지방도 소통: 칸마다 모양(한 번)·속도(2분마다), 그린 선은 칸·시각·비킴이 같으면 그대로
+  const roadShapes = new Map(), roadNow = new Map(), roadAt = new Map();
+  let roadKeys = [], roadKey = "", roadLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
   const speeds = new Map(); // 링크 id → [km/h, 초]
   const groupAt = new Map(); // 묶음 번호 → 받은 때 (받는 중이면 -1)
@@ -386,6 +390,26 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       exflowNow().then((v) => Promise.all([v, v && v.s ? exLinks() : exflowStatic()]))
         .then(([v, st]) => { exNow = v; exStatic = st; if (alive) onChange(); }).catch(() => { exAt = 0; });
     }
+    // 국도·지방도 소통: 확대했을 때 화면에 걸친 칸만. 모양은 칸마다 한 번, 속도는 칸마다 2분 (못 받으면 30초 뒤 다시)
+    if (L("exflow") && b && MapView.zoom() >= ROADFLOW_ZOOM) {
+      roadTileIndex().then((have) => {
+        if (!alive) return;
+        roadKeys = roadTilesIn(b, have);
+        for (const k of roadKeys) {
+          if (!roadShapes.has(k)) { roadShapes.set(k, null); roadTileLinks(k).then((ls) => { roadShapes.set(k, ls); if (alive) onChange(); }); }
+          const at = roadAt.get(k);
+          if (at === -1 || (at && Date.now() - at < 120000)) continue;
+          roadAt.set(k, -1);
+          roadTileNow(k).then((v) => {
+            const got = v && v.s && Object.keys(v.s).length;
+            if (got) roadNow.set(k, v);
+            roadAt.set(k, got ? Date.now() : Date.now() - 90000);
+            if (alive) onChange();
+          }).catch(() => roadAt.set(k, Date.now() - 90000));
+        }
+        onChange();
+      });
+    } else roadKeys = [];
     if (!L("traffic") || !inSeoul(b)) { visible = []; onChange(); return; }
     if (now - accAt > 120000) {
       accAt = now;
@@ -452,6 +476,21 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
     }
     return exLines;
+  }
+  /** 국도·지방도 소통 선 (칸마다 따로 이음, 칸 경계에서 선이 끊겨도 색은 같음) */
+  function roadflowLines() {
+    if (!L("exflow") || !roadKeys.length || MapView.zoom() < ROADFLOW_ZOOM) return [];
+    const side = Math.max(1, Math.round(156543.03 * Math.cos((36.5 * Math.PI) / 180) / 2 ** MapView.zoom() * 3));
+    const key = roadKeys.map((k) => k + ":" + ((roadNow.get(k) || {}).t || "") + ":" + ((roadShapes.get(k) || []).length)).join(",") + "|" + side;
+    if (key !== roadKey) {
+      roadKey = key;
+      const all = { s: -90, n: 90, w: -180, e: 180 };
+      roadLines = roadKeys.flatMap((k) => {
+        const ls = roadShapes.get(k), v = roadNow.get(k);
+        return ls && v ? linkSegments(ls, v.s, all, roadGrade) : [];
+      }).map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 3, casing: false }));
+    }
+    return roadLines;
   }
   let retries = 0;
   const timer = setInterval(refresh, 120000);
@@ -585,7 +624,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     get on() { return on; },
     /** 그릴 소통 선 [{pts, color, width}] (한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히) */
     lines() {
-      const ex = exflowLines();
+      const ex = exflowLines().concat(roadflowLines());
       if (!L("traffic") || !visible.length) return ex;
       // 비키는 거리는 확대 단계로만 정함 (서울 위도에서 3px): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
       // 수천 개 선을 모두 지우고 새로 그렸음 (map.js 는 꼭짓점이 같은 선만 그대로 둠)
