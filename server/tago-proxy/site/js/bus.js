@@ -267,6 +267,7 @@ export function stopScreen(root, p) {
     else if (live.partial && downNote) status = downNote + ". 일부 도착이 빠졌을 수 있어요.";
     else if (!rows.length) status = "이 정류장에 서는 버스 정보가 없어요";
     else if (!arr.length) status = "지금 도착 예정인 버스가 없어요";
+    const loading = !both ? "불러오는 중" : !live ? "받는 중" : live.state === "retry" ? "다시 받는 중" : "";
     const sub = [city, stop.no ? "정류장 번호 " + stop.no : null, toward ? toward + " 방면" : null].filter(Boolean).join(" · ");
     // 이 정류장 노선이 다 끊겼으면(첫차·막차를 아는 노선 모두 운행 시간 밖) 근처에서 아직 다니는 노선
     const ended = both && live?.state === "ok" && !arr.length && B.allEnded(rows.map((r) => (r.sum && r.sum.last ? r.sum : infos.get(r.id))).filter(Boolean), B.kstMinute());
@@ -278,9 +279,10 @@ export function stopScreen(root, p) {
       back: true,
       star: { on: Favorites.hasStop(stop), toggle: () => { Favorites.toggleStop(stop); draw(); } },
       action: isWide() ? null : { label: "위치", run: () => go("map", stop.id, { lat: stop.lat, lng: stop.lng }) },
-    }) + (status && both ? note(status) : "") + `<div class="sacts">${both && live && live.state === "ok" && live.at ? dataBadge(liveKind(live.at), live.at) : ""}<button class="link" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button><button class="link lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만</button></div>` +
+    // 받는 중이면 회색 줄을 따로 띄우지 않고 단추 줄 맨 앞(실시간 표시 자리)에 짧게: 단추 줄이 그 아래로 밀려 내려갔다 올라왔음 (사용자 요청 2026-12-21)
+    }) + `<div class="sacts">${both && live && live.state === "ok" && live.at ? dataBadge(liveKind(live.at), live.at) : loading ? `<span class="sload">${esc(loading)}</span>` : ""}<button class="link" ${act(() => refresh && refresh())}>↻ 새로고침</button><button class="link" ${act(() => go("stoptable", stop.id, stopParams(stop)))}>정류장 시간표</button><button class="link lowbtn ${B.LowFloor.on() ? "on" : ""}" ${act(() => { B.LowFloor.set(!B.LowFloor.on()); draw(); })}>저상버스만</button></div>` +
       // 실시간·새로고침·정류장 시간표·저상버스만은 한 줄로 (사용자 요청 2026-12-21). 다른 사이트 시간표 바로가기·차 종류 모름 안내는 그 아래
-      (B.LowFloor.on() && live && !knowsLow ? note("이 지역은 차 종류를 몰라요 · 저상버스만 거르지 않아요") : "") + `${outsideLinks(stop)}${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
+      (status && both && !loading ? note(status) : "") + (B.LowFloor.on() && live && !knowsLow ? note("이 지역은 차 종류를 몰라요 · 저상버스만 거르지 않아요") : "") + `${outsideLinks(stop)}${Edits.editing() ? `<button class="link pad" ${act(() => go("fixstops", stop.id, { lat: stop.lat, lng: stop.lng }))}>위치 고치기</button>` : ""}<div class="list">${rows.map((r, i) => {
       const ends = endsOf(r);
       return `<button class="row route" ${act(() => go("route", r.id, { from: stop.id, city: r.city || (/^\d+$/.test(stop.city) ? stop.city : null), no: r.no, type: r.type }))}>
         <span class="grow">${r.type ? `<span class="badge rtype" style="background:${busColor(r.type)}">${esc(String(r.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(r.type)}">${esc(r.no)}</span><small>${esc(ends)}</small></span>

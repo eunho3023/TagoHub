@@ -164,6 +164,7 @@ small { display: block; color: var(--muted); font-size: 13px; }
 /* 정류장 화면: 실시간 표시·새로고침·정류장 시간표·저상버스만 한 줄 (2026-12-21) */
 .sacts { display: flex; align-items: center; gap: 4px 10px; padding: 8px 12px; background: var(--surface); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
 .sacts::-webkit-scrollbar { display: none; }
+.sacts .sload { font-size: 12px; color: var(--muted); padding: 2px 8px; border-radius: 10px; background: var(--sv); }
 .sacts > * { flex: none; }
 .sacts .link { font-size: 13px; padding: 4px 0; }
 .sacts .lowbtn { padding: 4px 10px; border: 1px solid var(--line); border-radius: 12px; }
@@ -579,6 +580,7 @@ small.live { color: #1E9E5A; font-weight: 600; }
    지도가 칸 가득, 검색창은 지도 위에 떠 있는 카드, 홈 내용은 아래에서 끌어올리는 시트 (조금·절반·전체) */
 #panel.homemap { position: relative; overflow: hidden; }
 .homemap .map-slot.home-map { position: absolute; inset: 0; height: auto; min-height: 0; border: 0; }
+.homemap .map-slot .side-card { bottom: calc(var(--sheetvis, 0px) + 8px); max-height: calc(100% - var(--sheetvis, 0px) - 140px); transition: bottom .25s; }
 .homemap .homecard { position: absolute; top: 0; left: 0; right: 0; z-index: 680; background: none; border: 0; padding: calc(10px + env(safe-area-inset-top)) 12px 0; pointer-events: none; }
 .homemap .bigsearch { pointer-events: auto; margin: 0; height: 50px; padding: 0 14px; border-radius: 14px; background: var(--surface); color: var(--muted);
   box-shadow: 0 2px 12px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.1); transition: box-shadow .2s var(--ease-out), transform .2s var(--ease-out); }
