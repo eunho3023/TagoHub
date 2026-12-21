@@ -669,6 +669,8 @@ private fun MapLayerSheet(
         // 기업은행 지점 (기업은행_영업점 정보조회, data/Amenity.kt)
         MapLayerOption(listOf("amenity_ibk"), "기업은행", Icons.Filled.AccountBalance),
         MapLayerOption(listOf("ex_flow"), "고속도로 소통", Icons.Filled.Traffic),
+        // 국도·지방도 소통 (국가교통정보센터, data/RoadFlow.kt, 2026-12-21 사용자 "앱에도 넣어줘")
+        MapLayerOption(listOf("road_flow"), "국도·지방도 소통", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_congest"), "정체구간", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_burst"), "고속도로 돌발", Icons.Filled.Warning),
         MapLayerOption(listOf("ex_safe"), "안전주행 안내", Icons.Filled.Warning),
@@ -786,6 +788,7 @@ private fun MapLayerSheet(
 internal fun layerMinZoom(id: String): Double = when (id) {
     "traffic_lights" -> 0.0
     "seoul_flow", "ex_flow" -> 8.0
+    "road_flow" -> 11.0
     "its_cctv", "utic_safety" -> 11.0
     else -> 10.0
 }

@@ -32,7 +32,7 @@ object SeoulTopis {
      */
     const val BIKE = "seoul_bike"
     /** 서버 /w/topis 와 같은 길로 받는 층 (주차장은 서버 정적 파일, data/Parking.kt) */
-    val LAYERS = setOf(FLOW, ACC, BIKE, Parking.LAYER, EvCharger.LAYER, BuildingShops.LAYER) + Amenity.LAYERS
+    val LAYERS = setOf(FLOW, ACC, BIKE, Parking.LAYER, EvCharger.LAYER, BuildingShops.LAYER, RoadFlow.LAYER) + Amenity.LAYERS
 
     /** [bikes] 가 null 이면 실시간 대수를 모르는 대여소 (표준데이터), [info] 는 운영시간·요금·전화 */
     data class Bike(val id: String, val name: String, val lat: Double, val lng: Double, val bikes: Int?, val racks: Int, val info: String? = null)
@@ -158,6 +158,8 @@ object SeoulTopis {
         if (layer == EvCharger.LAYER) return EvCharger.features(s, w, n, e)
         if (layer == BuildingShops.LAYER) return BuildingShops.features(s, w, n, e)
         if (layer in Amenity.LAYERS) return Amenity.features(layer, s, w, n, e)
+        // 국도·지방도 소통 (전국, 서버 /w/its/roadflow)
+        if (layer == RoadFlow.LAYER) return RoadFlow.features(s, w, n, e)
         if (!inSeoul(s, w, n, e)) return emptyList()
         return when (layer) {
             FLOW -> {
