@@ -28,11 +28,17 @@ object RoadFlow {
     private const val SPEED_KEEP_MS = 2 * 60_000L
     private const val SIDE_M = 5.0
 
-    /** 시속 → 등급 (국도·지방도: 40 이상 원활 · 20 이상 서행 · 그 밑 정체, 웹 roadGrade 와 같음). 0 자료 없음 */
-    fun grade(kmh: Int?): Int = when {
+    /** 빈 링크를 앞뒤 몇 링크까지 보고 이을지 (pipeline/build_road_links.py BRIDGE_HOPS, 웹 ROAD_BRIDGE 와 같게) */
+    const val BRIDGE = 3
+
+    /**
+     * 시속 → 등급 (웹 roadGrade 와 같음). 0 자료 없음.
+     * 국도·지방도: 40 이상 원활 · 20 이상 서행 · 그 밑 정체. 광역시 시내 큰길([city]): 서울시 교통정보 일반도로처럼 30 · 15
+     */
+    fun grade(kmh: Int?, city: Boolean = false): Int = when {
         kmh == null || kmh <= 0 -> 0
-        kmh >= 40 -> 1
-        kmh >= 20 -> 2
+        kmh >= (if (city) 30 else 40) -> 1
+        kmh >= (if (city) 15 else 20) -> 2
         else -> 3
     }
 
@@ -51,15 +57,15 @@ object RoadFlow {
         return out.sortedBy { it.second }.take(max).map { it.first }
     }
 
-    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>)
+    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>, val city: Boolean = false)
 
-    /** 칸 파일 {"l": [[링크, 시작 노드, 끝 노드, 폴리라인], …]} */
+    /** 칸 파일 {"l": [[링크, 시작 노드, 끝 노드, 폴리라인, 시내(1)], …]} */
     fun parseLinks(text: String?): List<Link> {
         val arr = runCatching { JSONObject(text ?: return emptyList()).getJSONArray("l") }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val r = arr.optJSONArray(i) ?: return@mapNotNull null
             val pts = Polyline.decode(r.optString(3), 5)
-            if (pts.size < 2) null else Link(r.optString(0), r.optString(1), r.optString(2), pts)
+            if (pts.size < 2) null else Link(r.optString(0), r.optString(1), r.optString(2), pts, r.optInt(4) == 1)
         }
     }
 
@@ -69,16 +75,33 @@ object RoadFlow {
         return s.keys().asSequence().associateWith { s.optInt(it) }.filterValues { it > 0 }
     }
 
-    /** 칸 하나의 모양·속도 → 같은 등급으로 이어진 링크를 합친 선 [(등급, 점들, 링크 하나)] (웹 linkSegments 와 같음: 자료 없는 링크는 앞뒤 이웃의 나은 등급) */
+    /**
+     * 칸 하나의 모양·속도 → 같은 등급으로 이어진 링크를 합친 선 [(등급, 점들, 링크 하나)] (웹 linkSegments(…, ROAD_BRIDGE) 와 같음).
+     * 국가교통정보센터가 한두 링크 걸러 자료를 줘서 점선처럼 끊겨 보였음 (2026-12-21 사용자) → 자료 없는 링크는
+     * 앞뒤로 [BRIDGE] 링크 안에 자료 있는 링크가 둘 다 있을 때 나은 등급으로 이음
+     */
     fun segments(links: List<Link>, speeds: Map<String, Int>): List<Triple<Int, List<LatLng>, Link>> {
         if (speeds.isEmpty()) return emptyList()
         val byFn = links.groupBy { it.fn }
         val byTn = links.groupBy { it.tn }
-        val own = { l: Link -> grade(speeds[l.id]) }
+        val own = { l: Link -> grade(speeds[l.id], l.city) }
+        fun reach(l: Link, d: Int, fwd: Boolean): Int {
+            var best = 0
+            for (m in (if (fwd) byFn[l.tn] else byTn[l.fn]).orEmpty()) {
+                if ((if (fwd) m.tn == l.fn else m.fn == l.tn)) continue   // 되돌아가는 반대 방향 링크
+                val g = own(m).takeIf { it > 0 } ?: if (d > 1) reach(m, d - 1, fwd) else 0
+                if (g > 0 && (best == 0 || g < best)) best = g
+            }
+            return best
+        }
         val gradeOf = LinkedHashMap<Link, Int>()
         for (l in links) {
             var g = own(l)
-            if (g == 0) g = ((byTn[l.fn].orEmpty() + byFn[l.tn].orEmpty()).map(own).filter { it > 0 }.minOrNull() ?: 0)
+            if (g == 0) {
+                val a = reach(l, BRIDGE, false)
+                val b = if (a > 0) reach(l, BRIDGE, true) else 0
+                g = if (a > 0 && b > 0) minOf(a, b) else 0
+            }
             if (g > 0) gradeOf[l] = g
         }
         val used = HashSet<Link>()
@@ -149,7 +172,7 @@ object RoadFlow {
                     val mid = pts[pts.size / 2]
                     val kmh = sp[l.id]
                     ItsRoadFeature(
-                        "$LAYER:$g:${l.id}", LAYER, "국도·지방도 소통",
+                        "$LAYER:$g:${l.id}", LAYER, if (l.city) "시내 큰길 소통" else "국도·지방도 소통",
                         listOfNotNull(kmh?.let { "$it km/h" }, when (g) { 1 -> "원활"; 2 -> "서행"; else -> "정체" }, "국가교통정보센터").joinToString(" · "),
                         mid.lat, mid.lng,
                         path = PathMath.offsetMeters(pts, SIDE_M),

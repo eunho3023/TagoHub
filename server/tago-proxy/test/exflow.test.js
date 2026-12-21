@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments } = await import("../site/js/exflow.js");
+const { splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments, ROAD_BRIDGE } = await import("../site/js/exflow.js");
 
 test("고속도로 소통 응답 줄이기: 검지기마다 나쁜 등급(같으면 느린 것), 등급 0 은 뺌, 구간 이름", () => {
   const o = exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [
@@ -133,4 +133,17 @@ test("국도·지방도 소통: 등급 기준(40·20), 0.5도 칸 열쇠, 화면
   const all = { s: -90, n: 90, w: -180, e: 180 };
   assert.equal(linkSegments(links, { 1: 30 }, all)[0].grade, 3);
   assert.equal(linkSegments(links, { 1: 30 }, all, roadGrade)[0].grade, 2);
+});
+
+test("국도·지방도 빈 링크 잇기: 앞뒤 3링크 안에 자료가 둘 다 있을 때만, 시내 큰길은 30·15 기준", () => {
+  const L = (id, fn, tn, x, c = 0) => ({ id, fn, tn, c, pts: [[35, x], [35, x + 0.01]], s: 35, n: 35, w: x, e: x + 0.01 });
+  // a(자료) → b·c(없음) → d(자료) → e·f·g·h(없음, 끝)
+  const ls = [L("a", 1, 2, 0), L("b", 2, 3, 0.01), L("c", 3, 4, 0.02), L("d", 4, 5, 0.03), L("e", 5, 6, 0.04), L("f", 6, 7, 0.05)];
+  const all = { s: -90, n: 90, w: -180, e: 180 };
+  const segs = linkSegments(ls, { a: 60, d: 25 }, all, roadGrade, ROAD_BRIDGE);
+  // b·c 는 앞(a 원활)·뒤(d 서행)가 다 있어 나은 등급(원활), e·f 는 뒤에 자료가 없어 비움
+  assert.deepEqual(segs.map((x) => [x.grade, x.pts.length]), [[1, 4], [2, 2]]);
+  assert.equal(roadGrade(35, { c: 1 }), 1);
+  assert.equal(roadGrade(35, { c: 0 }), 2);
+  assert.equal(roadGrade(12, { c: 1 }), 3);
 });

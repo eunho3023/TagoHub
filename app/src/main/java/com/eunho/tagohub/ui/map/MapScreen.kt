@@ -670,7 +670,7 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("amenity_ibk"), "기업은행", Icons.Filled.AccountBalance),
         MapLayerOption(listOf("ex_flow"), "고속도로 소통", Icons.Filled.Traffic),
         // 국도·지방도 소통 (국가교통정보센터, data/RoadFlow.kt, 2026-12-21 사용자 "앱에도 넣어줘")
-        MapLayerOption(listOf("road_flow"), "국도·지방도 소통", Icons.Filled.Traffic),
+        MapLayerOption(listOf("road_flow"), "일반도로 소통", Icons.Filled.Traffic),   // 국도·지방도 + 광역시 큰길 (서울 시내는 서울 도로 소통)
         MapLayerOption(listOf("ex_congest"), "정체구간", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_burst"), "고속도로 돌발", Icons.Filled.Warning),
         MapLayerOption(listOf("ex_safe"), "안전주행 안내", Icons.Filled.Warning),
