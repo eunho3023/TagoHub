@@ -1,12 +1,19 @@
 // 전국 대중교통 길찾기 점검 (2026-12-21 사용자 "전국 경로 정확도 점검도 해줘").
 // 웹이 쓰는 길찾기(site/js/transitroute.js)를 배포된 자료(data/transit/*.json)로 그대로 돌려,
-// 시도마다 대표 구간(시청·역·터미널)에서 경로가 나오는지, 걸리는 시간·거리·갈아타기가 말이 되는지 본다.
+// 시도마다 대표 구간(시청·역·터미널) + 시·군마다 하나씩(route_cases.json, make_route_cases.py 가 고름, 2026-12-21)에서
+// 경로가 나오는지, 걸리는 시간·거리·갈아타기가 말이 되는지 본다. --main-only 면 손으로 고른 36개만.
 // 정답 시간표가 없으니 "말이 안 되는 것"을 잡는다: 경로 없음, 걷기보다 느림, 너무 빠름, 크게 돌아감, 갈아타기 과다.
 //
 //   node tools/route_check.mjs [--base https://tabolkka.pages.dev/] [--at 2026-12-16T10:00+09:00] [--json out.json]
 // 끝 코드: 문제(FAIL)가 있으면 1 (주의 WARN 은 0). GitHub Actions 에서는 결과 표를 실행 Summary 에 씀.
 
 import { findTransit, meters, DETOUR, WALK_MPS } from "../site/js/transitroute.js";
+import { readFileSync } from "node:fs";
+
+/** 시·군마다 자동으로 고른 구간 (tools/make_route_cases.py → route_cases.json, 시청·군청 → 2~15km 떨어진 큰 정류장) */
+export function townCases() {
+  try { return JSON.parse(readFileSync(new URL("./route_cases.json", import.meta.url), "utf-8")); } catch { return []; }
+}
 
 // [시도, 이름, 출발 [위도, 경도], 도착 [위도, 경도]]
 export const CASES = [
@@ -96,7 +103,8 @@ export async function main() {
     nowMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 1, 0);   // 10:00 KST
   }
   const out = [];
-  for (const [sido, name, from, to] of CASES) {
+  const all = process.argv.includes("--main-only") ? CASES : [...CASES, ...townCases()];
+  for (const [sido, name, from, to] of all) {
     let res;
     try {
       res = await findTransit({ lat: from[0], lng: from[1] }, { lat: to[0], lng: to[1] }, base, nowMs);
