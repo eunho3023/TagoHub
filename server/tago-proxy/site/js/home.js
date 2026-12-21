@@ -71,6 +71,14 @@ export function render(root, _p, ctx) {
   const mapSlot = root.querySelector(".home-map");
   let stopMap = null;
   if (mapSlot) { ctx.useMap(mapSlot); stopMap = stopsMap(mapSlot, null); }
+  // 지도에서 장소·정류장을 눌러 카드가 뜨면 시트를 조금(peek)으로 내려 카드와 지도가 보이게 (전에는 시트가 카드를 덮었음, 2026-12-21)
+  let cardOpen = false;
+  const cardObs = mapSlot && new MutationObserver(() => {
+    const open = [...mapSlot.querySelectorAll(".side-card")].some((c) => c.style.display && c.style.display !== "none" && c.childElementCount);
+    if (open && !cardOpen) sheetTo("peek");
+    cardOpen = open;
+  });
+  cardObs?.observe(mapSlot, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
   let seq = 0;
 
   // 지도 위 분류 단추(음식점·카페…)를 켜면 홈 자리에 그 결과 목록 (카카오·네이버 지도처럼, 2026-12-17 사용자). 검색어가 있으면 검색 결과가 먼저
@@ -511,6 +519,7 @@ export function render(root, _p, ctx) {
   draw();
   return () => {
     alive = false;
+    cardObs?.disconnect();
     root.classList.remove("homemap");
     sheet?.destroy();
     offChip(); offRadio(); SearchPins.set([]); dropRebtn();

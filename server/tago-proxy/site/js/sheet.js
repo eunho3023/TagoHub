@@ -32,6 +32,8 @@ export function bottomSheet({ sheet, host, body, grab = [], topOf = () => 0, sta
     h = px;
     sheet.classList.toggle("drag", !animate);
     sheet.style.transform = `translateY(${Math.round(snaps.full - px)}px)`;
+    // 지도 위 카드(장소·정류장)가 시트 위에 뜨도록 보이는 높이를 알려 줌 (가려서 시트를 내려야 주소가 보였음, 사용자 보고 2026-12-21)
+    host.style.setProperty("--sheetvis", Math.round(px) + "px");
     sheet.dataset.state = state;
     body.style.overflowY = state === "full" ? "auto" : "hidden";
   };
