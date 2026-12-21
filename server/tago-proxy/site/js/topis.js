@@ -388,7 +388,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     if (L("exflow") && MapView.zoom() >= EXFLOW_ZOOM && now - exAt > 120000) {
       exAt = now;
       // 국가교통정보센터 링크 속도(s)면 링크 모양, 예전 한국도로공사 검지기(v)면 검지기 선 모양
-      exflowNow().then((v) => Promise.all([v, v && v.s ? exLinks() : exflowStatic()]))
+      exflowNow().then((v) => Promise.all([v, exLinks().then((ls) => (ls.length ? ls : exflowStatic()))]))
         .then(([v, st]) => { exNow = v; exStatic = st; if (alive) onChange(); }).catch(() => { exAt = 0; });
     }
     // 국도·지방도 소통: 확대했을 때 화면에 걸친 칸만. 모양은 칸마다 한 번, 속도는 칸마다 2분 (못 받으면 30초 뒤 다시)
@@ -469,11 +469,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const z = MapView.zoom();
     const side = flowSide(z, 3);   // 선 자료가 이미 제 차로 (pipeline/lane_side.py)
     const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
-    const its = !!exNow.s && Array.isArray(exStatic);
+    // 국가교통정보센터 자료가 없어도(중계 끊김) 같은 링크 선에 도로공사 검지기 등급만: 검지기 사이를 이은 옛 선은 길에서 벗어나 꺾였음 (2026-12-22)
+    const its = Array.isArray(exStatic);
     const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
     if (key !== exKey) {
       exKey = key;
-      exLines = (its ? linkSegments(exStatic, exNow.s, box, highwayGrade(exNow.v)) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
+      exLines = (its ? linkSegments(exStatic, exNow.s || {}, box, highwayGrade(exNow.v)) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
         .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
     }
     return exLines;
