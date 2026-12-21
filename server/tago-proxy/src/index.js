@@ -485,7 +485,7 @@ async function cachedJson(request, env, ctx, cacheUrl, upstream, ttl, ok, extraH
 
 /**
  * 국가교통정보센터 고속도로 링크 속도 (국내 중계 /itsflow, 2026-12-18). 9443 포트라 중계로만. 못 받으면 null.
- * 중계가 76MB 를 받아 줄이느라 처음엔 20초쯤 걸려 60초까지 기다림 (중계도 2분 저장)
+ * 중계가 최근 30분 안에 받은 칸들에서 모은 것만 줘서 (2026-12-22) 전국이 다 있지는 않음. 나머지는 도로공사 검지기로
  */
 async function itsFlow(env) {
   const u = itsFlowUrl(env.ITS_API_KEY);
@@ -530,7 +530,7 @@ async function exFlowWeb(env, ctx) {
 }
 
 /**
- * 웹 국도·지방도 소통 (2026-12-21): 0.5도 칸 하나의 링크 속도 {t, s: {링크: 시속}} (국내 중계 /itsflow?tile= 가 76MB 에서 골라 줌).
+ * 웹 국도·지방도 소통 (2026-12-21): 0.5도 칸 하나의 링크 속도 {t, s: {링크: 시속}, h: {고속도로 링크: 시속}} (국내 중계 /itsflow?tile= 가 그 칸만 받아 줌).
  * 칸마다 2분 저장. 중계가 아직 링크 목록 없이 받은 소통뿐이면(X-Relay-Pending) 빈 칸을 저장하지 않음
  */
 async function roadFlowWeb(url, env, ctx) {

@@ -251,7 +251,7 @@ test("중계: UTIC 신호 계획은 http 이 길만", () => {
   assert.equal(allowedTarget("http://www.utic.go.kr/guide/imsOpenData.do"), false);
 });
 
-test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크 속도만, 2분 저장, 열쇠·주소 확인", async () => {
+test("중계 /itsflow: 국가교통정보센터 소통을 칸만 받아 2분 저장, 고속도로는 받아 둔 칸에서, 열쇠·주소 확인", async () => {
   const { compactItsFlow, _resetFlow, _ageFlow } = await import("../../relay/relay.mjs");
   const { itsFlowUrl } = await import("../src/proxy.js");
   _resetFlow();
@@ -264,34 +264,54 @@ test("중계 /itsflow: 국가교통정보센터 소통에서 고속도로 링크
   const u = itsFlowUrl("abc");
   assert.ok(u.startsWith("https://openapi.its.go.kr:9443/trafficInfo?") && u.includes("type=all"));
   assert.equal(itsFlowUrl(""), null);
-  let calls = 0;
-  const fetcher = async () => { calls++; return new Response(body, { status: 200 }); };
-  const req = (target, key) => ({ url: "/itsflow?u=" + encodeURIComponent(target), method: "GET", headers: key ? { "x-relay-key": key } : {} });
-  assert.equal((await handle(req(u, "nope"), KEY, fetcher)).status, 403);
-  assert.equal((await handle(req("https://openapi.its.go.kr:9443/cctvInfo?x=1", KEY), KEY, fetcher)).status, 400);
-  assert.equal((await handle(req("https://evil.example.com/trafficInfo", KEY), KEY, fetcher)).status, 400);
-  const [a, b] = await Promise.all([handle(req(u, KEY), KEY, fetcher), handle(req(u, KEY), KEY, fetcher)]);
-  assert.equal(a.status, 200);
-  assert.deepEqual(JSON.parse(a.body).s, { 1220012300: 87, 1230000001: 22 });
-  assert.equal(b.body, a.body);
-  await handle(req(u, KEY), KEY, fetcher);
-  assert.equal(calls, 1);   // 같이 온 요청·2분 안 요청은 한 번만 받음
-  // 2분 지난 것은 바로 주고 뒤에서 새로 받음 (노트북은 받는 데 80초쯤 걸려서)
+  const { _setRoadIds, parseRoadIds, tileTarget } = await import("../../relay/relay.mjs");
+  const ids = parseRoadIds("254_71\t2000000001\n255_71\t9\n256_71\t8\n");
+  _setRoadIds(ids);
+  const box = new URL(tileTarget(u, "254_71")).searchParams;
+  assert.deepEqual(["minX", "maxX", "minY", "maxY", "apiKey"].map((k) => box.get(k)), ["127", "127.5", "35.5", "36", "abc"]);
+  const asked = [];
+  const fetcher = async (x) => { asked.push(new URL(x).searchParams.get("minX")); return new Response(body, { status: 200 }); };
+  const req = (target, key, tile) => ({ url: "/itsflow?u=" + encodeURIComponent(target) + (tile ? "&tile=" + tile : ""), method: "GET", headers: key ? { "x-relay-key": key } : {} });
+  const T = "254_71", hw = { 1220012300: 87, 1230000001: 22 };
+  const get = async (f, tile) => JSON.parse((await handle(req(u, KEY, tile), KEY, f)).body);
+  assert.equal((await handle(req(u, "nope", T), KEY, fetcher)).status, 403);
+  assert.equal((await handle(req("https://openapi.its.go.kr:9443/cctvInfo?x=1", KEY, T), KEY, fetcher)).status, 400);
+  assert.equal((await handle(req("https://evil.example.com/trafficInfo", KEY, T), KEY, fetcher)).status, 400);
+  // 고속도로 전국은 새로 받지 않고 받아 둔 칸에서만
+  assert.deepEqual(await get(fetcher), { t: null, s: {} });
+  assert.equal(asked.length, 0);
+  const [a, b] = await Promise.all([get(fetcher, T), get(fetcher, T)]);
+  assert.deepEqual(a, { t: "202612181405", s: { 2000000001: 30 }, h: hw });
+  assert.deepEqual(b, a);
+  await get(fetcher, T);
+  assert.deepEqual(asked, ["127"]);   // 같이 온 요청·2분 안 요청은 한 번만, 그 칸만 받음
+  assert.deepEqual((await get(fetcher)).s, hw);
+  // 도로가 없는 칸은 묻지 않음
+  assert.deepEqual((await get(fetcher, "250_60")).s, {});
+  assert.equal(asked.length, 1);
+  // 2분 지난 것은 바로 주고 뒤에서 새로 받음
   _ageFlow(3 * 60 * 1000);
   let release;
-  const slow = async () => { calls++; await new Promise((r) => { release = r; }); return new Response(body.replace("87.4", "40.2"), { status: 200 }); };
-  const stale = await handle(req(u, KEY), KEY, slow);
-  assert.equal(JSON.parse(stale.body).s[1220012300], 87);
-  assert.equal(calls, 2);
+  const slow = async () => { asked.push("slow"); await new Promise((r) => { release = r; }); return new Response(body.replace("87.4", "40.2"), { status: 200 }); };
+  assert.equal((await get(slow, T)).h[1220012300], 87);
   release();
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(JSON.parse((await handle(req(u, KEY), KEY, fetcher)).body).s[1220012300], 40);
-  assert.equal(calls, 2);
-  // 30분 넘게 묵었으면 기다렸다 새것, 받아 둔 게 없고 실패하면 502
+  assert.equal((await get(fetcher, T)).h[1220012300], 40);
+  assert.equal(asked.length, 2);
+  // 30분 넘게 묵었으면 고속도로 모음에서 빼고, 칸은 기다렸다 새것
   _ageFlow(40 * 60 * 1000);
-  assert.equal(JSON.parse((await handle(req(u, KEY), KEY, fetcher)).body).s[1220012300], 87);
-  _resetFlow();
-  assert.equal((await handle(req(u, KEY), KEY, async () => new Response("x", { status: 500 }))).status, 502);
+  assert.deepEqual((await get(fetcher)).s, {});
+  assert.equal((await get(fetcher, T)).h[1220012300], 87);
+  // 받아 둔 게 없고 실패하면 502, 그다음 물음은 다시 받음
+  _resetFlow(); _setRoadIds(ids);
+  assert.equal((await handle(req(u, KEY, T), KEY, async () => new Response("x", { status: 500 }))).status, 502);
+  assert.equal((await get(fetcher, T)).h[1220012300], 87);
+  // 한 번에 두 칸까지만 받음
+  _resetFlow(); _setRoadIds(ids);
+  let now = 0, most = 0;
+  const count = async () => { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, 10)); now--; return new Response(body, { status: 200 }); };
+  await Promise.all(["254_71", "255_71", "256_71"].map((t) => get(count, t)));
+  assert.equal(most, 2);
   _resetFlow();
 });
 
@@ -315,7 +335,7 @@ test("중계 /itsflow?tile=: 국도·지방도 링크 목록에 든 링크만 �
   const req = (q) => ({ url: "/itsflow?u=" + encodeURIComponent(u) + q, method: "GET", headers: { "x-relay-key": KEY } });
   const t = await handle(req("&tile=254_71"), KEY, fetcher);
   assert.equal(t.status, 200);
-  assert.deepEqual(JSON.parse(t.body), { t: "202612211100", s: { 2000000001: 53 } });
+  assert.deepEqual(JSON.parse(t.body), { t: "202612211100", s: { 2000000001: 53 }, h: { 1220012300: 87 } });
   assert.deepEqual(JSON.parse((await handle(req("&tile=255_72"), KEY, fetcher)).body).s, {});
   assert.deepEqual(JSON.parse((await handle(req(""), KEY, fetcher)).body), { t: "202612211100", s: { 1220012300: 87 } });   // 칸 없으면 예전처럼 고속도로만 (r 은 안 보냄)
   assert.equal((await handle(req("&tile=../x"), KEY, fetcher)).status, 400);

@@ -471,10 +471,12 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
     // 국가교통정보센터 자료가 없어도(중계 끊김) 같은 링크 선에 도로공사 검지기 등급만: 검지기 사이를 이은 옛 선은 길에서 벗어나 꺾였음 (2026-12-22)
     const its = Array.isArray(exStatic);
-    const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
+    // 화면 둘레 칸의 답에 고속도로 속도(h)도 들어 있어 전국 답보다 먼저 씀 (중계가 칸만 받음, 2026-12-22)
+    const near = roadKeys.map((k) => roadNow.get(k)).filter((v) => v && v.h);
+    const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, roadKeys.map((k) => (roadNow.get(k) || {}).t || "").join(","), side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
     if (key !== exKey) {
       exKey = key;
-      exLines = (its ? linkSegments(exStatic, exNow.s || {}, box, highwayGrade(exNow.v)) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
+      exLines = (its ? linkSegments(exStatic, Object.assign({}, exNow.s, ...near.map((v) => v.h)), box, highwayGrade(exNow.v)) : exNow.v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, exNow.v, box, exStatic.line) : [])
         .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
     }
     return exLines;
