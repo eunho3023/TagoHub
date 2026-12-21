@@ -706,7 +706,7 @@ def static_city_info(db, prefix, path, city=None):
 
 
 def fill_city_times(db_path):
-    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송·곡성·무안·원주·영암·함평·제주·울산 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
+    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송·곡성·무안·원주·영암·함평·제주·밀양·울산 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
     db = sqlite3.connect(db_path)
     geoje_ids = [rid[3:] for (rid,) in db.execute("SELECT r.id FROM routes r LEFT JOIN route_info i ON i.id = r.id WHERE r.id LIKE 'GJB%' AND r.city = '38090' "
                                                      "AND (i.id IS NULL OR (i.first IS NULL AND i.last IS NULL))")]
@@ -736,6 +736,8 @@ def fill_city_times(db_path):
         "영암": fill_route_info(db, static_city_info(db, "MPB", STATIC_TIMES / "yeongam.csv", "36410")),
         "함평": fill_route_info(db, static_city_info(db, "HPB", STATIC_TIMES / "hampyeong.csv", "36430")),
         "제주": fill_route_info(db, static_city_info(db, "JEB", STATIC_TIMES / "jeju.csv", "39")),
+        # 밀양시 누리집 시내·읍면·부산대 버스 시간표 PDF (2026-11-01 개편, 평일)
+        "밀양": fill_route_info(db, static_city_info(db, "MYB", STATIC_TIMES / "miryang.csv", "38080")),
         # 울산 교통정보센터 배차시간표 (노선 id 가 TAGO 와 같아 id 로 맞춤)
         "울산": fill_route_info(db, gtfs_info(STATIC_TIMES / "ulsan.csv")),
         # 마지막: 위 자료에도 없으면 국가교통DB 전국 GTFS 시간표 (GTFS 가 잘 맞는 39개 시군만, pipeline/gtfs_times.py)
