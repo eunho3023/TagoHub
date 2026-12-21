@@ -267,6 +267,23 @@ def test_jeonju_lines_falls_back_to_roads_when_drawing_misses_stops():
         assert got["JUB2"] == n.ic.tsv_line("JUB2", near)                                                              # 그림
 
 
+def test_known_lines_lend_jeonju_path_in_the_same_direction():
+    """전주 공식 길이 있는 정류장 사이는 골목 지름길 대신 그 길. 갔다 돌아오는 노선도 제 방향 조각, 반대 방향으로는 안 빌림"""
+    a, b, c = (35.820, 127.150), (35.822, 127.150), (35.822, 127.152)
+    # a → b 는 옆길(127.1512)로 돌고, b → c 로 갔다가 같은 길을 되돌아 b 를 다시 지남
+    line = [a, (35.820, 127.1512), (35.822, 127.1512), b, c, b]
+    known = n.KnownLines({"JUB1": [a, b, c]}, {"JUB1": line})
+    seg = known.between((35.82001, 127.15001), b)
+    assert seg and any(abs(p[1] - 127.1512) < 1e-6 for p in seg)            # 옆길 그대로
+    assert known.between(b, c) and known.between(b, a) is None                 # 반대 방향은 없음
+    assert known.between(a, (35.8225, 127.150)) is None                         # 55m 떨어진 다른 정류장
+    got = n.route_line([a, b], FakeRoads(), None, known)
+    assert got[1] == 1.0 and any(abs(p[1] - 127.1512) < 1e-6 for p in got[0])
+    # 직선보다 너무 멀리 도는 그림(222m 를 1.3km 로)은 안 빌림
+    far = [a, (35.820, 127.156), (35.822, 127.156), b]
+    assert n.KnownLines({"JUB1": [a, b]}, {"JUB1": far}).segs == {}
+
+
 def test_resume_keeps_only_finished_regions():
     """중간에 멈춘 뒤 --resume: 끝낸 지역의 줄만 남기고, 쓰다 만 지역·쓰다 만 줄은 버림"""
     import tempfile
