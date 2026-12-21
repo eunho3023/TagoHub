@@ -909,7 +909,7 @@ export function routeScreen(root, p, ctx) {
       const official = B.officialHeadline(r.stops[fi].name, mine, Math.floor((Date.now() - saved.at) / 1000), aways);
       if (official) come = official;
     }
-    // 버스 몰림·빈 구간 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)
+    // 버스 몰림 (정류장 순번을 아는 버스끼리, 걸리는 시간은 거리 어림)
     let spacing = "";
     if ((pos?.buses || []).length >= 2) {
       const sp = B.busSpacing(r.stops, pos.buses.map((b) => stopIdx(b)), B.intervalOn(r.sum || {}, scheduleDay()));
@@ -917,8 +917,7 @@ export function routeScreen(root, p, ctx) {
       const near = new Map();
       for (const x of sp.bunched) { const k = r.stops[x.j].name; near.set(k, (near.get(k) || 1) + 1); }
       const parts = [...near].slice(0, 2).map(([name, n]) => `${name} 부근 ${n}대 연달아`);
-      // 뒤차(i)와 앞차(j) 사이가 비어 있음: "A → B 약 26분 버스 없음"이 무슨 뜻인지 몰랐음 (사용자 질문 2026-12-21) → 간격이라고 풀어 씀
-      if (sp.gap) parts.push(`${r.stops[sp.gap.i].name}~${r.stops[sp.gap.j].name} 사이엔 버스 없음 · 앞뒤 차 간격 약 ${Math.round(sp.gap.min)}분`);
+      // 앞뒤 차 사이 빈 구간("A~B 사이엔 버스 없음")은 뜻이 헷갈린다는 의견으로 뺌 (사용자 요청 2026-12-21). 몰림만 알림
       spacing = parts.join(" · ");
     }
     // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선이면 추정 위치, 아니면 실시간 (받은 때와 함께)
