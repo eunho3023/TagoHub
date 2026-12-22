@@ -1,0 +1,263 @@
+// 버스 도착 예측 점검 (2026-12-22 사용자 "도착 예측 비교 점검 만들어줘").
+// 지역마다 정류장 하나를 골라 웹 화면과 같은 도착 정보(site/js/busdata.js arrivals·refineArrivals)를 되풀이해 받고,
+// 같은 노선의 버스 위치를 따라가 그 버스가 정말 정류장에 닿은 때와 비교한다.
+//
+//   node tools/arrival_check.mjs [--base https://tabolkka.pages.dev/] [--minutes 20] [--gap 40] [--only 서울,전주] [--json out.json]
+//
+// 실제 도착: 버스 위치가 앞 정류장 → 이 정류장(또는 지난 정류장)으로 바뀐 두 번의 확인 사이 가운데 시각.
+//   → 확인 간격의 절반(기본 20초)과 위치 자료가 늦게 오는 만큼(10~30초)은 잴 수 없음. 1분 안쪽 차이는 "맞음"으로 봄.
+// 끝나기 5분 전까지 온다고 한 예측만 셈: 다 셈하면 늦는 버스가 "아직 안 옴"으로 빠져 실제보다 잘 맞는 것처럼 보임.
+// 끝 코드: 너무 안 맞거나 잰 것이 너무 적으면 1. GitHub Actions 에서는 결과 표를 실행 Summary 에 씀.
+
+// [지역, 위도, 경도] 이 둘레(약 1.5km)에서 노선이 많은 정류장을 고름
+export const PLACES = [
+  ["서울", 37.5700, 126.9830], ["부산", 35.1578, 129.0592], ["대구", 35.8693, 128.5940], ["인천", 37.4563, 126.7052],
+  ["광주", 35.1490, 126.9180], ["대전", 36.3510, 127.3850], ["울산", 35.5390, 129.3380], ["세종", 36.5040, 127.2650],
+  ["경기 수원", 37.2657, 127.0000], ["강원 춘천", 37.8800, 127.7280], ["충북 청주", 36.6350, 127.4870], ["충남 천안", 36.8100, 127.1470],
+  ["전북 전주", 35.8200, 127.1450], ["전남 목포", 34.7950, 126.3880], ["경북 포항", 36.0330, 129.3650], ["경남 창원", 35.2280, 128.6811],
+  ["제주", 33.4996, 126.5312],
+];
+
+export const RULES = {
+  minSec: 60, maxSec: 15 * 60,  // 이 사이로 남았다고 한 예측만 (1분 안은 재는 오차와 구별 안 됨)
+  settleSec: 300,               // 끝나기 이만큼 전까지 온다고 한 예측만 셈
+  maxGapSec: 150,               // 위치를 이보다 오래 못 받은 사이에 지나갔으면 도착 시각을 모름
+  maxJump: 6,                   // 한 번에 이보다 많이 건너뛰면 다른 운행일 수 있어 버림
+  minSamples: 30,               // 전국에서 이보다 적게 재면 점검 실패
+  within2Pct: 60,               // 전국에서 2분 안으로 맞은 비율이 이보다 낮으면 실패
+};
+
+/** 남은 시간 구간 (한 버스는 구간마다 한 번만 셈: 같은 버스를 수십 번 세면 버스 하나가 결과를 좌우함) */
+export const BANDS = [["1~3분 전", 60, 180], ["3~7분 전", 180, 420], ["7~15분 전", 420, 901]];
+export const bandOf = (sec) => BANDS.findIndex(([, a, b]) => sec >= a && sec < b);
+
+/**
+ * 도착 줄들(한 노선)을 버스와 짝짓기: 남은 정류장 수가 위치로 센 것과 가장 비슷한 버스.
+ * 도착 정보가 위치보다 늦는 곳(천안 13정류장 전 → 위치로는 7정류장 전, 포항, 2026-12-22)이 있어 버스가 더 와 있는 쪽은 절반까지 봐줌.
+ * 이런 줄을 빼면 안 맞는 예측이 빠져 실제보다 좋아 보임. 버스가 더 뒤에 있는 쪽은 1정류장까지만.
+ * buses [{v, idx}], target 정류장 자리. 기점(0)에 선 버스는 언제 떠날지 몰라 뺌.
+ * → [{a, bus}] (짝이 없으면 bus null). prevStops 를 모르는 줄은 가까운 순서대로
+ */
+export function matchBuses(arrs, buses, target) {
+  const left = buses.filter((b) => b.idx > 0 && b.idx < target).sort((x, y) => y.idx - x.idx);
+  return [...arrs].sort((x, y) => x.arrSeconds - y.arrSeconds).map((a) => {
+    let best = -1;
+    left.forEach((b, i) => {
+      const ahead = a.prevStops == null ? 0 : a.prevStops - (target - b.idx), d = Math.abs(ahead);
+      if (ahead < -1 || ahead > Math.max(2, a.prevStops / 2)) return;
+      if (best < 0 || (a.prevStops != null && d < Math.abs(target - left[best].idx - a.prevStops))) best = i;
+    });
+    return { a, bus: best < 0 ? null : left.splice(best, 1)[0] };
+  });
+}
+
+/**
+ * 버스 자취 [[시각 ms, 정류장 자리], …] 에서 from 뒤로 target 에 닿은 때.
+ * {at, gap} 닿음 / {lost: true} 지나갔는데 시각을 모름 / {still: 마지막으로 본 때} 아직 앞에 있음
+ */
+export function passTime(track, target, from, R = RULES) {
+  let last = null;
+  for (const p of track) {
+    if (p[0] < from) continue;
+    if (last && last[1] < target && p[1] >= target) {
+      const gap = p[0] - last[0], jump = p[1] - last[1];
+      if (gap > R.maxGapSec * 1000 || jump > R.maxJump) return { lost: true };
+      return { at: last[0] + (gap * (target - last[1] - 0.5)) / jump, gap };
+    }
+    if (last && p[1] < last[1] - 1) return { lost: true };   // 뒤로 감: 다음 운행으로 바뀜
+    last = p;
+  }
+  return last ? { still: last[0] } : { lost: true };
+}
+
+/**
+ * 예측 하나 + 자취 → 결과. errSec = 실제 − 예측 (＋면 말한 것보다 늦게 옴).
+ * "early": 아직 셈할 수 없음(끝나기 직전 예측), "lost": 버스를 놓침, "ok": 잼 (끝까지 안 온 버스는 적어도 그만큼 늦은 것, atLeast)
+ */
+export function settle(sample, track, endMs, R = RULES) {
+  const due = sample.at + sample.sec * 1000;
+  if (due + R.settleSec * 1000 > endMs) return { state: "early" };
+  const p = passTime(track, sample.target, sample.at, R);
+  if (p.lost) return { state: "lost" };
+  if (p.at != null) return { state: "ok", errSec: Math.round((p.at - due) / 1000), took: Math.round((p.at - sample.at) / 1000) };
+  // 끝 무렵까지 보였고 아직 앞에 있을 때만 늦은 것. 중간에 사라졌으면 모름
+  if (endMs - p.still > R.maxGapSec * 1000) return { state: "lost" };
+  return { state: "ok", errSec: Math.round((p.still - due) / 1000), took: null, atLeast: true };
+}
+
+const median = (xs) => { const s = [...xs].sort((a, b) => a - b), n = s.length; return !n ? null : n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+
+/** 오차(초) 목록 → {n, med: 오차 크기의 가운데 값, bias: 치우침, in1·in2·in3: 그 분 안으로 맞은 %, late·early: 2분 넘게 늦게·일찍 온 %} */
+export function stats(errs) {
+  const n = errs.length, pct = (f) => (n ? Math.round((errs.filter(f).length * 100) / n) : null);
+  return { n, med: median(errs.map(Math.abs)), bias: median(errs), in1: pct((e) => Math.abs(e) <= 60), in2: pct((e) => Math.abs(e) <= 120), in3: pct((e) => Math.abs(e) <= 180),
+    late: pct((e) => e > 120), early: pct((e) => e < -120) };
+}
+
+/** 전체 판정: 문제 글 목록 (비면 통과) */
+export function problems(all, R = RULES) {
+  if (all.n < R.minSamples) return [`잰 예측이 ${all.n}개뿐이라 판단할 수 없음 (적어도 ${R.minSamples}개)`];
+  return all.in2 < R.within2Pct ? [`2분 안으로 맞은 예측이 ${all.in2}%뿐 (기준 ${R.within2Pct}%)`] : [];
+}
+
+/** 브라우저의 DOMParser 중 웹 코드가 쓰는 만큼만 (getElementsByTagName · querySelector(태그) · children · textContent) */
+export class MiniDom {
+  parseFromString(text) {
+    const un = (s) => s.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+    const node = (tagName) => ({
+      tagName, children: [], text: "",
+      get textContent() { return this.text + this.children.map((c) => c.textContent).join(""); },
+      getElementsByTagName(t) { return this.children.flatMap((c) => [...(c.tagName === t ? [c] : []), ...c.getElementsByTagName(t)]); },
+      querySelector(t) { return this.getElementsByTagName(t)[0] || null; },
+    });
+    const root = node("#document"), stack = [root];
+    const re = /<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([\w:.-]+)[^>]*?(\/?)>|[^<]+/g;
+    let bad = false;
+    for (const m of String(text ?? "").matchAll(re)) {
+      const top = stack[stack.length - 1];
+      if (!m[2]) { if (!m[0].startsWith("<?") && !m[0].startsWith("<!--")) top.text += un(m[0]); continue; }
+      if (m[1]) { if (top.tagName === m[2]) stack.pop(); else bad = true; continue; }
+      const el = node(m[2]);
+      top.children.push(el);
+      if (!m[3]) stack.push(el);
+    }
+    if (bad || stack.length > 1 || !root.children.length) root.children.push(node("parsererror"));
+    return root;
+  }
+}
+
+/** 웹 코드를 브라우저 밖에서 부르려고 최소한만 흉내 (서버 주소는 window.TAGOHUB_SERVER) */
+async function loadWeb(base) {
+  const noop = { addEventListener() {}, removeEventListener() {} };
+  globalThis.location = { search: "", href: base, origin: new URL(base).origin };
+  globalThis.document = { hidden: false, ...noop };
+  globalThis.window = { TAGOHUB_SERVER: base, ...noop };
+  globalThis.DOMParser = MiniDom;
+  const real = globalThis.setInterval;
+  globalThis.setInterval = (...a) => { const t = real(...a); t.unref?.(); return t; };
+  return import("../site/js/busdata.js");
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const usable = (a, B) => a.routeId && a.arrSeconds != null && !a.waiting && !a.departing && !B.implausibleTime(a) && a.arrSeconds >= RULES.minSec && a.arrSeconds <= RULES.maxSec;
+const shown = async (B, stop) => { const g = await B.arrivals(stop); if (g.state !== "ok") return null; const at = g.at; return { at, list: await B.refineArrivals(stop, g.list) }; };
+
+/** 지역 하나: 노선이 많은 정류장 몇 곳에 물어 오는 버스가 가장 많은 곳과 그 노선 셋까지 */
+async function pick(B, [name, lat, lng]) {
+  const near = (await B.stopsIn(lat - 0.013, lng - 0.016, lat + 0.013, lng + 0.016)).filter((s) => !s.name.includes("미정차")).sort((a, b) => b.routes.length - a.routes.length).slice(0, 4);
+  let best = null, why = near.length ? "오는 버스 없음" : "정류장 없음";
+  for (const stop of near) {
+    const got = await shown(B, stop).catch(() => null);
+    if (!got) { why = "도착 정보를 못 받음"; continue; }
+    const ids = [...new Set(got.list.filter((a) => usable(a, B)).map((a) => a.routeId))];
+    if (!best || ids.length > best.ids.length) best = { stop, ids, city: new Map(got.list.map((a) => [a.routeId, a.city])), nos: new Map(got.list.map((a) => [a.routeId, a.routeNo])) };
+    if (ids.length >= 6) break;
+  }
+  if (!best || !best.ids.length) return { name, why };
+  const same = new Set([best.stop, ...(await B.sameSpot(best.stop))].flatMap((s) => [s.id, B.currentId(s.id), B.legacyId(s.id)]));
+  const routes = [];
+  for (const id of best.ids) {
+    if (routes.length >= 3) break;
+    const r = await B.route(id, best.city.get(id) || null).catch(() => null);
+    if (!r?.stops?.length) continue;
+    const at = r.stops.flatMap((s, i) => (same.has(s.id) ? [i] : []));
+    if (at.length !== 1 || at[0] < 3 || at[0] >= r.stops.length - 2) continue;   // 두 번 서거나 기점 바로 뒤면 어느 버스인지 헷갈림, 종점에 닿은 버스는 자료에서 바로 사라짐 (목포 삼학도차고지)
+    await B.withSegs(r, id);
+    routes.push({ id, no: best.nos.get(id) || r.no, r, target: at[0], tracks: new Map() });
+  }
+  return routes.length ? { name, stop: best.stop, routes, samples: [], alone: [], noBus: 0, asked: 0, posFail: 0, posAsk: 0 } : { name, why: "맞춰 볼 노선 없음" };
+}
+
+/** 한 번 확인: 도착 예측을 적고 버스 위치를 자취에 붙임 */
+async function round(B, p) {
+  const [got, ...pos] = await Promise.all([shown(B, p.stop).catch(() => null), ...p.routes.map((x) => B.positions({ ...x.r, id: x.id }).catch(() => null))]);
+  const now = Date.now();
+  p.routes.forEach((x, k) => {
+    p.posAsk++;
+    if (pos[k]?.state !== "ok") { p.posFail++; return; }
+    const buses = [];
+    for (const [idx, list] of B.busAtStops(x.r.stops, pos[k].buses)) for (const b of list) if (b.vehicleNo) buses.push({ v: b.vehicleNo, idx });
+    for (const b of buses) { if (!x.tracks.has(b.v)) x.tracks.set(b.v, []); x.tracks.get(b.v).push([now, b.idx]); }
+    if (!got || !buses.length) return;
+    // 짝은 이 노선의 모든 줄로 짓고(곧 오는 버스를 다음 줄이 가져가지 않게) 셈은 쓸 줄만
+    const arrs = got.list.filter((a) => a.routeId === x.id && a.arrSeconds != null && !a.waiting && !a.departing);
+    for (const { a, bus } of matchBuses(arrs, buses, x.target)) {
+      if (!usable(a, B)) continue;
+      p.asked++;
+      if (!bus) { p.noBus++; p.alone.push({ at: now, id: x.id, sec: a.arrSeconds, prev: a.prevStops, target: x.target, buses: buses.map((b) => b.idx) }); continue; }
+      // 비교용 우리 어림: 지난 운행 기록으로 잰 정류장 사이 시간의 합 − 지금 정류장에 처음 보인 뒤 지난 시간 (앱 RouteLive.approachAt 과 같은 생각)
+      const tr = x.tracks.get(bus.v);
+      let since = now;
+      for (let i = tr.length - 1; i >= 0 && tr[i][1] === bus.idx; i--) since = tr[i][0];
+      let own = 0;
+      for (let i = bus.idx; i < x.target; i++) own += B.segMinutes(x.r.stops, i) * 60;
+      own -= Math.min((now - since) / 1000, B.segMinutes(x.r.stops, bus.idx) * 60);
+      p.samples.push({ at: now, sec: Math.max(0, a.arrSeconds - (now - got.at) / 1000), own, target: x.target, no: a.routeNo, id: x.id, v: bus.v, prev: x.target - bus.idx, told: a.prevStops });
+    }
+  });
+}
+
+/** 적어 둔 예측 → 버스·구간마다 하나씩 잰 결과 */
+export function results(p, endMs) {
+  const out = [], seen = new Set(), count = { lost: 0, early: 0 };
+  for (const s of p.samples) {
+    const band = bandOf(s.sec), key = [s.id, s.v, band].join("|");
+    if (band < 0 || seen.has(key)) continue;
+    seen.add(key);
+    const x = p.routes.find((r) => r.id === s.id), res = settle(s, x.tracks.get(s.v), endMs);
+    if (res.state !== "ok") { count[res.state]++; continue; }
+    out.push({ place: p.name, no: s.no, band, sec: Math.round(s.sec), prev: s.prev, err: res.errSec, ownErr: Math.round(res.errSec + s.sec - s.own), atLeast: !!res.atLeast });
+  }
+  return { out, count };
+}
+
+function arg(name, def) { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : def; }
+const mmss = (s) => (s == null ? "-" : Math.abs(s) < 60 ? `${Math.round(Math.abs(s))}초` : `${Math.floor(Math.abs(s) / 60)}분 ${String(Math.round(Math.abs(s) % 60)).padStart(2, "0")}초`);
+const lean = (b) => (b == null ? "-" : Math.abs(b) < 20 ? "거의 없음" : `${mmss(b)} ${b > 0 ? "늦게 옴" : "일찍 옴"}`);
+
+export async function main() {
+  const base = arg("--base", "https://tabolkka.pages.dev/"), minutes = +arg("--minutes", 20), gapMs = +arg("--gap", 40) * 1000;
+  const only = arg("--only", "").split(",").filter(Boolean);
+  const B = await loadWeb(base);
+  const places = await Promise.all(PLACES.filter(([n]) => !only.length || only.some((o) => n.includes(o))).map((p) => pick(B, p).catch((e) => ({ name: p[0], why: String(e.message || e) }))));
+  const live = places.filter((p) => p.routes);
+  for (const p of places) console.error(p.routes ? `${p.name}: ${p.stop.name} (${p.routes.map((x) => x.no).join(", ")})` : `${p.name}: 건너뜀 (${p.why})`);
+  const start = Date.now(), end = start + minutes * 60000;
+  while (Date.now() < end) {
+    const t = Date.now();
+    // 지역마다 시간을 나눠 물음: 한꺼번에 물으면 TAGO 초당 요청 제한에 걸려 실제 이용자도 못 받을 수 있음 (2026-12-22)
+    await Promise.all(live.map((p, i) => sleep((i * gapMs * 0.7) / live.length).then(() => round(B, p)).catch(() => null)));
+    await sleep(Math.max(1000, gapMs - (Date.now() - t)));
+  }
+  const endMs = Date.now(), all = [], rows = [];
+  let lost = 0, noBus = 0, asked = 0;
+  for (const p of live) {
+    const { out, count } = results(p, endMs);
+    all.push(...out); lost += count.lost; noBus += p.noBus; asked += p.asked;
+    const s = stats(out.map((x) => x.err));
+    rows.push(`| ${p.name} | ${p.stop.name} | ${p.routes.map((x) => x.no).join(", ")} | ${s.n} | ${mmss(s.med)} | ${s.in2 ?? "-"}% | ${lean(s.bias)} | ${stats(out.map((x) => x.ownErr)).in2 ?? "-"}% | ${count.lost} | ${p.asked ? Math.round((p.noBus * 100) / p.asked) : "-"}% | ${p.posAsk ? Math.round((p.posFail * 100) / p.posAsk) : "-"}% |`);
+  }
+  const s = stats(all.map((x) => x.err)), own = stats(all.map((x) => x.ownErr)), bad = problems(s);
+  const line = (name, x) => `| ${name} | ${x.n} | ${mmss(x.med)} | ${x.in1 ?? "-"}% | ${x.in2 ?? "-"}% | ${x.in3 ?? "-"}% | ${x.late ?? "-"}% | ${x.early ?? "-"}% |`;
+  const head = "| 구분 | 잰 수 | 오차 가운데 값 | 1분 안 | 2분 안 | 3분 안 | 2분 넘게 늦게 옴 | 2분 넘게 일찍 옴 |\n|---|---|---|---|---|---|---|---|";
+  const kst = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
+  const text = [
+    "## 버스 도착 예측 점검", "",
+    `${kst(start)} ~ ${kst(endMs).slice(11)} (한국), 자료 ${base}`, "",
+    bad.length ? "❌ " + bad.join(" / ") : "✅ 기준 안", "",
+    head, line("화면에 보이는 예측", s), ...BANDS.map(([n], i) => line("- " + n, stats(all.filter((x) => x.band === i).map((x) => x.err)))), line("우리 어림 (위치 + 지난 기록)", own), "",
+    `버스를 놓쳐 재지 못함 ${lost}, 예측과 맞는 버스가 위치 자료에 없던 비율 ${asked ? Math.round((noBus * 100) / asked) : "-"}% (${noBus}/${asked})`, "",
+    "| 지역 | 정류장 | 노선 | 잰 수 | 오차 가운데 값 | 2분 안 | 치우침 | 우리 어림 2분 안 | 놓침 | 버스 없음 | 위치 못 받음 |", "|---|---|---|---|---|---|---|---|---|---|---|", ...rows,
+    ...places.filter((p) => !p.routes).map((p) => `| ${p.name} | 건너뜀: ${p.why} |||||||||`),
+  ].join("\n");
+  console.log(text);
+  const fs = await import("node:fs");
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
+  const json = arg("--json", null);
+  if (json) fs.writeFileSync(json, JSON.stringify({ start, end: endMs, all: s, own, results: all, raw: live.map((p) => ({ name: p.name, samples: p.samples, alone: p.alone, routes: p.routes.map((x) => ({ id: x.id, no: x.no, target: x.target, tracks: [...x.tracks] })) })) }));
+  return bad.length ? 1 : 0;
+}
+
+if (process.argv[1]?.replace(/\\/g, "/").endsWith("tools/arrival_check.mjs")) {
+  main().then((c) => process.exit(c), (e) => { console.error(e); process.exit(2); });
+}

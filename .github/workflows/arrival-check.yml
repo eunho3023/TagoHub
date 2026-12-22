@@ -1,0 +1,35 @@
+# 버스 도착 예측 점검: 지역 17곳에서 화면에 보이는 도착 예측과 그 버스가 정말 닿은 때를 비교
+# (server/tago-proxy/tools/arrival_check.mjs). 2분 안으로 맞은 비율이 기준보다 낮거나 거의 재지 못하면 실패 → 깃허브가 메일을 보냄.
+# 결과 표는 실행 Summary 에 나옴. 실행 위치: GitHub 서버 (배포된 사이트만 읽음, 비밀값 필요 없음)
+name: 버스 도착 예측 점검
+
+on:
+  schedule:
+    - cron: "0 6 * * 3"   # 매주 수요일 15:00 (한국 시간) — 버스가 많이 다니고 출퇴근 막힘은 없는 때
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "재는 시간 (분)"
+        default: "25"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arrival-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: 도착 예측과 실제 도착 비교
+        working-directory: server/tago-proxy
+        env:
+          MINUTES: ${{ inputs.minutes || '25' }}
+        run: node tools/arrival_check.mjs --base https://tabolkka.pages.dev/ --minutes "$MINUTES"
