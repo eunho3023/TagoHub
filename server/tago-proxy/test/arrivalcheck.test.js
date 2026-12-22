@@ -1,7 +1,7 @@
 // 도착 예측 점검(tools/arrival_check.mjs)의 계산: 버스 짝짓기, 실제 도착 시각, 오차, 판정
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchBuses, passTime, settle, stats, problems, bandOf, results, MiniDom } from "../tools/arrival_check.mjs";
+import { matchBuses, passTime, settle, stats, judge, placeGap, bandOf, results, MiniDom } from "../tools/arrival_check.mjs";
 
 test("도착 줄과 버스 짝짓기: 남은 정류장 수가 가장 비슷한 버스, 한 버스는 한 번만", () => {
   const buses = [{ v: "가", idx: 7 }, { v: "나", idx: 4 }, { v: "기점", idx: 0 }, { v: "지난", idx: 12 }];
@@ -37,14 +37,44 @@ test("예측 오차: 늦게 오면 +, 끝나기 직전 예측은 세지 않음, 
   assert.equal(settle({ at: 0, sec: 120, target: 10 }, stuck.slice(0, 4), 600000).state, "lost");
 });
 
-test("집계와 판정", () => {
+test("집계", () => {
   const s = stats([10, -50, 100, 200, -130]);
   assert.deepEqual([s.n, s.med, s.bias, s.in1, s.in2, s.in3, s.late, s.early], [5, 100, 10, 40, 60, 80, 20, 20]);
   assert.equal(stats([]).med, null);
-  assert.equal(problems({ n: 5, in2: 100 }).length, 1);
-  assert.equal(problems({ n: 100, in2: 20 }).length, 1);
-  assert.equal(problems({ n: 100, in2: 80 }).length, 0);
   assert.deepEqual([bandOf(60), bandOf(180), bandOf(900), bandOf(30)], [0, 1, 2, -1]);
+});
+
+const place = (o = {}) => ({ name: "곳", n: 5, in2: 80, lost: 0, noBus: 0, asked: 50, posFail: 0, posAsk: 50, ...o });
+const seventeen = (k, o) => Array.from({ length: 17 }, (_, i) => place(i < k ? o : {}));
+
+test("지역마다 잰 것으로 칠지: 잰 수, 위치 못 받음, 버스 없음, 놓침, 고르지 못함", () => {
+  assert.equal(placeGap(place()), null);
+  assert.match(placeGap(place({ n: 2 })), /잰 수 2개/);
+  assert.match(placeGap(place({ posFail: 30 })), /위치를 못 받음 60%/);
+  assert.match(placeGap(place({ noBus: 30 })), /버스 없음 60%/);
+  assert.match(placeGap(place({ lost: 6 })), /놓침 55%/);
+  assert.equal(placeGap({ name: "곳", why: "정류장 없음" }), "정류장 없음");
+});
+
+test("전체 판정: 몇 지역만 재고는 통과하지 못함 (판단 불가)", () => {
+  const all = { n: 85, in2: 80 };
+  assert.deepEqual(judge(seventeen(0), all), { state: "ok", why: [], done: 17, need: 12, avg: 80 });
+  assert.equal(judge(seventeen(5, { n: 1 }), all).state, "ok");
+  // 서울 한 곳에서만 많이 재도, 정류장을 못 고른 지역이 많아도 판단 불가
+  assert.equal(judge(seventeen(6, { n: 1 }), all).state, "unknown");
+  assert.equal(judge([place({ n: 200 }), ...Array.from({ length: 16 }, () => ({ name: "곳", why: "오는 버스 없음" }))], { n: 200, in2: 95 }).state, "unknown");
+  assert.equal(judge(seventeen(0), { n: 40, in2: 90 }).state, "unknown");
+  assert.equal(judge([], { n: 0, in2: null }).state, "unknown");
+  // 지역마다는 괜찮아도 전국으로 많이 놓치면 판단 불가
+  for (const o of [{ posFail: 20 }, { noBus: 20 }, { lost: 3 }]) assert.equal(judge(seventeen(17, o), all).state, "unknown", JSON.stringify(o));
+  // 자료가 모자라면 많이 틀려도 "안 맞음" 이라고 하지 않음
+  assert.equal(judge(seventeen(6, { n: 1 }), { n: 85, in2: 20 }).state, "unknown");
+});
+
+test("전체 판정: 충분히 쟀는데 안 맞으면 실패, 버스 많은 지역이 가리지 못함", () => {
+  assert.equal(judge(seventeen(0), { n: 85, in2: 69 }).state, "bad");
+  const v = judge(seventeen(9, { in2: 40 }), { n: 300, in2: 85 });
+  assert.deepEqual([v.state, v.avg, v.why.length], ["bad", 59, 1]);
 });
 
 test("같은 버스는 남은 시간 구간마다 한 번만 셈", () => {

@@ -7,7 +7,7 @@
 // 실제 도착: 버스 위치가 앞 정류장 → 이 정류장(또는 지난 정류장)으로 바뀐 두 번의 확인 사이 가운데 시각.
 //   → 확인 간격의 절반(기본 20초)과 위치 자료가 늦게 오는 만큼(10~30초)은 잴 수 없음. 1분 안쪽 차이는 "맞음"으로 봄.
 // 끝나기 5분 전까지 온다고 한 예측만 셈: 다 셈하면 늦는 버스가 "아직 안 옴"으로 빠져 실제보다 잘 맞는 것처럼 보임.
-// 끝 코드: 너무 안 맞거나 잰 것이 너무 적으면 1. GitHub Actions 에서는 결과 표를 실행 Summary 에 씀.
+// 판정: 통과(끝 코드 0) / 안 맞음(1) / 판단 불가(3: 잰 지역·예측이 모자라거나 자료를 많이 놓쳐 전국 정확도라고 할 수 없음). GitHub Actions 에서는 결과 표를 실행 Summary 에 씀.
 
 // [지역, 위도, 경도] 이 둘레(약 1.5km)에서 노선이 많은 정류장을 고름
 export const PLACES = [
@@ -23,8 +23,13 @@ export const RULES = {
   settleSec: 300,               // 끝나기 이만큼 전까지 온다고 한 예측만 셈
   maxGapSec: 150,               // 위치를 이보다 오래 못 받은 사이에 지나갔으면 도착 시각을 모름
   maxJump: 6,                   // 한 번에 이보다 많이 건너뛰면 다른 운행일 수 있어 버림
-  minSamples: 30,               // 전국에서 이보다 적게 재면 점검 실패
-  within2Pct: 60,               // 전국에서 2분 안으로 맞은 비율이 이보다 낮으면 실패
+  // 판정 기준: 2026-12-22 두 번 잰 값(2분 안 82·80%, 3개 넘게 잰 지역 17곳 중 14곳, 버스 없음 10%, 놓침 11%)에 여유를 둠
+  minPlace: 3,                  // 이만큼은 재야 그 지역을 잰 것으로 침
+  placePct: 70,                 // 지역 가운데 이만큼(17곳이면 12곳)은 재야 전국이라고 할 수 있음
+  minSamples: 50,               // 전국에서 이보다 적게 재면 판단 불가
+  maxMissPct: 30,               // 전국에서 위치 못 받음·버스 없음·놓침이 각각 이보다 많으면 판단 불가 (잰 것만 골라 본 셈)
+  maxPlaceMissPct: 50,          // 한 지역에서 이보다 많으면 그 지역은 재지 못한 것으로 침
+  within2Pct: 70,               // 2분 안으로 맞은 비율(전체, 지역 평균)이 이보다 낮으면 안 맞음
 };
 
 /** 남은 시간 구간 (한 버스는 구간마다 한 번만 셈: 같은 버스를 수십 번 세면 버스 하나가 결과를 좌우함) */
@@ -94,10 +99,36 @@ export function stats(errs) {
     late: pct((e) => e > 120), early: pct((e) => e < -120) };
 }
 
-/** 전체 판정: 문제 글 목록 (비면 통과) */
-export function problems(all, R = RULES) {
-  if (all.n < R.minSamples) return [`잰 예측이 ${all.n}개뿐이라 판단할 수 없음 (적어도 ${R.minSamples}개)`];
-  return all.in2 < R.within2Pct ? [`2분 안으로 맞은 예측이 ${all.in2}%뿐 (기준 ${R.within2Pct}%)`] : [];
+const share = (a, b) => (b ? (a * 100) / b : 0);
+const MISSES = [["위치를 못 받음", "posFail", (p) => p.posAsk], ["버스 없음", "noBus", (p) => p.asked], ["버스를 놓침", "lost", (p) => p.n + p.lost]];
+
+/** 지역 하나를 잰 것으로 칠 수 없는 까닭 (잰 것이면 null). p {why?, n, lost, noBus, asked, posFail, posAsk} */
+export function placeGap(p, R = RULES) {
+  if (p.why) return p.why;
+  for (const [name, k, of] of MISSES) if (share(p[k], of(p)) > R.maxPlaceMissPct) return `${name} ${Math.round(share(p[k], of(p)))}%`;
+  return p.n < R.minPlace ? `잰 수 ${p.n}개` : null;
+}
+
+/**
+ * 전체 판정. places [{name, why?, n, in2, lost, noBus, asked, posFail, posAsk}] (고르지 못한 지역도 넣음), all = stats(전체)
+ * → {state: "ok" | "bad" | "unknown", why: [글], done: 잰 지역 수, need, avg: 잰 지역 평균 2분 안 %}
+ * 자료가 모자라면 맞은 비율이 높든 낮든 "unknown": 몇 지역만 잰 값을 전국 정확도로 읽지 않게
+ */
+export function judge(places, all, R = RULES) {
+  const good = places.filter((p) => !placeGap(p, R)), need = Math.ceil((places.length * R.placePct) / 100), why = [];
+  const avg = good.length ? Math.round(good.reduce((t, p) => t + p.in2, 0) / good.length) : null;
+  const got = { done: good.length, need, avg };
+  if (good.length < need) why.push(`제대로 잰 지역이 ${places.length}곳 중 ${good.length}곳뿐 (적어도 ${need}곳)`);
+  if (all.n < R.minSamples) why.push(`잰 예측이 ${all.n}개뿐 (적어도 ${R.minSamples}개)`);
+  const live = places.filter((p) => !p.why), sum = (f) => live.reduce((t, p) => t + f(p), 0);
+  for (const [name, k, of] of MISSES) {
+    const v = share(sum((p) => p[k]), sum(of));
+    if (v > R.maxMissPct) why.push(`${name} ${Math.round(v)}% (${R.maxMissPct}%까지)`);
+  }
+  if (why.length) return { state: "unknown", why, ...got };
+  if (all.in2 < R.within2Pct) why.push(`2분 안으로 맞은 예측이 ${all.in2}%뿐 (기준 ${R.within2Pct}%)`);
+  if (avg < R.within2Pct) why.push(`지역 평균으로 2분 안이 ${avg}%뿐 (기준 ${R.within2Pct}%)`);
+  return { state: why.length ? "bad" : "ok", why, ...got };
 }
 
 /** 브라우저의 DOMParser 중 웹 코드가 쓰는 만큼만 (getElementsByTagName · querySelector(태그) · children · textContent) */
@@ -229,33 +260,38 @@ export async function main() {
     await Promise.all(live.map((p, i) => sleep((i * gapMs * 0.7) / live.length).then(() => round(B, p)).catch(() => null)));
     await sleep(Math.max(1000, gapMs - (Date.now() - t)));
   }
-  const endMs = Date.now(), all = [], rows = [];
+  const endMs = Date.now(), all = [], rows = [], sums = [];
   let lost = 0, noBus = 0, asked = 0;
   for (const p of live) {
     const { out, count } = results(p, endMs);
     all.push(...out); lost += count.lost; noBus += p.noBus; asked += p.asked;
-    const s = stats(out.map((x) => x.err));
-    rows.push(`| ${p.name} | ${p.stop.name} | ${p.routes.map((x) => x.no).join(", ")} | ${s.n} | ${mmss(s.med)} | ${s.in2 ?? "-"}% | ${lean(s.bias)} | ${stats(out.map((x) => x.ownErr)).in2 ?? "-"}% | ${count.lost} | ${p.asked ? Math.round((p.noBus * 100) / p.asked) : "-"}% | ${p.posAsk ? Math.round((p.posFail * 100) / p.posAsk) : "-"}% |`);
+    const s = stats(out.map((x) => x.err)), sum = { name: p.name, n: s.n, in2: s.in2, lost: count.lost, noBus: p.noBus, asked: p.asked, posFail: p.posFail, posAsk: p.posAsk };
+    sums.push(sum);
+    rows.push(`| ${p.name} | ${p.stop.name} | ${p.routes.map((x) => x.no).join(", ")} | ${s.n} | ${mmss(s.med)} | ${s.in2 ?? "-"}% | ${lean(s.bias)} | ${stats(out.map((x) => x.ownErr)).in2 ?? "-"}% | ${count.lost} | ${p.asked ? Math.round((p.noBus * 100) / p.asked) : "-"}% | ${p.posAsk ? Math.round((p.posFail * 100) / p.posAsk) : "-"}% | ${placeGap(sum) ? "못 잼: " + placeGap(sum) : "잼"} |`);
   }
-  const s = stats(all.map((x) => x.err)), own = stats(all.map((x) => x.ownErr)), bad = problems(s);
+  const s = stats(all.map((x) => x.err)), own = stats(all.map((x) => x.ownErr)), skipped = places.filter((p) => !p.routes).map((p) => ({ name: p.name, why: p.why }));
+  const v = judge([...sums, ...skipped], s);
   const line = (name, x) => `| ${name} | ${x.n} | ${mmss(x.med)} | ${x.in1 ?? "-"}% | ${x.in2 ?? "-"}% | ${x.in3 ?? "-"}% | ${x.late ?? "-"}% | ${x.early ?? "-"}% |`;
   const head = "| 구분 | 잰 수 | 오차 가운데 값 | 1분 안 | 2분 안 | 3분 안 | 2분 넘게 늦게 옴 | 2분 넘게 일찍 옴 |\n|---|---|---|---|---|---|---|---|";
   const kst = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
   const text = [
     "## 버스 도착 예측 점검", "",
     `${kst(start)} ~ ${kst(endMs).slice(11)} (한국), 자료 ${base}`, "",
-    bad.length ? "❌ " + bad.join(" / ") : "✅ 기준 안", "",
+    `### ${{ ok: "✅ 통과", bad: "❌ 안 맞음", unknown: "⚠️ 판단 불가" }[v.state]}${v.why.length ? ": " + v.why.join(" / ") : ""}`, "",
+    `제대로 잰 지역 ${v.done}/${places.length}곳 (적어도 ${v.need}곳), 그 지역들의 평균 2분 안 ${v.avg ?? "-"}%`,
+    ...(v.state === "unknown" ? ["아래 비율은 잰 것만의 값이라 전국 정확도로 보면 안 됨"] : []), "",
     head, line("화면에 보이는 예측", s), ...BANDS.map(([n], i) => line("- " + n, stats(all.filter((x) => x.band === i).map((x) => x.err)))), line("우리 어림 (위치 + 지난 기록)", own), "",
     `버스를 놓쳐 재지 못함 ${lost}, 예측과 맞는 버스가 위치 자료에 없던 비율 ${asked ? Math.round((noBus * 100) / asked) : "-"}% (${noBus}/${asked})`, "",
-    "| 지역 | 정류장 | 노선 | 잰 수 | 오차 가운데 값 | 2분 안 | 치우침 | 우리 어림 2분 안 | 놓침 | 버스 없음 | 위치 못 받음 |", "|---|---|---|---|---|---|---|---|---|---|---|", ...rows,
-    ...places.filter((p) => !p.routes).map((p) => `| ${p.name} | 건너뜀: ${p.why} |||||||||`),
+    "| 지역 | 정류장 | 노선 | 잰 수 | 오차 가운데 값 | 2분 안 | 치우침 | 우리 어림 2분 안 | 놓침 | 버스 없음 | 위치 못 받음 | 판정에 |", "|---|---|---|---|---|---|---|---|---|---|---|---|", ...rows,
+    ...skipped.map((p) => `| ${p.name} | - | - | 0 | - | - | - | - | - | - | - | 못 잼: ${p.why} |`),
   ].join("\n");
   console.log(text);
   const fs = await import("node:fs");
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
   const json = arg("--json", null);
-  if (json) fs.writeFileSync(json, JSON.stringify({ start, end: endMs, all: s, own, results: all, raw: live.map((p) => ({ name: p.name, samples: p.samples, alone: p.alone, routes: p.routes.map((x) => ({ id: x.id, no: x.no, target: x.target, tracks: [...x.tracks] })) })) }));
-  return bad.length ? 1 : 0;
+  if (json) fs.writeFileSync(json, JSON.stringify({ start, end: endMs, verdict: v, places: [...sums, ...skipped], all: s, own, results: all, raw: live.map((p) => ({ name: p.name, samples: p.samples, alone: p.alone, routes: p.routes.map((x) => ({ id: x.id, no: x.no, target: x.target, tracks: [...x.tracks] })) })) }));
+  if (process.env.GITHUB_ACTIONS && v.state !== "ok") console.log(`::${v.state === "bad" ? "error" : "warning"} title=도착 예측 ${v.state === "bad" ? "안 맞음" : "판단 불가"}::${v.why.join(" / ")}`);
+  return { ok: 0, bad: 1, unknown: 3 }[v.state];
 }
 
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("tools/arrival_check.mjs")) {
