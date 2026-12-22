@@ -3073,6 +3073,10 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
                 MiniPlanCard(p, tag, on = i == pv, index = i) { pv = i }
             }
         }
+        // 고른 경로에서 미리 알아야 할 것 (지도에 그린 그 경로)
+        val straight by t.straightNote.collectAsStateWithLifecycle()
+        listOfNotNull(shown.getOrNull(pv)?.let { com.eunho.tagohub.data.TransitLive.longWait(it) }, straight)
+            .forEach { WarnLine(it, Modifier.padding(horizontal = 18.dp, vertical = 2.dp)) }
         Button(
             onClick = { shown.getOrNull(pv)?.let { t.select(it) } },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp),
