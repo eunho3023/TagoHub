@@ -1696,6 +1696,7 @@ async function positionsRaw(r, { background = false } = {}) {
     // 화순218 처럼 TAGO 에는 위치가 아예 안 오는 노선은 도착정보에 버스가 있는데 "운행 중인 버스가 없어요"로 보였음 (2026-12-08)
     if (!rows.length && regionFailed) return { state: "failed", buses: [] };
     const buses = rows.map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) }));
+    if (klidRegionsFor(r).length || /^TSB/.test(r.id)) rememberOrds(r.id, buses);
     return { state: "ok", buses: klidRegionsFor(r).length ? await klidEnrich(r, buses).catch(() => buses) : buses };
   } catch (e) {
     return { state: "failed", buses: [] };
@@ -1708,7 +1709,9 @@ export function busAtStops(stops, buses) {
   for (const b of buses) {
     // 같은 정류장이 노선에 두 번 있으면(오가는 길이 같은 정류장) 오는 길(dir 1, 대전) 버스는 뒤쪽
     const same = (s) => s.id && currentId(s.id) === currentId(b.nodeId);
-    let i = b.nodeId ? (b.dir === 1 ? stops.findLastIndex(same) : stops.findIndex(same)) : -1;
+    // 순번까지 맞는 자리가 있으면 그것 (목포·춘천처럼 순번을 아는 곳: 앞쪽 자리로 잡으면 반대 방향으로 보임, 2026-12-22)
+    let i = b.nodeId && b.ord != null ? stops.findIndex((s) => s.seq === b.ord && same(s)) : -1;
+    if (i < 0 && b.nodeId) i = b.dir === 1 ? stops.findLastIndex(same) : stops.findIndex(same);
     if (i < 0 && b.ord != null) i = stops.findIndex((s) => s.seq === b.ord);
     if (i < 0) continue;
     if (!at.has(i)) at.set(i, []);
@@ -1989,11 +1992,48 @@ export function klidRegionsFor(r) {
   return KLID_REGIONS.filter((g) => g.prefix && g.prefix !== "GGB" && id.startsWith(g.prefix) && /^\d+$/.test(id.slice(g.prefix.length)) && (g.prefix !== "TSB" || g.city === r.city))
     .sort((a, b) => (b.city === r.city) - (a.city === r.city));
 }
+/** 조금 전 이 버스가 있던 정류장 순번 ("노선 id|번호판 끝 4자리" → {ord, at}): 예비 위치 자료로 바뀌었을 때 가는 쪽을 앎 */
+const lastOrd = new Map(), LAST_ORD_MS = 10 * 60 * 1000;
+const ordKey = (id, vehicleNo) => { const p = plate4(vehicleNo); return p && `${id}|${p}`; };
+function rememberOrds(id, buses, now = Date.now()) {
+  for (const b of buses) { const k = ordKey(id, b.vehicleNo); if (k && b.ord != null) lastOrd.set(k, { ord: b.ord, at: now }); }
+  if (lastOrd.size > 3000) for (const [k, v] of lastOrd) if (now - v.at > LAST_ORD_MS) lastOrd.delete(k);
+}
+/**
+ * 좌표만 있는 버스를 노선의 어느 정류장에 둘지 → {stop, sure} (300m 안에 없으면 stop null).
+ * 오가는 길이 같은 노선은 가까운 정류장만 보면 반대쪽 정류장이 골라짐 (목포 3번: 22번째에 있는 버스가 81번째로 보였음, 2026-12-22).
+ * 정류장 사이 구간 중 가까운 것들에서 진행 방향(dir, 90° 안)과 조금 전 자리(last {ord, at})에 맞는 쪽을 고름.
+ * 둘 다 몰라 어느 쪽인지 모르면 sure false
+ */
+export function placeOnStops(stops, lat, lng, dir = null, last = null, now = Date.now()) {
+  const pts = (stops || []).filter((s) => s.lat != null && s.lng != null);
+  let near = null, nd = 300;
+  for (const s of pts) { const d = meters(lat, lng, s.lat, s.lng); if (d < nd) { nd = d; near = s; } }
+  if (!near) return { stop: null, sure: false };
+  const kx = Math.cos((lat * Math.PI) / 180), segs = [];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], bx = (b.lng - a.lng) * kx, by = b.lat - a.lat, l2 = bx * bx + by * by;
+    const t = l2 > 0 ? Math.max(0, Math.min(1, ((lng - a.lng) * kx * bx + (lat - a.lat) * by) / l2)) : 0;
+    const off = ((Math.atan2(bx, by) * 180) / Math.PI - (dir ?? 0) + 720) % 360;
+    segs.push({ i, d: meters(lat, lng, a.lat + by * t, a.lng + (bx * t) / kx), same: dir != null && Math.min(off, 360 - off) <= 90 });
+  }
+  if (!segs.length) return { stop: near, sure: true };
+  const best = Math.min(...segs.map((x) => x.d)), all = segs.filter((x) => x.d <= Math.max(best + 100, nd));
+  const mins = last ? (now - last.at) / 60000 : 0;
+  const after = !last || mins > LAST_ORD_MS / 60000 ? [] : all.filter((x) => { const o = pts[x.i].seq; return o != null && o >= last.ord - 2 && o <= last.ord + 3 + mins * 2; });
+  const ahead = all.filter((x) => x.same), both = after.filter((x) => x.same);
+  // 방향·조금 전 자리로 못 고르면 가장 가까운 정류장 (오가는 길이 갈라진 곳이면 그것으로 맞음)
+  const pick = both.length ? both : ahead.length ? ahead : after.length ? after : all;
+  const sure = Math.max(...all.map((x) => x.i)) - Math.min(...all.map((x) => x.i)) <= 6;
+  if (pick === all) return { stop: near, sure };
+  const seg = pick.reduce((a, b) => (b.d < a.d ? b : a)), a = pts[seg.i], b = pts[seg.i + 1];
+  return { stop: meters(lat, lng, a.lat, a.lng) <= meters(lat, lng, b.lat, b.lng) ? a : b, sure: true };
+}
 /**
  * 초정밀 버스 위치 줄 → 이 노선 버스 [{nodeId, ord, vehicleNo, lat, lng, dataAt}] (최근 위치만).
- * 정류장 id·순번은 오지 않아 노선 정류장 중 300m 안 가장 가까운 곳으로 (정류장이 없으면 좌표만)
+ * 정류장 id·순번은 오지 않아 [placeOnStops] 로 고름 (정류장이 없으면 좌표만). id = 우리 노선 id (조금 전 자리를 찾을 때)
  */
-export function klidRouteBuses(rows, rteId, stops = [], now = Date.now()) {
+export function klidRouteBuses(rows, rteId, stops = [], now = Date.now(), id = rteId) {
   const out = [], seen = new Set();
   for (const x of rows) {
     if (String(x.rteId) !== rteId) continue;
@@ -2002,14 +2042,12 @@ export function klidRouteBuses(rows, rteId, stops = [], now = Date.now()) {
     const v = str(x.vhclNo) || `${lat},${lng}`;
     if (seen.has(v)) continue;
     seen.add(v);
-    let best = null, bd = 300;
-    for (const s of stops || []) {
-      if (s.lat == null || s.lng == null) continue;
-      const d = meters(lat, lng, s.lat, s.lng);
-      if (d < bd) { bd = d; best = s; }
-    }
+    // 서 있으면 방향이 -1 로 옴
+    const dir = num(x.oprDrct);
+    const { stop: best, sure } = placeOnStops(stops, lat, lng, dir != null && dir >= 0 ? dir : null, lastOrd.get(ordKey(id, x.vhclNo)), now);
     // spd(km/h)·dir(도): 노선 화면이 지도 탭처럼 버스를 선 따라 앞으로 그릴 때 씀 (klidlive.js)
-    out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at, spd: num(x.oprSpd), dir: num(x.oprDrct) });
+    out.push({ nodeId: best ? best.id : null, ord: best ? best.seq ?? null : null, vehicleNo: str(x.vhclNo), lat, lng, dataAt: at, spd: num(x.oprSpd), dir });
+    if (sure && best) rememberOrds(id, out.slice(-1), now);
   }
   return out;
 }
@@ -2021,7 +2059,7 @@ export const TSBIS_FRESH_MS = 5 * 60 * 1000;
  * tsbis.kr 노선 버스 응답 → [{nodeId, ord, vehicleNo, lat, lng, dataAt, kind}] (최근 위치만).
  * 지금 정류장(curStationId)이 있으면 그것, 없으면 노선 정류장 중 300m 안 가장 가까운 곳
  */
-export function tsbisBuses(j, stops = [], now = Date.now()) {
+export function tsbisBuses(j, stops = [], now = Date.now(), id = "") {
   if (!j || j.success !== true || !Array.isArray(j.data)) return null;
   const out = [];
   for (const v of j.data) {
@@ -2029,19 +2067,15 @@ export function tsbisBuses(j, stops = [], now = Date.now()) {
     if (lat == null || lng == null || at == null || now - at > TSBIS_FRESH_MS) continue;
     let nodeId = v.curStationId ? "TSB" + v.curStationId : null, ord = int(v.curPnodeRouteSeq);
     if (!nodeId) {
-      let bd = 300;
-      for (const s of stops || []) {
-        if (s.lat == null || s.lng == null) continue;
-        const d = meters(lat, lng, s.lat, s.lng);
-        if (d < bd) { bd = d; nodeId = s.id; ord = s.seq ?? null; }
-      }
+      const { stop } = placeOnStops(stops, lat, lng, null, lastOrd.get(ordKey(id, v.plateNo)), now);
+      if (stop) { nodeId = stop.id; ord = stop.seq ?? null; }
     }
     out.push({ nodeId, ord, vehicleNo: str(v.plateNo) || str(v.vehId), lat, lng, dataAt: at, kind: v.lowYn === "Y" ? "저상" : v.lowYn === "N" ? "일반" : null });
   }
   return out;
 }
 async function tsbisPositions(r) {
-  return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops) || [];
+  return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops, Date.now(), r.id) || [];
 }
 /**
  * 차고지에 서 있는 차 빼기: 같은 정류장 자리에 3대 넘게 몰린 차는 운행 중이 아님.
@@ -2061,7 +2095,7 @@ export async function klidMemoPositions(r) {
   for (const reg of klidRegionsFor(r)) {
     const m = klidRowsMemo.get(reg.code);
     if (!m || Date.now() - m.at > 60000) continue;
-    const buses = dropDepot(klidRouteBuses(await m.p.catch(() => []), r.id.slice(reg.prefix.length), r.stops));
+    const buses = dropDepot(klidRouteBuses(await m.p.catch(() => []), r.id.slice(reg.prefix.length), r.stops, Date.now(), r.id));
     if (buses.length) return { state: "ok", buses };
   }
   return null;
@@ -2085,14 +2119,14 @@ export function klidMatch(buses, kb) {
 async function klidEnrich(r, buses) {
   if (!buses.length) return buses;
   for (const reg of klidRegionsFor(r)) {
-    const kb = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops);
+    const kb = klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops, Date.now(), r.id);
     if (kb.length) return klidMatch(buses, kb);
   }
   return buses;
 }
 async function klidRoutePositions(r) {
   for (const reg of klidRegionsFor(r)) {
-    const buses = dropDepot(klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops));
+    const buses = dropDepot(klidRouteBuses(await klidRegionRows(reg), r.id.slice(reg.prefix.length), r.stops, Date.now(), r.id));
     if (buses.length) return buses;
   }
   return [];
