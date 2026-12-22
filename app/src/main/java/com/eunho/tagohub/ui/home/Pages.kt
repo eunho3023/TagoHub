@@ -101,7 +101,10 @@ fun TabScaffold(
 ) {
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PageTitleHeader(title, Modifier.windowInsetsPadding(WindowInsets.statusBars))
-        Box(Modifier.weight(1f)) { content() }
+        // 태블릿처럼 넓으면 제목과 같은 폭(720dp)으로 가운데에 (예전엔 제목만 가운데고 내용은 왼쪽이거나 화면 끝까지 퍼졌음 2026-12-22)
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { content() }
+        }
         AppBottomNav(tab, onTab)
     }
 }
@@ -152,7 +155,7 @@ fun MorePage(
     Column(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PageTitleHeader("설정", Modifier.windowInsetsPadding(WindowInsets.statusBars))
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
+            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Column(Modifier.widthIn(max = 720.dp).fillMaxWidth().padding(horizontal = 16.dp)) {

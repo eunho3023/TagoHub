@@ -89,7 +89,14 @@ export const Theme = {
   set(m) { storeSet("theme", m); applyTheme(); },
 };
 
+/** 글자 크기: normal · big(1.15배) · huge(1.3배). 이 브라우저에만 저장 */
+export const TextSize = {
+  get mode() { const m = storeGet("textsize"); return ["normal", "big", "huge"].includes(m) ? m : "normal"; },
+  set(m) { storeSet("textsize", m); applyTheme(); },
+};
+
 export function applyTheme() {
+  document.documentElement.dataset.text = TextSize.mode;
   const m = Theme.mode;
   const dark = m === "dark" || (m === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";

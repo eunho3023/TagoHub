@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.timetable
 
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.BorderStroke
 import com.eunho.tagohub.ui.theme.LocalDarkTheme
 import com.eunho.tagohub.ui.common.PillChip
@@ -717,7 +718,7 @@ private fun OptionSheet(
                         Box(
                             Modifier.weight(1f).height(38.dp).clip(CircleShape)
                                 .background(if (tab == i) cs.surface else Color.Transparent)
-                                .clickable { tab = i },
+                                .selectable(selected = tab == i, role = androidx.compose.ui.semantics.Role.Tab) { tab = i },
                             contentAlignment = Alignment.Center,
                         ) {
                             com.eunho.tagohub.ui.common.FitText(

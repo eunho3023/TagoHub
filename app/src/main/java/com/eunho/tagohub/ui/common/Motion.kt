@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.common
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import android.provider.Settings
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.core.Animatable
@@ -161,7 +162,8 @@ fun RollingText(
         return
     }
     val n = text.length
-    androidx.compose.foundation.layout.Row(modifier) {
+    // 한 글자씩 나눠 그리므로, 화면 읽기(톡백)는 "4", "분"처럼 끊지 않고 전체를 한 번에 읽게
+    androidx.compose.foundation.layout.Row(modifier.clearAndSetSemantics { contentDescription = text }) {
         text.forEachIndexed { i, ch ->
             androidx.compose.runtime.key(n - i) {
                 androidx.compose.animation.AnimatedContent(

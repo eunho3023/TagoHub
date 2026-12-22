@@ -204,7 +204,7 @@ private fun StationDetailBody(
     }
     val stripColor = subwayLineColor(selectedLine?.routeName ?: lines.first())
 
-    Column(Modifier.fillMaxSize()) {
+    com.eunho.tagohub.ui.common.RoomyColumn(Modifier.fillMaxSize()) {
         // 머리: 큰 역 이름 + 호선 알약(환승역은 여러 개), 오른쪽에 회색 원 안의 닫기
         Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -245,19 +245,15 @@ private fun StationDetailBody(
         }
         // 노선 띠: 이전 역 ‹  [ 이 역 ]  › 다음 역
         neighbors?.let { (prev, cur, next) ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .heightIn(min = 44.dp)
-                    .background(stripColor, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
+            val big = com.eunho.tagohub.ui.common.isBigText()
+            val sides: @Composable () -> Unit = {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(prev?.let { "‹ " + it } ?: "", Modifier.weight(1f).heightIn(min = 48.dp).then(if (prev != null && onStationName != null) Modifier.clickable { onStationName(prev) } else Modifier).wrapContentHeight(Alignment.CenterVertically), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.weight(1.1f))
+                    if (big) Spacer(Modifier.width(12.dp)) else Spacer(Modifier.weight(1.1f))
                     Text(next?.let { it + " ›" } ?: "", Modifier.weight(1f).heightIn(min = 48.dp).then(if (next != null && onStationName != null) Modifier.clickable { onStationName(next) } else Modifier).wrapContentHeight(Alignment.CenterVertically), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
                 }
+            }
+            val here: @Composable () -> Unit = {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surface,
@@ -269,6 +265,21 @@ private fun StationDetailBody(
                         Text(cur, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.ExtraBold, maxLines = 2)
                     }
                 }
+            }
+            // 큰 글씨면 이 역 이름이 옆 역 이름을 가렸음 (2026-12-22) → 이 역은 위, 이전·다음 역은 아래 띠에
+            if (big) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                here()
+                Box(Modifier.fillMaxWidth().background(stripColor, RoundedCornerShape(16.dp))) { sides() }
+            } else Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .heightIn(min = 44.dp)
+                    .background(stripColor, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                sides()
+                here()
             }
         }
         // 상위 탭: 역 정보 안에 숨겨 두었던 출구·편의시설·노선도·혼잡도를 1단으로 펼친다 (시안 06)

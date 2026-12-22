@@ -2,6 +2,8 @@ package com.eunho.tagohub.ui.home
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,6 +82,7 @@ fun MapChipRow(vm: MapViewModel) {
             val picked = c.code == on
             Surface(
                 onClick = { if (picked) vm.pickChip(null) else vm.pickChip(c.code, c.glyph) },
+                modifier = Modifier.semantics { selected = picked },
                 shape = RoundedCornerShape(50),
                 color = if (picked) MaterialTheme.colorScheme.primary else com.eunho.tagohub.ui.theme.glassColor(),
                 border = BorderStroke(1.dp, if (picked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),

@@ -2,6 +2,8 @@
 
 package com.eunho.tagohub.ui.map
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -756,7 +758,7 @@ private fun MapLayerSheet(
                 BaseMap.entries.forEach { type ->
                     val picked = base == type
                     Column(
-                        Modifier.weight(1f).clickable { onBaseSelect(type) },
+                        Modifier.weight(1f).selectable(selected = picked, role = androidx.compose.ui.semantics.Role.RadioButton) { onBaseSelect(type) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
@@ -799,7 +801,7 @@ private fun MapLayerSheet(
                 layers.forEach { option ->
                     val on = option.ids.any { it in overlays }
                     Column(
-                        Modifier.weight(1f).clickable {
+                        Modifier.weight(1f).toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch) {
                             // 켜져 있으면 전부 끄고, 아니면 전부 켬 (하나씩 뒤집되 이미 원하는 상태인 것은 건드리지 않음)
                             option.ids.forEach { id -> if ((id in overlays) == on) onToggle(id) }
                         },
@@ -1292,7 +1294,11 @@ private val TIMETABLE_ROW = 42.dp
 
 /** 위쪽 손잡이를 위아래로 끌면 높이가 바뀌고, 놓으면 가까운 높이(작게·중간·크게)에 맞춰진다. 손잡이를 누르면 중간↔크게 */
 @Composable
-private fun PanelSurface(content: @Composable ColumnScope.() -> Unit) {
+private fun PanelSurface(
+    /** 큰 글씨면 위 칸까지 함께 밀리게 (아래에 고정된 단추가 없는 패널만) */
+    roomy: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     if (LocalFullScreen.current) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) { content() }
@@ -1346,7 +1352,7 @@ private fun PanelSurface(content: @Composable ColumnScope.() -> Unit) {
                         .background(MaterialTheme.colorScheme.outlineVariant)
                 )
             }
-            content()
+            if (roomy) com.eunho.tagohub.ui.common.RoomyColumn(Modifier.weight(1f).fillMaxWidth(), content = content) else content()
         }
     }
 }
@@ -1545,6 +1551,17 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
                 }
             }
         }
+        val twoRows = com.eunho.tagohub.ui.common.isBigText() || showMap != null   // 「지도」 단추까지 있으면 보통 글씨도 한 줄에 안 들어감
+        val useStop: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+            // 남은 폭을 두 버튼이 반씩 나눔 (안 그러면 "여기서 출발"이 다 차지해서 "여기로 도착"이 0 폭으로 사라짐). 좁으면 글자가 줄어듦
+            val pad = PaddingValues(horizontal = 10.dp)
+            androidx.compose.material3.OutlinedButton(onClick = { vm.useStopAs(d.stop, asOrigin = true); showMap?.invoke() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.CircleShape, contentPadding = pad) {
+                com.eunho.tagohub.ui.common.FitText("여기서 출발", fontWeight = FontWeight.ExtraBold, maxSizeSp = 16f, minSizeSp = 10f)
+            }
+            Button(onClick = { vm.useStopAs(d.stop, asOrigin = false); showMap?.invoke() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.CircleShape, contentPadding = pad) {
+                com.eunho.tagohub.ui.common.FitText("여기로 도착", fontWeight = FontWeight.ExtraBold, maxSizeSp = 16f, minSizeSp = 10f)
+            }
+        }
         // 아래 바: 왼쪽 시간표(↔ 실시간) 알약, 오른쪽 파란 [출발][도착] 알약 (이 정류장을 길찾기 출발지·도착지로)
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
@@ -1585,18 +1602,13 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
                     }
                 }
             }
-            if (d.stop.lat == null) Spacer(Modifier.weight(1f))
-            if (d.stop.lat != null) {
-                // 남은 폭을 두 버튼이 반씩 나눔 (안 그러면 "여기서 출발"이 다 차지해서 "여기로 도착"이 0 폭으로 사라짐). 좁으면 글자가 줄어듦
-                val pad = PaddingValues(horizontal = 10.dp)
-                androidx.compose.material3.OutlinedButton(onClick = { vm.useStopAs(d.stop, asOrigin = true); showMap?.invoke() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.CircleShape, contentPadding = pad) {
-                    com.eunho.tagohub.ui.common.FitText("여기서 출발", fontWeight = FontWeight.ExtraBold, maxSizeSp = 16f, minSizeSp = 10f)
-                }
-                Button(onClick = { vm.useStopAs(d.stop, asOrigin = false); showMap?.invoke() }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = androidx.compose.foundation.shape.CircleShape, contentPadding = pad) {
-                    com.eunho.tagohub.ui.common.FitText("여기로 도착", fontWeight = FontWeight.ExtraBold, maxSizeSp = 16f, minSizeSp = 10f)
-                }
-            }
+            if (d.stop.lat == null) Spacer(Modifier.weight(1f)) else if (!twoRows) useStop()
         }
+        // 한 줄에 다 안 들어가면 "여"만 보였음 (2026-12-22): 출발·도착은 둘째 줄로
+        if (twoRows && d.stop.lat != null) Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) { useStop() }
     }
 }
 
@@ -1904,7 +1916,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                             Modifier
                                 .weight(1f)
                                 .heightIn(min = 44.dp)
-                                .clickable { vm.setRouteDir(d, i) },
+                                .selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab) { vm.setRouteDir(d, i) },
                             contentAlignment = Alignment.BottomCenter,
                         ) {
                             com.eunho.tagohub.ui.common.FitText(
@@ -2566,7 +2578,7 @@ private fun PlannerPanel(vm: MapViewModel) {
     fun inputFor(field: PlanField): Triple<String, (String) -> Unit, () -> Unit>? =
         if (editing == field && saving == null) Triple(q, { v: String -> q = v; t.search(v) }, { t.search(q) }) else null
 
-    PanelSurface {
+    PanelSurface(roomy = true) {
         PanelHeader(
             title = if (selected != null) "경로 상세" else "길찾기",
             subtitle = note ?: "대중교통·자동차·도보·자전거",
@@ -2617,7 +2629,7 @@ fun PlannerPage(vm: MapViewModel, onShowMap: () -> Unit, modifier: Modifier = Mo
     var q by rememberSaveable(editing) { mutableStateOf("") }
     fun inputFor(field: PlanField): Triple<String, (String) -> Unit, () -> Unit>? =
         if (editing == field && saving == null) Triple(q, { v: String -> q = v; t.search(v) }, { t.search(q) }) else null
-    Column(modifier.fillMaxSize()) {
+    com.eunho.tagohub.ui.common.RoomyColumn(modifier.fillMaxSize()) {
         if (selected == null) {
             if (editing == null) HomeWorkChips(t)
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2713,7 +2725,7 @@ private fun PlanPointField(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = ModeColor.BusText, fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, color = ModeColor.BusText, fontWeight = FontWeight.Bold, modifier = Modifier.widthIn(min = 36.dp).padding(end = 6.dp), maxLines = 1, softWrap = false)
             if (input != null) {
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
                 LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
