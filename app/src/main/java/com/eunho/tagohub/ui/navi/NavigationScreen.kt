@@ -170,7 +170,7 @@ private fun PastDrives(drives: List<com.eunho.tagohub.data.DriveLog.Summary>) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("${s.title} · ${com.eunho.tagohub.ui.map.driveDate(s.startMs)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${s.title} · ${com.eunho.tagohub.ui.map.driveDate(s.startMs)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             "${com.eunho.tagohub.data.NavText.short(s.meters)} · 최고 ${s.maxKmh}km/h",
                             fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -208,9 +208,9 @@ private fun PillButton(label: String, onClick: () -> Unit, filled: Boolean) {
         shape = androidx.compose.foundation.shape.CircleShape,
         color = if (filled) cs.primary else cs.primaryContainer,
         contentColor = if (filled) cs.onPrimary else cs.primary,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).height(46.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 46.dp),
     ) {
-        Box(contentAlignment = Alignment.Center) { Text(label, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold) }
+        Box(contentAlignment = Alignment.Center) { Text(label, Modifier.padding(vertical = 6.dp), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold) }
     }
 }
 
@@ -237,9 +237,10 @@ private fun FreeDriveSummary() {
         onDispose { view.keepScreenOn = false }
     }
     val s = snap
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
-            Text("${s?.speedKmh ?: 0}", fontSize = 44.sp, fontWeight = FontWeight.Black, lineHeight = 48.sp)
+    // 큰 글씨면 속도 아래에 방향이 옴
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text("${s?.speedKmh ?: 0}", fontSize = 44.sp, fontWeight = FontWeight.Black, lineHeight = 48.sp, maxLines = 1)
             Spacer(Modifier.width(6.dp))
             Text("km/h", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
         }

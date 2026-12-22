@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -124,7 +125,7 @@ fun TimetablePane(
 
     // 조회 전 화면은 내용이 화면보다 길어도(최근 조회 등) 밀어 올려서 끝까지 볼 수 있게
     val formScroll = rememberScrollState()
-    Column(Modifier.fillMaxSize().then(if (!searched) Modifier.verticalScroll(formScroll) else Modifier)) {
+    PaneColumn(searched, formScroll) {
         if (!searched) {
             // 조회 전: 출발·도착 카드, 가는날, 등급을 고르고 아래 큰 버튼으로 조회
             Column(Modifier.padding(top = 14.dp, bottom = 12.dp)) {
@@ -150,9 +151,9 @@ fun TimetablePane(
                 },
                 enabled = ready,
                 shape = CircleShape,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(50.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 50.dp),
             ) {
-                Text(if (ready) "시간표 조회" else "출발과 도착을 먼저 골라 주세요", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                Text(if (ready) "시간표 조회" else if (com.eunho.tagohub.ui.common.isBigText()) "출발·도착을 골라 주세요" else "출발과 도착을 먼저 골라 주세요", textAlign = androidx.compose.ui.text.style.TextAlign.Center, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
             }
             if (recents.isNotEmpty()) {
                 Text("최근 조회", Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
@@ -213,12 +214,12 @@ fun TimetablePane(
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "전날")
                 }
                 Surface(
-                    modifier = Modifier.weight(1f).height(40.dp).clip(CircleShape).clickable { calendar = true },
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp).clip(CircleShape).clickable { calendar = true },
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(com.eunho.tagohub.ui.common.dateLabel(date), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        Text(com.eunho.tagohub.ui.common.dateLabel(date), Modifier.padding(vertical = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                     }
                 }
                 CircleButton(onClick = { c.setDate(date.plusDays(1)) }) {
@@ -306,6 +307,13 @@ fun TimetablePane(
     }
 }
 
+/** 조회 전에는 통째로 밀리는 칸, 조회 후에는 위 칸 + 목록 (큰 글씨면 위 칸이 먼저 올라가 목록이 넓게 보임) */
+@Composable
+private fun PaneColumn(searched: Boolean, formScroll: androidx.compose.foundation.ScrollState, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    if (searched) com.eunho.tagohub.ui.common.RoomyColumn(Modifier.fillMaxSize(), content)
+    else Column(Modifier.fillMaxSize().verticalScroll(formScroll), content = content)
+}
+
 /** 출발 안내판 형태의 운행편 목록. 이미 떠난 편은 흐리게, 다음 편으로 자동 스크롤. */
 @Composable
 fun TripList(
@@ -372,7 +380,7 @@ private fun SortSheet(current: TripSort, onPick: (TripSort) -> Unit, onDismiss: 
             TripSort.entries.forEach { s ->
                 val on = s == current
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp).height(56.dp)
+                    Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 56.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                         .clickable { onPick(s) }
@@ -422,7 +430,12 @@ fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
         } else if (t.prices.isEmpty()) {
             Text("요금 정보 없음", style = MaterialTheme.typography.bodySmall, color = variant)
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 큰 글씨면 요금 칸을 옆이 아니라 아래로 쌓음
+            val big = com.eunho.tagohub.ui.common.isBigText()
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+                maxItemsInEachRow = if (big) 1 else Int.MAX_VALUE,
+            ) {
                 t.prices.forEach { (label, won) ->
                     Row(
                         Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
@@ -515,6 +528,7 @@ private fun TransferFooter(c: TimetableController, accent: Color) {
 @Composable
 private fun TransferCard(t: TrainTransfer, accent: Color, stopsMap: Map<String, Load<List<StopTime>>>, historyMap: Map<String, Load<RunSummary>>, c: TimetableController) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
+    val big = com.eunho.tagohub.ui.common.isBigText()
     Surface(Modifier.fillMaxWidth().padding(top = 6.dp), color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(top = 12.dp)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -522,16 +536,18 @@ private fun TransferCard(t: TrainTransfer, accent: Color, stopsMap: Map<String, 
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "에서", tint = variant, modifier = Modifier.size(18.dp))
                 Text(t.arr?.let(TagoTime::hm) ?: "--:--", style = MaterialTheme.typography.headlineSmall.merge(Tnum), fontWeight = FontWeight.Black)
                 Spacer(Modifier.weight(1f))
-                Fmt.duration(t.dep, t.arr)?.let { Text("$it 소요", style = MaterialTheme.typography.bodySmall, color = variant) }
+                if (!big) Fmt.duration(t.dep, t.arr)?.let { Text("$it 소요", style = MaterialTheme.typography.bodySmall, color = variant) }
             }
+            if (big) Fmt.duration(t.dep, t.arr)?.let { Text("$it 소요", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = variant) }
             t.legs.forEachIndexed { i, leg ->
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (leg.kind.isNotBlank()) Pill(leg.kind, accent)
                         leg.number?.let { Text(it, style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Black) }
                         Spacer(Modifier.weight(1f))
-                        leg.prices.firstOrNull()?.let { Text(Fmt.won(it.second), style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Bold) }
+                        if (!big) leg.prices.firstOrNull()?.let { Text(Fmt.won(it.second), style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Bold) }
                     }
+                    if (big) leg.prices.firstOrNull()?.let { Text(Fmt.won(it.second), style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Bold) }
                     Text(
                         "${leg.depName} ${leg.dep?.let(TagoTime::hm) ?: "--:--"}  →  ${leg.arrName} ${leg.arr?.let(TagoTime::hm) ?: "--:--"}",
                         style = MaterialTheme.typography.bodyMedium,
@@ -588,13 +604,15 @@ private fun HistorySection(open: Load<RunSummary>?, accent: Color, onToggle: () 
                             style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
                         )
                         Spacer(Modifier.height(4.dp))
+                        // 칸 너비를 글자 크기에 맞춰 늘리고, 한 줄에 안 들어가면 다음 줄로
+                        val k = androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceAtLeast(1f)
                         s.days.forEach { d ->
-                            Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            androidx.compose.foundation.layout.FlowRow(Modifier.padding(vertical = 2.dp)) {
                                 Text(
                                     "%d/%d (%s)".format(d.day.monthValue, d.day.dayOfMonth, d.day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.KOREAN)),
-                                    Modifier.width(84.dp), style = MaterialTheme.typography.bodyMedium.merge(Tnum), color = variant,
+                                    Modifier.width(84.dp * k), style = MaterialTheme.typography.bodyMedium.merge(Tnum), color = variant,
                                 )
-                                Text("출발 ${delayText(d.departure)}", Modifier.width(96.dp), style = MaterialTheme.typography.bodyMedium)
+                                Text("출발 ${delayText(d.departure)}", Modifier.width(96.dp * k), style = MaterialTheme.typography.bodyMedium)
                                 val late = (d.arrival ?: 0) >= 5
                                 Text("도착 ${delayText(d.arrival)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = if (late) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                             }
@@ -716,7 +734,7 @@ private fun OptionSheet(
                 Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(CircleShape).background(cs.surfaceVariant).padding(4.dp)) {
                     listOf(noun, "환승 여부", "갈아타는 시간").forEachIndexed { i, label ->
                         Box(
-                            Modifier.weight(1f).height(38.dp).clip(CircleShape)
+                            Modifier.weight(1f).heightIn(min = 38.dp).clip(CircleShape)
                                 .background(if (tab == i) cs.surface else Color.Transparent)
                                 .selectable(selected = tab == i, role = androidx.compose.ui.semantics.Role.Tab) { tab = i },
                             contentAlignment = Alignment.Center,
@@ -753,15 +771,15 @@ private fun OptionSheet(
             )
             Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(
-                    modifier = Modifier.width(110.dp).height(50.dp).clip(CircleShape).clickable {
+                    modifier = Modifier.widthIn(min = 110.dp).heightIn(min = 50.dp).clip(CircleShape).clickable {
                         g = null; via = false; wait = com.eunho.tagohub.data.TrainTransfers.MIN_WAIT_MIN
                     },
                     shape = CircleShape, color = cs.surfaceVariant,
-                ) { Box(contentAlignment = Alignment.Center) { Text("초기화", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = cs.onSurfaceVariant) } }
+                ) { Box(contentAlignment = Alignment.Center) { Text("초기화", Modifier.padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = cs.onSurfaceVariant) } }
                 Button(
                     onClick = { onApply(g, via, wait) },
                     shape = CircleShape,
-                    modifier = Modifier.weight(1f).height(50.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 50.dp),
                 ) { Text("선택 완료", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold) }
             }
         }

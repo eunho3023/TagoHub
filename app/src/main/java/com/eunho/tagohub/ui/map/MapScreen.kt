@@ -1301,7 +1301,8 @@ private fun PanelSurface(
 ) {
     if (LocalFullScreen.current) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Column(Modifier.windowInsetsPadding(WindowInsets.statusBars)) { content() }
+            val top = Modifier.windowInsetsPadding(WindowInsets.statusBars)
+            if (roomy) com.eunho.tagohub.ui.common.RoomyColumn(top.fillMaxSize(), content = content) else Column(top) { content() }
         }
         return
     }
@@ -1436,7 +1437,7 @@ private fun RouteBandHeader(
             }
         }
         if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 2.dp))
-        if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = if (com.eunho.tagohub.ui.common.isBigText()) 5 else 2, overflow = TextOverflow.Ellipsis)
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
@@ -1881,7 +1882,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     val clock by produceState(LocalTime.now()) { while (true) { kotlinx.coroutines.delay(10_000); value = LocalTime.now() } }
     val staleNote = com.eunho.tagohub.ui.bus.staleBusNote(busesAt, clock, buses.isNotEmpty())
 
-    PanelSurface {
+    PanelSurface(roomy = true) {
         RouteBandHeader(
             routeNo = d.routeNo,
             type = d.routeType ?: r?.routeType,
@@ -1990,7 +1991,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                 }) {
                     Icon(Icons.Filled.Schedule, contentDescription = "정류장별 시간표", modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("정류장 시간표")
+                    Text(if (com.eunho.tagohub.ui.common.isBigText()) "시간표" else "정류장 시간표", maxLines = 1)   // 큰 글씨면 "시간/표" 로 쪼개졌음
                 }
             }
             val listState = rememberLazyListState()
@@ -2046,7 +2047,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 2,
+                    maxLines = if (com.eunho.tagohub.ui.common.isBigText()) 4 else 2,
                 )
             } else if (diagram) {
                 Text(

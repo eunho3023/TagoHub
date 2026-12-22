@@ -61,6 +61,8 @@ fun RideCard(
     footer: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
+    // 큰 글씨면 상태 글("다음 출발")과 소요 시간을 따로 한 줄씩 (좁은 자리에서 글자가 쪼개지지 않게)
+    val big = isBigText()
     Surface(
         modifier.fillMaxWidth().alpha(if (dimmed) 0.4f else 1f),
         shape = RoundedCornerShape(14.dp),
@@ -71,13 +73,16 @@ fun RideCard(
         ),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            if (big && headNote != null) {
+                Text(headNote, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.ExtraBold)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!badge.isNullOrBlank()) Pill(badge, badgeColor)
                 if (!code.isNullOrBlank()) {
                     Text(code, style = MaterialTheme.typography.bodyMedium.merge(numberStyle), fontWeight = FontWeight.ExtraBold)
                 }
                 Spacer(Modifier.weight(1f))
-                if (headNote != null) {
+                if (!big && headNote != null) {
                     Text(headNote, style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.ExtraBold)
                 }
             }
@@ -89,7 +94,7 @@ fun RideCard(
                     fontWeight = FontWeight.ExtraBold,
                 )
                 Column(Modifier.weight(1f).padding(horizontal = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (duration != null) {
+                    if (!big && duration != null) {
                         Text(duration, style = MaterialTheme.typography.labelMedium, color = variant, fontWeight = FontWeight.Bold)
                     }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -122,6 +127,9 @@ fun RideCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (big && duration != null) {
+                Text("$duration 걸림", style = MaterialTheme.typography.bodySmall, color = variant, fontWeight = FontWeight.Bold)
             }
             if (footer != null) {
                 Spacer(Modifier.height(10.dp))

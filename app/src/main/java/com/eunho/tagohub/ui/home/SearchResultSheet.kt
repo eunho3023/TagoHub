@@ -118,7 +118,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("지도 가운데에서 가까운 순", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (tab == 0 && com.eunho.tagohub.ui.common.isBigText()) "가까운 순" else "지도 가운데에서 가까운 순", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (tab == 0) TextButton(onClick = { vm.searchHere() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))

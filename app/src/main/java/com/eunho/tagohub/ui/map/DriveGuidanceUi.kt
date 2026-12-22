@@ -199,7 +199,7 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
     // 뒤로 가기는 바로 끄지 않고 먼저 물어봄 (운전 중 잘못 눌러 안내가 끝나지 않게)
     BackHandler { confirmEnd = true }
 
-    Box(modifier.fillMaxSize()) {
+    com.eunho.tagohub.ui.common.DriveTextScale { Box(modifier.fillMaxSize()) {
         val st = info?.state
 
         // ── 위: 회전 배너 ──
@@ -226,8 +226,11 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
                 }
                 else -> StatusBanner("경로 안내 중")
             }
-            info?.zone?.takeIf { it.next != null && it.distance <= 1500.0 }?.let { ZoneCard(it) }
-            info?.rest?.let { RestCard(it) }
+            val zoneNow = info?.zone?.takeIf { it.next != null && it.distance <= 1500.0 }
+            zoneNow?.let { ZoneCard(it) }
+            // 큰 글씨면 카드가 아래 속도 칸까지 내려옴 → 단속·위험 알림이 있는 동안 휴게소 카드는 숨김
+            val crowded = com.eunho.tagohub.ui.common.isBigText() && (zoneNow != null || info?.alert != null)
+            if (!crowded) info?.rest?.let { RestCard(it) }
             info?.alert?.let { AlertCard(it) }
             AheadSignalCard(info, info?.bearing ?: bearing)
             val suggestion by DriveGuidance.suggestion.collectAsStateWithLifecycle()
@@ -238,7 +241,8 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
 
         // ── 회전이 가까우면(250m 안) 큰 화살표: 어느 쪽으로 꺾는지 한눈에 ──
         val turn = st?.nextGuide
-        if (st != null && turn != null && !turn.isDestination && !st.arrived && !st.offRoute && st.distanceToNext <= 250.0 && TurnKind.isManeuverGuide(turn)) {
+        // 큰 글씨면 위쪽 카드가 길어져 이 칸이 카드를 가림 → 대신 위 배너의 화살표를 키움 (TurnBanner)
+        if (!com.eunho.tagohub.ui.common.isBigText() && st != null && turn != null && !turn.isDestination && !st.arrived && !st.offRoute && st.distanceToNext <= 250.0 && TurnKind.isManeuverGuide(turn)) {
             JunctionArrow(turn, st.distanceToNext, Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
         }
 
@@ -269,18 +273,20 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
         // ── 왼쪽 아래: 현재 속도와 (앞에 카메라가 있으면) 제한속도 ──
         val zone = info?.zone
         val limit = zone?.next?.zone?.limitKmh?.takeIf { zone.next.zone.kind.isCamera && zone.distance <= 1500.0 }
+        // 속도는 아래 바 바로 위에 붙임 (바가 글자 크기에 따라 높아져도 겹치지 않게)
+        Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).fillMaxWidth()) {
         SpeedGauge(
             speedKmh = info?.speedKmh ?: 0,
             limitKmh = limit ?: info?.roadLimitKmh,
             cameraMeters = if (limit != null) zone?.distance else null,
             lanes = info?.lanes ?: 0,
-            modifier = Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.navigationBars).padding(start = 12.dp, bottom = 88.dp),
+            modifier = Modifier.padding(start = 12.dp),
         )
 
         // ── 아래: 도착 시각·남은 거리 바 ──
         // 어두운 회색 바: 목적지 이름 아래에 큰 도착 시각과 남은 거리, 오른쪽 ⋮ (내비 앱처럼)
         Surface(
-            Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth(),
+            Modifier.padding(horizontal = 12.dp, vertical = 12.dp).fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
             shadowElevation = 2.dp,
             color = MaterialTheme.colorScheme.surface,
@@ -306,7 +312,8 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Bold,
                         )
-                        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        // 한 줄에 안 들어가면 남은 거리를 다음 줄로 (글자가 쪼개지지 않게)
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                             Text(
                                 GuidanceText.etaLabel(System.currentTimeMillis(), st.remainingSeconds),
                                 fontSize = 28.sp,
@@ -327,7 +334,8 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
                 }
             }
         }
-    }
+        }
+    } }
 
     if (menu) GuidanceSettingsSheet(onDismiss = { menu = false }, onEnd = { menu = false; confirmEnd = true })
     if (confirmEnd) {
@@ -339,6 +347,10 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
         )
     }
 }
+
+/** 동그란 제한속도 표지 안의 숫자: 표지 크기가 그대로라 글자 크기 설정을 따라 커지지 않게 (숫자가 잘리지 않게) */
+@Composable
+private fun signText(size: androidx.compose.ui.unit.Dp) = with(androidx.compose.ui.platform.LocalDensity.current) { size.toSp() }
 
 /** 현재 속도(동그라미)와, 앞 단속카메라의 제한속도(빨간 테두리). 제한을 넘으면 속도가 빨갛게 */
 @Composable
@@ -363,7 +375,7 @@ internal fun SpeedGauge(speedKmh: Int, limitKmh: Int?, modifier: Modifier = Modi
             Box(
                 Modifier.size(52.dp).background(Color.White, CircleShape).border(5.dp, BoardColor.Danger, CircleShape),
                 contentAlignment = Alignment.Center,
-            ) { Text("$limitKmh", color = Color.Black, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
+            ) { Text("$limitKmh", color = Color.Black, fontSize = signText(18.dp), fontWeight = FontWeight.ExtraBold, maxLines = 1) }
             // 앞 단속카메라까지 남은 거리: 빨간 알약 (표지 옆)
             if (cameraMeters != null) {
                 Surface(shape = RoundedCornerShape(14.dp), color = BoardColor.Danger, contentColor = Color.White) {
@@ -397,7 +409,7 @@ private fun AlertCard(a: com.eunho.tagohub.data.RoadAlertStatus) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Warning, contentDescription = null, tint = Color(0xFF00ACC1), modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("${a.name} · ${NavText.short(a.distance)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text("${a.name} · ${NavText.short(a.distance)}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             a.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
         }
@@ -493,14 +505,14 @@ private fun SchoolZoneSign(z: ZoneStatus, limit: Int) {
                 Modifier.size(58.dp).clip(CircleShape).background(Color.White).border(6.dp, Color(0xFFD7262E), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Text("$limit", color = Color(0xFF111111), fontSize = 24.sp, fontWeight = FontWeight.Black)
+                Text("$limit", color = Color(0xFF111111), fontSize = signText(24.dp), fontWeight = FontWeight.Black, maxLines = 1)
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f, fill = false)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.ChildCare, contentDescription = null, tint = ink, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("어린이 보호구역", color = ink, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    Text("어린이 보호구역", color = ink, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.ExtraBold, maxLines = 2)
                 }
                 Text(
                     if (z.overspeed) "속도를 줄이세요" else "제한 ${limit}km/h",
@@ -523,7 +535,7 @@ private fun TurnBanner(guide: DriveGuide, meters: Double) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(kind.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.size(60.dp))
+            Icon(kind.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.size(if (meters <= 250.0 && com.eunho.tagohub.ui.common.isBigText()) 92.dp else 60.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(NavText.short(meters), color = Color.White, fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.ExtraBold)
@@ -642,7 +654,7 @@ private fun GuidanceSettingsSheet(onDismiss: () -> Unit, onEnd: () -> Unit) {
             if (simulating) {
                 HorizontalDivider()
                 Text("모의주행", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.layout.FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(1, 5, 15).forEach { f ->
                         FilterChip(selected = simFactor == f, onClick = { DriveGuidance.simFactor.value = f }, label = { Text("${f}배속") })
                     }
@@ -651,7 +663,7 @@ private fun GuidanceSettingsSheet(onDismiss: () -> Unit, onEnd: () -> Unit) {
             }
             Button(
                 onClick = onEnd,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = NaviButton, contentColor = Color.White),
             ) { Text("안내 종료", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
@@ -683,7 +695,7 @@ internal fun DriveRoutePanel(
                 Column(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)) {
                         Text("자동차 · 도착지", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(plan.destName.ifBlank { "목적지" }, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(plan.destName.ifBlank { "목적지" }, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     // 경로 카드(옆으로 넘김): 추천 · 최단거리 · 무료도로 · 고속도로 제외. 고른 카드는 파랗게 채움
                     LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -700,7 +712,7 @@ internal fun DriveRoutePanel(
                                 shape = RoundedCornerShape(18.dp),
                                 color = if (on) NaviButton else MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, if (on) NaviButton else MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier.width(210.dp),
+                                modifier = Modifier.width(210.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, 1.45f)),
                             ) {
                                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                                     Text(o.label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = sub)
@@ -792,7 +804,8 @@ private fun DriveStartBar(plan: RidePlan, onOverview: () -> Unit) {
         if (active) {
             Button(
                 onClick = { DriveGuidance.stop(context) },
-                modifier = Modifier.weight(1f).height(58.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 58.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 shape = RoundedCornerShape(0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = BoardColor.Danger, contentColor = Color.White),
             ) { Text("안내 종료", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
@@ -800,25 +813,28 @@ private fun DriveStartBar(plan: RidePlan, onOverview: () -> Unit) {
             // 왼쪽 「전체경로」: 지도를 경로 전체가 보이게 맞춤 (보조), 오른쪽 「안내 시작」이 강조
             Button(
                 onClick = onOverview,
-                modifier = Modifier.weight(1f).height(58.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 58.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 shape = RoundedCornerShape(0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface),
-            ) { Text("전체경로", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+            ) { com.eunho.tagohub.ui.common.FitText("전체경로", maxSizeSp = 16f, minSizeSp = 8f, fontWeight = FontWeight.Bold) }
             // 모의주행은 개발자용 시험 기능: 개발자 모드에서만
             // 길안내는 개발자만 (개발자 아이디로 로그인·관리자 키): 일반 사용자는 「전체경로」만
             val developer = com.eunho.tagohub.data.IdAccount.developer.collectAsStateWithLifecycle().value
             if (developer && com.eunho.tagohub.core.DevMode.on) Button(
                 onClick = { begin(true) },
-                modifier = Modifier.weight(1f).height(58.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 58.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 shape = RoundedCornerShape(0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface),
-            ) { Text("모의주행", fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+            ) { com.eunho.tagohub.ui.common.FitText("모의주행", maxSizeSp = 16f, minSizeSp = 8f, fontWeight = FontWeight.Bold) }
             if (developer) Button(
                 onClick = { begin(false) },
-                modifier = Modifier.weight(2f).height(58.dp),
+                modifier = Modifier.weight(2f).heightIn(min = 58.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp),
                 shape = RoundedCornerShape(0.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = NaviButton, contentColor = Color.White),
-            ) { Text("안내 시작", fontWeight = FontWeight.ExtraBold, fontSize = 17.sp) }
+            ) { com.eunho.tagohub.ui.common.FitText("안내 시작", maxSizeSp = 17f, minSizeSp = 8f, fontWeight = FontWeight.ExtraBold) }
         }
     }
 }
@@ -859,9 +875,9 @@ private fun AheadSignalCard(info: DriveGuidance.Info?, bearing: Double?) {
             Text(
                 "${ahead.intersection.name} 신호 · ${NavText.short(ahead.distanceM)}",
                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.layout.FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 phases.forEach { p ->
                     val left = com.eunho.tagohub.data.UlsanSignals.seconds(p.remainingMs?.minus(elapsed))
                     Row(verticalAlignment = Alignment.CenterVertically) {

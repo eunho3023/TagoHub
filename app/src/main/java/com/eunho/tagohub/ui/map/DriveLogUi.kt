@@ -74,7 +74,8 @@ fun DriveLogHost() {
 private fun DriveLogBody(s: DriveLog.Summary) {
     Column(Modifier.heightIn(max = 560.dp).verticalScroll(rememberScrollState())) {
         val minutes = ((s.endMs - s.startMs) / 60_000L).coerceAtLeast(1)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        // 큰 글씨면 두 줄로 (숫자가 쪼개지지 않게)
+        androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally).takeIf { com.eunho.tagohub.ui.common.isBigText() } ?: Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Stat("거리", NavText.short(s.meters))
             Stat("시간", "${minutes}분")
             Stat("평균", "${s.avgKmh}km/h")
@@ -183,7 +184,7 @@ private fun SpeedPath(s: DriveLog.Summary) {
 
 @Composable
 private fun SpeedLegend() {
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         listOf(0 to "~30", 30 to "~60", 60 to "~80", 80 to "~100", 100 to "100+").forEach { (k, label) ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(width = 14.dp, height = 6.dp).clip(RoundedCornerShape(3.dp)).background(speedColor(k)))
