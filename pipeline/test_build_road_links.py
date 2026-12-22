@@ -48,6 +48,44 @@ def test_bridges_skip_city_and_uturn():
     assert br.bridges(cand, {"L1", "R"}, hops=5) == set()
 
 
+def road(*pts, rank="107", name="효자로"):
+    """점 이름 "가"~ 대신 (노드, x, y) 둘로 링크 하나"""
+    (a, ax, ay), (b, bx, by) = pts
+    return (a, b, 50, rank, False, name, [float(ax), float(bx)], [float(ay), float(by)])
+
+
+def test_joins_fill_straight_same_road():
+    n = [(i, i * 100, 0) for i in range(6)]
+    c = {f"L{i}": road(n[i], n[i + 1]) for i in range(5)}
+    c["R"] = road(n[2], n[1])                                   # 반대 방향
+    c["X"] = road(n[2], (9, 200, 300))                          # 옆으로 꺾는 같은 이름 길
+    j = br.joins(c, {"L0", "L3"}, {"107"})
+    assert j == {"L1": ["L0", "L3"], "L2": ["L0", "L3"]}        # 가운데 둘만, 옆길·반대 방향·끝(L4)은 그대로
+    assert br.joins(c, {"L0", "L3"}, {"104"}) == {}             # 이을 등급이 아님
+    c["L1"] = road(n[1], n[2], name="다른길")
+    assert br.joins(c, {"L0", "L3"}, {"107"}) == {}
+    far = [(i, i * 400, 0) for i in range(5)]
+    assert br.joins({f"L{i}": road(far[i], far[i + 1]) for i in range(4)}, {"L0", "L3"}, {"107"}) == {}   # 빈 길 800m
+
+
+def test_joins_cap_and_short():
+    # 자료 있는 길이 교차로 80m 앞에서 끊김, 교차로엔 색 있는 다른 길 → 거기까지
+    c = {"A": road((1, 0, 0), (2, 300, 0)), "B": road((2, 300, 0), (3, 380, 0)), "K": road((3, 380, 0), (4, 380, 200), name="다른길")}
+    assert br.joins(c, {"A", "K"}, {"107"}) == {"B": ["A", ""]}
+    assert br.joins(c, {"A"}, {"107"}) == {}                    # 만나는 길에 색이 없으면 그대로
+    # 짧은 구간(40m)은 바로 앞뒤 같은 길과
+    c = {"A": road((1, 0, 0), (2, 300, 0)), "B": road((2, 300, 0), (3, 340, 0)), "C": road((3, 340, 0), (4, 640, 0))}
+    assert br.joins(c, {"A", "B", "C"}, {"107"}) == {"B": ["A", "C"]}
+    assert br.joins(c, {"A", "B"}, {"107"}) == {"B": ["A", ""]}
+
+
+def test_town_ids_only_data():
+    import os, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        br.write_town({"1271_358": [["A", "1", "2", "", 1], ["B", "2", "3", "", 1, ["A", "C"]], ["C", "3", "4", "", 1]]}, d, {"A", "C"})
+        assert br.saved_ids(d) == {"A", "C"}
+
+
 def test_town_tiles_and_ids():
     import json, os, tempfile
     links = {"3050000001": link("1", "2", rank="107"), "3050000002": link("2", "3", rank="107"),

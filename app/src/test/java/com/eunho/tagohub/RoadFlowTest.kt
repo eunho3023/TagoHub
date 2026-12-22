@@ -43,6 +43,24 @@ class RoadFlowTest {
     }
 
     @Test
+    fun near_joinsGap_andEvensShortLink() {
+        fun l(id: String, fn: String, tn: String, a: Double, b: Double, near: List<String>? = null) =
+            RoadFlow.Link(id, fn, tn, listOf(LatLng(35.8, a), LatLng(35.8, b)), city = true, near = near)
+        val a = l("a", "1", "2", 127.0, 127.003)
+        val b = l("b", "2", "3", 127.003, 127.0031, listOf("a", "c"))
+        val c = l("c", "3", "4", 127.0031, 127.006)
+        val d = l("d", "4", "5", 127.006, 127.0065, listOf("c", ""))
+        assertEquals(40.0, RoadFlow.speedOf(b, mapOf("a" to 40, "c" to 40))!!, 0.01)
+        assertEquals(null, RoadFlow.speedOf(b, mapOf("a" to 40)))
+        assertEquals(20.0, RoadFlow.speedOf(d, mapOf("c" to 20))!!, 0.01)
+        // 9m 토막만 5km/h 면 앞뒤와 함께 봐 원활·서행, 앞뒤도 막히면 그대로 정체
+        val segs = RoadFlow.segments(listOf(a, b, c, d), mapOf("a" to 40, "b" to 5, "c" to 40))
+        assertEquals(listOf(1), segs.map { it.first })
+        assertEquals(127.0065, segs[0].second.last().lng, 1e-9)
+        assertEquals(listOf(3), RoadFlow.segments(listOf(a, b, c), mapOf("a" to 8, "b" to 5, "c" to 8)).map { it.first })
+    }
+
+    @Test
     fun highway_itsFirst_thenDetector_fillOneHop() {
         fun l(id: String, fn: String, tn: String, a: Double, vds: String?) = RoadFlow.Link(id, fn, tn, listOf(LatLng(36.0, a), LatLng(36.0, a + 0.1)), vds = vds)
         val ls = listOf(l("a", "1", "2", 127.0, "V1"), l("b", "2", "3", 127.1, null), l("c", "3", "4", 127.2, "V2"))

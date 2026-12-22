@@ -170,14 +170,35 @@ export const highwayGrade = (ex) => (v, l) => speedGrade(v) || (ex && l && l.vds
  */
 export function decodeLinks(json) {
   const out = [];
-  for (const [id, fn, tn, poly, x] of (json && json.l) || []) {
+  for (const [id, fn, tn, poly, x, near] of (json && json.l) || []) {
     const pts = decodePolyline(poly, 5);
     if (pts.length < 2) continue;
     let s = 90, n = -90, w = 180, e = -180;
     for (const [la, ln] of pts) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
-    out.push({ id, fn, tn, pts, c: x === 1 || x === 2 ? x : 0, vds: typeof x === "string" && x ? x : null, s, n, w, e });
+    out.push({ id, fn, tn, pts, c: x === 1 || x === 2 ? x : 0, vds: typeof x === "string" && x ? x : null, near: Array.isArray(near) ? near : null, s, n, w, e });
   }
   return out;
+}
+
+/** 짧은 구간 속도를 맞출 때 앞뒤 링크 하나를 몇 m 로 볼지 (앱 RoadFlow.NEAR_M 과 같게) */
+const NEAR_M = 100;
+/**
+ * 링크를 칠할 속도 (2026-12-22 사용자 "끊긴 선 잇고 색 맞춰서"). near = [앞, 뒤] 링크 (pipeline/build_road_links.py joins):
+ *  - 자료 없는 링크: near 에 적힌 링크에 자료가 다 있으면 그 평균 (교차로 토막·한 구간 빈 곳). 하나라도 없으면 0
+ *  - 자료 있는 60m 미만 링크: 앞뒤와 함께 지나는 데 걸리는 시간으로 낸 평균 (신호 대기로 짧은 토막만 빨갛게 튀지 않게)
+ */
+export function linkSpeed(l, speeds) {
+  const own = speeds[l.id] > 0 ? speeds[l.id] : 0;
+  if (!l.near) return own;
+  const ids = l.near.filter(Boolean), vs = ids.map((k) => speeds[k]).filter((v) => v > 0);
+  if (!own && (!ids.length || vs.length < ids.length)) return 0;
+  const m = own ? Math.max(1, lineMeters(l.pts)) : 0;
+  return (m + NEAR_M * vs.length) / ((own ? m / own : 0) + vs.reduce((x, v) => x + NEAR_M / v, 0));
+}
+function lineMeters(pts) {
+  let m = 0;
+  for (let i = 1; i < pts.length; i++) m += Math.hypot((pts[i][0] - pts[i - 1][0]) * 111320, (pts[i][1] - pts[i - 1][1]) * 111320 * Math.cos(pts[i][0] * Math.PI / 180));
+  return m;
 }
 
 /**
@@ -186,7 +207,8 @@ export function decodeLinks(json) {
  */
 export function linkSegments(links, speeds, box, gradeOf = speedGrade, bridge = 0) {
   if (!speeds) return [];
-  const own = (l) => gradeOf(speeds[l.id], l);
+  const memo = new Map();
+  const own = (l) => { let g = memo.get(l); if (g === undefined) memo.set(l, g = gradeOf(l.near ? linkSpeed(l, speeds) : speeds[l.id], l)); return g; };
   const byFn = new Map(), byTn = new Map();
   for (const l of links) {
     if (l.n < box.s || l.s > box.n || l.e < box.w || l.w > box.e) continue;

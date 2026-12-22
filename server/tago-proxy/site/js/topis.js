@@ -9,7 +9,7 @@ import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight, flowSide } from "./sideline.js";
-import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
+import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { dataBadge, liveKind } from "./databadge.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
@@ -565,7 +565,7 @@ export function trafficLayer(onChange) {
       const all = { s: -90, n: 90, w: -180, e: 180 };
       townLines = townKeys.flatMap((k) => {
         const ls = townShapes.get(k), v = fresh(k);
-        return ls && v ? linkSegments(ls.filter((l) => v.s[l.id]), v.s, all, roadGrade) : [];
+        return ls && v ? linkSegments(ls.filter((l) => linkSpeed(l, v.s) > 0), v.s, all, roadGrade) : [];
       }).map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 2.5, casing: false }));
     }
     return townLines;
