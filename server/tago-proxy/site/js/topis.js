@@ -8,7 +8,6 @@ import { placeFix, trainFixes, ready as editsReady } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
-import { offsetRight, flowSide } from "./sideline.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { dataBadge, liveKind } from "./databadge.js";
@@ -206,14 +205,30 @@ export function trafficLayer(onChange) {
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, bikeGot = 0, parks = [], parkSeq = 0;
   let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], liveSigs = [], bursts = [], burstAt = 0, jamList = [], jamAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
-  let exNow = null, exStatic = null, exAt = 0, exGot = 0, exFail = false, exKey = "", exLines = [];
+  let exNow = null, exStatic = null, exAt = 0, exGot = 0, exFail = false, exKey = "", exFlow = null;
   // 국도·지방도 소통: 칸마다 모양(한 번)·속도(2분마다), 그린 선은 칸·시각·비킴이 같으면 그대로
   const roadShapes = new Map(), roadNow = new Map(), roadAt = new Map(), roadGot = new Map(), roadFail = new Set();
-  let roadKeys = [], roadKey = "", roadLines = [];
+  let roadKeys = [];
   // 시내 도로(시군도): 모양은 0.1도 칸, 속도는 0.5도 칸
   const townShapes = new Map(), townNow = new Map(), townAt = new Map(), townGot = new Map();
-  let townKeys = [], townKey = "", townLines = [];
+  let townKeys = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
+  // 칸마다 그릴 선 묶음을 저장해 두고 다시 씀 (속도가 새로 왔을 때만 계산, flowcanvas.js 가 같은 묶음이면 그림도 그대로 둠)
+  const flowSaved = new Map();
+  const savedFlow = (id, key, make) => {
+    const had = flowSaved.get(id);
+    if (had && had.key === key) return had.group;
+    const group = make();
+    flowSaved.delete(id); flowSaved.set(id, { key, group });
+    if (flowSaved.size > 60) flowSaved.delete(flowSaved.keys().next().value);
+    return group;
+  };
+  // 아직 안 보낸 서울 묶음 [화면 안, 둘레]. 지도를 옮기면 비움 (수백 개가 줄을 서서 옮겨 간 곳의 소통이 십몇 초 늦게 떴음, 2026-12-22)
+  let seoulWait = [[], []];
+  const dropWait = () => { for (const q of seoulWait) for (const g of q.splice(0)) groupAt.delete(g); };
+  /** 줄 [q] 을 [n] 개씩 한꺼번에 */
+  const drain = (q, n, f) => Promise.all(Array.from({ length: Math.min(n, q.length) }, async () => { while (q.length) await f(q.shift()); }));
+  let speedVer = 0, seoulAll = null;   // 서울 속도가 바뀐 횟수, 서울 링크 모두
   const speeds = new Map(); // 링크 id → [km/h, 초]
   const groupAt = new Map(); // 묶음 번호 → 받은 때 (받는 중이면 -1)
   const btn = document.createElement("button");
@@ -313,6 +328,7 @@ export function trafficLayer(onChange) {
   const inSeoul = (b) => b && b.n > SEOUL.s && b.s < SEOUL.n && b.e > SEOUL.w && b.w < SEOUL.e;
   async function refresh() {
     if (!alive) return;
+    dropWait();
     loadTrains();
     seoulPoll();   // 지도를 옮기면 새로 보이는 수도권 노선 열차를 바로
     const b = MapView.bounds();
@@ -456,6 +472,7 @@ export function trafficLayer(onChange) {
     if (z < DRAW_ZOOM) { visible = []; onChange(); return; }
     const { ls, groups } = await seoulLinks();
     if (!alive) return;
+    seoulAll = ls;
     const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2;
     const near = (l) => Math.hypot((l.b.s + l.b.n) / 2 - cla, ((l.b.w + l.b.e) / 2 - clo) * 0.8);
     const inBox = (l, q) => l.b.n >= q.s && l.b.s <= q.n && l.b.e >= q.w && l.b.w <= q.e;
@@ -466,6 +483,7 @@ export function trafficLayer(onChange) {
     visible = ls.filter((l) => inBox(l, around)).map((l) => [l, near(l)]).sort((x, y) => x[1] - y[1]).slice(0, LINKS_MAX).map((x) => x[0]);
     if (z < TRAFFIC_ZOOM) { onChange(); return; }
     // 4분 넘은 묶음만 물음 (서버는 묶음마다 5분 저장). 화면 안 묶음을 먼저, 그다음 둘레를 가운데에서 가까운 순
+    dropWait();
     const need = [];
     const order = [...visible.filter((l) => inBox(l, b)), ...visible.filter((l) => !inBox(l, b))];
     for (const l of order) {
@@ -480,13 +498,14 @@ export function trafficLayer(onChange) {
     const askGroup = (g) => getJson("w/topis/traffic", { links: groups[g].join(",") }).then((v) => {
       const at = Date.now();
       for (const [id, x] of Object.entries(v || {})) speeds.set(id, [x[0], x[1], at]);
-      groupAt.set(g, at);
+      groupAt.set(g, at); speedVer++;
       paintLater();
     }).catch(() => { groupAt.delete(g); failed = true; });
     // 화면 안 묶음을 먼저 다 받고 나서 둘레 묶음 (한꺼번에 수백 묶음을 물어 화면 안 색이 늦게 칠해졌음, 사용자 보고 2026-12-21 "서울 교통정보가 늦게 떠")
     const onScreen = new Set(visible.filter((l) => inBox(l, b)).map((l) => l.g));
     const first = ask.filter((g) => onScreen.has(g)), rest = ask.filter((g) => !onScreen.has(g));
-    const jobs = ask.length ? [Promise.all(first.map(askGroup)).then(() => (alive ? Promise.all(rest.map(askGroup)) : null))] : [];
+    seoulWait = [first, rest];
+    const jobs = ask.length ? [drain(first, 80, askGroup).then(() => (alive ? drain(rest, 30, askGroup) : null))] : [];
     if (jobs.length) {
       Promise.all(jobs).then(() => {
         if (!alive) return;
@@ -517,13 +536,13 @@ export function trafficLayer(onChange) {
     if (z >= ROADFLOW_ZOOM && roadKeys.some((k) => (roadShapes.get(k) || []).length && !roadFresh(k) && (roadNow.has(k) || roadFail.has(k)))) return true;
     return (!!exNow || exFail) && !freshHighway(exNow, exGot);
   }
+  const toLine = (x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.grade] });
+  const ALL = { s: -90, n: 90, w: -180, e: 180 };
   /** 고속도로 소통 선 (켜져 있고 확대했을 때). 상·하행은 진행 방향 오른쪽으로 비켜 나란히 */
   function exflowLines() {
     const b = MapView.bounds();
     const ex = freshHighway(exNow, exGot);
     if (!L("exflow") || !exNow || !exStatic || !b || MapView.zoom() < EXFLOW_ZOOM) return [];
-    const z = MapView.zoom();
-    const side = flowSide(z, 3);   // 선 자료가 이미 제 차로 (pipeline/lane_side.py)
     const T = 0.5, box = { s: Math.floor(b.s / T) * T - T, n: Math.ceil(b.n / T) * T + T, w: Math.floor(b.w / T) * T - T, e: Math.ceil(b.e / T) * T + T };
     // 국가교통정보센터 자료가 없어도(중계 끊김) 같은 링크 선에 도로공사 검지기 등급만: 검지기 사이를 이은 옛 선은 길에서 벗어나 꺾였음 (2026-12-22)
     const its = Array.isArray(exStatic);
@@ -531,44 +550,32 @@ export function trafficLayer(onChange) {
     const near = roadKeys.map(roadFresh).filter((v) => v && v.h);
     if (!ex && !near.length) return [];
     const s = ex && ex.s, v = ex && ex.v;
-    const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, !!s, !!v, roadKeys.map((k) => (roadFresh(k) || {}).t || "").join(","), side, its ? exStatic.length : (exStatic.chains || []).length].join("|");
+    const key = [box.s, box.n, box.w, box.e, exNow.t, exNow.vt, !!s, !!v, roadKeys.map((k) => (roadFresh(k) || {}).t || "").join(","), its ? exStatic.length : (exStatic.chains || []).length].join("|");
     if (key !== exKey) {
       exKey = key;
-      exLines = (its ? linkSegments(exStatic, Object.assign({}, s, ...near.map((x) => x.h)), box, highwayGrade(v)) : v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, v, box, exStatic.line) : [])
-        .map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 4, casing: false }));
+      exFlow = { width: 4, have: 3, lines: (its ? linkSegments(exStatic, Object.assign({}, s, ...near.map((x) => x.h)), box, highwayGrade(v)) : v && exStatic.vds ? flowSegments(exStatic.vds, exStatic.chains, v, box, exStatic.line) : [])
+        .map(toLine) };
     }
-    return exLines;
+    return [exFlow];
   }
   /** 국도·지방도 소통 선 (칸마다 따로 이음, 칸 경계에서 선이 끊겨도 색은 같음) */
   function roadflowLines() {
     if (!L("exflow") || !roadKeys.length || MapView.zoom() < ROADFLOW_ZOOM) return [];
-    const side = flowSide(MapView.zoom(), 2);
-    const key = roadKeys.map((k) => k + ":" + ((roadFresh(k) || {}).t || (roadFresh(k) ? 1 : "")) + ":" + ((roadShapes.get(k) || []).length)).join(",") + "|" + side;
-    if (key !== roadKey) {
-      roadKey = key;
-      const all = { s: -90, n: 90, w: -180, e: 180 };
-      roadLines = roadKeys.flatMap((k) => {
-        const ls = roadShapes.get(k), v = roadFresh(k);
-        return ls && v ? linkSegments(ls, v.s, all, roadGrade, ROAD_BRIDGE) : [];
-      }).map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 3, casing: false }));
-    }
-    return roadLines;
+    return roadKeys.flatMap((k) => {
+      const ls = roadShapes.get(k), v = roadFresh(k);
+      if (!ls || !v) return [];
+      return [savedFlow("r" + k, (v.t || roadGot.get(k)) + ":" + ls.length, () => ({ width: 3, have: 2, lines: linkSegments(ls, v.s, ALL, roadGrade, ROAD_BRIDGE).map(toLine) }))];
+    });
   }
   /** 시내 도로 소통 선 (국도·지방도보다 가늘게) */
   function townflowLines() {
     if (!L("exflow") || !townKeys.length || MapView.zoom() < TOWNFLOW_ZOOM) return [];
     const fresh = (k) => { const p = townParent(k), v = townNow.get(p); return v && flowFresh(v.t, townGot.get(p)) ? v : null; };
-    const side = flowSide(MapView.zoom(), 2);
-    const key = townKeys.map((k) => k + ":" + ((fresh(k) || {}).t || (fresh(k) ? 1 : "")) + ":" + ((townShapes.get(k) || []).length)).join(",") + "|" + side;
-    if (key !== townKey) {
-      townKey = key;
-      const all = { s: -90, n: 90, w: -180, e: 180 };
-      townLines = townKeys.flatMap((k) => {
-        const ls = townShapes.get(k), v = fresh(k);
-        return ls && v ? linkSegments(ls.filter((l) => linkSpeed(l, v.s) > 0), v.s, all, roadGrade) : [];
-      }).map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 2.5, casing: false }));
-    }
-    return townLines;
+    return townKeys.flatMap((k) => {
+      const ls = townShapes.get(k), v = fresh(k);
+      if (!ls || !v) return [];
+      return [savedFlow("t" + k, (v.t || townGot.get(townParent(k))) + ":" + ls.length, () => ({ width: 2.5, have: 2, lines: linkSegments(ls.filter((l) => linkSpeed(l, v.s) > 0), v.s, ALL, roadGrade).map(toLine) }))];
+    });
   }
   let retries = 0;
   const timer = setInterval(refresh, 120000);
@@ -700,23 +707,23 @@ export function trafficLayer(onChange) {
 
   return {
     get on() { return on; },
-    /** 그릴 소통 선 [{pts, color, width}] (한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히) */
-    lines() {
+    /**
+     * 그릴 소통 선 묶음 [{lines: [{pts, color}], width, have}] (MapView.flow). 아래에 깔 것부터: 서울 도로, 시내 도로, 고속도로, 국도·지방도.
+     * 한 방향 링크라 그릴 때 진행 방향 오른쪽으로 비켜 상·하행이 나란히. 바뀐 것이 없으면 지난번과 같은 묶음 객체
+     */
+    flows() {
       lateBar.hidden = !flowLate();
-      const ex = townflowLines().concat(exflowLines(), roadflowLines());
-      if (!L("traffic") || !visible.length) return ex;
-      // 비키는 거리는 확대 단계로만 정함 (flowSide): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
-      // 수천 개 선을 모두 지우고 새로 그렸음 (map.js 는 꼭짓점이 같은 선만 그대로 둠)
-      // 서울 링크도 상·하행이 12m 벌어져 있음 (길 가운데에서 6m)
-      const side = flowSide(MapView.zoom(), 6, 37.55);
-      const out = [];
-      for (const l of visible) {
-        const s = speeds.get(l.id), color = s && Date.now() - (s[2] || 0) < SPEED_KEEP_MS ? speedColor(l.div, s[0]) : null;
-        if (!color) continue;
-        if (l.offAt !== side) { l.off = offsetRight(l.pts, side); l.offAt = side; }   // 같은 거리면 지난번에 비킨 선 그대로
-        out.push({ pts: l.off, color, width: 4, casing: false });
-      }
-      return out.concat(ex);
+      const ex = [...townflowLines(), ...exflowLines(), ...roadflowLines()];
+      if (!L("traffic") || !visible.length || !seoulAll) return ex;
+      // 받아 둔 속도가 있는 링크 모두 (지도를 옮겨도 묶음이 그대로). 오래된 속도를 지우려고 1분마다 다시
+      const now = Date.now();
+      return [savedFlow("seoul", speedVer + ":" + Math.floor(now / 60000), () => ({
+        width: 4, have: 6,   // 서울 링크도 상·하행이 12m 벌어져 있음 (길 가운데에서 6m)
+        lines: seoulAll.flatMap((l) => {
+          const s = speeds.get(l.id), color = s && now - (s[2] || 0) < SPEED_KEEP_MS ? speedColor(l.div, s[0]) : null;
+          return color ? [{ pts: l.pts, color }] : [];
+        }),
+      })), ...ex];
     },
     /** 돌발 점(서울일 때), 확대했으면 공영자전거 대여소·주차장·편의시설·주유소·휴게소·CCTV 점(어디서나) — 켜져 있을 때 */
     dots() {
@@ -884,6 +891,6 @@ export function trafficLayer(onChange) {
       }
       return null;
     },
-    destroy() { if (chip) ChipResults.set(null); alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); lateBar.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { MapView.flow([]); dropWait(); if (chip) ChipResults.set(null); alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); lateBar.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
   };
 }
