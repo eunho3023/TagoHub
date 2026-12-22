@@ -56,12 +56,22 @@ class CarRouterTest {
 
     @Test fun decode() {
         val t = CarRouter.decodeTile(encode(nodes, grid, listOf(longArrayOf(11, 12, 22, 0))))
-        assertEquals(9, t.nodes.size)
-        assertEquals(ys[1], t.nodes[23L]!!.lat, 1e-9)
+        val l = t.links.first { it.a == 22L && it.b == 23L }
+        assertEquals(2, l.count)
+        assertEquals(LatLng(ys[1], xs[1]), l.at(0)); assertEquals(LatLng(ys[1], xs[2]), l.at(1))
         assertEquals(grid.size, t.links.size)
         assertEquals("가로0", t.links[0].name)
         assertEquals(1, t.turns.size)
         assertTrue(CarRouter.decodeTile("<html>".toByteArray()).links.isEmpty())
+    }
+
+    /** 두 칸에 걸쳐 두 번 나온 링크는 하나만 */
+    @Test fun sameLinkInTwoTiles() {
+        val t = CarRouter.decodeTile(encode(nodes, grid)); val half = CarRouter.decodeTile(encode(nodes, grid.take(5)))
+        val g = CarRouter.buildGraph(listOf(half, t))
+        assertEquals(grid.size, g.links.size)
+        val a = LatLng(ys[0], 127.3005); val b = LatLng(ys[2], 127.3035)
+        assertEquals(CarRouter.route(graph(), a, b)!!.durationSeconds, CarRouter.route(g, a, b)!!.durationSeconds)
     }
 
     @Test fun gridRoute() {

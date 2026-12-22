@@ -4,9 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.lang.ref.SoftReference
 import java.util.PriorityQueue
 import java.util.concurrent.TimeUnit
 import kotlin.math.PI
@@ -43,19 +45,24 @@ object CarRouter {
     private fun kx(lat: Double) = 111_000.0 * cos(lat * PI / 180)
 
     fun dist(a: LatLng, b: LatLng) = hypot((a.lat - b.lat) * KY, (a.lng - b.lng) * kx((a.lat + b.lat) / 2))
-    private fun lineLen(p: List<LatLng>): Double { var s = 0.0; for (i in 1 until p.size) s += dist(p[i - 1], p[i]); return s }
+    private fun dist(la1: Double, ln1: Double, la2: Double, ln2: Double) = hypot((la1 - la2) * KY, (ln1 - ln2) * kx((la1 + la2) / 2))
 
-    class Link(val a: Long, val b: Long, val spd: Int, val rank: Int, val ramp: Boolean, val name: String, val pts: List<LatLng>,
+    /** 좌표는 위도·경도 ×10만 정수를 번갈아 담음: 먼 길은 링크가 30만 개를 넘어서 점마다 객체를 만들면 폰 메모리가 모자람 (2026-12-22) */
+    class Link(val a: Long, val b: Long, val spd: Int, val rank: Int, val ramp: Boolean, val name: String, private val xy: IntArray,
         /** 통행료를 내는 구간인지. 유료 여부가 없는 옛 조각이면 null */
         val toll: Boolean? = null) {
-        val len = lineLen(pts)
+        val count get() = xy.size / 2
+        fun lat(i: Int) = xy[i * 2] / 1e5
+        fun lng(i: Int) = xy[i * 2 + 1] / 1e5
+        fun at(i: Int) = LatLng(lat(i), lng(i))
+        val len: Double = run { var s = 0.0; for (i in 1 until count) s += dist(lat(i - 1), lng(i - 1), lat(i), lng(i)); s }
     }
     class Turn(val a: Long, val v: Long, val b: Long, val kind: Int)
-    class Tile(val nodes: Map<Long, LatLng>, val links: List<Link>, val turns: List<Turn>)
+    class Tile(val links: List<Link>, val turns: List<Turn>)
 
-    /** 칸 파일 → 노드·링크·회전 (모양이 다르면 빈 칸) */
+    /** 칸 파일 → 링크·회전 (모양이 다르면 빈 칸) */
     fun decodeTile(b: ByteArray): Tile {
-        val empty = Tile(emptyMap(), emptyList(), emptyList())
+        val empty = Tile(emptyList(), emptyList())
         if (b.size < 7 || b[0] != 'C'.code.toByte() || b[1] != 'R'.code.toByte() || b[2] != '1'.code.toByte()) return empty
         var o = 3
         fun u32(): Long { val v = (b[o].toLong() and 0xff) or ((b[o + 1].toLong() and 0xff) shl 8) or ((b[o + 2].toLong() and 0xff) shl 16) or ((b[o + 3].toLong() and 0xff) shl 24); o += 4; return v }
@@ -67,21 +74,19 @@ object CarRouter {
             val ids = LongArray(nn); val la = LongArray(nn); val ln = LongArray(nn)
             var id = 0L; var y = 0L; var x = 0L
             for (i in 0 until nn) { id += uv(); y += zz(); x += zz(); ids[i] = id; la[i] = y; ln[i] = x }
-            val nodes = HashMap<Long, LatLng>(nn * 2)
-            for (i in 0 until nn) nodes[ids[i]] = LatLng(la[i] / 1e5, ln[i] / 1e5)
             val links = List(u32().toInt()) {
                 val a = uv().toInt(); val c = uv().toInt()
                 val spd = b[o++].toInt() and 0xff; val info = b[o++].toInt() and 0xff
                 val nm = uv().toInt(); val cnt = uv().toInt()
                 var py = la[a]; var px = ln[a]
-                val pts = ArrayList<LatLng>(cnt + 2)
-                pts += LatLng(py / 1e5, px / 1e5)
-                repeat(cnt) { py += zz(); px += zz(); pts += LatLng(py / 1e5, px / 1e5) }
-                pts += LatLng(la[c] / 1e5, ln[c] / 1e5)
-                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0) names[nm - 1] else "", pts, if (info and 32 != 0) info and 16 != 0 else null)
+                val xy = IntArray((cnt + 2) * 2)
+                xy[0] = py.toInt(); xy[1] = px.toInt()
+                for (i in 1..cnt) { py += zz(); px += zz(); xy[i * 2] = py.toInt(); xy[i * 2 + 1] = px.toInt() }
+                xy[cnt * 2 + 2] = la[c].toInt(); xy[cnt * 2 + 3] = ln[c].toInt()
+                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0) names[nm - 1] else "", xy, if (info and 32 != 0) info and 16 != 0 else null)
             }
             val turns = List(u32().toInt()) { val a = uv().toInt(); val v = uv().toInt(); val c = uv().toInt(); Turn(ids[a], ids[v], ids[c], b[o++].toInt()) }
-            Tile(nodes, links, turns)
+            Tile(links, turns)
         }.getOrDefault(empty)
     }
 
@@ -118,18 +123,51 @@ object CarRouter {
         return ends + band(1, a, a, 30000.0) + band(1, b, b, 30000.0) + band(0, a, b, max(20000.0, d * 0.12))
     }
 
-    class Graph(val nodes: Map<Long, LatLng>, val links: List<Link>, val out: Map<Long, List<Int>>, val turns: Map<String, Int>)
+    private data class TurnKey(val a: Long, val v: Long, val b: Long)
 
-    fun buildGraph(tiles: List<Tile>): Graph {
-        val nodes = HashMap<Long, LatLng>(); val links = ArrayList<Link>(); val seen = HashSet<String>(); val turns = HashMap<String, Int>()
-        for (t in tiles) {
-            for ((id, p) in t.nodes) nodes.putIfAbsent(id, p)
-            for (l in t.links) if (seen.add("${l.a}>${l.b}>${l.len.roundToInt()}")) links += l
-            for (r in t.turns) turns["${r.a},${r.v},${r.b}"] = r.kind
+    /** from(정렬된 노드 번호)의 i 번째 노드에서 나가는 링크 = out[start[i] until start[i + 1]] */
+    class Graph internal constructor(val links: List<Link>, private val from: LongArray, private val start: IntArray, private val out: IntArray, private val turns: Map<Any, Int>) {
+        internal fun outs(node: Long): IntArray {
+            val i = from.binarySearch(node)
+            return if (i < 0) NONE else out.copyOfRange(start[i], start[i + 1])
         }
-        val out = HashMap<Long, ArrayList<Int>>()
-        links.forEachIndexed { i, l -> out.getOrPut(l.a) { ArrayList() } += i }
-        return Graph(nodes, links, out, turns)
+        internal fun turn(a: Long, v: Long, b: Long): Int? = if (turns.isEmpty()) null else turns[TurnKey(a, v, b)]
+    }
+    private val NONE = IntArray(0)
+
+    fun buildGraph(tiles: List<Tile>): Graph = buildGraph(tiles.asSequence())
+
+    /** 칸을 하나씩 풀면서 이음 (한꺼번에 풀어 두지 않으려고 Sequence). 여러 칸에 걸쳐 두 번 나온 링크는 하나만 */
+    fun buildGraph(tiles: Sequence<Tile>): Graph {
+        val all = ArrayList<Link>(); val turns = HashMap<Any, Int>()
+        for (t in tiles) {
+            all += t.links
+            for (r in t.turns) turns[TurnKey(r.a, r.v, r.b)] = r.kind
+        }
+        val sorted = LongArray(all.size) { all[it].a }.also { it.sort() }
+        var n = 0
+        for (i in sorted.indices) if (i == 0 || sorted[i] != sorted[i - 1]) sorted[n++] = sorted[i]
+        val from = sorted.copyOf(n)
+        fun index(links: List<Link>): Pair<IntArray, IntArray> {
+            val at = IntArray(links.size) { from.binarySearch(links[it].a) }
+            val start = IntArray(n + 1)
+            for (k in at) start[k + 1]++
+            for (k in 0 until n) start[k + 1] += start[k]
+            val next = start.copyOf(); val out = IntArray(links.size)
+            for (i in at.indices) out[next[at[i]]++] = i
+            return start to out
+        }
+        val (s, o) = index(all)
+        val dup = BooleanArray(all.size)
+        for (k in 0 until n) for (x in s[k] until s[k + 1]) for (y in s[k] until x) {
+            val p = all[o[x]]; val q = all[o[y]]
+            if (p.b == q.b && p.len.roundToInt() == q.len.roundToInt()) { dup[o[x]] = true; break }
+        }
+        if (dup.none { it }) return Graph(all, from, s, o, turns)
+        val links = ArrayList<Link>(dup.count { !it })
+        for (i in all.indices) if (!dup[i]) links += all[i]
+        val (start, out) = index(links)
+        return Graph(links, from, start, out, turns)
     }
 
     private class Snap(val li: Int, val d: Double, val off: Double, val at: LatLng)
@@ -138,11 +176,14 @@ object CarRouter {
         val c = ArrayList<Snap>()
         g.links.forEachIndexed { li, l ->
             if (l.rank <= 2 || l.ramp) return@forEachIndexed
+            // 멀리 있는 링크는 바로 넘김 (도로망 전체를 훑으므로)
+            val far = SNAP_M + l.len
+            if (dist(l.lat(0), l.lng(0), p.lat, p.lng) > far) return@forEachIndexed
             var best: Snap? = null; var off = 0.0
-            for (i in 0 until l.pts.size - 1) {
-                val r = proj(p, l.pts[i], l.pts[i + 1])
-                if (best == null || r.d < best.d) best = Snap(li, r.d, off + dist(l.pts[i], r.at), r.at)
-                off += dist(l.pts[i], l.pts[i + 1])
+            for (i in 0 until l.count - 1) {
+                val s = l.at(i); val e = l.at(i + 1); val r = proj(p, s, e)
+                if (best == null || r.d < best.d) best = Snap(li, r.d, off + dist(s, r.at), r.at)
+                off += dist(s, e)
             }
             if (best != null && best.d <= SNAP_M) c += best
         }
@@ -180,6 +221,8 @@ object CarRouter {
     /** 요금 자리에 쓰는 말 (금액은 공공 자료에 없음) */
     fun tollText(tollRoad: Boolean?) = when (tollRoad) { true -> "유료도로 지나요"; false -> "통행료 없음"; null -> "통행료 정보 없음" }
 
+    private class Item(val f: Double, val i: Int)
+
     /** over: 유료 구간을 피하려고 더 친 만큼 (걸리는 시간에서 뺌) */
     private class Part(val l: Link, val pts: List<LatLng>, val m: Double, val sec: Double, val over: Double)
 
@@ -201,53 +244,53 @@ object CarRouter {
         val goalAt = sb.associateBy { it.li }
         val gs = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }; val prev = IntArray(n + 1) { -1 }; val done = BooleanArray(n + 1)
         val startOff = HashMap<Int, Snap>()
-        fun h(li: Int): Double { val d = dist(g.nodes[L[li].b] ?: L[li].pts.last(), b); return if (shortest) d else d / TOP_MPS }
-        val heap = PriorityQueue<Pair<Double, Int>>(compareBy { it.first })
+        fun h(li: Int): Double { val l = L[li]; val e = l.count - 1; val d = dist(l.lat(e), l.lng(e), b.lat, b.lng); return if (shortest) d else d / TOP_MPS }
+        val heap = PriorityQueue<Item>(11) { x, y -> x.f.compareTo(y.f) }
         var direct: Triple<Double, Snap, Snap>? = null
         for (s in sa) {
             val l = L[s.li]
             if (!usable(l)) continue
             var c = cost[s.li] * (1 - s.off / max(1.0, l.len))
-            if (heading != null && l.pts.size >= 2) {
-                var d = abs(bearing(l.pts.first(), l.pts.last()) - heading) % 360
+            if (heading != null && l.count >= 2) {
+                var d = abs(bearing(l.at(0), l.at(l.count - 1)) - heading) % 360
                 if (d > 180) d = 360 - d
                 if (d > 100) c += 60
             }
-            if (c < gs[s.li]) { gs[s.li] = c; startOff[s.li] = s; heap += (c + h(s.li)) to s.li }
+            if (c < gs[s.li]) { gs[s.li] = c; startOff[s.li] = s; heap += Item(c + h(s.li), s.li) }
             val e = goalAt[s.li]
             if (e != null && e.off >= s.off) {
                 val dc = cost[s.li] * ((e.off - s.off) / max(1.0, l.len))
                 if (direct == null || dc < direct.first) direct = Triple(dc, s, e)
             }
         }
-        direct?.let { gs[goal] = it.first; heap += it.first to goal }
+        direct?.let { gs[goal] = it.first; heap += Item(it.first, goal) }
         var goalFrom = -1; var goalSnap: Snap? = null
         while (heap.isNotEmpty()) {
-            val u = heap.poll()!!.second
+            val u = heap.poll()!!.i
             if (done[u]) continue
             done[u] = true
             if (u == goal) break
-            val l = L[u]; val outs = g.out[l.b] ?: emptyList()
+            val l = L[u]; val outs = g.outs(l.b)
             val choices = outs.count { L[it].b != l.a }
             for (j in outs) {
                 val m = L[j]
                 if (!usable(m)) continue
-                val k = g.turns["${l.a},${l.b},${m.b}"]
+                val k = g.turn(l.a, l.b, m.b)
                 if (k == 0) continue
                 val back = m.b == l.a
                 if (back && k != 1 && choices > 0) continue
                 var pen = 0.0
                 if (!shortest && choices >= 2 && !m.ramp && m.rank >= 3) {
-                    val t = turnAngle(l.pts[l.pts.size - 2], l.pts.last(), m.pts[0], m.pts[1])
+                    val t = turnAngle(l.at(l.count - 2), l.at(l.count - 1), m.at(0), m.at(1))
                     pen = if (back) 40.0 else if (t < -45) 22.0 else if (t > 45) 8.0 else 4.0
                 }
                 val base = gs[u] + pen
                 goalAt[j]?.let { e ->
                     val gc = base + cost[j] * (e.off / max(1.0, m.len))
-                    if (gc < gs[goal]) { gs[goal] = gc; goalFrom = u; goalSnap = e; heap += gc to goal }
+                    if (gc < gs[goal]) { gs[goal] = gc; goalFrom = u; goalSnap = e; heap += Item(gc, goal) }
                 }
                 val nc = base + cost[j]
-                if (nc < gs[j]) { gs[j] = nc; prev[j] = u; heap += (nc + h(j)) to j }
+                if (nc < gs[j]) { gs[j] = nc; prev[j] = u; heap += Item(nc + h(j), j) }
             }
         }
         if (!done[goal]) return null
@@ -293,8 +336,8 @@ object CarRouter {
     private fun piece(l: Link, fromOff: Double, toOff: Double): List<LatLng> {
         val out = ArrayList<LatLng>()
         var acc = 0.0
-        for (i in 0 until l.pts.size - 1) {
-            val p = l.pts[i]; val q = l.pts[i + 1]; val s = dist(p, q)
+        for (i in 0 until l.count - 1) {
+            val p = l.at(i); val q = l.at(i + 1); val s = dist(p, q)
             val lo = max(fromOff, acc); val hi = min(toOff, acc + s)
             if (hi >= lo && s > 0) {
                 fun at(x: Double): LatLng { val t = (x - acc) / s; return LatLng(p.lat + (q.lat - p.lat) * t, p.lng + (q.lng - p.lng) * t) }
@@ -313,7 +356,7 @@ object CarRouter {
         fun hw(x: Link) = x.rank <= 2 && !x.ramp
         for (i in 1 until parts.size) {
             val q = parts[i - 1]; val p = parts[i]; val l = q.l; val m = p.l
-            val choices = (g.out[l.b] ?: emptyList()).count { g.links[it].b != l.a }
+            val choices = g.outs(l.b).count { g.links[it].b != l.a }
             val t = turnAngle(q.pts.getOrElse(q.pts.size - 2) { q.pts[0] }, q.pts.last(), p.pts[0], p.pts.getOrElse(1) { p.pts[0] })
             val text = if (choices >= 2 || hw(l) != hw(m) || abs(t) > 150 || (l.name != m.name && abs(t) >= 60))
                 turnText(t, hw(l) || (l.ramp && l.rank <= 2), hw(m)) else null
@@ -332,25 +375,56 @@ object CarRouter {
 
     // ── 받기 ──
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build() }
-    private val cache = object : LinkedHashMap<String, Tile>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Tile>?) = size > 120
+    /** 받은 칸은 압축된 원본 그대로 둠 (풀면 열 배쯤 커짐). 서울~부산이 4.4MB */
+    private const val CACHE_BYTES = 10_000_000
+    private val cache = LinkedHashMap<String, ByteArray>(64, 0.75f, true)
+    private var cached = 0
+
+    private fun keep(key: String, b: ByteArray) = synchronized(cache) {
+        cached += b.size - (cache.put(key, b)?.size ?: 0)
+        val it = cache.entries.iterator()
+        while (cached > CACHE_BYTES && it.hasNext()) { cached -= it.next().value.size; it.remove() }
     }
 
-    private suspend fun tile(base: String, layer: Int, ty: Int, tx: Int): Tile? {
+    /** 도로망은 한 번에 한 벌만: 추천·무료도로 등 옵션마다 따로 만들면 메모리가 모자라 앱이 꺼졌음 (2026-12-22). 같은 구간이면 그대로 다시 씀 */
+    @Volatile private var lastGraph: Pair<String, SoftReference<Graph>>? = null
+
+    /** 도로망을 준비해(받기는 잠금 밖, 만들기는 안) [use] 에 넘김. 칸을 못 받으면 null */
+    private suspend fun <T> withGraph(base: String, p: LatLng, q: LatLng, use: (Graph) -> T?): T? {
+        val want = tilesFor(p, q).distinct()
+        val key = base + want.joinToString()
+        fun last() = lastGraph?.takeIf { it.first == key }?.second?.get()
+        val raw = if (last() != null) null else coroutineScope { want.map { (l, ty, tx) -> async { tile(base, l, ty, tx) } }.awaitAll() }
+        if (raw != null && raw.any { it == null }) return null
+        return RouteWork.lock.withLock {
+            withContext(Dispatchers.Default) {
+                val g = last() ?: run {
+                    lastGraph = null
+                    // 그 사이 도로망이 치워졌으면 받아 둔 칸으로 다시 만듦
+                    val b = raw ?: want.map { (l, ty, tx) -> synchronized(cache) { cache["$l/${ty}_$tx"] } }
+                    if (b.any { it == null }) return@withContext null
+                    buildGraph(b.asSequence().filterNotNull().map { decodeTile(it) }).also { lastGraph = key to SoftReference(it) }
+                }
+                use(g)
+            }
+        }
+    }
+
+    private suspend fun tile(base: String, layer: Int, ty: Int, tx: Int): ByteArray? {
         val key = "$layer/${ty}_$tx"
         synchronized(cache) { cache[key] }?.let { return it }
         val got = withContext(Dispatchers.IO) {
             runCatching {
                 client.newCall(Request.Builder().url("$base/data/car/$key.bin").build()).execute().use { r ->
                     when {
-                        r.isSuccessful -> decodeTile(r.body.bytes())
-                        r.code == 404 -> Tile(emptyMap(), emptyList(), emptyList())   // 길이 없는 칸 (바다)
+                        r.isSuccessful -> r.body.bytes()
+                        r.code == 404 -> ByteArray(0)   // 길이 없는 칸 (바다)
                         else -> null
                     }
                 }
             }.getOrNull()
         } ?: return null
-        synchronized(cache) { cache[key] = got }
+        keep(key, got)
         return got
     }
 
@@ -360,9 +434,7 @@ object CarRouter {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         val legs = stops.zipWithNext().mapIndexed { i, (p, q) ->
             if (dist(p, q) > MAX_M) return null
-            val tiles = coroutineScope { tilesFor(p, q).map { (l, ty, tx) -> async { tile(base, l, ty, tx) } }.awaitAll() }
-            if (tiles.any { it == null }) return null
-            withContext(Dispatchers.Default) { route(buildGraph(tiles.filterNotNull()), p, q, option, if (i == 0) heading else null) } ?: return null
+            withGraph(base, p, q) { route(it, p, q, option, if (i == 0) heading else null) } ?: return null
         }
         if (legs.size == 1) return legs[0]
         // 경유지: 구간을 이어 붙이고, 가운데 구간의 출발 안내는 빼고 도착 안내는 경유지로

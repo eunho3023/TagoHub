@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -401,7 +402,8 @@ object TransitRouter {
 
     private suspend fun tile(base: String, key: String): TileData? {
         synchronized(cache) { cache[key] }?.let { return it }
-        val got = withContext(Dispatchers.IO) { get("$base/data/transit/$key.json")?.let(::parseTile) } ?: return null
+        val text = withContext(Dispatchers.IO) { get("$base/data/transit/$key.json") } ?: return null
+        val got = RouteWork.lock.withLock { synchronized(cache) { cache[key] } ?: withContext(Dispatchers.Default) { parseTile(text) } } ?: return null
         synchronized(cache) { cache[key] = got }
         return got
     }
@@ -434,9 +436,11 @@ object TransitRouter {
                 }
             }.awaitAll()
         }.filterNotNull()
-        val routes = withContext(Dispatchers.Default) {
-            val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts)
-            plan(buildNet(tiles), from, to, kstDaySec(nowMs), tt)
+        val routes = RouteWork.lock.withLock {
+            withContext(Dispatchers.Default) {
+                val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts)
+                plan(buildNet(tiles), from, to, kstDaySec(nowMs), tt)
+            }
         }
         val plans = KakaoTransit.dedupe(routes.mapNotNull { r ->
             KakaoTransit.toPlan(r, SOURCE + if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철은 역 시간표" else "")

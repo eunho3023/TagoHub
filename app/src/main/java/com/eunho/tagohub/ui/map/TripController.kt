@@ -378,8 +378,10 @@ class TripController(
             driveAlts.value = driveAlts.value + (option to route)
             modeMinutes.value = modeMinutes.value + (PlanMode.Car to (route.durationSeconds + 59) / 60)
             // 다른 옵션의 경로도 뒤에서 받아 카드에 보여 줌
-            com.eunho.tagohub.data.DriveOption.entries.filter { it !in driveAlts.value }.forEach { opt ->
-                scope.launch {
+            // (차례로 찾고, 그 사이 목적지가 바뀌면 그만둠)
+            scope.launch {
+                for (opt in com.eunho.tagohub.data.DriveOption.entries.filter { it !in driveAlts.value }) {
+                    if (driveAltsKey != altsKey) break
                     val r = com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), opt, viaLatLngs).second
                     if (r != null && driveAltsKey == altsKey) driveAlts.value = driveAlts.value + (opt to r)
                 }
