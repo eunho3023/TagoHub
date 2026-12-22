@@ -32,4 +32,13 @@ jobs:
         working-directory: server/tago-proxy
         env:
           MINUTES: ${{ inputs.minutes || '40' }}
-        run: node tools/arrival_check.mjs --base https://tabolkka.pages.dev/ --minutes "$MINUTES"
+        run: node tools/arrival_check.mjs --base https://tabolkka.pages.dev/ --minutes "$MINUTES" --json arrival.json
+      - name: 잰 자료 저장 (예측·버스 자취, 90일)
+        # 예측을 고칠 때 시간대가 다른 자료로 견줘 보려고. 저녁 자료로는 나아 보인 계산이 새 자료에서 아니었던 적이 있음 (2026-12-22)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arrival-${{ github.run_id }}
+          path: server/tago-proxy/arrival.json
+          retention-days: 90
+          if-no-files-found: ignore
