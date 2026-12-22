@@ -31,12 +31,7 @@ data class PlanPoint(val name: String, val sub: String?, val lat: Double, val ln
 
 enum class PlanField { Origin, Dest, Via }
 enum class PlanMode(val label: String) {
-    Transit("대중교통"), Car("자동차"), Walk("도보"), Bicycle("자전거");
-
-    companion object {
-        /** 앱에서 고를 수 있는 방법: 자동차는 AdTerms.CAR_ROUTE 일 때만 */
-        val shown: List<PlanMode> get() = entries.filter { it != Car || com.eunho.tagohub.data.AdTerms.CAR_ROUTE }
-    }
+    Transit("대중교통"), Car("자동차"), Walk("도보"), Bicycle("자전거")
 }
 
 /** 고른 경로의 실시간 정보 */
@@ -159,7 +154,7 @@ class TripController(
 
     /**
      * 경유지 (최대 5개, 순서대로 거침). 이름은 예전 자동차 전용 목록 그대로지만 지금은 모든 수단이 같이 씀:
-     * 자동차는 카카오모빌리티 waypoints 로 한 번에, 대중교통·도보·자전거는 구간마다 받아 이어 붙임
+     * 자동차는 공공 자료로 한 번에, 대중교통·도보·자전거는 구간마다 받아 이어 붙임
      */
     val carVias = MutableStateFlow<List<PlanPoint>>(emptyList())
 
@@ -222,7 +217,7 @@ class TripController(
         val dl = LatLng(d.lat, d.lng)
         timesJob?.cancel()
         timesJob = scope.launch {
-            listOf(PlanMode.Car, PlanMode.Walk, PlanMode.Bicycle).filter { it in PlanMode.shown && it !in modeMinutes.value }.forEach { m ->
+            listOf(PlanMode.Car, PlanMode.Walk, PlanMode.Bicycle).filter { it !in modeMinutes.value }.forEach { m ->
                 launch {
                     val min = when (m) {
                         PlanMode.Car -> run {
@@ -321,7 +316,6 @@ class TripController(
     }
 
     fun selectMode(value: PlanMode) {
-        if (value !in PlanMode.shown) return
         mode.value = value
         when (value) {
             PlanMode.Transit -> plan()
@@ -364,14 +358,10 @@ class TripController(
             if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }
             val option = driveOption.value
             val cached = driveAlts.value[option]
-            val (status, route) = if (cached != null) "OK" to cached else tracked { com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), option, viaLatLngs) }
+            val route = if (cached != null) cached else tracked { com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), option, viaLatLngs) }.second
             if (route == null) {
                 ridePlan.value = Load.Fail(
-                    when {
-                        status == "HTTP 401" || status == "HTTP 403" -> "카카오 자동차 길찾기 권한 또는 REST API 키를 확인해주세요."
-                        status.startsWith("HTTP ") -> "카카오 자동차 경로 요청에 실패했어요. ($status)"
-                        else -> "자동차 경로를 찾지 못했어요. ($status)"
-                    },
+                    "자동차 경로를 찾지 못했어요. 인터넷 연결을 확인하거나 출발·도착을 도로 가까이로 바꿔 주세요.",
                 )
                 return@launch
             }

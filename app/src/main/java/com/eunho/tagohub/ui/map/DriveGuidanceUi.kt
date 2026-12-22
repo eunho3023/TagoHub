@@ -673,55 +673,60 @@ internal fun DriveRoutePanel(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.fillMaxWidth()) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)) {
-            Text("자동차 · 도착지", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(plan.destName.ifBlank { "목적지" }, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        // 경로 카드(옆으로 넘김): 추천 · 최단거리 · 무료도로 · 고속도로 제외. 고른 카드는 파랗게 채움
         val arrivalFmt = remember { java.time.format.DateTimeFormatter.ofPattern("a h:mm", java.util.Locale.KOREAN) }
-        LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(DriveOption.entries) { o ->
-                val on = option == o
-                val alt = alts[o]
-                val sec = if (on) plan.durationSeconds else alt?.durationSeconds
-                val meters = if (on) plan.distanceMeters else alt?.distanceMeters
-                val toll = if (on) plan.tollWon else alt?.tollWon
-                val taxi = if (on) plan.taxiWon else alt?.taxiWon
-                val pub = (if (on) plan.drive?.publicData else alt?.publicData) == true
-                val tollRoad = if (on) plan.drive?.tollRoad else alt?.tollRoad
-                val ink = if (on) Color.White else MaterialTheme.colorScheme.onSurface
-                val sub = if (on) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
-                Surface(
-                    onClick = { onOption(o) },
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (on) NaviButton else MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, if (on) NaviButton else MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.width(210.dp),
-                ) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        Text(o.label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = sub)
-                        Text(sec?.let { GuidanceText.duration(it) } ?: "계산 중…", fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp, color = ink)
-                        if (sec != null) Text("${java.time.LocalTime.now().plusSeconds(sec.toLong()).format(arrivalFmt)} 도착", fontSize = 13.sp, color = sub)
-                        if (meters != null) {
-                            val fare = buildList {
-                                add(NavText.short(meters.toDouble()))
-                                // 공공 자료 길은 요금이 얼마인지는 모르고, 유료 구간을 지나는지만 앎 (CarRouter)
-                                add(if (toll != null && toll > 0) "통행료 ${"%,d".format(toll)}원" else if (pub) com.eunho.tagohub.data.CarRouter.tollText(tollRoad) else "통행료 없음")
-                                taxi?.takeIf { it > 0 }?.let { add("택시 ${"%,d".format(it)}원") }
-                            }
-                            Text(fare.joinToString(" · "), fontSize = 12.sp, color = sub, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        }
-                    }
-                }
-            }
-        }
-        (if (plan.drive?.publicData == true) "국토교통부 표준노드링크(공공 자료)로 찾은 길이에요. 일방통행·회전 금지는 지키고, 시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요"
-        else trafficSummary(plan.roads))?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        HorizontalDivider()
         val steps = remember(plan.guides) { driveSteps(plan.guides) }
         // 왼쪽에 경로를 따라 내려가는 세로선, 출발·도착은 속이 빈 점
         val lineColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-        LazyColumn(Modifier.weight(1f, fill = true), contentPadding = PaddingValues(vertical = 4.dp)) {
+        // 카드까지 함께 스크롤: 작은 화면에서 안내 목록과 아래 버튼이 밀려나지 않게
+        LazyColumn(Modifier.weight(1f, fill = true), contentPadding = PaddingValues(bottom = 4.dp)) {
+            item {
+                Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 2.dp)) {
+                        Text("자동차 · 도착지", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(plan.destName.ifBlank { "목적지" }, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    // 경로 카드(옆으로 넘김): 추천 · 최단거리 · 무료도로 · 고속도로 제외. 고른 카드는 파랗게 채움
+                    LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(DriveOption.entries) { o ->
+                            val on = option == o
+                            val alt = alts[o]
+                            val sec = if (on) plan.durationSeconds else alt?.durationSeconds
+                            val meters = if (on) plan.distanceMeters else alt?.distanceMeters
+                            val toll = if (on) plan.tollWon else alt?.tollWon
+                            val taxi = if (on) plan.taxiWon else alt?.taxiWon
+                            val pub = (if (on) plan.drive?.publicData else alt?.publicData) == true
+                            val tollRoad = if (on) plan.drive?.tollRoad else alt?.tollRoad
+                            val ink = if (on) Color.White else MaterialTheme.colorScheme.onSurface
+                            val sub = if (on) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                            Surface(
+                                onClick = { onOption(o) },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (on) NaviButton else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (on) NaviButton else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.width(210.dp),
+                            ) {
+                                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                    Text(o.label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = sub)
+                                    Text(sec?.let { GuidanceText.duration(it) } ?: "계산 중…", fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp, color = ink)
+                                    if (sec != null) Text("${java.time.LocalTime.now().plusSeconds(sec.toLong()).format(arrivalFmt)} 도착", fontSize = 13.sp, color = sub)
+                                    if (meters != null) {
+                                        val fare = buildList {
+                                            add(NavText.short(meters.toDouble()))
+                                            // 공공 자료 길은 요금이 얼마인지는 모르고, 유료 구간을 지나는지만 앎 (CarRouter)
+                                            add(if (toll != null && toll > 0) "통행료 ${"%,d".format(toll)}원" else if (pub) com.eunho.tagohub.data.CarRouter.tollText(tollRoad) else "통행료 없음")
+                                            taxi?.takeIf { it > 0 }?.let { add("택시 ${"%,d".format(it)}원") }
+                                        }
+                                        Text(fare.joinToString(" · "), fontSize = 12.sp, color = sub, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    (if (plan.drive?.publicData == true) "국토교통부 표준노드링크(공공 자료)로 찾은 길이에요. 일방통행·회전 금지는 지키고, 시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요"
+                    else trafficSummary(plan.roads))?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    HorizontalDivider()
+                }
+            }
             itemsIndexed(steps) { i, s ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.width(36.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {

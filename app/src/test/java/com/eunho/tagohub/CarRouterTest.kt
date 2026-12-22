@@ -84,6 +84,14 @@ class CarRouterTest {
         assertTrue(Math.abs(r.guides.sumOf { it.distanceFromPrev } - r.distanceMeters) < 5)
     }
 
+    /** 최단거리가 추천보다 빠르게 나오면 안 됨 (갈림길 대기도 시간에 넣음) */
+    @Test fun shortestIsNotFasterThanRecommend() {
+        val a = LatLng(ys[0], 127.3005); val b = LatLng(ys[2], 127.3035)
+        val fast = CarRouter.route(graph(), a, b)!!; val short = CarRouter.route(graph(), a, b, DriveOption.Shortest)!!
+        assertTrue("${short.durationSeconds} ${fast.durationSeconds}", short.durationSeconds >= fast.durationSeconds)
+        assertTrue(short.distanceMeters <= fast.distanceMeters)
+    }
+
     @Test fun oneWay() {
         val r = CarRouter.route(graph(grid.filter { !(it.a == 12L && it.b == 11L) }), LatLng(ys[0], 127.3018), LatLng(ys[0], 127.3002))
         assertTrue(r!!.distanceMeters > 500)

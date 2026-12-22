@@ -138,6 +138,13 @@ function snap(g, p) {
   return c.filter((x) => x.d <= m + TWIN_M);
 }
 
+/** 갈림길에서 기다리는 시간(초): 좌회전·유턴은 신호를 더 기다림 */
+function turnWait(l, m, choices) {
+  if (choices < 2 || m.ramp || m.rank < 3) return 0;
+  const t = turnAngle(l.pts[l.pts.length - 2], l.pts[l.pts.length - 1], m.pts[0], m.pts[1]);
+  return m.b === l.a ? 40 : t < -45 ? 22 : t > 45 ? 8 : 4;
+}
+
 /**
  * 그래프에서 a → b 가장 빠른 길 → { pts, m, sec, guides, gaps } 또는 null.
  * 링크 단위로 찾음(들어온 링크에 따라 회전 제한이 다르므로). opt: "recommend"(기본) | "shortest" | "nomotorway"(고속국도 빼기) | "notoll"(유료 구간 피하기).
@@ -183,11 +190,7 @@ export function route(g, a, b, opt = "recommend") {
       if (k === 0) continue;                                            // 회전 금지
       const back = m.b === l.a;
       if (back && k !== 1 && choices > 0) continue;                     // 유턴은 허용 지점이나 막다른 길에서만
-      let pen = 0;
-      if (opt !== "shortest" && choices >= 2 && !m.ramp && m.rank >= 3) {
-        const t = turnAngle(l.pts[l.pts.length - 2], l.pts[l.pts.length - 1], m.pts[0], m.pts[1]);
-        pen = back ? 40 : t < -45 ? 22 : t > 45 ? 8 : 4;               // 좌회전·유턴은 신호를 더 기다림
-      }
+      const pen = opt === "shortest" ? 0 : turnWait(l, m, choices);
       const base = gs[u] + pen;
       const e = goalAt.get(j);
       if (e) {
@@ -238,7 +241,9 @@ export function route(g, a, b, opt = "recommend") {
   }
   if (pts.length < 2) return null;
   const m = parts.reduce((x, p) => x + p.m, 0) + s0.d + e0.d;
-  const sec = opt === "shortest" ? parts.reduce((x, p) => x + linkCost(p.l, p.m, "recommend"), 0) : gs[GOAL] - parts.reduce((x, p) => x + p.over, 0);
+  // 최단거리도 시간에는 갈림길 대기를 넣음 (안 넣으면 추천보다 빠르게 보임)
+  const wait = (p, i) => (i ? turnWait(parts[i - 1].l, p.l, (g.out.get(parts[i - 1].l.b) || []).filter((j) => L[j].b !== parts[i - 1].l.a).length) : 0);
+  const sec = opt === "shortest" ? parts.reduce((x, p, i) => x + linkCost(p.l, p.m, "recommend") + wait(p, i), 0) : gs[GOAL] - parts.reduce((x, p) => x + p.over, 0);
   const toll = parts.some((p) => p.l.toll) ? true : parts.some((p) => p.l.toll == null) ? null : false;
   const gaps = [[a, pts[0]], [pts[pts.length - 1], b]].filter(([p, q]) => dist(p, q) >= 1);
   return { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll };

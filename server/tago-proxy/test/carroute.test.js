@@ -63,6 +63,13 @@ test("바둑판에서 가장 빠른 길, 안내는 출발·회전·도착", () =
   assert.ok(Math.abs(sum - r.m) < 5, `${sum} ${r.m}`);
 });
 
+test("최단거리가 추천보다 빠르게 나오지 않음 (갈림길 대기도 시간에 넣음)", () => {
+  const g = buildGraph([decodeTile(encodeTile(nodes, gridLinks))]);
+  const a = [Y[0], 127.3005], b = [Y[2], 127.3035], fast = route(g, a, b), short = route(g, a, b, "shortest");
+  assert.ok(short.sec >= fast.sec, `${short.sec} ${fast.sec}`);
+  assert.ok(short.m <= fast.m);
+});
+
 test("일방통행은 거꾸로 가지 않음", () => {
   // 아래 가로 길 11→12 한 방향만: 12 에서 11 쪽으로는 돌아가야 함
   const links = gridLinks.filter(([a, b]) => !(a === 12 && b === 11));
