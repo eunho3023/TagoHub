@@ -539,7 +539,7 @@ class TripController(
                 plans.value = Load.Fail("출발지를 정해주세요.")
                 return@launch
             }
-            note.value = if (origin.value == null && me() == null) "현재 위치를 몰라 지도 중심에서 출발해요. · 공공 자료" else "공공 자료(국가교통DB) 대중교통 길찾기 · 기다림은 배차로 어림"
+            note.value = if (origin.value == null && me() == null) "현재 위치를 몰라 지도 중심에서 출발해요. · 공공 자료" else "공공 자료(국가교통DB) 대중교통 길찾기 · 기다림은 실시간·배차시간표, 없으면 배차 어림"
 
             val vias = allVias()
             if (vias.isNotEmpty()) {
