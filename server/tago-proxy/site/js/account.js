@@ -58,6 +58,20 @@ export async function logoutOthers() {
   return null;
 }
 
+/** 내 데이터 삭제: 비밀번호를 다시 확인하고 계정과 서버에 있는 것을 지움 → 알림 글, 되면 null */
+export async function removeAccount(password) {
+  if (!password) return "비밀번호를 넣어 주세요";
+  const r = await post("delete", { password }).catch(() => null);
+  if (!r) return NET;
+  if (r.status === 403 && r.j.error === "wrong") return "비밀번호가 맞지 않아요";
+  if (r.status === 429) return "비밀번호를 여러 번 틀려서 15분 동안 막혔어요. 잠시 뒤에 해 주세요";
+  if (r.status === 401) { save(null); return "다시 로그인한 뒤 해 주세요"; }
+  if (!r.ok) return "다 지우지 못했어요. 잠시 뒤에 한 번 더 눌러 주세요";
+  old = null; sessions = 0;
+  save(null);
+  return null;
+}
+
 export async function post(op, body) {
   const r = await fetch(BASE + "w/auth/" + op, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   let j = {};

@@ -17,6 +17,7 @@
 // POST /w/auth/session   {}                          → {username, dev, email, sessions}  이 브라우저의 로그인 상태
 // POST /w/auth/logout    {others:true}?              → {ok}                         이 브라우저(또는 다른 브라우저 모두) 로그아웃
 // POST /w/auth/sync      {} | {fields, rev, at}      → {fields, at, rev} | {ok}     즐겨찾기 연동 (src/usersync.js)
+// POST /w/auth/delete    {password}                  → {ok}                         「내 데이터 삭제」: 비밀번호를 다시 확인하고 연동 문서·로그인 계정·아이디 기록·세션을 지움
 // POST /w/auth/resetmail {username, email}           → {ok}                         아이디·이메일이 맞으면 비밀번호 바꾸는 메일
 //
 // 개발자: 비밀 값 DEV_IDS(쉼표로 아이디들)에 든 아이디. 개발자는 앱에서 내비·지도 고치기를 쓸 수 있음(src/edits.js 도 이 토큰을 받음).
@@ -24,7 +25,7 @@
 
 import { androidHeaders } from "./report.js";
 import { createSession, readSession, endSession, endAll, countSessions, setCookie, sameOrigin, CLEAR_COOKIE } from "./session.js";
-import { syncGet, syncPut, cleanFields } from "./usersync.js";
+import { syncGet, syncPut, syncDelete, cleanFields } from "./usersync.js";
 
 const HEAD = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Cache-Control": "no-store" };
 const USERNAME_RE = /^[a-z0-9_]{4,20}$/;
@@ -223,7 +224,7 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
   const op = url.pathname.slice("/w/auth/".length);
   const now = Math.floor(Date.now() / 1000);
   // 쿠키를 주고받는 일은 우리 화면에서 온 요청만 (다른 사이트가 몰래 로그인·로그아웃시키지 못하게)
-  const cookieOp = ["signup", "adopt", "session", "logout", "sync"].includes(op) || (op === "login" && !!body.web);
+  const cookieOp = ["signup", "adopt", "session", "logout", "sync", "delete"].includes(op) || (op === "login" && !!body.web);
   if (cookieOp && !sameOrigin(request)) return json({ error: "origin" }, 403);
   /** 로그인 쿠키를 만들어 답함 */
   const signedIn = async (row, tokens) => {
@@ -332,6 +333,31 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
       if (!fields) return json({ error: "bad fields" }, 400);
       return await syncPut(env, s.uid, idToken, { fields, rev: body.rev || null, at: body.at }, fetcher) ? json({ ok: true }) : json({ error: "changed" }, 409);
     } catch { return json({ error: "server" }, 502); }
+  }
+
+  // 웹 「내 데이터 삭제」: 로그인한 채로 둔 브라우저를 남이 만져도 못 지우게 비밀번호를 다시 확인 (로그인 실패와 같은 한도).
+  // 서버의 아이디 기록은 맨 마지막에: 앞에서 실패해도 다시 로그인해 한 번 더 할 수 있게
+  if (op === "delete") {
+    const s = await session();
+    const row = s && await db.prepare("SELECT username, email FROM accounts WHERE uid = ?").bind(s.uid).first();
+    if (!row) return json({ error: "bad token" }, 401);
+    const ip = await ipKey(request);
+    const mine = "login:" + row.username + ":" + ip;
+    if (await failed(db, mine, now) || await failed(db, "loginip:" + ip, now, IP_FAIL_MAX) || await failed(db, "login:" + row.username, now, USER_FAIL_MAX)) return json({ error: "too many" }, 429);
+    const pw = String(body.password || "");
+    try {
+      const ok = pw ? await passwordOk(row.email, pw, env, fetcher) : null;
+      if (!ok || ok.localId !== s.uid) {
+        for (const k of [mine, "loginip:" + ip, "login:" + row.username]) await noteFail(db, k, now);
+        return json({ error: "wrong" }, 403);
+      }
+      await syncDelete(env, s.uid, ok.idToken, fetcher);
+      const r = await firebase("delete", { idToken: ok.idToken }, env, fetcher);
+      if (!r.ok && !/USER_NOT_FOUND/.test(r.t)) return json({ error: "server" }, 502);
+    } catch { return json({ error: "server" }, 502); }
+    await db.prepare("DELETE FROM accounts WHERE uid = ?").bind(s.uid).run();
+    await endAll(db, s.uid);
+    return json({ ok: true }, 200, CLEAR_COOKIE);
   }
 
   // 아이디 찾기·비밀번호 확인은 주소(IP)마다 15분에 30번까지 (남의 연락처로 아이디를 훑지 못하게)

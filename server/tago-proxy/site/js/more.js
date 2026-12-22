@@ -88,6 +88,7 @@ export function settings(root) {
       ? `<div class="list"><div class="row"><span class="grow"><b>아이디: ${esc(a.username)}${a.dev ? " · 관리자" : ""}</b><small>폰 앱과 같은 아이디로 로그인했어요</small></span><button class="link" ${act(async () => { accMsg = (await Account.logout()) || ""; if (!accMsg) Edits.setEditing(false); draw(); })}>로그아웃</button></div>` +
         `<div class="row"><span class="grow"><b>즐겨찾기 연동 ${Sync.enabled() ? "켜짐" : "꺼짐"}</b><small>${esc(syncText())}</small></span><button class="${Sync.enabled() ? "link" : "btn"}" ${act(() => { if (Sync.enabled()) Sync.disable(); else Sync.enable(); })}>${Sync.enabled() ? "끄기" : "켜기"}</button></div>` +
         (Account.sessionCount() > 1 ? `<div class="row"><span class="grow"><b>다른 브라우저 ${Account.sessionCount() - 1}곳에서도 로그인 중</b><small>폰 앱은 여기에 세지 않고, 로그아웃되지도 않아요</small></span><button class="link" ${act(async () => { accMsg = (await Account.logoutOthers()) || "다른 브라우저를 모두 로그아웃했어요"; draw(); })}>모두 로그아웃</button></div>` : "") +
+        `<button class="row" ${act(() => go("login", "leave"))}><span class="grow"><b>내 데이터 삭제</b><small>계정과 계정에 저장한 즐겨찾기·기록을 지워요</small></span></button>` +
         `</div>` + (accMsg ? note(accMsg) : "")
       : `<div class="list"><button class="row" ${act(() => go("login"))}><span class="grow"><b>아이디로 로그인·회원가입</b><small>폰 앱과 같은 아이디를 써요</small></span></button></div>`);
   };

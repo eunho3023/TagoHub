@@ -303,8 +303,28 @@ fun MapScreen(
 
     var locationKey by remember { mutableStateOf(0) }
     var showLocationWhy by remember { mutableStateOf(false) }
+    var showLocationSettings by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted.values.any { it }) { locate(); locationKey++ } else android.widget.Toast.makeText(context, "위치 권한이 없어 현재 위치를 표시할 수 없어요.", android.widget.Toast.LENGTH_SHORT).show()
+        if (granted.values.any { it }) { locate(); locationKey++ }
+        // 두 번 거부하면 안드로이드가 더는 묻지 않음 → 설정에서 켜는 길을 알려 줌
+        else if ((context as? android.app.Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false) showLocationSettings = true
+        else android.widget.Toast.makeText(context, "위치 권한이 없어 현재 위치를 표시할 수 없어요.", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    if (showLocationSettings) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showLocationSettings = false },
+            title = { Text("위치 권한이 꺼져 있어요") },
+            text = { Text("설정에서 권한 → 위치 → '앱 사용 중에만 허용'을 고르면 내 위치를 볼 수 있어요. 켜지 않아도 정류장이나 장소를 검색해서 쓸 수 있어요.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    showLocationSettings = false
+                    runCatching {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
+                    }
+                }) { Text("설정 열기") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { showLocationSettings = false }) { Text("닫기") } },
+        )
     }
     // 내 위치: 화면이 보이는 동안 GPS 를 따라 계속 움직임 (앱이 뒤로 가면 멈춰 배터리 아낌)
     val compass = remember { com.eunho.tagohub.core.HeadingSensor(context) { vm.onCompass(it) } }
