@@ -88,7 +88,7 @@ android {
         // 국가교통정보센터는 9443 포트라 Cloudflare 가 못 불러서 중계 서버를 써도 앱에 둠
         buildConfigField("String", "ITS_API_KEY", "\"${localProps.getProperty("ITS_API_KEY", "")}\"")
         // CCTV 영상 중계 서버 (집 PC, tools/cctv_proxy.py). 비워 두면 원래 영상 주소로 직접 재생
-        // 공공데이터 중계 서버 (server/tago-proxy, Cloudflare Workers). 둘 다 있으면 공공데이터·카카오 등을 서버로 묻고 앱에는 키를 넣지 않음, 비우면 예전처럼 직접
+        // 공공데이터 중계 서버 (server/tago-proxy, Cloudflare Workers). 둘 다 있으면 공공데이터를 서버로 묻고 앱에는 키를 넣지 않음, 비우면 예전처럼 직접
         buildConfigField("String", "TAGO_PROXY_URL", "\"${localProps.getProperty("TAGO_PROXY_URL", "")}\"")
         buildConfigField("String", "TAGO_PROXY_TOKEN", "\"${localProps.getProperty("TAGO_PROXY_TOKEN", "")}\"")
         buildConfigField("String", "CCTV_PROXY_URL", "\"${localProps.getProperty("CCTV_PROXY_URL", "")}\"")
@@ -97,8 +97,6 @@ android {
         buildConfigField("String", "SEOUL_SUBWAY_KEY", "\"${apiKey("SEOUL_SUBWAY_KEY")}\"")
         // 브이월드 지도 키 (웹과 같은 키, 타볼까 웹 주소로 등록: 지도 그림을 받을 때 Referer 로 그 주소를 보냄)
         buildConfigField("String", "VWORLD_KEY", "\"${localProps.getProperty("VWORLD_KEY", "")}\"")
-        // 카카오 REST API 키: 대중교통·도보·자전거·자동차 길찾기, 주변 은행 찾기 (장소·주소 검색은 2026-12-01부터 공공기관만)
-        buildConfigField("String", "KAKAO_REST_KEY", "\"${apiKey("KAKAO_REST_KEY")}\"")
         // 정류장·노선 데이터 저장소 안내 파일 (GitHub Release data-latest 의 manifest.json, pipeline/README.md). local.properties 로 바꿀 수 있음
         buildConfigField("String", "DATA_MANIFEST_URL", "\"${localProps.getProperty("DATA_MANIFEST_URL", "https://github.com/eunho3023/TagoHub/releases/download/data-latest/manifest.json")}\"")
         // 같은 자리 타 시·군 정류장 표(stop_companions.tsv)를 Firebase Storage·Hosting 등에 올렸을 때의 주소.
@@ -140,7 +138,7 @@ android {
             matchingFallbacks += "release"
             isDebuggable = false
             buildConfigField("boolean", "NAVI", (!store).toString())
-            // 내 폰에 깔아 볼 APK 라 64비트 ARM(요즘 폰 전부)만: 카카오 지도 32비트 라이브러리(약 17MB)를 뺌.
+            // 내 폰에 깔아 볼 APK 라 64비트 ARM(요즘 폰 전부)만.
             // 스토어용 release 는 그대로 두 가지 모두 (AAB 로 올리면 플레이가 폰에 맞는 것만 내려줌)
             ndk { abiFilters += "arm64-v8a" }
         }
@@ -192,7 +190,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
-    // 브이월드 지도 그리기 (2026-11-30, 카카오맵 대신)
+    // 브이월드 지도 그리기 (2026-11-30)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
 
     // 광고: 아래 메뉴(내비게이션 바) 바로 위 배너 (2026-12-09)

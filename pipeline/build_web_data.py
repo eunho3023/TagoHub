@@ -153,7 +153,7 @@ def fetch_release_db(tmp: pathlib.Path, opener=None, sleep=time.sleep, tries=REL
 
 
 def fetch_release_kr_shapes(tmp: pathlib.Path, opener=None) -> dict:
-    """전국 노선 길 TSV(Release data-latest) → {앱 노선 id: [(위도, 경도)...]}. 못 받으면 {} (그 노선은 서버가 카카오로)"""
+    """전국 노선 길 TSV(Release data-latest) → {앱 노선 id: [(위도, 경도)...]}. 못 받으면 {} (그 노선은 서버가 지역 공식 모양이나 정류장 직선으로)"""
     opener = opener or (lambda req: urllib.request.urlopen(req, timeout=300))
     try:
         req = urllib.request.Request(RELEASE_KR_SHAPES, headers={"User-Agent": "TagoHub-build"})
@@ -165,7 +165,7 @@ def fetch_release_kr_shapes(tmp: pathlib.Path, opener=None) -> dict:
         print(f"전국 노선 길: {len(got)}개", flush=True)
         return got
     except Exception as e:
-        print(f"전국 노선 길을 받지 못했어요 (서버가 카카오로 만듦): {e}", flush=True)
+        print(f"전국 노선 길을 받지 못했어요 (서버가 도로 길로 만듦): {e}", flush=True)
         return {}
 
 

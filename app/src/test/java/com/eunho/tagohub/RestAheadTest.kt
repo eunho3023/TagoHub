@@ -2,7 +2,6 @@ package com.eunho.tagohub
 
 import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.data.ItsRoadFeature
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.RestAhead
 import com.eunho.tagohub.data.RestTracker
@@ -11,14 +10,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class RestAheadTest {
-    private fun route(): NavRoute {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        return NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
-    }
+    private fun route(): NavRoute = TestRoutes.nav()
 
     /** 경로 [along] 지점에서 진행 방향 오른쪽(sideM > 0) 또는 왼쪽(< 0)으로 |sideM| 미터 떨어진 휴게소 */
     private fun rest(r: NavRoute, title: String, along: Double, sideM: Double = 0.0): ItsRoadFeature {

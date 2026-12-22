@@ -95,13 +95,6 @@ export const CHECKS = [
     ok: (b) => b.trim().startsWith("[") || b.trim().startsWith("{"),
   },
   {
-    // 2026-12-01부터 카카오는 길찾기·은행 찾기만 → 실제로 쓰는 도보 길찾기로 확인 (서울역 앞 짧은 길)
-    name: "kakao", label: "카카오 길찾기",
-    url: (e) => e.KAKAO_REST_KEY && "https://dapi.kakao.com/v2/routing/walk?start_x=126.97070&start_y=37.55470&end_x=126.97270&end_y=37.55600",
-    init: (e) => ({ headers: { Authorization: "KakaoAK " + (e.KAKAO_REST_KEY || "").trim() } }),
-    ok: (b) => /"status"/.test(b) && /"route"/.test(b),
-  },
-  {
     // 장소·주소 검색, 좌표 → 주소 (src/pubgeo.js, 11월 30일부터 카카오 대신)
     name: "vworld", label: "브이월드 장소·주소 (국토교통부)",
     url: (e) => e.VWORLD_KEY && `https://api.vworld.kr/req/search?service=search&request=search&version=2.0&crs=EPSG:4326&size=1&page=1&type=place&format=json&errorformat=json&query=${encodeURIComponent("서울역")}&key=${encodeURIComponent(e.VWORLD_KEY.trim())}`,
@@ -124,7 +117,7 @@ export const CHECKS = [
 /** 키 글자를 지움 (기록·응답에 키가 남지 않게) */
 function scrub(text, env) {
   let t = String(text || "");
-  for (const k of [env.DATA_GO_KR_KEY, env.SEOUL_SUBWAY_KEY, env.KAKAO_REST_KEY, env.VWORLD_KEY, env.OPINET_KEY]) {
+  for (const k of [env.DATA_GO_KR_KEY, env.SEOUL_SUBWAY_KEY, env.VWORLD_KEY, env.OPINET_KEY]) {
     const v = (k || "").trim();
     if (v) t = t.split(v).join("").split(encodeKey(v)).join("").split(encodeURIComponent(v)).join("");
   }

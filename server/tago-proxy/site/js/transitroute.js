@@ -1,7 +1,7 @@
 // 대중교통 길찾기를 공공 자료로 (2026-12-18 사용자 "대중교통 길찾기 GTFS로 바꿔줘").
 // 국가교통DB 전국 GTFS 를 pipeline/build_transit.py 가 지역 조각(data/transit/<칸>.json)으로 줄여 둔 것을 받아 브라우저에서 찾음.
 // 방식: 라운드마다 한 번 더 타는 RAPTOR (버스·지하철 최대 4번). 시간표 대신 배차 간격으로 기다림을 어림(배차의 절반, 최대 15분)하고,
-// 첫차 전·막차 뒤 노선은 뺌. 결과는 예전 카카오 대중교통과 같은 꼴 {status, routes:[{totalTime, totalDistance, transfers, fare, steps}]}.
+// 첫차 전·막차 뒤 노선은 뺌. 결과 꼴: {status, routes:[{totalTime, totalDistance, transfers, fare, steps}]}.
 // 앱 data/TransitRouter.kt 와 같은 규칙.
 
 import { fareOf } from "./transitfare.js";
@@ -16,7 +16,7 @@ export const MAX_RIDES = 4;
 export const MAX_WAIT_S = 900;               // 배차를 몰라도 이 이상은 안 기다린다고 봄
 export const UNKNOWN_WAIT_S = 600;           // 배차를 모를 때(하루 한 번 등) 기다림
 export const TRANSFER_EXTRA_S = 60;          // 갈아탈 때 더 드는 시간 (내리고 타는 데)
-export const MAX_KM = 300;                   // 직선거리가 이보다 멀면 찾지 않음
+export const MAX_KM = 600;                   // 직선거리가 이보다 멀면 찾지 않음
 
 const KY = 110574, rad = Math.PI / 180;
 export const meters = (aLat, aLng, bLat, bLng) => Math.hypot((aLat - bLat) * KY, (aLng - bLng) * 111320 * Math.cos(((aLat + bLat) / 2) * rad));
@@ -167,7 +167,7 @@ function trace(net, parents, k, s) {
   return parents[0].has(s) ? legs : null;
 }
 
-/** RAPTOR 결과 하나 → 카카오와 같은 꼴의 경로 (걷기 단계는 places.js addWalks 가 끼움) */
+/** RAPTOR 결과 하나 → 화면이 쓰는 꼴의 경로 (걷기 단계는 places.js addWalks 가 끼움) */
 export function toRoute(net, r, nowSec, from = null) {
   const steps = [];
   let dist = 0;
@@ -210,7 +210,7 @@ export function busLabel(p) {
 }
 
 /**
- * 경로 여러 개 (카카오처럼 몇 가지): 가장 빠른 것을 찾고, 그 경로의 첫 탈것을 빼고 다시 찾기를 몇 번.
+ * 경로 여러 개: 가장 빠른 것을 찾고, 그 경로의 첫 탈것을 빼고 다시 찾기를 몇 번.
  * 같은 탈것 차례는 한 번만, 빠른 순 5개
  */
 export function plan(net, from, to, nowSec = null, adjust = null) {
@@ -236,7 +236,7 @@ export function plan(net, from, to, nowSec = null, adjust = null) {
     net.pats.forEach((p, i) => { if (p.name === nm) ban.add(i); });
     if (!added && round > 1) break;
   }
-  // 지하철 위주·버스만 경로도 하나씩 (카카오처럼 고를 수 있게): 지하철 아닌 것을 빼고 한 번, 지하철을 빼고 한 번
+  // 지하철 위주·버스만 경로도 하나씩 (고를 수 있게): 지하철 아닌 것을 빼고 한 번, 지하철을 빼고 한 번
   const subway = new Set(), other = new Set();
   net.pats.forEach((p, i) => (p.kind === KIND.SUBWAY ? subway : other).add(i));
   for (const ban2 of subway.size ? [other, subway] : []) {
@@ -364,7 +364,7 @@ export function subwayTimes(r, lookup, nowSec) {
 export const kstDaySec = (ms = Date.now()) => Math.floor(((ms / 1000 + 9 * 3600) % 86400 + 86400) % 86400);
 
 /**
- * from·to {lat, lng} → {status, routes} (카카오와 같은 꼴, 걷기 단계는 부른 쪽이 addWalks 로).
+ * from·to {lat, lng} → {status, routes} (걷기 단계는 부른 쪽이 addWalks 로).
  * status: OK · NO_RESULTS(근처 정류장·길 없음) · FAR(너무 멂) · NO_DATA(자료를 못 받음)
  */
 export async function findTransit(from, to, base = "", nowMs = Date.now()) {

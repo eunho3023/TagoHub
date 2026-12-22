@@ -172,12 +172,12 @@ class NavRoute(
     data class Projection(val segment: Int, val distance: Double, val along: Double, val side: Double = 0.0)
 
     companion object {
-        fun from(r: KakaoDriveRoute) = NavRoute(r.points, r.guides, r.roads, r.durationSeconds)
+        fun from(r: DriveRoute) = NavRoute(r.points, r.guides, r.roads, r.durationSeconds)
     }
 }
 
 /**
- * 회전(안내) 종류. 카카오 응답의 종류 코드는 일부만 확인되어(1 좌, 2 우, 12 고속도로 입구, 29 교차로 직진 …),
+ * 회전(안내) 종류. 종류 코드는 일부만 정해 두어(1 좌, 2 우, 12 고속도로 입구, 29 교차로 직진 …),
  * 모든 안내가 갖고 있는 한국어 문구로 판별한다 ("좌회전", "오른쪽에 고속도로 입구", "12시 방향" 등).
  */
 enum class TurnKind {
@@ -216,7 +216,7 @@ enum class TurnKind {
             else -> Straight
         }
 
-        /** 회전교차로 안내인지. 카카오는 "회전교차로에서 오른쪽 3시 방향"처럼 나가는 방향을 시계로 알려 줌(종류 70~81) */
+        /** 회전교차로 안내인지. 예전 자료는 "회전교차로에서 오른쪽 3시 방향"처럼 나가는 방향을 시계로 알려 줌(종류 70~81) */
         fun isRoundabout(g: DriveGuide): Boolean = "회전교차로" in g.guidance || "로터리" in g.guidance
 
         /** 안내할 동작인지: 회전교차로는 곧장 지나가도(12시 방향) 안내함 */
@@ -233,7 +233,7 @@ enum class TurnKind {
 
         /**
          * 회전교차로에서는 "좌회전·우회전"이 아니라 나가는 쪽을 말함 ("조치원 방면으로 회전교차로에서 오른쪽으로 나가세요").
-         * 카카오의 방향은 들어가는 길 기준으로 나가는 출구 방향이라, 돌아 들어가는 좌·우회전과 헷갈리게 읽지 않도록 함.
+         * 방향은 들어가는 길 기준으로 나가는 출구 방향이라, 돌아 들어가는 좌·우회전과 헷갈리게 읽지 않도록 함.
          */
         private fun roundaboutText(g: DriveGuide): String {
             val lead = towards.find(g.guidance)?.let { "${it.groupValues[1]} 방면으로 " }.orEmpty()
@@ -274,6 +274,8 @@ enum class TurnKind {
                 UTurn -> "유턴"
                 else -> "직진"
             }
+            // "경부고속도로 방면으로 2시 방향" 의 이름은 들어갈 길 → "에서"가 아니라 "방면으로"
+            towards.find(g.guidance)?.let { return "${it.groupValues[1]} 방면으로 $phrase" }
             return if (g.name.isNotBlank()) "${g.name}에서 $phrase" else phrase
         }
     }

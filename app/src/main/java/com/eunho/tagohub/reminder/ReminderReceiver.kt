@@ -12,7 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.eunho.tagohub.MainActivity
 import com.eunho.tagohub.R
 import com.eunho.tagohub.data.HomeWorkStore
-import com.eunho.tagohub.data.KakaoRoutes
+import com.eunho.tagohub.data.TransitSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -60,7 +60,7 @@ class ReminderReceiver : BroadcastReceiver() {
         val work = hw.work
         if (home == null || work == null) return // 집이나 회사가 지워졌으면 다음에 다시 설정할 때까지 쉼
         val nowMin = now.hour * 60 + now.minute
-        val (_, plans) = KakaoRoutes.transit(home.lat, home.lng, work.lat, work.lng)
+        val (_, plans) = TransitSearch.find(home.lat, home.lng, work.lat, work.lng)
         val travel = plans.minOfOrNull { it.minutes }
         if (travel == null) {
             // 길찾기 실패: 도착 시각 전이면 10분 뒤 다시, 아니면 다음 평일

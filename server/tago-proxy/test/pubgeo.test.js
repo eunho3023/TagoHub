@@ -145,7 +145,7 @@ test("상가정보: 가까운 순, 지점명 붙임, 같은 가게(GS25 = 지에
   assert.deepEqual(sdscStores(body, 35.82, 127.148, STORE_CATS.FD6.keep).map((p) => p.name), []);   // 음식점 단추에 카페는 빠짐
   assert.ok(STORE_CATS.HP8.keep.test("Q10201") && !STORE_CATS.HP8.keep.test("Q10401"));           // 병원·의원만
   assert.deepEqual(sdscStores({ response: { header: { resultCode: "03" } } }, 35.82, 127.148), []);  // 자료 없음
-  assert.equal(STORE_CATS.BK9, undefined);   // 은행은 상가정보에 없음 (앱이 카카오로)
+  assert.deepEqual(STORE_CATS.BK9, { bank: true });   // 은행은 상가정보에 없어 브이월드 장소로
   // 업종이 잘못 적힌 가게: 카페로 적힌 미용실은 빼고, 약국은 이름에 약국이 있는 것만
   const odd = { body: { items: [store("철수파마", "", 35.8201, 127.148, "I21201", "카페"), store("커피집", "", 35.8202, 127.148, "I21201", "카페")] } };
   assert.deepEqual(sdscStores(odd, 35.82, 127.148, null, STORE_CATS.CE7.bad).map((p) => p.name), ["커피집"]);
@@ -154,7 +154,7 @@ test("상가정보: 가까운 순, 지점명 붙임, 같은 가게(GS25 = 지에
 });
 
 test("상가정보 요청: 분류·좌표 검사, 50m 칸, 가까운 반경부터 넓혀 15곳 넘으면 멈춤", async () => {
-  assert.equal(pubRequest("/w/pub/store", "?cat=BK9&lat=35.82&lng=127.14"), null);
+  assert.equal(pubRequest("/w/pub/store", "?cat=XX9&lat=35.82&lng=127.14"), null);
   assert.equal(pubRequest("/w/pub/store", "?cat=CS2&lat=x&lng=127.14"), null);
   assert.equal(pubRequest("/w/pub/store", "?cat=CS2&lat=35.82012&lng=127.14826").cacheKey, "store3?cat=CS2&lat=35.8200&lng=127.1485");
   const seen = [];
@@ -526,4 +526,36 @@ test("상가정보 이름 찾기: 못 받은 쪽이 있으면 더 넓은 반경�
   assert.equal(out.length, 0);
   assert.equal(radii.includes("1000"), false);
   assert.equal(out.seen, "500m 2/900");
+});
+
+test("은행: 브이월드 장소에서 은행만, 같은 지점은 하나로, 가까운 순", async () => {
+  const { vworldBanks } = await import("../src/pubgeo.js");
+  const it = (title, category, y, x, road = "길 1") => ({ title, category, point: { x: String(x), y: String(y) }, address: { road, parcel: "" } });
+  const body = (items) => ({ response: { status: "OK", result: { items } } });
+  const r = vworldBanks([body([
+    it("전주지점", "금융 > 은행 > 전북은행", 35.8200, 127.1480),
+    it("전북은행 전주지점", "금융 > 은행 > 전북은행", 35.8202, 127.1481),            // 같은 지점 → 이름이 온전한 것
+    it("전북은행전주지점입구", "교통시설", 35.8201, 127.1480),                        // 정류장
+    it("전북은행365코너", "금융 > 은행 > 전북은행", 35.8210, 127.1480),
+    it("중소기업은행 전주지점", "공공기관", 35.8230, 127.1480),
+    it("한옥빌딩/전주농협 풍남지점", "건물 > 제1종근린생활시설", 35.8215, 127.1500),
+    it("전주농협 하나로마트", "건물 > 제1종근린생활시설", 35.8216, 127.1500),
+    it("전주본부", "금융 > 은행 > 한국은행", 35.8201, 127.1482),
+    it("먼은행 지점", "금융 > 은행", 35.9, 127.1480),
+  ]), body([it("전주중앙신협", "금융 > 신협", 35.8240, 127.1480)])], 35.82, 127.148);
+  assert.deepEqual(r.map((p) => p.name), ["전북은행 전주지점", "전주농협 풍남지점", "IBK기업은행 전주지점", "전주중앙신협"]);
+  assert.equal(r[0].category, "은행");
+});
+
+test("은행: 일부만 받았으면 짧게 저장, 하나도 못 받으면 오류", async () => {
+  const { BANK_QUERIES } = await import("../src/pubgeo.js");
+  const r = pubRequest("/w/pub/store", "cat=BK9&lat=35.82&lng=127.148");
+  const ok = { response: { status: "OK", result: { items: [{ title: "전북은행 본점", category: "금융 > 은행 > 전북은행", point: { x: "127.148", y: "35.82" }, address: {} }] } } };
+  const urls = [];
+  const some = await r.run({ VWORLD_KEY: "k" }, async (u) => { urls.push(String(u)); if (urls.length === 2) throw new Error("끊김"); return ok; });
+  assert.equal(urls.length, BANK_QUERIES.length);
+  assert.ok(urls.every((u) => u.includes("api.vworld.kr")));
+  assert.equal(some.places.length, 1);
+  assert.equal(some.short, 60);
+  await assert.rejects(r.run({ VWORLD_KEY: "k" }, async () => { throw new Error("끊김"); }));
 });

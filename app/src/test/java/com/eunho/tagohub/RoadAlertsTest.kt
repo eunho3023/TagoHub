@@ -2,7 +2,6 @@ package com.eunho.tagohub
 
 import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.data.RoadHazard
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.RoadAlertKind
 import com.eunho.tagohub.data.RoadAlertTracker
@@ -11,15 +10,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
-import java.io.File
 
 /** 경로 안내의 결빙구간·톨게이트·전광판 알림 */
 class RoadAlertsTest {
-    private fun route(): NavRoute {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        return NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
-    }
+    private fun route(): NavRoute = TestRoutes.nav()
 
     private fun hazard(r: NavRoute, kind: RoadAlertKind, name: String, along: Double, sideM: Double = 0.0): RoadHazard {
         val p = r.pointAt(along)

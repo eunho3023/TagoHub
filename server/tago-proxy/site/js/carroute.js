@@ -2,7 +2,7 @@
 // pipeline/build_car_tiles.py)을 필요한 곳만 받아 브라우저에서 가장 빠른 길을 찾음. 앱 CarRouter.kt 와 같은 방법.
 // 링크는 한 방향씩이라 일방통행이 그대로 지켜지고, 회전 제한(좌회전·직진·우회전 금지)과 유턴 허용 지점을 따름.
 // 시간은 제한속도와 도로 등급으로 어림 (실시간 막힘은 반영 안 됨).
-import { Heap } from "./walkroute.js";
+import { Heap, findRide } from "./walkroute.js";
 
 /** 층마다 칸 크기(°): 0층 고속국도·도시고속·국도, 1층 + 시도·지방도, 2층 모든 길 */
 export const LAYER_DEG = [0.5, 0.2, 0.05];
@@ -216,6 +216,8 @@ export function route(g, a, b, opt = "recommend") {
       }
       acc += s;
     }
+    // 끝 거리가 잰 길이보다 소수점만큼 길면 한 점도 안 들어와 안내를 만들다 멈췄음 (홍천·서천군청, 2026-12-22)
+    if (!pts.length) pts.push(l.pts[fromOff > 0 ? l.pts.length - 1 : 0]);
     return pts;
   };
   let chain = [], s0, e0;
@@ -298,22 +300,38 @@ function guidesOf(parts, g) {
   return out;
 }
 
+let lost = 0;              // 인터넷이 끊기거나 서버 오류로 못 받은 칸 수
 const cache = new Map();   // "층/ty_tx" → Promise<조각>
 function loadTile(layer, ty, tx, base) {
   const key = `${layer}/${ty}_${tx}`;
   if (!cache.has(key)) {
-    cache.set(key, fetch(`${base}data/car/${key}.bin`).then((r) => (r.ok ? r.arrayBuffer() : null))
+    cache.set(key, fetch(`${base}data/car/${key}.bin`).then((r) => { if (r.status >= 500) throw new Error("HTTP " + r.status); return r.ok ? r.arrayBuffer() : null; })
       .then((buf) => (buf ? decodeTile(buf) : decodeTile(new ArrayBuffer(0))))
-      .catch(() => { cache.delete(key); return decodeTile(new ArrayBuffer(0)); }));
+      .catch(() => { cache.delete(key); lost++; return decodeTile(new ArrayBuffer(0)); }));
     if (cache.size > 300) cache.delete(cache.keys().next().value);
   }
   return cache.get(key);
 }
 
-/** a, b [위도, 경도] → { pts, m, sec, guides, roads, gaps } 또는 null (멀거나 길을 못 찾음) */
+const PLAIN_MAX_M = 50000, PLAIN_MPS = 30 / 3.6;
+/**
+ * a, b [위도, 경도] → { pts, m, sec, guides, roads, gaps } 또는 null (멀거나 길을 못 찾음). 도로망을 못 받아 못 찾은 것이면 오류.
+ * 표준노드링크에 도로가 없는 곳(울릉도를 뺀 섬·일부 시골길)은 국토지리정보원 도로중심선으로 (plain: 일방통행·회전 금지를 모름, 시속 30km 로 어림)
+ */
 export async function findDrive(a, b, opt = "recommend", base = "") {
   if (dist(a, b) > MAX_M) return null;
+  const before = lost;
   const tiles = await Promise.all(tilesFor(a, b).map(([l, ty, tx]) => loadTile(l, ty, tx, base)));
   const g = buildGraph(tiles);
-  return g.links.length ? route(g, a, b, opt) : null;
+  const r = g.links.length ? route(g, a, b, opt) : null;
+  if (r) return r;
+  if (lost > before) throw new Error("도로망을 받지 못함");
+  return dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "bicycle", base)) : null;
+}
+/** 도로중심선 길(walkroute.js) → 자동차 경로 꼴 */
+export function plainDrive(r) {
+  if (!r) return null;
+  const p = r.pts[0], q = r.pts[r.pts.length - 1], sec = Math.round(r.m / PLAIN_MPS);
+  return { pts: r.pts, m: r.m, sec, gaps: r.gaps, toll: false, plain: true, roads: [{ name: "", m: r.m, sec, pts: r.pts }],
+    guides: [{ type: 100, guidance: "출발", name: "", dist: 0, lat: p[0], lng: p[1] }, { type: 101, guidance: "도착", name: "", dist: r.m, lat: q[0], lng: q[1] }] };
 }

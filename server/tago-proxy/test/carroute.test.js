@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTile, buildGraph, route, tilesFor, turnText } from "../site/js/carroute.js";
+import { decodeTile, buildGraph, route, tilesFor, turnText, plainDrive } from "../site/js/carroute.js";
 
 // pipeline/build_car_tiles.py 와 같은 꼴로 조각을 만듦
 function uv(v, out) { while (v >= 0x80) { out.push((v % 128) | 0x80); v = Math.floor(v / 128); } out.push(v); }
@@ -47,6 +47,21 @@ test("조각 풀기: 노드 번호·좌표·이름·회전 제한", () => {
   assert.equal(t.links[0].rank, 7);
   assert.deepEqual(t.turns, [{ a: 11, v: 12, b: 22, kind: 0 }]);
   assert.equal(decodeTile(new TextEncoder().encode("<html>").buffer).links.length, 0);
+});
+
+test("출발·도착이 길 끝(교차로)과 똑같은 자리여도 길을 찾음 (2026-12-22 홍천·서천군청에서 멈췄음)", () => {
+  const g = buildGraph([decodeTile(encodeTile(nodes, gridLinks))]);
+  for (const a of [11, 13, 22]) for (const b of [31, 33, 12]) {
+    const r = route(g, nodes[a], nodes[b]);
+    assert.ok(r && r.m > 100 && r.pts.every((p) => p && Number.isFinite(p[0])), `${a}→${b}`);
+  }
+});
+
+test("섬: 도로중심선 길을 시속 30km 자동차 경로로 (출발·도착 안내만, plain 표시)", () => {
+  assert.equal(plainDrive(null), null);
+  const r = plainDrive({ pts: [[37.48, 130.9], [37.5, 130.91]], m: 3000, gaps: [] });
+  assert.equal(r.plain, true); assert.equal(r.toll, false); assert.equal(r.sec, 360);
+  assert.deepEqual(r.guides.map((g) => [g.type, g.dist]), [[100, 0], [101, 3000]]);
 });
 
 test("바둑판에서 가장 빠른 길, 안내는 출발·회전·도착", () => {

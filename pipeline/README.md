@@ -45,7 +45,7 @@
     python pipeline/test_build_national_shapes.py
 
 - 서울·경기·전주(공식 경로 API)·인천·대구·시외(F…)를 뺀 전국 노선을 표준노드링크 도로로 정류장 사이를 이어 만듦.
-  정류장 사이 90% 이상을 도로로 잇고 도로 밖 직선이 60m 안, 정류장이 모두 선 가까이일 때만 저장 (나머지는 서버가 카카오로)
+  정류장 사이 90% 이상을 도로로 잇고 도로 밖 직선이 60m 안, 정류장이 모두 선 가까이일 때만 저장 (나머지는 서버가 표준노드링크·OSRM 도로로)
 - `main.yml` 이 `_work\tagohub-cache\NODELINKDATA.zip` 이 있으면 돌려 Release `data-latest` 에 `bus_route_shapes_kr.tsv.gz` 로 올림 (약 40분).
   표준노드링크는 매달 새 파일을 그 자리에 바꿔 넣음
 - 마을길: 표준노드링크는 큰길 위주라 시골 노선의 절반쯤을 못 이음. 국토지리정보원 국토정보플랫폼(map.ngii.go.kr)의

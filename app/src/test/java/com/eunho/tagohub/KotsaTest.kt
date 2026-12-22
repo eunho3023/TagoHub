@@ -32,7 +32,7 @@ class KotsaTest {
     }
 
     @Test
-    fun jeonjuRouteTypes_likeKakao() {
+    fun jeonjuRouteTypes() {
         assertEquals("간선", JeonjuMappers.routeType("0", "4000"))
         assertEquals("간선", JeonjuMappers.routeType("0", "6002"))
         assertEquals("일반", JeonjuMappers.routeType("0", "119"))

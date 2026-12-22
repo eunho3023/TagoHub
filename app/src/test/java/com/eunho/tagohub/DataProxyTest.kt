@@ -28,8 +28,8 @@ class DataProxyTest {
             "https://p.example.workers.dev/h/http/swopenapi.seoul.go.kr/api/subway/TAGOHUB_SEOUL_SUBWAY_KEY/xml/x/0/5/%EA%B0%95%EB%82%A8",
             p.rewrite("http://swopenapi.seoul.go.kr/api/subway/TAGOHUB_SEOUL_SUBWAY_KEY/xml/x/0/5/%EA%B0%95%EB%82%A8".toHttpUrl()).toString(),
         )
-        assertEquals("https://p.example.workers.dev/h/https/dapi.kakao.com/v2/local/search/keyword.json?query=a%20b",
-            p.rewrite("https://dapi.kakao.com/v2/local/search/keyword.json?query=a%20b".toHttpUrl()).toString())
+        assertEquals("https://p.example.workers.dev/h/https/apis.data.go.kr/v2/search.json?query=a%20b",
+            p.rewrite("https://apis.data.go.kr/v2/search.json?query=a%20b".toHttpUrl()).toString())
     }
 
     @Test

@@ -66,7 +66,7 @@ async function sendBatch(rels, uniq) {
     const x = got[i] || {};
     if (!x.s) { alone(rel); return; }
     const text = String(x.t ?? "");
-    if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
+    if (/LIMITED_NUMBER_OF_SERVICE/.test(text.slice(0, 4000))) quotaAt = Date.now();
     if (x.o) relayOffAt = Date.now();
     if (x.a != null) noteStale(x.a);
     settle(rel, (q) => (x.s >= 200 && x.s < 300 ? q.resolve(text) : q.reject(new Error("HTTP " + x.s))));
@@ -90,8 +90,7 @@ async function fetchText(url) {
   if (/^(nourl|down)/.test(hd("X-Relay-Why") || "")) relayOffAt = Date.now();
   if (hd("X-Cache") === "STALE") noteStale(+hd("X-Stale-Age") || 0);
   // 공공데이터포털 하루 한도 초과: 오류 문구를 "잠시 뒤 다시"가 아니라 "밤 12시 뒤"로 (tryLater)
-  // 카카오 하루 한도 초과(대중교통 길찾기 "API limit has been exceeded", code -10)도 같게
-  if (/LIMITED_NUMBER_OF_SERVICE|API limit has been exceeded/.test(text.slice(0, 4000))) quotaAt = Date.now();
+  if (/LIMITED_NUMBER_OF_SERVICE/.test(text.slice(0, 4000))) quotaAt = Date.now();
   if (!r.ok) throw new Error("HTTP " + r.status);
   return text;
 }

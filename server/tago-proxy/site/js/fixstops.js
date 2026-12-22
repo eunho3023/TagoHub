@@ -160,28 +160,9 @@ export function fixStopsScreen(root, p, ctx) {
     h += `<div class="toolrow"><span class="grow muted">${moves.size ? `${moves.size}곳 옮김 (저장 전)` : ""}</span>
       ${moves.size ? `<button class="link" ${act(() => { moves.clear(); sel = null; drawAll(); })}>모두 취소</button>` : ""}
       <button class="btn" ${act(() => saveAll())} ${busy || !moves.size ? "disabled" : ""}>${busy ? "저장 중..." : "저장"}</button></div>`;
-    box.innerHTML = mapPick() + h;
+    box.innerHTML = h;
   };
   const drawAll = () => { drawMap(); drawBar(); };
-  /** 지도 고르기 (카카오 · 브이월드): 바꾸면 페이지를 다시 읽으므로 저장 안 한 것이 있으면 먼저 물음, 보던 자리·노선은 주소로 이어 감 */
-  const mapPick = () => {
-    const cur = MapView.engine() === "kakao" ? "kakao" : "vworld";
-    const pick = (v) => {
-      // 이미 그 지도로 보이면 고른 것만 기억 (카카오를 못 불러 브이월드로 보이는데 브이월드를 누른 경우)
-      if (v === cur) { if (MapView.editMap() !== v) { MapView.setEditMap(v, null, false); drawBar(); } return; }
-      if ((moves.size || (rt && rt.pts && JSON.stringify(rt.pts) !== rt.saved)) && !confirm("지도를 바꾸면 저장하지 않은 고침이 없어져요. 바꿀까요?")) return;
-      const c = MapView.center();
-      const back = rt ? `#/fixstops?route=${encodeURIComponent(rt.id)}&city=${encodeURIComponent(rt.city || "")}&no=${encodeURIComponent(rt.no || "")}`
-        : c ? `#/fixstops${sel ? "/" + encodeURIComponent(sel.id) : ""}?lat=${c[0].toFixed(6)}&lng=${c[1].toFixed(6)}` : null;
-      MapView.setEditMap(v, back);
-    };
-    const nw = 'style="white-space:nowrap"';
-    return `<div class="toolrow"><span class="muted" ${nw}>지도</span>
-      <button class="${cur === "kakao" ? "btn" : "link"}" ${nw} ${act(() => pick("kakao"))}>카카오</button>
-      <button class="${cur === "vworld" ? "btn" : "link"}" ${nw} ${act(() => pick("vworld"))}>브이월드</button></div>` +
-      (MapView.editMap() === "kakao" && cur !== "kakao" ? `<p class="note">카카오 지도를 불러오지 못해 브이월드로 보여요.</p>` : "");
-  };
-
   /** 노선 모드로: 노선 정류장·자동 모양(지도에 보이는 선과 같게)·저장된 고친 모양을 받아 선 위 점으로 */
   async function openRoute(id, city, no) {
     rt = { id, city, no: no || "노선", color: "#2563eb", stops: [], orig: [], pts: null, at: new Map(), sel: -1, hasEdit: false };

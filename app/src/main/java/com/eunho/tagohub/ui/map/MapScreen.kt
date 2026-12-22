@@ -261,14 +261,14 @@ fun MapScreen(
     val selectedItsRoadFeature by vm.selectedItsRoadFeature.collectAsStateWithLifecycle()
     val selectedUticIncident by vm.selectedUticIncident.collectAsStateWithLifecycle()
 
-    // 지도: 카카오맵. 인증이 실패하면 이유(등록할 패키지명·키 해시)를 알리고, 설정을 고친 뒤 새로고침 버튼으로 다시 시도.
-    // 화면 생명주기에 맞춰 resume/pause (카카오맵은 꼭 불러야 함)
+    // 지도: 브이월드 (VWorldCanvas).
+    // 화면 생명주기에 맞춰 resume/pause
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var mapAttempt by remember { mutableStateOf(0) }
     var mapFailed by remember { mutableStateOf(false) }
     val osm: MapEngine = remember(mapAttempt) {
         mapFailed = false
-        // 2026-11-30: 웹과 같은 브이월드 지도 (VWorldCanvas). 예전 카카오맵 구현은 2026-12-01 지움
+        // 2026-11-30: 웹과 같은 브이월드 지도 (VWorldCanvas)
         VWorldCanvas(context, vm)
     }
     DisposableEffect(osm, lifecycle) {
@@ -432,8 +432,8 @@ fun MapScreen(
                 }) { Icon(Icons.Filled.MyLocation, contentDescription = "내 위치") }
                 // 기차·고속시외·항공·제보·공지사항은 왼쪽 메뉴(☰)로
                 // 지하철 실시간 열차는 늘 표시 (버튼 없앰)
-                // 지도 종류: 카카오맵 기본·위성
-                if (mode == "kakao") {
+                // 지도 종류: 기본·위성
+                if (mode == "map") {
                     SmallFloatingActionButton(onClick = { baseMenu = true }) {
                         Icon(Icons.Filled.Layers, contentDescription = "지도 종류와 레이어")
                     }
@@ -615,7 +615,7 @@ fun MapScreen(
             onDismiss = vm::dismissUticIncident,
         )
     }
-    if (baseMenu && mode == "kakao") {
+    if (baseMenu && mode == "map") {
         MapLayerSheet(
             base = baseMap ?: vm.effectiveBase(),
             overlays = overlays,
@@ -640,7 +640,7 @@ private data class MapLayerOption(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
 )
 
-/** 카카오맵 "지도설정" 시트 형식: 지도 종류 카드 + 둥근 아이콘 격자 (켜면 파란 원, 끄면 회색 원) */
+/** "지도설정" 시트: 지도 종류 카드 + 둥근 아이콘 격자 (켜면 파란 원, 끄면 회색 원) */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MapLayerSheet(
@@ -1089,7 +1089,7 @@ private fun ItsCctvDialog(cctv: com.eunho.tagohub.data.ItsCctv, onDismiss: () ->
     }
 }
 
-/** 장소 카드 "주변 버스정류장" 버튼 (카카오 카테고리 코드와 겹치지 않는 이름) */
+/** 장소 카드 "주변 버스정류장" 버튼 (분류 코드와 겹치지 않는 이름) */
 private const val BUS_CHIP = "BUS"
 
 /** 지도에서 고른 곳: 여기서 출발 / 여기로 도착 */
@@ -1118,7 +1118,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                     if (extra.isNotEmpty()) Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val uri = androidx.compose.ui.platform.LocalUriHandler.current
                     p.url?.let { u ->
-                        Text(p.linkLabel ?: "카카오맵에서 자세히 보기", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                        Text(p.linkLabel ?: "자세히 보기", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable { runCatching { uri.openUri(u) } })
                     }
                 }
@@ -1142,10 +1142,10 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
             PlaceNearAmenity(p.lat, p.lng)
             // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
             PlaceBuildingShops(p.lat, p.lng)
-            // 주변 찾기: 카카오 카테고리 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)
+            // 주변 찾기: 분류 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)
             var busOpen by remember(p) { mutableStateOf(false) }
             val chips = remember {
-                com.eunho.tagohub.data.KakaoLocal.CATEGORIES.filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.first) }.flatMap { c -> if (c.first == "SW8") listOf(c, BUS_CHIP to "버스정류장") else listOf(c) }
+                com.eunho.tagohub.data.GeoLookup.CATEGORIES.filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.first) }.flatMap { c -> if (c.first == "SW8") listOf(c, BUS_CHIP to "버스정류장") else listOf(c) }
             }
             androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(chips) { (code, label) ->
@@ -2121,7 +2121,7 @@ private fun BusSearchBar(vm: MapViewModel, withStations: Boolean = false) {
     // 버스·지하철 통합: 검색한 말로 지하철역도 (앱 안 데이터)
     var searched by rememberSaveable { mutableStateOf("") }
     val stations = remember(searched, result) { if (withStations && searched.isNotBlank()) vm.searchStations(searched).take(8) else emptyList() }
-    // 장소도 같이 (카카오 키워드 검색)
+    // 장소도 같이 (브이월드 장소 검색)
     val places by produceState(emptyList<com.eunho.tagohub.data.Place2>(), searched) { value = vm.searchPlaces(searched) }
     // 지도를 만지거나 움직이면 키보드 내림
     val focusMgr = LocalFocusManager.current
@@ -2710,11 +2710,11 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
                 q = it
                 t.search(it)
             },
-            saving?.let { "${it.label}으로 저장할 장소 (카카오 장소 검색)" }
+            saving?.let { "${it.label}으로 저장할 장소" }
                 ?: when (field) {
-                    PlanField.Dest -> "목적지 (카카오 장소 검색)"
-                    PlanField.Via -> "경유지 (카카오 장소 검색)"
-                    PlanField.Origin -> "출발지 (카카오 장소 검색)"
+                    PlanField.Dest -> "목적지"
+                    PlanField.Via -> "경유지"
+                    PlanField.Origin -> "출발지"
                 },
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             onSearch = { t.search(q) },
@@ -2859,7 +2859,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 Text(distance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(
-                                (if (result.publicData) "국토지리정보원 도로중심선(공공 자료) " else "카카오 ") + (if (result.mode == PlanMode.Walk) "도보 경로" else "자전거 경로"),
+                                "국토지리정보원 도로중심선(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로" else "자전거 경로"),
                                 Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2986,7 +2986,7 @@ private fun ElevationChart(path: List<com.eunho.tagohub.data.LatLng>) {
     }
 }
 
-/** 자동차 길찾기 경유지: 순서대로 나열하고 하나씩 뺄 수 있음. 최대 5개 (카카오 길찾기 waypoints) */
+/** 자동차 길찾기 경유지: 순서대로 나열하고 하나씩 뺄 수 있음. 최대 5개 */
 @Composable
 private fun CarViaBar(t: TripController) {
     val vias by t.carVias.collectAsStateWithLifecycle()
@@ -2998,9 +2998,9 @@ private fun CarViaBar(t: TripController) {
             }
         }
         // 글자 줄 하나 높이로 (예전 TextButton 은 위아래 빈칸이 커서 수단 줄과 경로 사이가 휑했음, 2026-12-08)
-        if (vias.size < com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS) {
+        if (vias.size < com.eunho.tagohub.data.DriveRoute.MAX_WAYPOINTS) {
             Text(
-                if (vias.isEmpty()) "+ 경유지 추가" else "+ 경유지 더 추가 (${vias.size}/${com.eunho.tagohub.data.KakaoDrive.MAX_WAYPOINTS})",
+                if (vias.isEmpty()) "+ 경유지 추가" else "+ 경유지 더 추가 (${vias.size}/${com.eunho.tagohub.data.DriveRoute.MAX_WAYPOINTS})",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary,

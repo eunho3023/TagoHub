@@ -3,7 +3,7 @@ package com.eunho.tagohub.guidance
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
-import com.eunho.tagohub.data.KakaoDriveRoute
+import com.eunho.tagohub.data.DriveRoute
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.NavState
 import com.eunho.tagohub.data.NavText
@@ -43,7 +43,7 @@ object DriveGuidance {
     val info = MutableStateFlow<Info?>(null)
 
     /** 지금 따라가는 경로. 재탐색하면 새 경로로 바뀌어 화면이 지도에 다시 그림 */
-    val route = MutableStateFlow<KakaoDriveRoute?>(null)
+    val route = MutableStateFlow<DriveRoute?>(null)
 
     /** 음성 안내 켜기·끄기 (끄면 화면·알림 안내만) */
     val voiceOn = MutableStateFlow(true)
@@ -68,7 +68,7 @@ object DriveGuidance {
     }
 
     /** 안내 중 찾은 더 빠른 경로 제안: [savedSeconds] 만큼 줄어듦. 화면에서 [accept]/[dismissSuggestion] */
-    data class Suggestion(val route: KakaoDriveRoute, val savedSeconds: Int)
+    data class Suggestion(val route: DriveRoute, val savedSeconds: Int)
 
     val suggestion = MutableStateFlow<Suggestion?>(null)
 
@@ -116,7 +116,7 @@ object DriveGuidance {
     /** 안내 시작. 화면이 보이는 상태에서 불러야 위치 서비스를 시작할 수 있음 */
     fun start(
         context: Context,
-        route: KakaoDriveRoute,
+        route: DriveRoute,
         dest: LatLng,
         destName: String,
         simulate: Boolean = false,

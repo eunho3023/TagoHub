@@ -16,12 +16,8 @@ export const isAdmin = () => adminKey().length >= 16 || Account.isDev();
 const EDITING = "tagohub.editing";
 export function editing() { try { return isAdmin() && sessionStorage.getItem(EDITING) === "1"; } catch (e) { return false; } }
 export function setEditing(on) {
-  let was = false;
-  try { was = sessionStorage.getItem(EDITING) === "1"; if (on) sessionStorage.setItem(EDITING, "1"); else sessionStorage.removeItem(EDITING); } catch (e) { /* 못 씀 */ }
+  try { if (on) sessionStorage.setItem(EDITING, "1"); else sessionStorage.removeItem(EDITING); } catch (e) { /* 못 씀 */ }
   notify();
-  // 지도 고치기 중엔 카카오 지도(정류장 표시가 있음), 평소엔 브이월드 (map.js editingMap): 바뀌면 지도를 새로 만들려고 페이지를 다시 읽음.
-  // 바로 뒤에 화면 이동(go("map"))이 있으면 그 주소로 다시 읽게 한 박자 뒤에
-  if (!!on !== was) setTimeout(() => location.reload(), 0);
 }
 /** 관리자 키를 넣은 브라우저인지 (설정의 관리자 키 칸) */
 export const hasAdminKey = () => adminKey().length >= 16;

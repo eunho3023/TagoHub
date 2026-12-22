@@ -125,10 +125,8 @@ $pub = Join-Path $PSScriptRoot 'public'
 Get-ChildItem $pub -File | Where-Object { $_.Name -ne '_headers' } | Remove-Item -Force
 Get-ChildItem $pub -Directory | Where-Object { $_.Name -ne 'data' } | Remove-Item -Recurse -Force
 # 브이월드(국토교통부) 지도 키 (local.properties 의 VWORLD_KEY). 웹 지도 그림을 브라우저가 바로 받으려고 웹 페이지에도 넣음
-# (카카오 지도 JavaScript 키처럼 공개되는 종류, 브이월드에 등록한 서비스 주소용). 키가 없으면 빈 값 → 웹 지도는 OpenStreetMap
+# (공개되는 종류, 브이월드에 등록한 서비스 주소용). 키가 없으면 빈 값 → 웹 지도는 OpenStreetMap
 $vwKey = (Prop 'VWORLD_KEY') -replace '[^A-Za-z0-9-]', ''
-# 카카오 지도 JavaScript 키 (KAKAO_JS_KEY): 관리자가 "지도 고치기" 중일 때만 쓰는 카카오 지도 (site/js/map.js kakaoImpl)
-$jsKey = (Prop 'KAKAO_JS_KEY') -replace '[^A-Za-z0-9]', ''
 
 # 타볼까 (Cloudflare Pages): 화면·자료·서버 코드 모두 (pages/functions 가 같은 src/index.js 를 돌림)
 # API 토큰에 "Cloudflare Pages: Edit" 권한이 있어야 함
@@ -152,7 +150,7 @@ PutSecret 'APP_TOKEN' $appToken
 PutSecret 'DATA_GO_KR_KEY' $dataKey
 # 앱이 자리표시(TAGOHUB_<이름>)로 보내는 키들 (src/proxy.js 의 KEY_NAMES). 비어 있는 것은 건너뜀
 $fallback = @{ 'KLID_BUS_KEY' = 'TAGO_SERVICE_KEY'; 'KAC_API_KEY' = 'TAGO_SERVICE_KEY' }
-foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUBWAY_KEY', 'SEOUL_SIGNAL_KEY', 'EX_API_KEY', 'SEOUL_SUBWAY_KEY', 'KAKAO_REST_KEY', 'KMA_HUB_KEY', 'KEPCO_API_KEY', 'VWORLD_KEY', 'OPINET_KEY', 'DEV_IDS', 'ITS_API_KEY', 'HRFCO_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'UTIC_API_KEY', 'SGIS_KEY', 'SGIS_SECRET')) {
+foreach ($name in @('TAGO_SERVICE_KEY', 'KLID_BUS_KEY', 'KAC_API_KEY', 'KRIC_SUBWAY_KEY', 'SEOUL_SIGNAL_KEY', 'EX_API_KEY', 'SEOUL_SUBWAY_KEY', 'KMA_HUB_KEY', 'KEPCO_API_KEY', 'VWORLD_KEY', 'OPINET_KEY', 'DEV_IDS', 'ITS_API_KEY', 'HRFCO_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'UTIC_API_KEY', 'SGIS_KEY', 'SGIS_SECRET')) {
     $v = Prop $name
     if (-not $v -and $fallback.ContainsKey($name)) { $v = Prop $fallback[$name] }
     if ($v) {
@@ -260,7 +258,7 @@ New-Item -ItemType Directory $dist | Out-Null
 Get-ChildItem (Join-Path $PSScriptRoot 'site') | Copy-Item -Destination $dist -Recurse -Force
 if (Test-Path (Join-Path $pub 'data')) { Copy-Item (Join-Path $pub 'data') -Destination $dist -Recurse -Force }
 # 걷기·자전거 길찾기 도로망 조각 (공공 도로중심선, pipeline/build_walk_tiles.py 로 만들어 pipeline/cache/walk/walk 에 둠).
-# 도로중심선이 바뀔 때만 다시 만들면 되고, 올릴 때는 바뀐 파일만 올라감 (약 4,600개). 없으면 웹·앱이 카카오 도보·자전거로 찾음
+# 도로중심선이 바뀔 때만 다시 만들면 되고, 올릴 때는 바뀐 파일만 올라감 (약 4,600개). 없으면 걷기·자전거 길찾기가 안 됨
 $walk = Join-Path $PSScriptRoot '..\..\pipeline\cache\walk\walk'
 if (Test-Path $walk) {
     New-Item -ItemType Directory (Join-Path $dist 'data') -Force | Out-Null
@@ -268,7 +266,7 @@ if (Test-Path $walk) {
     Write-Host "  걷기 도로망 조각 $(@(Get-ChildItem $walk -File).Count)개 같이 올림"
 }
 # 자동차 길찾기 도로망 조각 (국토교통부 표준노드링크, pipeline/build_car_tiles.py → pipeline/cache/car/<층>, 약 4,700개).
-# 없으면 웹·앱이 카카오모빌리티로 찾음
+# 없으면 자동차 길찾기가 안 됨
 $car = Join-Path $PSScriptRoot '..\..\pipeline\cache\car'
 if (Test-Path (Join-Path $car '2')) {
     New-Item -ItemType Directory (Join-Path $dist 'data') -Force | Out-Null
@@ -276,7 +274,7 @@ if (Test-Path (Join-Path $car '2')) {
     Write-Host "  자동차 도로망 조각 $(@(Get-ChildItem $car -File -Recurse).Count)개 같이 올림"
 }
 # 대중교통 길찾기 노선망 조각 (국가교통DB 전국 GTFS, pipeline/build_transit.py parse·write → pipeline/cache/transit/tiles, 72개).
-# 없으면 웹이 카카오 대중교통으로 찾음
+# 없으면 대중교통 길찾기가 안 됨
 $transit = Join-Path $PSScriptRoot '..\..\pipeline\cache\transit\tiles'
 # 방금 만든 지금 노선표로 없어진 노선을 빼고 새 노선을 넣어 다시 씀 (2026-12-22: 2025-03 GTFS 라 없어진 전주 541번을 안내했음).
 # GTFS 묶음이 이 PC 에 있을 때만, 실패하면 지난번 조각 그대로
@@ -337,7 +335,7 @@ if ($py) {
     if ($LASTEXITCODE -ne 0) { Write-Host '  화면 파일 이름 바꾸기에 실패해 배포를 멈췄어요. 아무것도 올리지 않았어요.' -ForegroundColor Red; exit 1 }
 } else { Write-Host '  파이썬이 없어 화면 파일을 해시 이름으로 바꾸지 못했어요 (예전처럼 js/ 를 늘 새로 확인)' -ForegroundColor Yellow }
 Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
-[IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`nwindow.TAGOHUB_KAKAO_JS_KEY = `"$jsKey`";`n", (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`n", (New-Object Text.UTF8Encoding $false))
 # Pages 설정 (데이터베이스 번호가 들어가 저장소에는 안 올림: .gitignore)
 $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompatibility_date = `"2025-10-01`"`n"
 # OSRM 공개 시험 서버(router.project-osrm.org)에 노선 모양을 묻지 않음: 이용 정책상 서비스용이 아님 (src/shape.js noOsrm, 2026-12-09)

@@ -13,7 +13,7 @@ import kotlin.math.hypot
 /**
  * 전기차 충전소.
  *  - 먼저 환경부(한국환경공단) 전기자동차 충전소 정보 (공공데이터포털 키 = TAGO_SERVICE_KEY): 전국 모든 운영사 충전기의 위치·지금 상태.
- *    시·군·구(법정동 코드 앞 5자리)로만 물을 수 있어서 화면에 걸친 시·군·구를 카카오 좌표→행정구역으로 알아내 받음.
+ *    시·군·구(법정동 코드 앞 5자리)로만 물을 수 있어서 화면에 걸친 시·군·구를 브이월드 좌표→행정구역으로 알아내 받음.
  *    구 하나가 충전기 수천 대(강남 약 5,900대)라 2천 대씩 받아 10분 기억하고, 그 사이에는 1분마다 시·도의 "최근 10분 동안 상태가 바뀐 충전기"만 덧입힘.
  *  - 환경부를 못 받으면 한국전력 전력데이터 개방포털 EVchargeManage (한전 충전기만, 키 KEPCO_API_KEY): 시·도 이름으로 받아 2분 기억
  */
@@ -185,7 +185,7 @@ object EvCharger {
     private suspend fun districtCode(lat: Double, lng: Double): String? {
         val k = "%.2f,%.2f".format(lat, lng)
         synchronized(codeAt) { codeAt[k]?.let { return it } }
-        val c = KakaoExtra.legalCode(lat, lng)?.take(5) ?: return null
+        val c = GeoLookup.legalCode(lat, lng)?.take(5) ?: return null
         synchronized(codeAt) { codeAt[k] = c }
         return c
     }

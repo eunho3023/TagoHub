@@ -4,13 +4,14 @@ import { getJson, esc, distText } from "./core.js";
 import { shopsHtml } from "./shops.js";
 export { floorGroups, shopsHtml } from "./shops.js";
 
-/** 서버 분류 열쇠(앱 분류 단추와 같은 카카오식 코드) → 이름·글자·색 */
+/** 서버 분류 열쇠(앱 분류 단추와 같은 코드) → 이름·글자·색 */
 export const STORE_KINDS = {
   CS2: { name: "편의점", label: "편", color: "#7b1fa2" },
   CE7: { name: "카페", label: "카", color: "#6d4c41" },
   FD6: { name: "음식점", label: "식", color: "#d84315" },
   PM9: { name: "약국", label: "약", color: "#2e7d32" },
   HP8: { name: "병원", label: "병", color: "#1565c0" },
+  BK9: { name: "은행", label: "은", color: "#00695c" },
 };
 export const STORE_ZOOM = 16;
 const memo = new Map();
@@ -47,7 +48,7 @@ export function buildingStores(key) {
 export function storeCard(x, fill = null) {
   const sub = [x.category || STORE_KINDS[x.kind].name, x.address].filter(Boolean).join(" · ");
   const head = `<b>${esc(x.name)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}`;
-  const foot = `<small>소상공인시장진흥공단 상가정보${x.dist != null ? " · 지도 가운데에서 " + distText(x.dist) : ""}</small>`;
+  const foot = `<small>${x.kind === "BK9" ? "브이월드(국토교통부) 장소" : "소상공인시장진흥공단 상가정보"}${x.dist != null ? " · 지도 가운데에서 " + distText(x.dist) : ""}</small>`;
   if (fill && x.bldg) {
     buildingStores(x.bldg).then((list) => {
       const others = list.filter((s) => s.name !== x.name);

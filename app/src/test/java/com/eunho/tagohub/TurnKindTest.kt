@@ -1,7 +1,6 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.DriveGuide
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.NavEngine
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.TurnKind
@@ -9,14 +8,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class TurnKindTest {
-    private fun route(): NavRoute {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        return NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
-    }
+    private fun route(): NavRoute = TestRoutes.nav()
 
     private fun guide(text: String, type: Int = 29, name: String = "") = DriveGuide(name, text, 100, type, 37.0, 127.0)
 
@@ -26,21 +20,19 @@ class TurnKindTest {
         val kinds = r.guides.groupBy { TurnKind.of(it) }.mapValues { it.value.size }
         assertEquals(1, kinds[TurnKind.Start])
         assertEquals(1, kinds[TurnKind.Destination])
-        assertEquals(2, kinds[TurnKind.Left])
-        assertEquals(6, kinds[TurnKind.Right])
-        assertEquals(2, kinds[TurnKind.HighwayEnter])
-        assertEquals(2, kinds[TurnKind.HighwayExit])
-        assertEquals(3, kinds[TurnKind.Toll])
-        // 교차로를 직진으로 지나가는 안내("12시 방향", "왼쪽 직진")가 대부분
-        assertEquals(38, kinds[TurnKind.Straight])
-        assertEquals(55, kinds.values.sum())
+        assertEquals(3, kinds[TurnKind.Left])
+        assertEquals(1, kinds[TurnKind.Right])
+        assertEquals(1, kinds[TurnKind.SlightRight])
+        assertEquals(1, kinds[TurnKind.HighwayEnter])
+        assertEquals(4, kinds[TurnKind.HighwayExit])
+        assertEquals(12, kinds.values.sum())
     }
 
     @Test
     fun routeKeepsOnlyRealManeuvers() {
         val r = route()
-        // 회전 8 + 고속도로 입·출구 4 + 톨게이트 3 + 목적지 1
-        assertEquals(16, r.maneuvers.size)
+        // 회전 5 + 고속도로 입·출구 5 + 목적지 1
+        assertEquals(11, r.maneuvers.size)
         assertTrue(r.maneuvers.none { TurnKind.of(r.guides[it]) == TurnKind.Straight })
         assertTrue(r.guides[r.maneuvers.last()].isDestination)
     }
@@ -55,6 +47,9 @@ class TurnKindTest {
         assertEquals(TurnKind.UTurn, TurnKind.of(guide("유턴")))
         assertEquals("왼쪽 방향", TurnKind.text(guide("11시 방향")))
         assertEquals("서초IC에서 오른쪽 방향", TurnKind.text(guide("2시 방향", name = "서초IC")))
+        val into = guide("경부고속도로 방면으로 2시 방향", type = 0, name = "경부고속도로")
+        assertEquals("경부고속도로 방면으로 오른쪽 방향", TurnKind.text(into))
+        assertEquals("오른쪽 방향 · 경부고속도로 방면", TurnKind.bannerText(into))
         // 일반 문구는 그대로
         assertEquals("양재역 방면으로 좌회전", TurnKind.text(guide("양재역 방면으로 좌회전", type = 1)))
         assertEquals("좌회전 · 양재역 방면", TurnKind.bannerText(guide("양재역 방면으로 좌회전", type = 1)))
@@ -68,10 +63,10 @@ class TurnKindTest {
         val engine = NavEngine(r)
         val p = r.points.first()
         val st = engine.update(p.lat, p.lng, 10.0)
-        // 첫 동작은 출발 후 328m 지점의 우회전 (그 앞의 직진 안내는 건너뜀)
-        assertEquals("역삼초교 도곡로 방면으로 우회전", st.nextGuide!!.guidance)
-        assertEquals(TurnKind.Right, TurnKind.of(st.nextGuide!!))
-        assertTrue("다음 회전까지 거리 ${st.distanceToNext}", st.distanceToNext in 300.0..360.0)
+        // 첫 동작은 출발 후 776m 지점의 좌회전
+        assertEquals("봉은사로 방면으로 좌회전", st.nextGuide!!.guidance)
+        assertEquals(TurnKind.Left, TurnKind.of(st.nextGuide!!))
+        assertTrue("다음 회전까지 거리 ${st.distanceToNext}", st.distanceToNext in 740.0..810.0)
         assertTrue(st.afterGuide != null)
         assertTrue(st.distanceNextToAfter > 0)
         assertFalse(TurnKind.of(st.afterGuide!!) == TurnKind.Straight)
@@ -81,8 +76,8 @@ class TurnKindTest {
     fun previewStepsListOnlyManeuversAndSumToTheRouteLength() {
         val r = route()
         val steps = com.eunho.tagohub.data.driveSteps(r.guides)
-        // 출발 + 회전·입출구·톨게이트 15 + 목적지 = 17
-        assertEquals(17, steps.size)
+        // 출발 + 회전·입출구 10 + 목적지 = 12
+        assertEquals(12, steps.size)
         assertEquals(TurnKind.Start, steps.first().kind)
         assertEquals("출발", steps.first().text)
         assertEquals(TurnKind.Destination, steps.last().kind)
@@ -95,7 +90,9 @@ class TurnKindTest {
 
     @Test
     fun trafficSpansCoverTheRemainingRouteAndShrinkAsYouDrive() {
-        val r = route()
+        // 소통 상태는 시험용으로 차례대로 넣음 (원활 → 서행 → 정체)
+        val d = TestRoutes.drive()
+        val r = NavRoute.from(d.copy(roads = d.roads.mapIndexed { i, x -> x.copy(trafficState = listOf(4, 3, 1)[i % 3]) }))
         val all = r.trafficSpans(0.0)
         assertTrue(all.isNotEmpty())
         assertEquals(0f, all.first().from, 1e-4f)

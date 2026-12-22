@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
  * 자동차 길찾기 (공공 자료, 2026-12-18): 국토교통부 표준노드링크를 층·칸으로 나눈 조각
  * (서버 data/car/<층>/<칸>.bin, pipeline/build_car_tiles.py)을 필요한 곳만 받아 폰에서 가장 빠른 길을 찾음.
  * 웹 site/js/carroute.js 와 같은 방법. 링크는 한 방향씩이라 일방통행이 그대로 지켜지고, 회전 제한과 유턴 허용 지점을 따름.
- * 시간은 제한속도와 도로 등급으로 어림 (실시간 막힘은 반영 안 됨). 결과는 카카오 경로와 같은 [KakaoDriveRoute] 꼴이라
+ * 시간은 제한속도와 도로 등급으로 어림 (실시간 막힘은 반영 안 됨). 결과는 [DriveRoute] 꼴이라
  * 미리보기·안내(DriveGuidance)를 그대로 씀.
  */
 object CarRouter {
@@ -237,7 +237,7 @@ object CarRouter {
      * a → b 가장 빠른 길 (링크 단위 A*: 들어온 링크에 따라 회전 제한이 다름). 못 찾으면 null.
      * [heading] 달리는 중인 방향(도): 주면 반대 방향으로 출발하는 링크는 1분 더 침 (재탐색 때 유턴 안내를 줄임)
      */
-    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null): KakaoDriveRoute? {
+    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null): DriveRoute? {
         val sa = snap(g, a); val sb = snap(g, b)
         if (sa.isEmpty() || sb.isEmpty()) return null
         val shortest = option == DriveOption.Shortest
@@ -334,7 +334,7 @@ object CarRouter {
                 last.copy(distance = last.distance + p.m.roundToInt(), duration = last.duration + p.sec.roundToInt(), points = last.points + p.pts.drop(1))
             } else DriveRoad(p.l.name, p.m.roundToInt(), p.sec.roundToInt(), 0, p.pts)
         }
-        return KakaoDriveRoute(meters.roundToInt(), sec.roundToInt(), pts, tollWon = null, taxiWon = null, guides = guides(parts, g), roads = roads, publicData = true, tollRoad = toll)
+        return DriveRoute(meters.roundToInt(), sec.roundToInt(), pts, guides = guides(parts, g), roads = roads, tollRoad = toll)
     }
 
     private fun piece(l: Link, fromOff: Double, toOff: Double): List<LatLng> {
@@ -350,6 +350,8 @@ object CarRouter {
             }
             acc += s
         }
+        // 끝 거리가 잰 길이보다 소수점만큼 길면 한 점도 안 들어와 안내를 만들다 멈췄음 (웹 carroute.js 와 같음, 2026-12-22)
+        if (out.isEmpty()) out += l.at(if (fromOff > 0) l.count - 1 else 0)
         return out
     }
 
@@ -432,13 +434,27 @@ object CarRouter {
         return got
     }
 
+    private const val PLAIN_MAX_M = 50000.0
+    private const val PLAIN_MPS = 30 / 3.6
+
+    /** 표준노드링크에 도로가 없는 곳(울릉도를 뺀 섬·일부 시골길): 국토지리정보원 도로중심선 길을 자동차 경로로 (웹 carroute.js plainDrive 와 같음) */
+    fun plainDrive(r: WalkRouter.Ride): DriveRoute {
+        val sec = (r.meters / PLAIN_MPS).roundToInt()
+        val a = r.points.first(); val b = r.points.last()
+        return DriveRoute(r.meters, sec, r.points,
+            guides = listOf(DriveGuide("", "출발", 0, DriveGuide.TYPE_START, a.lat, a.lng), DriveGuide("", "도착", r.meters, DriveGuide.TYPE_DESTINATION, b.lat, b.lng)),
+            roads = listOf(DriveRoad("", r.meters, sec, 0, r.points)), tollRoad = false, plain = true)
+    }
+
     /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null */
-    suspend fun find(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), heading: Double? = null): KakaoDriveRoute? {
+    suspend fun find(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), heading: Double? = null): DriveRoute? {
         val stops = listOf(a) + vias + b
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         val legs = stops.zipWithNext().mapIndexed { i, (p, q) ->
             if (dist(p, q) > MAX_M) return null
-            withGraph(base, p, q) { route(it, p, q, option, if (i == 0) heading else null) } ?: return null
+            withGraph(base, p, q) { route(it, p, q, option, if (i == 0) heading else null) }
+                ?: (if (dist(p, q) <= PLAIN_MAX_M) WalkRouter.find(p, q, bicycle = true)?.let(::plainDrive) else null)
+                ?: return null
         }
         if (legs.size == 1) return legs[0]
         // 경유지: 구간을 이어 붙이고, 가운데 구간의 출발 안내는 빼고 도착 안내는 경유지로
@@ -452,17 +468,18 @@ object CarRouter {
                 }
             }
         }
-        return KakaoDriveRoute(
+        return DriveRoute(
             legs.sumOf { it.distanceMeters }, legs.sumOf { it.durationSeconds }, legs.flatMap { it.points },
-            guides = guides, roads = legs.flatMap { it.roads }, publicData = true,
+            guides = guides, roads = legs.flatMap { it.roads },
             tollRoad = if (legs.any { it.tollRoad == true }) true else if (legs.any { it.tollRoad == null }) null else false,
+            plain = legs.any { it.plain },
         )
     }
 }
 
-/** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter)만. 카카오모빌리티는 쓰지 않음 (AdTerms) */
+/** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter)만 */
 object Drive {
-    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null): Pair<String, KakaoDriveRoute?> {
+    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null): Pair<String, DriveRoute?> {
         try {
             CarRouter.find(a, b, option, vias, bearing)?.let { return "OK" to it }
         } catch (e: kotlinx.coroutines.CancellationException) {

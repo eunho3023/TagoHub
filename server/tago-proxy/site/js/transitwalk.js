@@ -1,4 +1,4 @@
-// 대중교통 경로의 걷기 단계 (2026-12-18). 카카오 대중교통은 탈것 구간만 주므로
+// 대중교통 경로의 걷기 단계 (2026-12-18). 노선망 길찾기는 탈것 구간만 주므로
 // 출발→첫 정류장, 갈아타기, 내린 정류장→도착 걷기를 끼워 넣고, 경로를 고르면 공공 도로중심선 길(walkroute.js)로 바꿈.
 import { findRide, dist as meters, SPEED } from "./walkroute.js";
 
@@ -8,7 +8,7 @@ export function walkStep(a, b, guidance) {
   return { type: "WALKING", guidance, distance: m, time: Math.round(m / SPEED.walk), stops: [], vehicles: [], points: [a, b], from: a, to: b, rough: true };
 }
 /**
- * 카카오 대중교통은 탈것 구간만 줌 (출발→첫 정류장, 갈아타기, 내린 정류장→도착 걷기가 빠짐).
+ * 노선망 길찾기는 탈것 구간만 줌 (출발→첫 정류장, 갈아타기, 내린 정류장→도착 걷기가 빠짐).
  * 빠진 걷기를 끼워 넣어 버스에서 내려 어떻게 가는지 보여 줌 (30m 안은 생략)
  */
 export function addWalks(steps, from, to) {

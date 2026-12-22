@@ -6,14 +6,6 @@ import org.junit.Test
 
 class DriveOptionTest {
     @Test
-    fun eachOptionSendsTheRightKakaoParameters() {
-        assertEquals(listOf("priority" to "RECOMMEND"), DriveOption.Recommend.query())
-        assertEquals(listOf("priority" to "DISTANCE"), DriveOption.Shortest.query())
-        assertEquals(listOf("priority" to "RECOMMEND", "avoid" to "toll"), DriveOption.NoToll.query())
-        assertEquals(listOf("priority" to "RECOMMEND", "avoid" to "motorway"), DriveOption.NoMotorway.query())
-    }
-
-    @Test
     fun optionsHaveDistinctReadableLabels() {
         val labels = DriveOption.entries.map { it.label }
         assertEquals(labels.size, labels.toSet().size)

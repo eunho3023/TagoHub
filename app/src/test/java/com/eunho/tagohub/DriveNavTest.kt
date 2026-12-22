@@ -1,31 +1,22 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.DriveGuide
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.NavEngine
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.NavState
 import com.eunho.tagohub.data.NavText
+import com.eunho.tagohub.data.TurnKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import kotlin.math.abs
 import kotlin.math.cos
 
 class DriveNavTest {
-    /** 실제 카카오모빌리티 응답(강남 → 대전, 153km) */
-    private fun realRoute(): NavRoute {
-        val f = listOf(
-            "src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json",
-            "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json",
-        ).map { File(it) }.first { it.exists() }
-        val (status, route) = KakaoDrive.parse(f.readText(Charsets.UTF_8))
-        assertEquals("OK", status)
-        return NavRoute.from(route!!)
-    }
+    /** 표준노드링크로 찾은 강남 → 대전, 154km */
+    private fun realRoute(): NavRoute = TestRoutes.nav()
 
     private data class Heard(val progress: Double, val text: String, val next: DriveGuide?)
 
@@ -62,19 +53,15 @@ class DriveNavTest {
     }
 
     @Test
-    fun parsesRealResponseWithFareGuidesAndTraffic() {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        val route = KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!
-        assertEquals("거리", 153486, route.distanceMeters)
-        assertEquals("통행요금 ${route.tollWon}", 8500, route.tollWon)
-        assertEquals("안내 수", 55, route.guides.size)
+    fun realRouteGuidesAddUpToTheWholeRoute() {
+        val route = TestRoutes.drive()
+        assertEquals("거리", 154160, route.distanceMeters)
+        assertEquals("안내 수", 12, route.guides.size)
         assertTrue("첫 안내 종류 ${route.guides.first().type}", route.guides.first().isStart)
         assertTrue("마지막 안내 종류 ${route.guides.last().type}", route.guides.last().isDestination)
         // 안내 거리를 모두 더하면 경로 전체 거리와 같음 (엔진이 이 값으로 안내 위치를 계산)
-        assertEquals("안내 거리 합", route.distanceMeters, route.guides.sumOf { it.distanceFromPrev })
-        assertTrue("도로 수 ${route.roads.size}", route.roads.size > 300)
-        assertTrue("원활 구간 없음: ${route.roads.map { it.trafficState }.toSet()}", route.roads.any { it.trafficState == 4 })
+        assertEquals("안내 거리 합", route.distanceMeters.toDouble(), route.guides.sumOf { it.distanceFromPrev }.toDouble(), 200.0)
+        assertEquals("도로 수", 12, route.roads.size)
         // 고속도로는 점이 드묾(평균 170m 간격)
         assertTrue("점 수 ${route.points.size}", route.points.size > 500)
     }
@@ -99,15 +86,14 @@ class DriveNavTest {
         assertFalse("정상 주행에서 이탈로 판정됨", offEver)
         assertTrue("도착 처리 안 됨", arrived)
         assertEquals(1, heard.count { "목적지 부근" in it.text })
-        // 처음 남은 시간이 서비스가 준 전체 시간과 비슷해야 함
-        assertTrue("처음 남은 시간 $firstRemaining vs ${route.totalSeconds}", abs(firstRemaining - route.totalSeconds) < route.totalSeconds * 0.03)
+        // 처음 남은 시간이 전체 시간과 비슷해야 함 (전체 시간에는 회전하는 데 걸리는 시간이 더 들어 있음)
+        assertTrue("처음 남은 시간 $firstRemaining vs ${route.totalSeconds}", abs(firstRemaining - route.totalSeconds) < route.totalSeconds * 0.05)
 
         // 말한 문구는 모두 '다음 안내'에 대한 것이어야 하고, 한 안내에 3번(2km·1km·500m)을 넘게 말하지 않음
         val turnSpeaks = heard.filter { "앞" in it.text }
-        // 교차로 직진 안내(55개 중 38개)는 말하지 않고, 회전·입출구·톨게이트·목적지 16개만 안내
-        assertTrue("안내가 너무 적음: ${turnSpeaks.size}", turnSpeaks.size >= 16)
+        assertTrue("안내가 너무 적음: ${turnSpeaks.size}", turnSpeaks.size >= 11)
         assertTrue("직진 안내를 읽음", turnSpeaks.none { "12시 방향" in it.text })
-        turnSpeaks.forEach { h -> assertTrue("엉뚱한 안내: ${h.text}", h.next != null && h.text.contains(h.next.guidance)) }
+        turnSpeaks.forEach { h -> assertTrue("엉뚱한 안내: ${h.text}", h.next != null && h.text.contains(TurnKind.text(h.next))) }
         val perGuide = turnSpeaks.groupBy { it.next!!.name + "@" + it.next.lat }
         assertTrue(perGuide.values.all { it.size <= 3 })
         // 고속도로 속도에서는 2km 앞 예고가 나옴

@@ -153,11 +153,11 @@ data class TripLeg(
     val boardLng: Double? = null,
     val alightLat: Double? = null,
     val alightLng: Double? = null,
-    /** 이 구간의 실제 경로 좌표 (카카오 길찾기) — 있으면 지도에 그대로 그림 */
+    /** 이 구간의 실제 경로 좌표 (길찾기 결과) — 있으면 지도에 그대로 그림 */
     val path: List<LatLng>? = null,
-    /** 노선 종류 (카카오: 간선·지선·광역·마을·시외·농어촌 …) */
+    /** 노선 종류 (간선·지선·광역·마을·시외·농어촌 …) */
     val vehicleType: String? = null,
-    /** 같은 구간을 가는 다른 노선 (카카오: "76" 외 "76-1" 등) */
+    /** 같은 구간을 가는 다른 노선 ("76" 외 "76-1" 등) */
     val alternatives: List<String> = emptyList(),
     /** 공공 자료 길찾기(TransitRouter): 타는 정류장·노선의 TAGO ID (실시간 도착을 바로 찾음) */
     val liveStopId: String? = null,
@@ -165,7 +165,7 @@ data class TripLeg(
     /** 경로검색이 준 타고 가는 시간(초). 모르면 0 → 거리로 어림 */
     val rideSec: Int = 0,
 ) {
-    /** 시외·고속버스 구간 (카카오 노선 종류에 '시외'·'고속'). 아니면 시내버스 */
+    /** 시외·고속버스 구간 (노선 종류에 '시외'·'고속'). 아니면 시내버스 */
     val intercity: Boolean get() = !subway && vehicleType?.let { "시외" in it || "고속" in it } == true
 }
 
@@ -187,9 +187,9 @@ data class TripPlan(
     val fixedMinutes: Int? = null,
     /** 경로를 찾아준 곳 (예: "서울시 경로검색"). 앱이 계산했으면 null */
     val source: String? = null,
-    /** 요금(원) — 카카오 길찾기 */
+    /** 요금(원) */
     val fare: Int? = null,
-    /** 걷는 구간의 실제 경로 (카카오 길찾기). 있으면 직선 대신 이걸 그림 */
+    /** 걷는 구간의 실제 경로 (길찾기 결과). 있으면 직선 대신 이걸 그림 */
     val walkPaths: List<List<LatLng>>? = null,
     /** fixedMinutes 에 들어 있는 첫 버스 기다림 어림(초, 공공 자료 길찾기의 배차 절반). 실시간으로 고치면 null */
     val estWaitSec: Int? = null,

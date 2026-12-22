@@ -2,7 +2,7 @@
 
     python pipeline/build_fix_shapes.py <나갈 TSV> <노선 id,노선 id> --nodelink NODELINKDATA.zip --centerlines <도로중심선 폴더> [--routes server/tago-proxy/public/data/routes]
 
-build_national_shapes 와 같은 방법으로 잇되 기준을 맞추지 못해도 버리지 않음 (지금은 카카오·OSRM 이 꺼져 있어 버리면 정류장 직선만 남음).
+build_national_shapes 와 같은 방법으로 잇되 기준을 맞추지 못해도 버리지 않음 (지금은 OSRM 이 꺼져 있어 버리면 정류장 직선만 남음).
 못 이은 구간은 넓은 기준(직선의 4배+3km, 정류장 300m 안 도로), 2km 넘는 구간은 정류장 1km 안 도로까지 한 번 더. 그래도 못 이으면 그 구간만 직선.
 첫·끝이 같은 자리인 가상 기종점(옆 정류장에서 10km 넘게, 인천 901-1 "대산-기점")은 빼고 이음.
 """

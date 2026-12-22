@@ -4,7 +4,7 @@ import com.eunho.tagohub.core.OffsetLine
 import kotlin.math.cos
 
 /**
- * 지도 엔진과 상관없는 선 계산 (카카오맵은 화면 픽셀로 선을 띄울 수 없어서 실제 거리로 띄운다).
+ * 지도 엔진과 상관없는 선 계산 (실제 거리로 띄운다).
  */
 object PathMath {
     /**

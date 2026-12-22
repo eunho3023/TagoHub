@@ -1,7 +1,6 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.core.Geo
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.RouteCompare
@@ -9,14 +8,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class RouteCompareTest {
-    private fun route(): NavRoute {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        return NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
-    }
+    private fun route(): NavRoute = TestRoutes.nav()
 
     @Test
     fun theSameRouteHasNoDivergence() {

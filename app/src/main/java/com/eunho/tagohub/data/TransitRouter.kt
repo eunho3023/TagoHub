@@ -22,7 +22,7 @@ import kotlin.math.roundToInt
  * 대중교통 길찾기를 공공 자료로 (2026-12-18 사용자 "대중교통 길찾기 GTFS로 바꿔줘").
  * 국가교통DB 전국 GTFS 를 pipeline/build_transit.py 가 지역 조각(서버 data/transit/<칸>.json)으로 줄여 둔 것을 받아 폰에서 찾음.
  * 웹 site/js/transitroute.js 와 같은 규칙: 라운드마다 한 번 더 타는 RAPTOR (최대 4번 타기), 기다림은 배차의 절반(최대 15분),
- * 첫차 전·막차 뒤 노선은 뺌. 결과는 카카오 대중교통과 같은 꼴([KakaoTransit.Route])이라 [KakaoTransit.toPlan] 으로 앱 경로가 됨.
+ * 첫차 전·막차 뒤 노선은 뺌. 결과는 ([TransitPlan.Route])이라 [TransitPlan.toPlan] 으로 앱 경로가 됨.
  */
 object TransitRouter {
     const val TILE = 0.5
@@ -35,7 +35,7 @@ object TransitRouter {
     const val MAX_WAIT_S = 900.0
     const val UNKNOWN_WAIT_S = 600.0
     const val TRANSFER_EXTRA_S = 60.0
-    const val MAX_KM = 300.0
+    const val MAX_KM = 600.0
     const val TRANSFER_COST_S = 300
     const val SOURCE = "공공 자료(국가교통DB 전국 대중교통)"
 
@@ -235,9 +235,9 @@ object TransitRouter {
         else -> p.name
     }
 
-    private fun walkStep(guidance: String, m: Double, a: LatLng, b: LatLng): KakaoTransit.Step {
+    private fun walkStep(guidance: String, m: Double, a: LatLng, b: LatLng): TransitPlan.Step {
         val d = (m * DETOUR).roundToInt()
-        return KakaoTransit.Step("WALKING", guidance, d, (d / WALK_MPS).roundToInt(), emptyList(), emptyList(), listOf(a, b))
+        return TransitPlan.Step("WALKING", guidance, d, (d / WALK_MPS).roundToInt(), emptyList(), emptyList(), listOf(a, b))
     }
 
     /** 지하철 시간표: 역 → [(출발 초(그날 0시부터, 자정 넘으면 86400 이상), 그 열차가 서는 역 차례)] */
@@ -275,11 +275,11 @@ object TransitRouter {
     }
 
     /**
-     * 찾은 것 → 카카오와 같은 꼴 (출발·갈아타기·도착 걷기 포함).
+     * 찾은 것 → 경로 꼴 (출발·갈아타기·도착 걷기 포함).
      * tt·now 가 있으면 지하철 구간 기다림을 역 시간표로 (웹 subwayTimes 와 같음). 막차가 지났으면 null
      */
-    fun toRoute(net: Net, r: Found, from: LatLng, to: LatLng, tt: Timetable? = null, now: Int? = null): KakaoTransit.Route? {
-        val steps = ArrayList<KakaoTransit.Step>()
+    fun toRoute(net: Net, r: Found, from: LatLng, to: LatLng, tt: Timetable? = null, now: Int? = null): TransitPlan.Route? {
+        val steps = ArrayList<TransitPlan.Step>()
         val fareRides = ArrayList<TransitFare.Ride>()
         fun at(s: Int) = LatLng(net.lat[s], net.lng[s])
         if (r.access > 20) steps += walkStep("${net.name[r.first]}까지 걷기", r.access, from, at(r.first))
@@ -306,8 +306,8 @@ object TransitRouter {
                 val ride = p.cum[L.j] - p.cum[L.i]
                 fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt(), net.name[ss.first()], net.name[ss.last()])
                 t += wait + ride
-                steps += KakaoTransit.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
-                    ss.map { net.name[it] }, listOf(KakaoTransit.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
+                steps += TransitPlan.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
+                    ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
                     stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt())
             }
         }
@@ -318,13 +318,13 @@ object TransitRouter {
             rides.all { it.type == "BUS" } -> "BUS"
             else -> "BUS_AND_SUBWAY"
         }
-        return KakaoTransit.Route(type, steps.sumOf { it.distance }, max(1.0, total).roundToInt(), max(0, rides.size - 1), TransitFare.fareOf(fareRides), steps)
+        return TransitPlan.Route(type, steps.sumOf { it.distance }, max(1.0, total).roundToInt(), max(0, rides.size - 1), TransitFare.fareOf(fareRides), steps)
     }
 
     private fun key(net: Net, r: Found) = r.legs.filterIsInstance<Leg.Ride>().joinToString(">") { net.pats[it.p].name + "@" + net.pats[it.p].stops[it.i] }
 
     /** 경로 여러 개: 가장 빠른 경로의 가장 오래 탄 노선을 빼고 다시 찾기를 몇 번 + 지하철 위주·버스만 하나씩 */
-    fun plan(net: Net, from: LatLng, to: LatLng, now: Int? = null, tt: Timetable? = null): List<KakaoTransit.Route> {
+    fun plan(net: Net, from: LatLng, to: LatLng, now: Int? = null, tt: Timetable? = null): List<TransitPlan.Route> {
         val found = ArrayList<Found>(); val seen = HashSet<String>(); val ban = HashSet<Int>()
         for (round in 0 until 5) {
             val rs = raptor(net, from.lat, from.lng, to.lat, to.lng, now, ban)
@@ -347,11 +347,11 @@ object TransitRouter {
         return pick(timed.ifEmpty { found.mapNotNull { toRoute(net, it, from, to) } })
     }
 
-    private fun score(r: KakaoTransit.Route) = r.totalTime + TRANSFER_COST_S * r.transfers
-    private fun hasSub(r: KakaoTransit.Route) = r.steps.any { it.type == "SUBWAY" }
+    private fun score(r: TransitPlan.Route) = r.totalTime + TRANSFER_COST_S * r.transfers
+    private fun hasSub(r: TransitPlan.Route) = r.steps.any { it.type == "SUBWAY" }
 
     /** 5개 (가장 빠른 것의 1.6배 + 10분 넘게 느린 것은 뺌). 지하철 타는 경로·버스만 경로가 있으면 하나씩은 */
-    fun pick(all: List<KakaoTransit.Route>, n: Int = 5): List<KakaoTransit.Route> {
+    fun pick(all: List<TransitPlan.Route>, n: Int = 5): List<TransitPlan.Route> {
         if (all.isEmpty()) return all
         val routes = all.sortedBy(::score)
         val fastest = routes.minOf { it.totalTime }
@@ -442,8 +442,8 @@ object TransitRouter {
                 plan(buildNet(tiles), from, to, kstDaySec(nowMs), tt)
             }
         }
-        val plans = KakaoTransit.dedupe(routes.mapNotNull { r ->
-            KakaoTransit.toPlan(r, SOURCE + if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철은 역 시간표" else "")
+        val plans = TransitPlan.dedupe(routes.mapNotNull { r ->
+            TransitPlan.toPlan(r, SOURCE + if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철은 역 시간표" else "")
         })
         return (if (plans.isEmpty()) "NO_RESULTS" else "OK") to plans
     }

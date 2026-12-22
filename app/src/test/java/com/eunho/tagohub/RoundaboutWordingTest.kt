@@ -7,7 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 카카오가 회전교차로를 "회전교차로에서 오른쪽 3시 방향"(종류 70~81)으로 알려 주는 것을 실제 응답대로 */
+/** 회전교차로를 "회전교차로에서 오른쪽 3시 방향"(종류 70~81)으로 알려 주는 것을 실제 응답대로 */
 class RoundaboutWordingTest {
     private fun guide(text: String, type: Int = 72, name: String = "") = DriveGuide(name, text, 300, type, 36.5, 127.2)
 

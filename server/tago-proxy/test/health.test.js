@@ -36,7 +36,7 @@ test("예약 작업이 기록하고 /w/health 가 이름표와 함께 돌려줌"
     }),
     batch: async (stmts) => { for (const s of stmts) { const [name, ok, msg, ms, at] = s.a; rows.set(name, { name, ok, msg, ms, at, last_ok: ok ? at : null, fail_since: ok ? null : at }); } },
   };
-  const env = { DB: db, DATA_GO_KR_KEY: "k" };   // 서울·카카오 키 없음 → 그 확인은 건너뜀
+  const env = { DB: db, DATA_GO_KR_KEY: "k" };   // 서울 키 없음 → 그 확인은 건너뜀
   const fetcher = async (u) => new Response(u.includes("ws.bus.go.kr") ? "Unauthorized" : '{"resultCode":"00","resultCode2":0}', { status: u.includes("ws.bus.go.kr") ? 401 : 200 });
   const r = await healthCron(env, fetcher, 0);
   assert.ok(r.failed.includes("seoul_bus"));
@@ -45,7 +45,7 @@ test("예약 작업이 기록하고 /w/health 가 이름표와 함께 돌려줌"
   assert.equal(seoul.ok, false);
   assert.equal(seoul.label, "서울 버스");
   assert.equal(seoul.msg, "인증 실패 (키 확인 필요: HTTP 401)");
-  assert.equal(j.checks.find((x) => x.name === "kakao").ok, null);   // 확인 안 한 곳
+  assert.equal(j.checks.find((x) => x.name === "vworld").ok, null);   // 확인 안 한 곳
 });
 
 test("고장 확인은 정각이 아니어도 마지막 확인이 29분 지났으면 함 (GitHub 예약이 몇 시간씩 건너뛰어서)", async () => {

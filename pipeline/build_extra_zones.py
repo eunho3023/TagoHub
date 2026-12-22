@@ -3,25 +3,23 @@
     python pipeline/build_extra_zones.py  [CSV·XLS 가 있는 폴더]        # 기본: ~/Downloads
 
 읽는 파일
-  행안부_보행자우선도로 지정 현황_*.csv  (주소·도로 이름만 있음) → 카카오 지도 검색으로 좌표를 구해 ped 종류로
-        - 좌표 검색 결과는 pipeline/out/ped_geocode.json 에 저장해 두고 다음에 다시 쓴다.
-        - 필요: local.properties 의 KAKAO_REST_KEY (키는 출력·저장하지 않음)
+  행안부_보행자우선도로 지정 현황_*.csv  (주소·도로 이름만 있음) → 브이월드(국토교통부) 주소·장소 검색으로 좌표를 구해 ped 종류로
+        - 좌표 검색 결과는 pipeline/cache/vworld 에 저장해 두고 다음에 다시 쓴다. 필요: local.properties 의 VWORLD_KEY
+        - 길 이름만 있으면 그 길에 있는 건물 중 가운데 것의 자리로 한다. 못 찾은 곳은 뺀다.
   전국버스전용차로정보표준데이터-*.xls (시점 좌표가 있음) → buslane 종류로. 필요: pip install xlrd
 
 여러 번 돌려도 같은 결과.
 """
+import concurrent.futures
 import csv
-import json
 import re
 import sys
-import time
-import urllib.parse
-import urllib.request
 from pathlib import Path
+
+import vworld
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "app/src/main/assets/safety_zones.csv"
-CACHE = ROOT / "pipeline/out/ped_geocode.json"
 OWN = {"ped", "buslane"}
 # 시도별 대략의 범위 (위도 아래·위, 경도 왼·오른). 검색이 엉뚱한 지역을 찾았을 때 거르는 용도
 SIDO_BOX = {
@@ -43,33 +41,33 @@ def clean(s: str) -> str:
     return " ".join(str(s).replace(",", " ").split())
 
 
-def kakao_key() -> str:
-    for line in (ROOT / "local.properties").read_text(encoding="utf-8").splitlines():
-        if line.startswith("KAKAO_REST_KEY="):
-            return line.split("=", 1)[1].strip().replace("\\", "")   # properties 의 \= 같은 이스케이프를 뺌
-    raise SystemExit("local.properties 에 KAKAO_REST_KEY 가 없습니다")
-
-
-def kakao(path: str, query: str, key: str):
-    url = f"https://dapi.kakao.com/v2/local/search/{path}.json?" + urllib.parse.urlencode({"query": query, "size": 1})
-    req = urllib.request.Request(url, headers={"Authorization": f"KakaoAK {key}"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        docs = json.loads(r.read().decode("utf-8")).get("documents", [])
-    return (float(docs[0]["y"]), float(docs[0]["x"])) if docs else None
-
-
-def locate(region: str, road: str, key: str):
-    """'서울 종로구' + '인사동4길' → (위도, 경도). 주소 검색 → 키워드 검색 순"""
-    road = re.sub(r"\(.*?\)|[~∼].*|하단|인근|일대|주변|보행자우선도로", "", road).split(",")[0].strip()
-    for q in (f"{region} {road}", road):
-        for path in ("address", "keyword"):
-            try:
-                hit = kakao(path, q, key)
-            except Exception:
-                hit = None
-            if hit:
-                return hit
-            time.sleep(0.05)
+def locate(sido: str, sigungu: str, where: str):
+    """'서울', '종로구', '인사동4길' → (위도, 경도) 또는 None. 도로명 주소 → 그 길에 있는 장소들의 가운데"""
+    road = re.sub(r"\(.*?\)|[~∼].*|하단|인근|일대|주변|보행자우선도로", "", where)
+    road = re.sub(rf"^\s*({sigungu}|{sido}\S*)\s+", "", road.split(",")[0]).strip()
+    road = re.sub(r"\s+(?=\d+(번|가|나|다)?\S*길)", "", road)            # '시흥대로 63길' → '시흥대로63길'
+    ok = lambda lat, lng, addr: sigungu.split()[-1] in addr and inside_sido(sido, lat, lng)
+    m = re.match(r"(\S*\d*(?:대로|로|길))(\s*\d+(-\d+)?)?", road)
+    if m and m.group(2) or not m:                                     # 건물 번호까지 있거나 지번(역삼동 123)
+        hit = vworld.coord(f"{sido} {sigungu} {road}")
+        if hit and ok(*hit):
+            return hit[:2]
+    name = m.group(1) if m else road
+    # 길 이름 뒤 괄호의 번지: '양천로(양천로691~…)', '죽현로(… 보정동 1363번지 일원)'
+    inner = re.search(rf"\(.*?{re.escape(name)}\s*(\d+)(?!\d*[번가-힣]*길)", where) if m else None
+    lot = re.search(r"\(.*?(\S+[동리]\s*\d+(-\d+)?)번지", where)
+    for hint in ([f"{name} {inner.group(1)}"] if inner else []) + ([lot.group(1)] if lot else []):
+        hit = vworld.coord(f"{sido} {sigungu} {hint}")
+        if hit and ok(*hit):
+            return hit[:2]
+    on = [(p["lat"], p["lng"]) for p in vworld.places(f"{sigungu} {name}", 100) if ok(p["lat"], p["lng"], p["addr"]) and re.search(rf"(^|\s){re.escape(name)}(\s|$)", p["addr"])]
+    if on:
+        mid = sorted(on)[len(on) // 2]
+        return mid
+    for no in range(1, 41):  # 장소가 없으면 건물 번호를 차례로
+        hit = vworld.coord(f"{sido} {sigungu} {name} {no}", ("road",)) if m else None
+        if hit and ok(*hit):
+            return hit[:2]
     return None
 
 
@@ -77,24 +75,15 @@ def pedestrian(folder: Path):
     files = sorted(folder.glob("*보행자우선도로*.csv"))
     if not files:
         return []
-    cache = json.loads(CACHE.read_text(encoding="utf-8")) if CACHE.exists() else {}
-    key = None
     out = []
     with open(files[-1], encoding="cp949", newline="") as f:
         rows = list(csv.reader(f))[1:]
-    for r in rows:
-        if len(r) < 5:
-            continue
-        sido, sigungu, name, where = r[1], r[2], r[3], r[4]
-        ck = f"{sido}|{sigungu}|{where or name}"
-        if ck not in cache:
-            key = key or kakao_key()
-            cache[ck] = locate(f"{sido} {sigungu}", where or name, key)
-        hit = cache[ck]
-        if hit and inside_sido(sido, hit[0], hit[1]):
-            out.append(("ped", hit[0], hit[1], clean(name)[:40] or "보행자우선도로"))
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    CACHE.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+    rows = [r for r in rows if len(r) >= 5]
+    with concurrent.futures.ThreadPoolExecutor(3) as ex:
+        hits = list(ex.map(lambda r: locate(r[1], r[2], r[4] or r[3]), rows))
+    for r, hit in zip(rows, hits):
+        if hit:
+            out.append(("ped", hit[0], hit[1], clean(r[3])[:40] or "보행자우선도로"))
     print(f"보행자우선도로: {len(out)}/{len(rows)} 곳 좌표 찾음")
     return out
 

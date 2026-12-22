@@ -10,10 +10,10 @@
 
 앱은 `https://tabolkka.pages.dev/dg/1613000/ArvlInfoInqireService/...`처럼 키 없이 묻고, 서버가 `https://apis.data.go.kr/1613000/...`에 키를 붙여 묻습니다.
 
-**여러 기관 중계** (`/h/<http|https>/<호스트>/<경로>`): 앱은 키 자리에 `TAGOHUB_<키 이름>`을 넣어 보내고, 서버가 같은 이름의 비밀 값으로 바꿉니다. 검색 조건·경로·카카오 `Authorization` 헤더 어디든 됩니다.
-- 대상: 공공데이터포털, 카카오, 철도공사 지하철, 서울 지하철·신호, 도로공사, 울산 버스
-- 비밀 값: `TAGO_SERVICE_KEY`, `KLID_BUS_KEY`, `KAC_API_KEY`, `KRIC_SUBWAY_KEY`, `SEOUL_SIGNAL_KEY`, `EX_API_KEY`, `SEOUL_SUBWAY_KEY`, `KAKAO_REST_KEY` (`deploy.ps1`이 local.properties에서 읽어 넣음)
-- 국가교통정보센터(`openapi.its.go.kr:9443`)는 Cloudflare가 9443 포트를 못 불러서, 도시교통정보센터(UTIC)는 등록한 IP에서만 응답해서 앱에 키를 둡니다. 카카오 지도 키(네이티브)와 Firebase 설정도 앱에 있어야 합니다.
+**여러 기관 중계** (`/h/<http|https>/<호스트>/<경로>`): 앱은 키 자리에 `TAGOHUB_<키 이름>`을 넣어 보내고, 서버가 같은 이름의 비밀 값으로 바꿉니다. 검색 조건·경로·`Authorization` 헤더 어디든 됩니다.
+- 대상: 공공데이터포털, 철도공사 지하철, 서울 지하철·신호, 도로공사, 울산 버스
+- 비밀 값: `TAGO_SERVICE_KEY`, `KLID_BUS_KEY`, `KAC_API_KEY`, `KRIC_SUBWAY_KEY`, `SEOUL_SIGNAL_KEY`, `EX_API_KEY`, `SEOUL_SUBWAY_KEY` (`deploy.ps1`이 local.properties에서 읽어 넣음)
+- 국가교통정보센터(`openapi.its.go.kr:9443`)는 Cloudflare가 9443 포트를 못 불러서, 도시교통정보센터(UTIC)는 등록한 IP에서만 응답해서 앱에 키를 둡니다. 브이월드 지도 키와 Firebase 설정도 앱에 있어야 합니다.
 
 ## 배포
 
@@ -67,7 +67,7 @@ npm test
 - 고속도로(한국도로공사)는 `/w/ex/<기능>?pageNo=N`: 돌발 문자정보·정체 구간(2분 저장)·주유 가격(6시간 저장)만,
   키(`EX_API_KEY`)는 서버가 붙임 (`src/proxy.js` `exWebRequest`).
 - 서울 지하철 실시간 도착 `/w/seoul/arrival/<역 이름>` (10초, `SEOUL_SUBWAY_KEY`, `seoulWebRequest`).
-- 카카오 장소 찾기 `/w/kakao/place?q=&x=&y=` (하루) · 대중교통 길찾기 `/w/kakao/transit?sx=&sy=&ex=&ey=` (5분), `KAKAO_REST_KEY` (`kakaoWebRequest`).
+- 장소·주소·주유소·가게·은행 `/w/pub/...` (`src/pubgeo.js`): 브이월드·오피넷·상가정보. 길찾기는 브라우저·앱이 공공 도로망·노선망 조각으로 직접 함 (카카오는 2026-12-22 부터 아무 데도 쓰지 않음).
 - 한국공항공사 `/w/kac/<기능>`: 혼잡도·소요시간·주차장(2분), 공항별 하루 실시간 운항 `?air=&date=&pageNo=`(1분), `KAC_API_KEY` (`kacWebRequest`).
 - 실시간 신호등 `/w/signal/seoul/<교차로 ID>` (3초, `SEOUL_SIGNAL_KEY`), `/w/signal/ulsan/map|now` (하루·3초, `KLID_BUS_KEY`) (`signalWebRequest`).
 - 서울·경기 버스 `/w/bus/seoul/arrival/<정류장 번호 5자리>`·`/w/bus/seoul/pos/<노선 ID>` (ws.bus.go.kr), `/w/bus/gg/arrival|pos/<9자리 ID>` (경기 GBIS v2), 10초, 공공데이터포털 키 (`busWebRequest`).
@@ -83,9 +83,7 @@ D1 `shapes` 표에 저장하고 모두에게 나눠 준다 (`src/shape.js`, 폰 
 정류장 사이 블록을 한 바퀴 도는 구간은 직선). 처음 보는 노선만 1~3초, 그 뒤로는 바로. 정류장 목록이 바뀌면 다시 만든다.
 노선 정류장은 정적 파일(`public/data/routes`)을 `env.ASSETS` 로 읽음. OSRM 공개 서버는 대량 사용용이 아니라, 사용자가 많아지면 자체 OSRM 으로 바꿀 것.
 
-## 카카오 지도 (웹 버전)
+## 지도 (웹 버전)
 
-웹 버전은 폰 앱과 같은 카카오 지도를 쓴다 (`site/js/map.js`). `deploy.ps1` 이 `local.properties` 의 `KAKAO_JS_KEY`
-(카카오 JavaScript 키, 웹 페이지에 들어가도 되는 키)를 `public/config.js` 로 넣는다. 카카오 개발자 사이트 → 내 애플리케이션 → 앱 설정 →
-플랫폼 키 → JavaScript 키 → **JavaScript SDK 도메인**에 `https://tabolkka.pages.dev` 를 등록해야 지도가 보인다 (로컬 시험은 `http://localhost:8090` 도).
-키가 없거나 도메인이 안 맞으면 OpenStreetMap 지도로 보인다. PC 버전은 늘 OpenStreetMap.
+국토교통부 브이월드 지도 (`site/js/map.js`). `deploy.ps1` 이 `local.properties` 의 `VWORLD_KEY` 를 `config.js` 로 넣는다.
+브이월드에 등록한 서비스 주소에서만 보이고, 키가 없거나 막히면 OpenStreetMap 지도로 보인다.

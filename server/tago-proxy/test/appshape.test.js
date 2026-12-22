@@ -1,17 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkShape } from "../src/appshape.js";
 import { encode } from "../src/shape.js";
-
-test("앱 모양 검사: 정류장을 지나는 선만 받음", () => {
-  const line = encode([[35.80, 127.10], [35.80, 127.12], [35.82, 127.12]], 5);
-  const stops = [[35.8001, 127.105], [35.8001, 127.115], [35.81, 127.1201]];
-  assert.equal(checkShape(line, stops), null);
-  assert.equal(checkShape(line, [[35.9, 127.3], [35.95, 127.35]]), "not on stops");   // 엉뚱한 선
-  assert.equal(checkShape(encode([[10, 127], [11, 127]], 5), null), "out of range");
-  assert.equal(checkShape("", null), "bad poly");
-  assert.equal(checkShape(line, null), null);                                          // 정류장을 모르면 범위만
-});
 
 test("앱이 모양을 물으면 버스가 실제로 지나간 자리로 만든 모양(sig 끝 :g)을 먼저 줌", async () => {
   const { handleAppShape } = await import("../src/appshape.js");
@@ -24,7 +13,9 @@ test("앱이 모양을 물으면 버스가 실제로 지나간 자리로 만든 
   };
   const get = async () => (await handleAppShape(new Request("https://x/appshape/TSB305001088"), new URL("https://x/appshape/TSB305001088"), { DB: db })).json();
   assert.deepEqual(await get(), { poly: "GPS", src: "gps" });
-  // 버스 자리 모양이 아니면: 앱이 올린 모양(대부분 카카오로 만든 것)은 2026-12-08 부터 주지 않음 (KAKAO_SHAPES)
+  // 버스 자리 모양이 아니거나 바탕이 카카오 길이면 주지 않음. 앱이 올린 모양도 주지 않음
+  rows.shapes = { sig: "v7:3:1,2:3,4:k:g", poly: "KAKAO" };
+  assert.equal((await handleAppShape(new Request("https://x/appshape/TSB305001088"), new URL("https://x/appshape/TSB305001088"), { DB: db })).status, 404);
   rows.shapes = { sig: "v7:3:1,2:3,4:k", poly: "KAKAO" };
   const r = await handleAppShape(new Request("https://x/appshape/TSB305001088"), new URL("https://x/appshape/TSB305001088"), { DB: db });
   assert.equal(r.status, 404);
@@ -51,7 +42,7 @@ test("서울 노선은 서울시 공식 경로를 앱이 올린 모양보다 먼
   assert.deepEqual(await get("SEB103900011"), { poly: encode([[37.55, 127.02], [37.56, 127.03]], 5), src: "official" });
   await get("SEB103900011");
   assert.equal(asked, 1, "하루 저장");
-  // 서울·경기·전주가 아니어도 앱 모양은 주지 않음 (KAKAO_SHAPES 끔)
+  // 서울·경기·전주가 아니어도 앱 모양은 주지 않음
   assert.equal((await handleAppShape(new Request("https://x/appshape/TSB305000104"), new URL("https://x/appshape/TSB305000104"), env, fetcher)).status, 404);
   // 서울·경기는 앱 모양을 받지 않음
   const put = await handleAppShape(new Request("https://x/appshape/SEB103900011", { method: "PUT", body: JSON.stringify({ poly: "_p~iF~ps|U_ulLnnqC" }) }), new URL("https://x/appshape/SEB103900011"), env, fetcher);

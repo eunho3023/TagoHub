@@ -1,7 +1,6 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.DriveRoad
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.ui.map.trafficColor
 import com.eunho.tagohub.ui.map.trafficSegments
@@ -11,7 +10,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class DriveSummaryTest {
     private fun road(state: Int, meters: Int, vararg p: Pair<Double, Double>) =
@@ -44,9 +42,7 @@ class DriveSummaryTest {
 
     @Test
     fun realRouteGivesFewerColoredLinesThanRoads() {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        val route = KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!
+        val route = TestRoutes.drive()
         val segs = trafficSegments(route.roads)
         assertTrue("선 ${segs.size} / 도로 ${route.roads.size}", segs.size in 1 until route.roads.size)
         assertNotNull(trafficSummary(route.roads))

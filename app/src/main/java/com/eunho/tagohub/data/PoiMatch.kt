@@ -3,8 +3,8 @@ package com.eunho.tagohub.data
 import com.eunho.tagohub.core.Geo
 
 /**
- * 카카오 지도 POI(정류장·역·장소)를 앱 데이터에 맞추기.
- * 카카오 POI 는 이름과 좌표만 주므로, 가까운 정류장·역 중 이름이 비슷한 것을 고른다.
+ * 지도 POI(정류장·역·장소)를 앱 데이터에 맞추기.
+ * 지도 POI 는 이름과 좌표만 주므로, 가까운 정류장·역 중 이름이 비슷한 것을 고른다.
  */
 object PoiMatch {
     /**
@@ -54,7 +54,7 @@ object PoiMatch {
 
     /**
      * 이름이 정확히 같은 정류장이 [maxM] 안에 있으면 그것 (가장 가까운 것).
-     * 카카오 지도의 버스 정류장 아이콘은 이름이 "삼례터미널"처럼 '터미널'로 끝나기도 해서, 터미널 장소로 보기 전에 확인한다.
+     * 지도의 버스 정류장 아이콘은 이름이 "삼례터미널"처럼 '터미널'로 끝나기도 해서, 터미널 장소로 보기 전에 확인한다.
      */
     fun <T> sameNameNear(name: String, lat: Double, lng: Double, cands: List<T>, nameOf: (T) -> String, posOf: (T) -> Pair<Double, Double>?, maxM: Double): T? {
         val n = norm(name)

@@ -88,6 +88,9 @@ jobs:
       - name: 소통 선을 차로 자리로 옮기기 시험 (파이썬)
         run: python3 pipeline/test_lane_side.py
 
+      - name: 걷는 길 빈 곳 채우기 시험 (파이썬)
+        run: python3 pipeline/test_fill_walk_gaps.py
+
       - name: 유료 구간 판정 시험
         run: python3 pipeline/test_car_tolls.py
 

@@ -1,6 +1,5 @@
 package com.eunho.tagohub
 
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.NavEngine
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.RouteSimulator
@@ -8,14 +7,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 class RouteSimulatorTest {
-    private fun realRoute(): NavRoute {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        return NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
-    }
+    private fun realRoute(): NavRoute = TestRoutes.nav()
 
     private class Result(val spoken: List<String>, val everOff: Boolean, val arrived: Boolean, val steps: Int)
 
@@ -84,8 +78,8 @@ class RouteSimulatorTest {
     @Test
     fun deviationTestIsDetectedOnceAtAnySpeed() {
         val r = realRoute()
-        // 5배속, 200ms 간격: 6초 = 30번 동안 북쪽으로 300m 벗어남
-        val res = run(r, factor = 5, deviateFromStep = 2000, deviateSteps = 30)
+        // 5배속, 200ms 간격: 6초 = 30번 동안 북쪽으로 300m 벗어남 (89km 지점: 길이 동서로 가는 곳)
+        val res = run(r, factor = 5, deviateFromStep = 3200, deviateSteps = 30)
         assertTrue("이탈 시험이 감지되지 않음", res.everOff)
         assertEquals(1, res.spoken.count { "벗어났" in it })
         assertTrue(res.arrived)

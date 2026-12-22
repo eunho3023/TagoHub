@@ -1,7 +1,6 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.DriveGuide
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.NavEngine
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.NavState
@@ -9,7 +8,6 @@ import com.eunho.tagohub.guidance.GuidanceText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import java.util.TimeZone
 
 class GuidanceTextTest {
@@ -67,9 +65,7 @@ class GuidanceTextTest {
     /** 가상 주행하며 알림·배너 문구를 매번 만들어 봄: 비어 있거나 이상한 값이 없어야 함 */
     @Test
     fun realDriveNeverProducesBlankOrBrokenText() {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        val route = NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
+        val route = TestRoutes.nav()
         val engine = NavEngine(route)
         var d = 0.0
         var shown = 0

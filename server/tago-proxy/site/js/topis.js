@@ -330,7 +330,7 @@ export function trafficLayer(onChange) {
     // CCTV(고속도로·국도 전국 목록, 10분마다)·휴게소(고정 파일): 한 번 받아 화면 안만 그림
     if (L("cctv") && MapView.zoom() >= CCTV_ZOOM) cctvAll().then((v) => { if (v !== cctvs) { cctvs = v; if (alive) onChange(); } });
     if (L("rest") && MapView.zoom() >= REST_ZOOM && !rests.length) restAll().then((v) => { rests = v; if (alive) onChange(); });
-    // 주유소: 화면 칸마다 카카오 장소에서 (칸마다 한 번). 늦게 온 옛 화면 것은 버림
+    // 주유소: 화면 칸마다 오피넷에서 (칸마다 한 번). 늦게 온 옛 화면 것은 버림
     if (L("gas") && b && MapView.zoom() >= GAS_ZOOM) {
       const seq = ++gasSeq;
       gasIn(b).then((v) => { if (seq !== gasSeq) return; gases = v; if (alive) onChange(); }).catch(() => {});

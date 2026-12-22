@@ -44,7 +44,7 @@ class PublicGeoTest {
         assertEquals(1, r.size)
         assertEquals(11, r[0].distance)
         assertEquals("편의점", r[0].category)
-        assertTrue("BK9" !in PublicGeo.STORE_CODES && "CS2" in PublicGeo.STORE_CODES)   // 은행은 카카오
+        assertTrue("BK9" in PublicGeo.STORE_CODES && "CS2" in PublicGeo.STORE_CODES)   // 은행도 서버(브이월드 장소)
     }
 
     @Test

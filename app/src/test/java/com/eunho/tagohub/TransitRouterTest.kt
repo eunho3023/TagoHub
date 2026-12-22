@@ -1,6 +1,6 @@
 package com.eunho.tagohub
 
-import com.eunho.tagohub.data.KakaoTransit
+import com.eunho.tagohub.data.TransitPlan
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.TransitRouter
 import org.junit.Assert.assertEquals
@@ -46,7 +46,7 @@ class TransitRouterTest {
         val dawn = TransitRouter.plan(net, from, to, 5 * 3600 + 1800)
         assertEquals("9", dawn[0].steps.single { it.type != "WALKING" }.vehicles[0].name)
         // 앱 경로로
-        val plan = KakaoTransit.toPlan(day[0], TransitRouter.SOURCE)
+        val plan = TransitPlan.toPlan(day[0], TransitRouter.SOURCE)
         assertNotNull(plan)
         assertEquals("1", plan!!.legs[0].routeNo)
         assertEquals(TransitRouter.SOURCE, plan.source)
@@ -57,7 +57,7 @@ class TransitRouterTest {
         assertEquals(listOf("BUS", "WALKING", "SUBWAY"), r.steps.map { it.type })
         assertEquals(1, r.transfers)
         assertTrue(r.steps[1].guidance!!.contains("다에서 다역까지 걸어서 갈아타기"))
-        val plan = KakaoTransit.toPlan(r, TransitRouter.SOURCE)!!
+        val plan = TransitPlan.toPlan(r, TransitRouter.SOURCE)!!
         assertEquals(2, plan.legs.size)
         assertTrue(plan.legs[1].subway)
     }
