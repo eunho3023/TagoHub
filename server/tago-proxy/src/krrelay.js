@@ -60,7 +60,7 @@ export async function handleRelay(request, url, env) {
   const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
   if (!env.DB) return json({ error: "no db" }, 500);
   if (url.pathname === "/w/relay/status") {
-    const r = await currentRow(env).catch(() => spareGet());
+    const r = await alive(env);
     return json({ on: !!r, at: r ? r.at : null });
   }
   if (url.pathname !== "/w/relay/register" || request.method !== "POST") return json({ error: "not allowed" }, 404);
@@ -70,11 +70,14 @@ export async function handleRelay(request, url, env) {
   if (!TUNNEL.test(u)) return json({ error: "bad url" }, 400);
   const now = Date.now();
   await spareSet(u, now);
-  // D1 이 막혀도 알림은 받음 (임시 저장에 둔 것으로 씀)
-  await table(env.DB).then(() => env.DB.prepare("INSERT INTO kr_relay (id, url, at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET url = excluded.url, at = excluded.at").bind(u, now).run()).catch(() => null);
+  // D1 이 막혀도 알림은 받음 (임시 저장에 둔 것으로 씀). 못 적었으면 이유를 답에 실어 중계 기록에 남김
+  // (2026-12-22 밤: 답은 200 인데 적히지 않아, 중계가 켜져 있어도 9시간 넘게 꺼진 것으로 보고 느린 바로 묻기로 갔음)
+  const save = () => table(env.DB).then(() => env.DB.prepare("INSERT INTO kr_relay (id, url, at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET url = excluded.url, at = excluded.at").bind(u, now).run());
+  let why = null;
+  await save().catch(save).catch((e) => { why = String((e && e.message) || e).slice(0, 160); });
   memo = { at: now, url: u };
   downUntil = 0;
-  return json({ ok: true });
+  return json(why ? { ok: true, saved: false, why } : { ok: true, saved: true });
 }
 
 async function currentRow(env) {
@@ -83,11 +86,14 @@ async function currentRow(env) {
   return r && Date.now() - r.at < STALE_MS ? r : null;
 }
 
+/** 살아 있는 중계의 줄. D1 이 막혔거나, 읽히지만 적히지 않아 오래된 것만 있으면 임시 저장에 둔 것 */
+const alive = async (env) => (await currentRow(env).catch(() => null)) || spareGet();
+
 /** 지금 쓸 중계 주소 (30초 기억). 없거나 꺼졌으면 null */
 export async function relayUrl(env) {
   if (!env.DB || !env.RELAY_KEY) return null;
   if (Date.now() - memo.at < 30000) return memo.url;
-  const r = await currentRow(env).catch(() => spareGet());
+  const r = await alive(env);
   memo = { at: Date.now(), url: r ? r.url : null };
   return memo.url;
 }
