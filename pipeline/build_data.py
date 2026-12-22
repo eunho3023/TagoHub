@@ -9,7 +9,7 @@ TagoHub 정류장·노선 데이터 만들기 (GitHub Actions 에서 매주 실�
 
 - 인증키: 환경변수 TAGO_SERVICE_KEY (공공데이터포털 일반 인증키, 디코딩·인코딩 둘 다 됨)
 - 받은 응답은 pipeline/cache 에 저장해 다시 쓰고(노선 목록 1일, 정류장 순서·노선 정보 7일), 하루 호출 한도(코드 22)에 걸리면
-  거기까지로 데이터를 만들고 다음 실행에서 이어 받는다 (manifest 의 complete=false).
+  거기까지로 데이터를 만들고 다음 실행에서 이어 받는다 (manifest 의 complete=false: 올리지 않고 앱도 받지 않음).
 - 앱이 하던 TAGO 응답 해석과 같은 필드: routeid·routeno·routetp·startnodenm·endnodenm / nodeid·nodenm·nodeno·nodeord·updowncd·gpslati·gpslong /
   startvehicletime·endvehicletime·intervaltime·intervalsattime·intervalsuntime
 """

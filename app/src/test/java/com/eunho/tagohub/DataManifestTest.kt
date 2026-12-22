@@ -23,6 +23,29 @@ class DataManifestTest {
             DataManifest.fileUrl("https://github.com/u/r/releases/download/data-latest/manifest.json", "bus_stops.db.gz"))
     }
 
+    /** 수집이 중간에 끊긴 자료로 멀쩡한 자료를 바꾸지 않음. 자료가 하나도 없을 때만 받음 */
+    @Test
+    fun incompleteDataIsNotInstalled() {
+        fun m(complete: String) = DataManifest.parse("{\"version\":\"202612280300\",\"file\":\"a.gz\",\"sha256\":\"${"a".repeat(64)}\"$complete}")!!
+        assertTrue(!m(",\"complete\":false").installable(hasData = true))
+        assertTrue(m(",\"complete\":false").installable(hasData = false))
+        assertTrue(m(",\"complete\":true").installable(hasData = true))
+        assertTrue(m("").installable(hasData = true))   // 이 값이 없던 예전 안내 파일
+    }
+
+    @Test
+    fun retrySoonerAfterFailure() {
+        val min = 60_000L
+        assertEquals(listOf(10L, 20L, 40L, 80L, 160L, 320L, 640L, 1200L, 1200L), (1..9).map { DataManifest.waitMs(it) / min })
+        assertEquals(20 * 60L, DataManifest.waitMs(0) / min)
+        assertTrue(DataManifest.due(1_000_000_000_000, 0, 0))                                  // 처음
+        val t = 1_000_000_000_000
+        assertTrue(!DataManifest.due(t + 19 * 60 * min, t, 0) && DataManifest.due(t + 20 * 60 * min, t, 0))
+        assertTrue(!DataManifest.due(t + 9 * min, t, 1) && DataManifest.due(t + 10 * min, t, 1))
+        assertTrue(DataManifest.due(t - min, t, 0))                                            // 시계가 뒤로 감
+        assertTrue(DataManifest.waitMs(1000) == DataManifest.CHECK_MS)
+    }
+
     @Test
     fun newerByDateThenTime() {
         assertTrue(DataManifest.isNewer("202610200300", "20261013c"))     // 서버가 더 늦은 날

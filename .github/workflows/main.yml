@@ -114,6 +114,15 @@ jobs:
           if [ "${{ inputs.force }}" = "true" ]; then force="--force"; fi
           python pipeline/check_data.py --new pipeline/out/bus_stops.db --old pipeline/out/prev_bus_stops.db $shapes --report pipeline/out/data_check.json $force
 
+      - name: 수집이 끝까지 됐는지 확인
+        # 하루 한도에 걸려 중간에 끊긴 자료(complete=false)는 올리지 않음: 앱·웹은 지난 자료 그대로, 깃허브가 실패 메일을 보냄.
+        # 받은 응답은 7일 저장돼 있어 다음 날 Run workflow 로 다시 돌리면 이어 받음. 그래도 올리려면 force
+        run: |
+          if [ "$(python -c "import json; print(json.load(open('pipeline/out/manifest.json', encoding='utf-8'))['complete'])")" != "True" ]; then
+            if [ "${{ inputs.force }}" = "true" ]; then echo "수집이 덜 끝났지만 force 라 올림"
+            else echo "::error title=수집이 덜 끝남::하루 한도 등으로 끊겨 올리지 않음. 다음 날 다시 돌리면 이어 받음"; exit 1; fi
+          fi
+
       - name: Release(data-latest)에 올리기
         env:
           GH_TOKEN: ${{ github.token }}

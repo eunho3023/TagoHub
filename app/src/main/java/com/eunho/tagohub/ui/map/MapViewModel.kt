@@ -187,6 +187,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     // ── 버스 검색 ──
     private val prefs = app.getSharedPreferences("bus", Context.MODE_PRIVATE)
 
+    /** 마지막으로 보던 지도 자리·도로 정보 저장본. "bus" 는 구글 계정 백업에 들어가므로(res/xml/backup_rules.xml) 위치가 드러나는 것은 따로 둠 */
+    private val viewPrefs = app.getSharedPreferences("map_view", Context.MODE_PRIVATE).also { to ->
+        // 예전 버전이 "bus" 에 둔 것을 옮김 (한 번)
+        val old = prefs.all.filter { (k, v) -> v is String && (k.startsWith("view_") || k.startsWith("its_road_cache_")) }
+        if (old.isNotEmpty()) {
+            to.edit().apply { old.forEach { (k, v) -> putString(k, v as String) } }.apply()
+            prefs.edit().apply { old.keys.forEach { remove(it) } }.apply()
+        }
+    }
+
     /** 즐겨찾기 (정류장·노선) — 휴대폰 안에 저장, 로그인 없이 */
     val favorites = MutableStateFlow(com.eunho.tagohub.data.FavoriteCodec.decode(prefs.getString("favorites", null)))
 
@@ -774,11 +784,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             })
-        prefs.edit().putString(itsRoadCacheKey(id), json.toString()).apply()
+        viewPrefs.edit().putString(itsRoadCacheKey(id), json.toString()).apply()
     }
 
     private fun readItsRoadCache(id: String): CachedItsRoadLayer? {
-        val encoded = prefs.getString(itsRoadCacheKey(id), null) ?: return null
+        val encoded = viewPrefs.getString(itsRoadCacheKey(id), null) ?: return null
         return try {
             val json = JSONObject(encoded)
             val fetchedAt = json.getLong("fetchedAt")
@@ -808,7 +818,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             CachedItsRoadLayer(rows, bounds, fetchedAt)
         } catch (e: org.json.JSONException) {
             android.util.Log.w("TagoITS", "저장된 ITS $id 캐시를 읽지 못했어요.", e)
-            prefs.edit().remove(itsRoadCacheKey(id)).apply()
+            viewPrefs.edit().remove(itsRoadCacheKey(id)).apply()
             null
         }
     }
@@ -1738,11 +1748,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 마지막으로 보던 지도 (탭별). 다음 실행 때 전국 지도 대신 바로 이 자리에서 시작 */
     private fun saveView(lat: Double, lng: Double, zoom: Double) {
-        prefs.edit().putString(viewKey, "$lat,$lng,$zoom").apply()
+        viewPrefs.edit().putString(viewKey, "$lat,$lng,$zoom").apply()
     }
 
     private fun savedView(): Triple<Double, Double, Double>? {
-        val p = prefs.getString(viewKey, null)?.split(',')?.mapNotNull { it.toDoubleOrNull() } ?: return null
+        val p = viewPrefs.getString(viewKey, null)?.split(',')?.mapNotNull { it.toDoubleOrNull() } ?: return null
         // 전국이 보일 만큼 축소해 둔 상태는 저장값으로 쓰지 않음 (그땐 내 위치로 시작)
         return if (p.size == 3 && p[2] >= 10.0) Triple(p[0], p[1], p[2]) else null
     }

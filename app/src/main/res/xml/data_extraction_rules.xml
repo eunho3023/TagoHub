@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 안드로이드 12부터. cloud-backup = 구글 계정 백업, device-transfer = 새 휴대폰으로 옮기기 -->
+<data-extraction-rules>
+    <!-- 여기 적은 파일만 백업함 (적지 않은 것은 모두 빠짐). app/src/test 의 BackupRulesTest 가 지킴
+         넣음: 즐겨찾기·집/회사·지도 종류(bus), 안내 설정(drive_guidance), 막차·출근 알림(reminders)
+         뺌: 주행 기록(지나온 위치), 최근 검색·경로·장소, 마지막 지도 위치, 로그인·관리자 키, 받아 둔 정류장 자료(백업 한도 25MB 를 넘음) -->
+    <cloud-backup>
+        <include domain="sharedpref" path="bus.xml" />
+        <include domain="sharedpref" path="drive_guidance.xml" />
+        <include domain="sharedpref" path="reminders.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <include domain="sharedpref" path="bus.xml" />
+        <include domain="sharedpref" path="drive_guidance.xml" />
+        <include domain="sharedpref" path="reminders.xml" />
+    </device-transfer>
+</data-extraction-rules>
