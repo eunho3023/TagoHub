@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments, ROAD_BRIDGE, highwayGrade, decodeLinks, townParent, TOWN_T, TOWN_TILES_MAX } = await import("../site/js/exflow.js");
+const { linkSpeed, splitHalf, neighbourChains, flowSegments, roadGrade, roadTileKey, roadTilesIn, linkSegments, ROAD_BRIDGE, highwayGrade, decodeLinks, townParent, TOWN_T, TOWN_TILES_MAX } = await import("../site/js/exflow.js");
 
 test("고속도로 소통 응답 줄이기: 검지기마다 나쁜 등급(같으면 느린 것), 등급 0 은 뺌, 구간 이름", () => {
   const o = exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [
@@ -191,4 +191,22 @@ test("오래된 소통 지우기: 측정 20분 넘으면 뺌, 시각이 없으�
 test("고속도로 소통 줄이기: 측정 시각은 가장 새 줄 것", () => {
   const row = (id, h) => ({ vdsId: id, grade: "1", speed: "90", conzoneId: "Z1", stdDate: "20261222", stdHour: h });
   assert.equal(exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [row("0010VDE00100", "0300"), row("0010VDE00200", "0925"), row("0010VDE00300", "0920")] })).t, "202612220925");
+});
+
+test("시내 도로: 앞뒤 링크([앞, 뒤])로 끊긴 곳을 잇고 짧은 구간 색을 맞춤", () => {
+  const L = (id, fn, tn, a, b, near) => ({ id, fn, tn, pts: [[35.8, a], [35.8, b]], c: 1, near: near || null, s: 35.8, n: 35.8, w: a, e: b });
+  const a = L("a", 1, 2, 127.0, 127.003), b = L("b", 2, 3, 127.003, 127.0031, ["a", "c"]), c = L("c", 3, 4, 127.0031, 127.006), cap = L("d", 4, 5, 127.006, 127.0065, ["c", ""]);
+  assert.equal(Math.round(linkSpeed(b, { a: 40, c: 40 })), 40);
+  assert.equal(linkSpeed(b, { a: 40 }), 0);                       // 한쪽 자료가 지금 없으면 잇지 않음
+  assert.equal(Math.round(linkSpeed(cap, { c: 20 })), 20);
+  assert.equal(linkSpeed(cap, {}), 0);
+  const v = linkSpeed(b, { a: 40, b: 5, c: 40 });                 // 9m 토막만 5km/h → 앞뒤와 함께
+  assert.ok(v > 25 && v < 40, String(v));
+  assert.ok(linkSpeed(b, { a: 8, b: 5, c: 8 }) < 9);              // 앞뒤도 막히면 그대로 막힘
+  assert.equal(linkSpeed(a, { a: 5 }), 5);
+  const all = { s: -90, n: 90, w: -180, e: 180 };
+  const segs = linkSegments([a, b, c, cap], { a: 40, c: 40 }, all, roadGrade);
+  assert.equal(segs.length, 1);                                   // 끊기지 않고 한 선
+  assert.deepEqual(segs[0].pts.at(-1), [35.8, 127.0065]);
+  assert.deepEqual(decodeLinks({ l: [["1", 1, 2, "_p~iF~ps|U_ulLnnqC", 1, ["9", ""]], ["2", 1, 2, "_p~iF~ps|U_ulLnnqC", 1]] }).map((x) => x.near), [["9", ""], null]);
 });

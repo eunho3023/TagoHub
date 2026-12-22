@@ -5,7 +5,8 @@
 --its 로 국가교통정보센터 소통 전국 응답(trafficInfo JSON)을 주면 그 안에 속도가 있는 링크만 남김 (자료 없는 링크는 칠할 게 없음).
 다만 국도·지방도는 국가교통정보센터가 한두 링크 걸러 자료를 줘서 점선처럼 끊겨 보였음 (2026-12-21 사용자 "나오다 말고 끊기고") →
 자료 없는 링크라도 같은 길(등급·이름이 같은 링크)을 따라 앞뒤 BRIDGE_HOPS 링크 안에 자료 있는 링크가 둘 다 있으면 넣음 (지도가 앞뒤 등급으로 이어 칠함).
-광역시도(104)는 교차로마다 갈래가 많아 잇지 않고 자료 있는 링크만, 칸 파일에 표시(다섯째 값 1)해 시내 기준(30·15km/h)으로 칠함.
+광역시도(104)·시군도(107)는 교차로마다 갈래가 많아, 같은 길을 곧게 따라가 앞뒤로 자료가 있는 빈 링크만 넣고 어느 링크 속도로 칠할지
+여섯째 값([앞, 뒤])에 적음 (joins, 2026-12-22). 광역시도는 다섯째 값 1 로 표시해 시내 기준(30·15km/h)으로 칠함.
 
 나오는 것 (--out 폴더):
   <tx>_<ty>.json  {"l": [[링크, 시작 노드, 끝 노드, 선(구글 폴리라인 1e-5), 시내(1)·아니면 0], …]}   tx = floor(경도 / 0.5), ty = floor(위도 / 0.5), 링크 가운데 점 기준
@@ -68,6 +69,84 @@ def bridges(cand, data, hops=BRIDGE_HOPS):
         return False
 
     return {k for k, v in cand.items() if k not in data and v[3] != CITY and walk(k, hops, False) and walk(k, hops, True)}
+
+
+# ── 끊긴 시내 선 잇기·짧은 구간 색 맞추기 (2026-12-22 사용자 "끊긴 선 잇고 색 맞춰서") ──
+JOIN_M = 600.0       # 앞뒤 자료 사이 빈 길이가 이보다 길면 잇지 않음
+CAP_M = 100.0        # 한쪽에만 자료가 있어도 이 안에서 색 있는 길을 만나면 거기까지
+SHORT_M = 60.0       # 이보다 짧은 구간은 신호 대기에 걸린 차 한두 대로 색이 튐 → 앞뒤와 평균
+TURN_NAMED, TURN_NONAME = 60.0, 35.0
+
+
+def length_m(v):
+    return sum(math.hypot(v[6][i + 1] - v[6][i], v[7][i + 1] - v[7][i]) for i in range(len(v[6]) - 1))
+
+
+def _turn(v, w):
+    """링크 v 끝에서 w 로 갈 때 꺾는 각도 (0 곧게)"""
+    a = math.atan2(v[7][-1] - v[7][-2], v[6][-1] - v[6][-2])
+    b = math.atan2(w[7][1] - w[7][0], w[6][1] - w[6][0])
+    return abs(math.degrees((b - a + math.pi) % (2 * math.pi) - math.pi))
+
+
+def joins(cand, data, fill_ranks):
+    """→ {링크: [앞 링크, 뒤 링크]} (자료 있는 링크 번호, 없으면 ""). 지도가 이 링크들의 속도로 칠함.
+    자료 없는 링크([fill_ranks]): 같은 길(등급·이름)을 곧게 따라가 앞뒤 BRIDGE_HOPS 링크·JOIN_M 안에 자료가 둘 다 있을 때,
+      또는 한쪽 자료에서 CAP_M 안에 색 있는 길을 만날 때 (교차로 바로 앞 토막).
+    자료 있는 SHORT_M 미만 링크: 바로 앞뒤의 같은 길 링크"""
+    outs, ins, lit = {}, {}, set()
+    for k, v in cand.items():
+        outs.setdefault(v[0], []).append(k)
+        ins.setdefault(v[1], []).append(k)
+        if k in data:
+            lit.update(v[:2])
+
+    def step(k, forward):
+        """같은 길로 가장 곧은 다음(이전) 링크"""
+        v, best = cand[k], None
+        for o in (outs.get(v[1], ()) if forward else ins.get(v[0], ())):
+            w = cand[o]
+            if o == k or w[3] != v[3] or w[5] != v[5] or (w[1] == v[0] if forward else w[0] == v[1]):
+                continue
+            a = _turn(v, w) if forward else _turn(w, v)
+            if a <= (TURN_NAMED if v[5].strip("- ") else TURN_NONAME) and (best is None or a < best[0]):
+                best = (a, o)
+        return best[1] if best else None
+
+    def find(k, forward):
+        """(자료 있는 링크 또는 "", 그 사이 빈 길이, 처음 만나는 색 있는 길까지 빈 길이)"""
+        gap, cap, cur = 0.0, None, k
+        if cand[k][1 if forward else 0] in lit:
+            cap = 0.0
+        for _ in range(BRIDGE_HOPS):
+            cur = step(cur, forward)
+            if cur is None:
+                break
+            if cur in data:
+                return cur, gap, cap
+            gap += length_m(cand[cur])
+            if gap > JOIN_M:
+                break
+            if cap is None and cand[cur][1 if forward else 0] in lit:
+                cap = gap
+        return "", 0.0, cap
+
+    out = {}
+    for k, v in cand.items():
+        if k in data:
+            if length_m(v) < SHORT_M:
+                p, n = step(k, False), step(k, True)
+                p, n = (p if p in data else ""), (n if n in data else "")
+                if p or n:
+                    out[k] = [p, n]
+        elif v[3] in fill_ranks:
+            (p, gp, cp), (n, gn, cn), own = find(k, False), find(k, True), length_m(v)
+            if p and n:
+                if gp + own + gn <= JOIN_M:
+                    out[k] = [p, n]
+            elif (p and cn is not None and gp + own + cn <= CAP_M) or (n and cp is not None and gn + own + cp <= CAP_M):
+                out[k] = [p, n]
+    return out
 
 
 class NearestSido:
@@ -133,7 +212,8 @@ def build(links, keep_ids=None, where=None, sido=None, lanes=None):
     [sido] (위도, 경도 → 시도) 를 주면 [where] 에 자료 있는 링크마다 시도를 적음"""
     cand = {lid: v for lid, v in links.items() if v[3] in RANKS and not v[4]}
     data = set(cand) if keep_ids is None else {k for k in cand if k in keep_ids}
-    use = data | (bridges(cand, data) if keep_ids is not None else set())
+    refs = joins(cand, data, {CITY}) if keep_ids is not None else {}
+    use = data | set(refs) | (bridges(cand, data) if keep_ids is not None else set())
     tiles = {}
     side = LaneSide(links, use, lanes or {})
     for lid in use:
@@ -142,7 +222,7 @@ def build(links, keep_ids=None, where=None, sido=None, lanes=None):
         mid = pts[len(pts) // 2]
         if rank == CITY and SEOUL[0] < mid[0] < SEOUL[1] and SEOUL[2] < mid[1] < SEOUL[3]:
             continue
-        tiles.setdefault(tile_of(mid[0], mid[1]), []).append([lid, fn, tn, encode_polyline(pts, 5), 1 if rank == CITY else 0])
+        tiles.setdefault(tile_of(mid[0], mid[1]), []).append([lid, fn, tn, encode_polyline(pts, 5), 1 if rank == CITY else 0] + ([refs[lid]] if lid in refs else []))
         if sido is not None and where is not None and lid in data:
             where[lid] = sido(mid[0], mid[1])
     for v in tiles.values():
@@ -156,30 +236,34 @@ def in_seoul(lid):
 
 
 def build_town(links, keep_ids, lanes=None):
-    """시군도 중 자료 있는 링크 → {0.1도 칸: [[링크, 시작, 끝, 폴리라인, 1], …]}"""
-    use = {k for k, v in links.items() if v[3] == TOWN and not v[4] and k in keep_ids and not in_seoul(k)}
+    """시군도 중 자료 있는 링크와 그 사이 빈 링크 → {0.1도 칸: [[링크, 시작, 끝, 폴리라인, 1, [앞, 뒤]], …]} (여섯째 값은 joins 에 있을 때만)"""
+    cand = {k: v for k, v in links.items() if v[3] == TOWN and not v[4] and not in_seoul(k)}
+    data = {k for k in cand if k in keep_ids}
+    refs = joins(cand, data, {TOWN})
+    use = data | set(refs)
     side = LaneSide(links, use, lanes or {})
     tiles = {}
     for lid in use:
         pts = poly(side, lid)
         lat, lng = pts[len(pts) // 2]
         k = f"{math.floor(lng / TOWN_TILE)}_{math.floor(lat / TOWN_TILE)}"
-        tiles.setdefault(k, []).append([lid, links[lid][0], links[lid][1], encode_polyline(pts, 5), 2 if links[lid][2] <= 30 else 1])
+        tiles.setdefault(k, []).append([lid, links[lid][0], links[lid][1], encode_polyline(pts, 5), 2 if links[lid][2] <= 30 else 1] + ([refs[lid]] if lid in refs else []))
     for v in tiles.values():
         v.sort()
     return tiles
 
 
-def write_town(tiles, out):
+def write_town(tiles, out, data=None):
+    """[data]: 자료 있는 링크 (ids.tsv 에는 이것만: 중계가 이 링크의 속도를 모음)"""
     size = write(tiles, out)
     big = {}
     for k in sorted(tiles):
         x, y = map(int, k.split("_"))
-        big.setdefault(f"{x // TOWN_IN_TILE}_{y // TOWN_IN_TILE}", []).extend(l[0] for l in tiles[k])
+        big.setdefault(f"{x // TOWN_IN_TILE}_{y // TOWN_IN_TILE}", []).extend(l[0] for l in tiles[k] if data is None or l[0] in data)
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
         json.dump({"T": TOWN_TILE, "tiles": sorted(tiles)}, f, separators=(",", ":"))
     with open(os.path.join(out, "ids.tsv"), "w", encoding="utf-8", newline="\n") as f:
-        for k in sorted(big):
+        for k in sorted(k for k in big if big[k]):
             f.write(k + "\t" + ",".join(big[k]) + "\n")
     return size
 
@@ -189,6 +273,16 @@ def its_ids(path):
         j = json.load(f)
     items = j["body"]["items"] if isinstance(j, dict) and "body" in j else j
     return {str(it.get("linkId")) for it in items if it.get("linkId")}
+
+
+def saved_ids(*dirs):
+    """만들어 둔 폴더들의 ids.tsv → 자료 있는 링크 모음 (소통 전국 응답을 다시 받지 않고 만들 때)"""
+    out = set()
+    for d in dirs:
+        with open(os.path.join(d, "ids.tsv"), encoding="utf-8") as f:
+            for line in f:
+                out.update(line.rstrip("\n").split("\t")[1].split(","))
+    return out
 
 
 def sido_counts(tiles, data, where):
@@ -231,18 +325,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodelink", required=True)
     ap.add_argument("--its", help="국가교통정보센터 소통 전국 응답 (속도 있는 링크만 남김)")
+    ap.add_argument("--ids-from", nargs="+", help="--its 대신, 만들어 둔 폴더들(road_links, road_links_city)의 ids.tsv 에 있는 링크를 자료 있는 것으로")
     ap.add_argument("--out", help="국도·지방도·광역시도")
     ap.add_argument("--city-out", help="시내 도로(시군도), --its 필요")
     ap.add_argument("--stops", help="버스 정류장 DB (주면 index.json 에 칸·시도별 링크 수, 시도별 점검용)")
     ap.add_argument("--reshape", action="store_true", help="--out 의 링크 목록은 그대로, 선 모양만 다시")
     a = ap.parse_args()
-    if not a.out and not (a.city_out and a.its):
-        ap.error("--out 이나, --its 와 함께 --city-out 이 필요함")
+    if not a.out and not a.city_out or a.city_out and not (a.its or a.ids_from):
+        ap.error("--out 이나, --its(또는 --ids-from) 와 함께 --city-out 이 필요함")
+    keep = its_ids(a.its) if a.its else saved_ids(*a.ids_from) if a.ids_from else None   # 폴더를 새로 쓰기 전에 읽음
     links, _ = read_links(a.nodelink)
     lanes = read_lanes(a.nodelink)
     if a.city_out:
-        town = build_town(links, its_ids(a.its), lanes)
-        size = write_town(town, a.city_out)
+        town = build_town(links, keep, lanes)
+        size = write_town(town, a.city_out, keep)
         print(f"시내 도로 링크 {sum(len(v) for v in town.values()):,}개, 칸 {len(town)}개 → {a.city_out} ({size / 1e6:.1f}MB)")
         if not a.out:
             return
@@ -251,7 +347,7 @@ def main():
         print(f"선 모양만 다시: 링크 {n:,}개 → {a.out} ({size / 1e6:.1f}MB)")
         return
     where = {}
-    tiles, data = build(links, its_ids(a.its) if a.its else None, where, NearestSido(stops_sido(a.stops)) if a.stops else None, lanes)
+    tiles, data = build(links, keep, where, NearestSido(stops_sido(a.stops)) if a.stops else None, lanes)
     size = write(tiles, a.out, data, where)
     n = sum(len(v) for v in tiles.values())
     print(f"국도·지방도·광역시도 링크 {n:,}개 (자료 있는 것 {len(data):,}), 칸 {len(tiles)}개 → {a.out} ({size / 1e6:.1f}MB)")

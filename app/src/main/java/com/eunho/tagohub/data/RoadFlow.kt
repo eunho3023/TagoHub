@@ -9,6 +9,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 
@@ -69,8 +70,27 @@ object RoadFlow {
     /** 0.1도 칸 → 속도를 묻는 0.5도 칸 */
     fun townParent(key: String): String = key.split("_").joinToString("_") { Math.floorDiv(it.toInt(), 5).toString() }
 
-    /** 링크 한 방향. [city]: 광역시도 (road_links 다섯째 값 1), [vds]: 붙여 둔 도로공사 검지기 (ex_links 다섯째 값) */
-    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>, val city: Boolean = false, val vds: String? = null, val slow: Boolean = false)
+    /** 짧은 구간 속도를 맞출 때 앞뒤 링크 하나를 몇 m 로 볼지 (웹 exflow.js NEAR_M 과 같게) */
+    private const val NEAR_M = 100.0
+
+    /**
+     * 링크를 칠할 속도 (웹 linkSpeed 와 같음, 2026-12-22 사용자 "끊긴 선 잇고 색 맞춰서"). 자료 없으면 null.
+     * 자료 없는 링크는 [Link.near] 에 적힌 링크에 자료가 다 있을 때 그 평균, 자료 있는 60m 미만 링크는 앞뒤와 함께 지나는 시간으로 낸 평균
+     */
+    fun speedOf(l: Link, speeds: Map<String, Int>): Double? {
+        val own = speeds[l.id]?.takeIf { it > 0 }?.toDouble()
+        val near = l.near ?: return own
+        val ids = near.filter { it.isNotEmpty() }
+        val vs = ids.mapNotNull { k -> speeds[k]?.takeIf { it > 0 } }
+        if (own == null && (ids.isEmpty() || vs.size < ids.size)) return null
+        val m = if (own == null) 0.0 else l.pts.zipWithNext { a, b ->
+            hypot((b.lat - a.lat) * 111320, (b.lng - a.lng) * 111320 * cos(Math.toRadians(b.lat)))
+        }.sum().coerceAtLeast(1.0)
+        return (m + NEAR_M * vs.size) / ((if (own == null) 0.0 else m / own) + vs.sumOf { NEAR_M / it })
+    }
+
+    /** 링크 한 방향. [near]: 이 링크를 칠할 때 같이 볼 [앞, 뒤] 링크 (여섯째 값, pipeline/build_road_links.py joins). [city]: 광역시도 (road_links 다섯째 값 1), [vds]: 붙여 둔 도로공사 검지기 (ex_links 다섯째 값) */
+    class Link(val id: String, val fn: String, val tn: String, val pts: List<LatLng>, val city: Boolean = false, val vds: String? = null, val slow: Boolean = false, val near: List<String>? = null)
 
     /** 칸 파일 {"l": [[링크, 시작 노드, 끝 노드, 폴리라인, 시내(1) 또는 검지기 번호], …]} (고속도로 ex_links.json 도 같은 꼴) */
     fun parseLinks(text: String?): List<Link> {
@@ -80,7 +100,7 @@ object RoadFlow {
             val pts = Polyline.decode(r.optString(3), 5)
             val x = r.opt(4)
             if (pts.size < 2) null
-            else Link(r.optString(0), r.optString(1), r.optString(2), pts, city = x is Number && x.toInt() == 1, vds = (x as? String)?.takeIf { it.isNotBlank() }, slow = x is Number && x.toInt() == 2)
+            else Link(r.optString(0), r.optString(1), r.optString(2), pts, city = x is Number && x.toInt() == 1, vds = (x as? String)?.takeIf { it.isNotBlank() }, slow = x is Number && x.toInt() == 2, near = r.optJSONArray(5)?.let { n -> (0 until n.length()).map(n::optString) })
         }
     }
 
@@ -99,7 +119,10 @@ object RoadFlow {
      * 앞뒤로 [BRIDGE] 링크 안에 자료 있는 링크가 둘 다 있을 때 나은 등급으로 이음
      */
     fun segments(links: List<Link>, speeds: Map<String, Int>): List<Triple<Int, List<LatLng>, Link>> =
-        if (speeds.isEmpty()) emptyList() else segmentsBy(links, { l -> grade(speeds[l.id], l.city, l.slow) }, BRIDGE)
+        if (speeds.isEmpty()) emptyList() else links.associateWith { gradeOf(speedOf(it, speeds), it) }.let { g -> segmentsBy(links, { l -> g[l] ?: 0 }, BRIDGE) }
+
+    /** 소수 속도 그대로 기준과 견줌 (웹 roadGrade 와 같게: 29.6 은 30 미만) */
+    private fun gradeOf(kmh: Double?, l: Link): Int = if (kmh == null) 0 else grade(floor(kmh).toInt().coerceAtLeast(1), l.city, l.slow)
 
     /**
      * [own] 등급으로 같은 등급끼리 이은 선. [bridge] > 0 이면 자료 없는 링크를 앞뒤 [bridge] 링크 안 자료가 둘 다 있을 때만 이음,
@@ -201,7 +224,7 @@ object RoadFlow {
         return coroutineScope {
             val speeds = keys.map(::townParent).distinct().associateWith { async { tileSpeeds(it, city = true).first } }
             keys.map { k -> async { townLinks(k) to speeds.getValue(townParent(k)).await() } }.awaitAll()
-        }.let { parts -> withContext(Dispatchers.Default) { parts.flatMap { (ls, sp) -> if (sp == null) emptyList() else lines(ls.filter { it.id in sp.map }, sp, "시내 도로 소통") } } }
+        }.let { parts -> withContext(Dispatchers.Default) { parts.flatMap { (ls, sp) -> if (sp == null) emptyList() else lines(ls.filter { speedOf(it, sp.map) != null }, sp, "시내 도로 소통") } } }
     }
 
     private suspend fun tileLinks(key: String): List<Link> {
