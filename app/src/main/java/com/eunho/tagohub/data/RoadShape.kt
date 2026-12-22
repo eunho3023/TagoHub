@@ -635,6 +635,84 @@ object Shapes {
     }
 
     /**
+     * 노선 전체 선에서 탄 정류장~내린 정류장 부분만 ([stops] = 탄 구간 정류장 차례). 웹 transitwalk.js cutAlong 과 같은 방법:
+     * 정류장마다 선 위 가까운 자리(150m 안)를 모두 두고, 차례가 맞으면서 선을 따라간 길이가 정류장 사이 거리와 비슷한 쪽을 고름
+     * (같은 길을 두 번 지나는 노선). 두 끝이 선에서 멀거나 가운데 정류장이 15% 넘게 벗어나면 null
+     */
+    fun cutAlong(line: List<LatLng>, stops: List<LatLng>): List<LatLng>? {
+        if (line.size < 2 || stops.size < 2) return null
+        val ky = 111_000.0
+        fun m(a: LatLng, b: LatLng) = kotlin.math.hypot((a.lat - b.lat) * ky, (a.lng - b.lng) * ky * kotlin.math.cos(Math.toRadians(a.lat)))
+        val at = DoubleArray(line.size)
+        for (i in 1 until line.size) at[i] = at[i - 1] + m(line[i - 1], line[i])
+        class Spot(val m: Double, val d: Double)
+        class Way(val m: Double, val c: Double, val from: Double)
+        fun spots(p: LatLng): List<Spot> {
+            val out = ArrayList<Spot>()
+            var best: Spot? = null
+            val kx = ky * kotlin.math.cos(Math.toRadians(p.lat))
+            for (i in 0 until line.size - 1) {
+                val ax = (line[i].lng - p.lng) * kx; val ay = (line[i].lat - p.lat) * ky
+                val dx = (line[i + 1].lng - line[i].lng) * kx; val dy = (line[i + 1].lat - line[i].lat) * ky
+                val l = dx * dx + dy * dy
+                val t = if (l == 0.0) 0.0 else (-(ax * dx + ay * dy) / l).coerceIn(0.0, 1.0)
+                val d = kotlin.math.hypot(ax + t * dx, ay + t * dy)
+                val b = best
+                if (d > 150) { if (b != null) out += b; best = null; continue }
+                val s = Spot(at[i] + (at[i + 1] - at[i]) * t, d)
+                // 되돌아 나오는 길: 가까운 채로 100m 넘게 더 가서 다시 가까워지면 다른 자리
+                if (b != null && s.m - b.m > 100 && d < 50) { out += b; best = s } else if (b == null || d < b.d) best = s
+            }
+            best?.let { out += it }
+            return out
+        }
+        val all = stops.map(::spots)
+        if (all.first().isEmpty() || all.last().isEmpty()) return null
+        val use = stops.indices.filter { all[it].isNotEmpty() }
+        if (stops.size - use.size > ((stops.size - 2) * 0.15).toInt()) return null
+        var row = all[0].map { Way(it.m, it.d, it.m) }
+        for (k in 1 until use.size) {
+            val gap = m(stops[use[k - 1]], stops[use[k]])
+            row = all[use[k]].mapNotNull { s ->
+                row.filter { it.m < s.m }.map { Way(s.m, it.c + s.d + kotlin.math.abs(s.m - it.m - gap) * 0.3, it.from) }.minByOrNull { it.c }
+            }
+            if (row.isEmpty()) return null
+        }
+        val end = row.minByOrNull { it.c } ?: return null
+        fun point(x: Double): LatLng {
+            var i = 1
+            while (i < line.size - 1 && at[i] < x) i++
+            val t = if (at[i] > at[i - 1]) (x - at[i - 1]) / (at[i] - at[i - 1]) else 0.0
+            return LatLng(line[i - 1].lat + (line[i].lat - line[i - 1].lat) * t, line[i - 1].lng + (line[i].lng - line[i - 1].lng) * t)
+        }
+        return listOf(stops.first(), point(end.from)) + line.filterIndexed { i, _ -> at[i] > end.from && at[i] < end.m } + point(end.m) + stops.last()
+    }
+
+    /**
+     * 길찾기에 그릴 버스 구간 (웹 transitwalk.js rideLine 과 같음): 통째로 잘리면 그대로, 아니면 맞는 부분만 모양을 따라가고
+     * 나머지는 정류장끼리 이음. 모양을 따라간 구간이 절반이 안 되면 null
+     */
+    fun rideLine(line: List<LatLng>, stops: List<LatLng>): List<LatLng>? {
+        cutAlong(line, stops)?.let { return it }
+        if (line.size < 2 || stops.size < 3) return null
+        val out = arrayListOf(stops[0])
+        var i = 0
+        var good = 0
+        while (i < stops.size - 1) {
+            var best: List<LatLng>? = null
+            var n = 0
+            var step = stops.size - 1 - i
+            while (step >= 1) {
+                if (i + n + step <= stops.size - 1) cutAlong(line, stops.subList(i, i + n + step + 1))?.let { best = it; n += step }
+                step /= 2
+            }
+            val b = best
+            if (b != null) { out += b.drop(1); good += n; i += n } else out += stops[++i]
+        }
+        return out.takeIf { good * 2 >= stops.size - 1 }
+    }
+
+    /**
      * 노선 모양에서 두 정류장 사이 구간만 잘라내기 (카카오 경로를 못 받은 구간을 지역 공식 모양으로 채울 때).
      * 두 정류장이 모양 곁(maxM 안)에 있고 순서가 맞아야 함. 아니면 null.
      */

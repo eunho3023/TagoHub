@@ -28,6 +28,28 @@ class ShapeTest {
         assertTrue(com.eunho.tagohub.data.SegFixes.all.any { it.from == "TSB305000104" && it.to == "TSB305000070" && it.path.size > 20 })
     }
 
+    /** 길찾기 버스 구간 자르기 (웹 transitroute.test.js 와 같은 경우) */
+    @Test
+    fun cutAlong_followsLineNotVertices() {
+        // 곧은 길은 점이 멀리 떨어져 있어도 선 옆 정류장이면 잘림
+        val line = listOf(LatLng(35.8, 127.10), LatLng(35.8, 127.12), LatLng(35.81, 127.12))
+        val cut = Shapes.cutAlong(line, listOf(LatLng(35.8001, 127.108), LatLng(35.7999, 127.114), LatLng(35.805, 127.1201)))!!
+        assertEquals(5, cut.size)
+        assertEquals(127.108, cut[1].lng, 1e-6); assertEquals(35.8, cut[1].lat, 1e-9)
+        assertEquals(line[1], cut[2])
+        assertEquals(35.805, cut[3].lat, 1e-6)
+        // 갔다가 같은 길로 돌아오는 노선: 돌아오는 쪽에서 타면 돌아오는 길만
+        val loop = listOf(LatLng(35.8, 127.10), LatLng(35.8, 127.13), LatLng(35.8, 127.10))
+        val back = Shapes.cutAlong(loop, listOf(LatLng(35.8, 127.12), LatLng(35.8, 127.115), LatLng(35.8, 127.11)))!!
+        assertEquals(0.01 * 111000 * Math.cos(Math.toRadians(35.8)), Shapes.length(back), 20.0)
+        // 모양이 노선보다 짧으면 맞는 부분만 따라가고 나머지는 정류장끼리
+        val far = LatLng(35.83, 127.12)
+        val part = Shapes.rideLine(line, listOf(LatLng(35.8, 127.105), LatLng(35.8, 127.115), LatLng(35.805, 127.12), far))!!
+        assertEquals(far, part.last()); assertTrue(line[1] in part)
+        assertEquals(null, Shapes.rideLine(line, listOf(LatLng(35.8, 127.105), far, LatLng(35.84, 127.12), LatLng(35.85, 127.12))))
+        assertEquals(null, Shapes.cutAlong(line, listOf(LatLng(36.0, 127.0), LatLng(35.805, 127.12))))
+    }
+
     /** 회차 정류장(앞뒤 정류장이 거의 같은 자리)에서 조각을 끊어 가는 길·돌아오는 길을 따로 물음 (서버 shape.js chunks 와 같음) */
     @Test
     fun chunks_splitAtTurnaround() {

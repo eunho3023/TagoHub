@@ -8,7 +8,10 @@
 trip_id = route_id + "_OrdNNN" (trips.txt 없음). 정류장 BS_TAGO_<TAGO 정류장 번호>, 노선 BR_TAGO_<TAGO 노선 번호> 는
 앱·웹이 쓰는 번호와 같아 실시간 도착을 바로 붙일 수 있음.
 
-쓰기: python -I pipeline/build_transit.py parse | stats | write
+GTFS 는 2025-03 것이라 그 뒤 없어지거나 새로 생긴 노선이 많음 (전주 541·542, 광주는 거의 모든 노선, 2026-12-22 "왜이래").
+write 는 지금 노선표(live 로 받아 둔 사이트 자료 조각 data/routes = 매주 새로 받는 국토부 TAGO 노선)로 고쳐서 씀 (아래 refresh)
+
+쓰기: python -I pipeline/build_transit.py parse | live [사이트 주소 | data/routes 폴더] | stats | write
 """
 import json
 import math
@@ -268,6 +271,162 @@ def route_cates():
     return out
 
 
+def live(base="https://tabolkka.pages.dev"):
+    """지금 노선표(사이트 자료 조각 data/routes/0~1023.json, base 가 폴더면 그 폴더의 것)를 pipeline/cache/transit/live.json.gz 로. 하나라도 못 받으면 멈춤 (반만 받아 노선을 지우지 않게)"""
+    import urllib.request
+    from concurrent.futures import ThreadPoolExecutor
+
+    def get(i):
+        if os.path.isdir(base):
+            with open(os.path.join(base, f"{i}.json"), encoding="utf-8") as f:
+                return json.load(f)
+        for _ in range(4):
+            try:
+                req = urllib.request.Request(f"{base}/data/routes/{i}.json", headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=30) as r:
+                    return json.loads(r.read())
+            except Exception as e:  # noqa: BLE001
+                err = e
+        raise SystemExit(f"노선 조각 {i} 를 못 받음: {err}")
+    out = {}
+    with ThreadPoolExecutor(12) as ex:
+        for d in ex.map(get, range(1024)):
+            for rid, r in d.items():
+                stops = [[s[1], s[2], s[3], s[4]] for s in r.get("stops") or [] if s[3] and s[4]]
+                out[rid] = {"no": r["no"], "start": r.get("start"), "end": r.get("end"), "type": r.get("rtype"), "info": r.get("info") or [],
+                            "all": len(r.get("stops") or []), "stops": stops}
+    if len(out) < 15000:
+        raise SystemExit(f"지금 노선이 {len(out)}개뿐이라 쓰지 않음")
+    os.makedirs(OUT, exist_ok=True)
+    with gzip.open(os.path.join(OUT, "live.json.gz"), "wt", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False)
+    print(f"지금 노선 {len(out):,}")
+
+
+def metres(a, b):
+    return math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 111000 * math.cos(math.radians(a[0])))
+
+
+def clock(t):
+    m = re.match(r"^(\d{1,2}):(\d{2})$", t or "")
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60 if m else None
+
+
+def plain_no(no):
+    return re.sub(r"\(.*\)$", "", str(no or "")).strip()
+
+
+def tidy_stops(stops, st):
+    """지금 노선의 정류장 차례에서 자리가 틀린 것을 뺌 (2026-12-22): 같은 번호를 다른 정류장이 물려받아 GTFS 와 자리가 다른 것
+    (청양·부여 CNB296…, 그대로 두면 그 번호를 쓰는 다른 노선까지 틀어짐), 앞뒤 정류장과 5km 넘게 떨어져 혼자 튀는 것"""
+    out = []
+    for s in stops:
+        g = st.get("BS_TAGO_" + s[0])
+        d = metres(g[1:], s[2:4]) if g else 0
+        if not (d > 1000 or (d > 300 and g[0] != s[1])):
+            out.append(s)
+    far = lambda a, b: metres(a[2:4], b[2:4])  # noqa: E731
+    return [s for i, s in enumerate(out) if not (0 < i < len(out) - 1 and min(far(out[i - 1], s), far(s, out[i + 1])) > 5000
+                                                 and far(out[i - 1], out[i + 1]) < min(far(out[i - 1], s), far(s, out[i + 1])) * 0.5)]
+
+
+def refresh(ps, st, now, cates):
+    """GTFS 묶음을 지금 노선표로 고침 → (묶음, 정류장, 분류, 센 것).
+    - 뺌: 지금 노선표가 있는 지역인데 거기 없는 노선. 번호가 없는(TAGO 아닌) 노선은 같은 번호의 지금 노선이 그 정류장들을 지날 때만
+    - 넣음: GTFS 에 없는 지금 노선, 정류장이 10% 넘게 바뀐 노선
+    정류장 사이 시간은 GTFS 의 같은 두 정류장 값(가운데 값), 없으면 거리 (길은 직선의 1.3배, 시속 20km, 2km 넘으면 시속 40km + 멈춤 15초)"""
+    old_st, st, cates = st, dict(st), dict(cates)
+    have, count, heads = defaultdict(set), defaultdict(int), {}
+    gaps = defaultdict(list)
+    for p in ps:
+        if kind_of(p["route"], p["info"]) == KIND_SUBWAY:
+            continue
+        for i in range(1, len(p["stops"])):
+            gaps[(p["stops"][i - 1], p["stops"][i])].append(p["off"][i] - p["off"][i - 1])
+        rid = live_route(p["route"])
+        if rid:
+            if rid not in have:
+                count[rid[:3]] += 1
+            have[rid].update(stop_key(s) for s in p["stops"])
+            if p["head"]:
+                heads[rid] = min(p["head"], heads.get(rid, p["head"]))
+    region = defaultdict(int)
+    for rid in now:
+        region[rid[:3]] += 1
+    # 지금 노선표가 그 지역을 제대로 담고 있을 때만 "없음 = 없어진 노선"으로 봄 (경기 GGB 처럼 따로 받는 지역은 그대로)
+    covered = {k for k, n in count.items() if region[k] >= n * 0.5}
+    use = {rid: r for rid, r in now.items() if len(r["stops"]) >= 2 and len(r["stops"]) >= r["all"] * 0.9 and re.match(r"^[A-Z]{3}\d+$", rid)}
+    moved = {rid for rid, r in use.items() if rid in have and sum(s[0] not in have[rid] for s in r["stops"]) > len(r["stops"]) * 0.1}
+    new = {rid for rid in use if rid not in have and region[rid[:3]]}
+    # 넣을 노선이 지나는 자리 (약 110m 칸): 번호 없는 GTFS 노선과 같은 노선인지 볼 때
+    cell = lambda la, lo: (round(la * 1000), round(lo * 1000))  # noqa: E731
+    by_no = defaultdict(list)
+    for rid in new | moved:
+        by_no[plain_no(use[rid]["no"])].append({cell(s[2], s[3]) for s in use[rid]["stops"]})
+
+    def same_now(p):
+        cs = [cell(st[s][1], st[s][2]) for s in p["stops"]]
+        for spots in by_no.get(plain_no(p["info"][0] if p["info"] else ""), []):
+            hit = sum(any((y + dy, x + dx) in spots for dy in (-1, 0, 1) for dx in (-1, 0, 1)) for y, x in cs)
+            if hit >= len(cs) * 0.7:
+                return True
+        return False
+    out, dropped, replaced = [], set(), set()
+    for p in ps:
+        kind, rid = kind_of(p["route"], p["info"]), live_route(p["route"])
+        if kind == KIND_BUS and p["route"].startswith("BR_"):
+            if rid and rid not in now and rid[:3] in covered:
+                dropped.add(p["route"])
+                continue
+            if rid in moved or (not rid and same_now(p)):
+                replaced.add(p["route"])
+                continue
+        elif rid in moved or rid in new:
+            moved.discard(rid)   # 고속·공항버스는 GTFS 것을 그대로
+        out.append(p)
+    kinds = defaultdict(lambda: defaultdict(int))
+    for p in ps:
+        rid, c = live_route(p["route"]), cates.get(p["route"])
+        if rid in now and c:
+            kinds[(rid[:3], now[rid]["type"])][c] += 1
+            kinds[rid[:3]][c] += 1
+    for rid in sorted(new | moved):
+        r = use[rid]
+        ids, off = [], []
+        for sid, name, la, lo in tidy_stops(r["stops"], old_st):
+            k = "BS_TAGO_" + sid
+            st[k] = (name, la, lo)
+            if ids and ids[-1] == k:
+                continue
+            if ids:
+                g = gaps.get((ids[-1], k))
+                if g:
+                    sec = sorted(g)[len(g) // 2]
+                else:
+                    m = metres(st[ids[-1]][1:], (la, lo)) * 1.3
+                    sec = round(m / (40 if m > 2000 else 20) * 3.6 + 15)
+                off.append(off[-1] + max(1, sec))
+            else:
+                off.append(0)
+            ids.append(k)
+        if len(ids) < 2:
+            continue
+        info = r["info"] + [None] * 5
+        first, last = clock(info[0]), clock(info[1])
+        if first is None or last is None:
+            first, last = (5 * 3600 + 1800, 22 * 3600) if first is None and last is None else (first or last, last or first)
+        if last < first:
+            last += 86400
+        head = round(info[2] * 60) if isinstance(info[2], (int, float)) and 0 < info[2] < 600 and last > first else heads.get(rid, 0)
+        route = "BR_TAGO_" + rid
+        long = f"{r['start']}->{r['end']}" if r["start"] and r["end"] else ""
+        out.append({"route": route, "line": route, "info": (r["no"], long, 0), "stops": ids, "off": off, "n": 0, "head": head, "first": first, "last": last})
+        ks = kinds.get((rid[:3], r["type"])) or kinds.get(rid[:3])
+        if ks and route not in cates:
+            cates[route] = max(ks, key=ks.get)
+    return out, st, cates, {"뺀 노선": len(dropped), "바꾼 GTFS 노선": len(replaced), "새 노선": len(new), "정류장이 바뀐 노선": len(moved)}
+
+
 def tile_of(lat, lng):
     return (math.floor(lat / TILE), math.floor(lng / TILE))
 
@@ -279,6 +438,13 @@ def write():
     d = load()
     ps, st = d["patterns"], d["stops"]
     cates = route_cates()
+    source = "국가교통DB 전국 GTFS 2025-03"
+    lp = os.path.join(OUT, "live.json.gz")
+    if os.path.exists(lp):
+        with gzip.open(lp, "rt", encoding="utf-8") as f:
+            ps, st, cates, n = refresh(ps, st, json.load(f), cates)
+        source += " + 국토교통부 TAGO 지금 노선"
+        print(" · ".join(f"{k} {v:,}" for k, v in n.items()))
     tiles = {}
     for i, p in enumerate(ps):
         for s in p["stops"]:
@@ -349,9 +515,9 @@ def write():
             sub_total += len(body.encode("utf-8"))
             subs.append(f"{ty}_{tx}")
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "tile": TILE, "tiles": index, "sub": subs, "source": "국가교통DB 전국 GTFS 2025-03"}, f, ensure_ascii=False, separators=(",", ":"))
+        json.dump({"v": 1, "tile": TILE, "tiles": index, "sub": subs, "source": source}, f, ensure_ascii=False, separators=(",", ":"))
     print(f"조각 {len(index)}개 · 모두 {total / 1e6:.1f}MB · 지하철 시간표 {len(subs)}개 {sub_total / 1e6:.1f}MB")
 
 
 if __name__ == "__main__":
-    {"parse": parse, "rail": rail, "stats": stats, "write": write}[sys.argv[1]]()
+    {"parse": parse, "live": live, "rail": rail, "stats": stats, "write": write}[sys.argv[1]](*sys.argv[2:])

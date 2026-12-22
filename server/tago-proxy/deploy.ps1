@@ -278,6 +278,15 @@ if (Test-Path (Join-Path $car '2')) {
 # 대중교통 길찾기 노선망 조각 (국가교통DB 전국 GTFS, pipeline/build_transit.py parse·write → pipeline/cache/transit/tiles, 72개).
 # 없으면 웹이 카카오 대중교통으로 찾음
 $transit = Join-Path $PSScriptRoot '..\..\pipeline\cache\transit\tiles'
+# 방금 만든 지금 노선표로 없어진 노선을 빼고 새 노선을 넣어 다시 씀 (2026-12-22: 2025-03 GTFS 라 없어진 전주 541번을 안내했음).
+# GTFS 묶음이 이 PC 에 있을 때만, 실패하면 지난번 조각 그대로
+$routesNow = Join-Path $PSScriptRoot 'public\data\routes'
+if ($py -and (Test-Path (Join-Path $transit '..\patterns.pkl.gz')) -and (Test-Path (Join-Path $routesNow '1023.json'))) {
+    $buildTransit = Join-Path $PSScriptRoot '..\..\pipeline\build_transit.py'
+    & $py $buildTransit live $routesNow
+    if ($LASTEXITCODE -eq 0) { & $py $buildTransit write }
+    if ($LASTEXITCODE -ne 0) { Write-Host '  길찾기 노선망을 지금 노선표로 고치지 못해 지난번 것을 올려요.' -ForegroundColor Yellow }
+}
 if (Test-Path (Join-Path $transit 'index.json')) {
     $to = Join-Path $dist 'data\transit'
     New-Item -ItemType Directory $to -Force | Out-Null

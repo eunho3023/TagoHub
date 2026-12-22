@@ -6,7 +6,7 @@
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
 import { findRide } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
-import { addWalks, walkSteps, cutAlong, walkHint } from "./transitwalk.js";
+import { addWalks, walkSteps, rideLine, walkHint } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { parseStations } from "./stations.js";
@@ -72,7 +72,7 @@ async function busShapes(r) {
   let changed = false;
   await Promise.all(r.steps.filter((s) => s.type === "BUS" && s.routeId && s.points.length >= 2).map(async (s) => {
     const line = await routeShape(s.routeId, null, null, s.vehicles[0]).catch(() => null);
-    const cut = line && cutAlong(line, s.points);
+    const cut = line && rideLine(line, s.points);
     if (cut) { s.points = cut; changed = true; }
   }));
   return changed;

@@ -211,7 +211,8 @@ fun MainScreen() {
                         )
                     }
                     Dest.Navi -> TabScaffold("길찾기", androidx.compose.ui.graphics.Color(0xFF294653), AppTab.Navi, ::onTab) {
-                        RouteTab(mapVm, onShowMap = { openMap(MapMode.Transit); mapVm.openPlanner() }) { NavigationScreen(
+                        // 찾아 둔 경로를 지우지 않고 지도로 (openPlanner 는 새로 시작이라 결과가 사라졌음, 2026-12-22)
+                        RouteTab(mapVm, onShowMap = { mapVm.keepPlannerForMap(); openMap(MapMode.Transit) }) { NavigationScreen(
                             onPlanRoute = { openMap(MapMode.Transit); mapVm.openPlanner() },
                             onShowMap = { openMap(MapMode.Transit) },
                             onRoadInfo = { openKind(ModeJump.Kind.Road) },

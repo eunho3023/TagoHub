@@ -77,6 +77,7 @@ object KakaoTransit {
                 fromSeq = 0, toSeq = 0,
                 stops = (s.stops.size - 1).coerceAtLeast(0),
                 meters = s.distance.toDouble(),
+                rideSec = s.time,
                 subway = sub,
                 boardLat = s.points.firstOrNull()?.lat, boardLng = s.points.firstOrNull()?.lng,
                 alightLat = s.points.lastOrNull()?.lat, alightLng = s.points.lastOrNull()?.lng,

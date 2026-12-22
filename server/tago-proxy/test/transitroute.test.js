@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 const T = await import("../site/js/transitroute.js");
-const { cutAlong } = await import("../site/js/transitwalk.js");
+const { cutAlong, rideLine } = await import("../site/js/transitwalk.js");
 
 // 동서로 1km 간격 정류장 A0..A4 (버스 1번), 북쪽 B 줄 (버스 2번), A2 옆 C (지하철 S 가 C → 북쪽 멀리)
 const la = 37.5, lo = 127.0, dLo = 1000 / (111320 * Math.cos(la * Math.PI / 180)), dLa = 1000 / 110574;
@@ -62,6 +62,22 @@ test("대중교통: 노선 선에서 탄 구간만 자르기", () => {
   const cut = cutAlong(line, [[0, 0.001], [0, 0.003]]);
   assert.deepEqual(cut, [[0, 0.001], [0, 0.001], [0, 0.002], [0, 0.003], [0, 0.003]]);
   assert.equal(cutAlong(line, [[1, 1], [0, 0.003]]), null);
+});
+
+test("대중교통: 곧은 길은 점이 드물어도 선 옆 정류장이면 자르고, 돌아오는 길에서 타면 돌아오는 쪽만 (전주 버스 직선)", () => {
+  const line = [[35.8, 127.1], [35.8, 127.12], [35.81, 127.12]];
+  const cut = cutAlong(line, [[35.8001, 127.108], [35.7999, 127.114], [35.805, 127.1201]]);
+  assert.equal(cut.length, 5);
+  assert.ok(Math.abs(cut[1][1] - 127.108) < 1e-6 && Math.abs(cut[1][0] - 35.8) < 1e-9);
+  assert.deepEqual(cut[2], line[1]);
+  const loop = [[35.8, 127.1], [35.8, 127.13], [35.8, 127.1]];
+  const back = cutAlong(loop, [[35.8, 127.12], [35.8, 127.115], [35.8, 127.11]]);
+  assert.ok(back.every((p) => p[1] <= 127.1201 && p[1] >= 127.1099), JSON.stringify(back));
+  // 모양이 노선보다 짧으면 맞는 부분만 따라가고 나머지는 정류장끼리
+  const far = [35.83, 127.12], part = rideLine(line, [[35.8, 127.105], [35.8, 127.115], [35.805, 127.12], far]);
+  assert.deepEqual(part.at(-1), far);
+  assert.ok(part.some((p) => p[0] === 35.8 && p[1] === 127.12), JSON.stringify(part));
+  assert.equal(rideLine(line, [[35.8, 127.105], far, [35.84, 127.12], [35.85, 127.12]]), null);
 });
 
 test("대중교통: 지하철 시간표로 기다림 (내릴 역에 서는 열차만, 자정 넘김, 막차)", () => {

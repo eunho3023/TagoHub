@@ -1,0 +1,58 @@
+"""build_transit.refresh: 옛 GTFS 노선망을 지금 노선표로 고치기 (python pipeline/test_build_transit.py)"""
+import pathlib
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent))
+import build_transit as bt  # noqa: E402
+
+
+def stop(i):
+    return f"JUB{i:09d}"
+
+
+ST = {"BS_TAGO_" + stop(i): (f"정류장{i}", 35.8 + i * 0.003, 127.1) for i in range(20)}
+
+
+def pat(route, no, ids, head=600, kind=0):
+    return {"route": route, "line": route, "info": (no, "가->나", kind), "stops": ["BS_TAGO_" + stop(i) for i in ids],
+            "off": [k * 100 for k in range(len(ids))], "n": 5, "head": head, "first": 21600, "last": 79200}
+
+
+def now(no, ids, info=("06:00", "22:00", None, None, None)):
+    s = [[stop(i), f"정류장{i}", 35.8 + i * 0.003, 127.1] for i in ids]
+    return {"no": no, "start": "가", "end": "나", "type": "일반", "info": list(info), "all": len(s), "stops": s}
+
+
+def main():
+    ps = [
+        pat("BR_TAGO_JUB000000001", "541", range(0, 8)),           # 없어진 노선
+        pat("BR_TAGO_JUB000000002", "102", range(0, 8)),           # 그대로
+        pat("BR_TAGO_JUB000000003", "200", range(0, 8), 900),      # 정류장이 바뀜
+        pat("BR_3503_77", "300(가나)", range(2, 8)),                # 번호 없는 옛 노선 = 지금 JUB…4
+        pat("BR_3503_78", "301", range(2, 8)),                     # 번호 없는 노선, 지금 노선표에 없는 번호 → 그대로
+        pat("BR_TAGO_GGB000000009", "7000", range(0, 5)),          # 지금 노선표에 없는 지역 → 그대로
+        pat("BR_TAGO_JUB000000005", "시외", range(0, 5), kind=3),   # 고속·시외는 그대로
+        pat("RR_ACC1_1", "1호선", range(0, 5)),
+    ]
+    live = {"JUB000000002": now("102", range(0, 8)), "JUB000000003": now("200", range(0, 12)),
+            "JUB000000004": now("300", range(1, 9), ("05:30", "00:30", 20, None, None)), "JUB000000006": now("9", [1])}
+    out, st, cates, n = bt.refresh(ps, ST, live, {"BR_TAGO_JUB000000002": "3503_1"})
+    by = {p["route"]: p for p in out}
+    assert set(by) == {"BR_TAGO_JUB000000002", "BR_TAGO_JUB000000003", "BR_TAGO_JUB000000004", "BR_3503_78", "BR_TAGO_GGB000000009",
+                       "BR_TAGO_JUB000000005", "RR_ACC1_1"}, sorted(by)
+    moved, new = by["BR_TAGO_JUB000000003"], by["BR_TAGO_JUB000000004"]
+    assert len(moved["stops"]) == 12 and moved["head"] == 900                      # 배차는 GTFS 것을 이어 씀
+    assert moved["off"][7] == 700                                                  # 아는 구간은 GTFS 시간
+    d = moved["off"][8] - moved["off"][7]
+    assert 60 <= d <= 120, d                                                       # 모르는 구간은 거리로 (333m)
+    assert new["head"] == 1200 and new["first"] == 19800 and new["last"] == 86400 + 1800   # 자정 넘는 막차
+    assert cates["BR_TAGO_JUB000000004"] == "3503_1"                               # 요금 분류는 같은 지역 것
+    assert n["뺀 노선"] == 1 and len(ps) == 8 and "BR_TAGO_JUB000000004" not in ST
+    # 자리가 틀린 정류장: 번호를 물려받아 자리가 다른 것, 혼자 튀는 것은 빼고 GTFS 자리는 그대로
+    bad = [[stop(1), "딴곳", 36.2, 127.1], [stop(2), "정류장2", 35.806, 127.1], [stop(90), "튐", 36.3, 127.1], [stop(3), "정류장3", 35.809, 127.1]]
+    assert [s[0] for s in bt.tidy_stops(bad, ST)] == [stop(2), stop(3)]
+    print("ok")
+
+
+if __name__ == "__main__":
+    main()
