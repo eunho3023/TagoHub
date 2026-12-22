@@ -285,7 +285,9 @@ export function exFlowCompact(body) {
     const zone = String(r.conzoneId || "").trim();
     v[id] = [g, Number.isFinite(sp) ? sp : null, zone];
     if (zone && !z[zone]) z[zone] = [String(r.routeName || "").trim(), String(r.conzoneName || "").trim()];
-    if (!t && r.stdDate && r.stdHour) t = String(r.stdDate) + String(r.stdHour);
+    // 가장 새 측정 시각 (첫 줄 검지기만 멈춰 있어도 전체를 옛 자료로 보지 않게)
+    const at = r.stdDate && r.stdHour ? String(r.stdDate) + String(r.stdHour) : null;
+    if (at && (!t || at > t)) t = at;
   }
   return { t, v, z };
 }

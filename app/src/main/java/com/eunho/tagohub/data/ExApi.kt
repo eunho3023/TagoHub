@@ -208,7 +208,9 @@ object ExMapLayers {
         val dLng = (box[3] - box[1]) * 0.3
         val near = coords.filterValues { (la, ln) -> la in (box[0] - dLat)..(box[2] + dLat) && ln in (box[1] - dLng)..(box[3] + dLng) }
         val narrow = box[2] - box[0] <= FLOW_ROUTE_MAX_SPAN && box[3] - box[1] <= FLOW_ROUTE_MAX_SPAN
-        flowFeatures(rows.filter { it["vdsId"] in near }, near, roadRoute.takeIf { narrow })
+        // 측정 시각 (가장 새것): 도로공사가 멈추면 지도에서 빼게 (FlowAge)
+        val at = rows.maxOfOrNull { FlowAge.time(it["stdDate"].orEmpty() + it["stdHour"].orEmpty()) ?: 0L }?.takeIf { it > 0 } ?: synchronized(cache) { flowRows?.first } ?: now
+        flowFeatures(rows.filter { it["vdsId"] in near }, near, roadRoute.takeIf { narrow }).map { it.copy(at = at) }
     }
 
     suspend fun features(layer: String, repo: ExRepository = ExRepository()): List<ItsRoadFeature> {

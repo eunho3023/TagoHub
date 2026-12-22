@@ -79,6 +79,9 @@ object RoadFlow {
         return s.keys().asSequence().associateWith { s.optInt(it) }.filterValues { it > 0 }
     }
 
+    /** 소통 답의 측정 시각 "t" */
+    fun parseTime(text: String?): String? = runCatching { JSONObject(text ?: return null).optString("t") }.getOrNull()?.takeIf { it.isNotBlank() }
+
     /**
      * 칸 하나의 모양·속도 → 같은 등급으로 이어진 링크를 합친 선 [(등급, 점들, 링크 하나)] (웹 linkSegments(…, ROAD_BRIDGE) 와 같음).
      * 국가교통정보센터가 한두 링크 걸러 자료를 줘서 점선처럼 끊겨 보였음 (2026-12-21 사용자) → 자료 없는 링크는
@@ -139,7 +142,13 @@ object RoadFlow {
     private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(65, TimeUnit.SECONDS).build() }
     @Volatile private var index: Set<String>? = null
     private val shapes = HashMap<String, List<Link>>()
-    private val speedMemo = HashMap<String, Pair<Long, Map<String, Int>>>()
+    private val speedMemo = HashMap<String, Speeds>()
+
+    /** 칸 하나의 속도. [got] 받은 때, [at] 측정한 때 */
+    private class Speeds(val got: Long, val at: Long, val map: Map<String, Int>)
+    /** 지금 보는 곳에 소통이 늦거나 못 받은 칸이 있는지 (지도 위 안내) */
+    @Volatile var late = false
+        private set
 
     private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext null
@@ -163,22 +172,29 @@ object RoadFlow {
         return ls
     }
 
-    private suspend fun tileSpeeds(key: String): Map<String, Int> {
+    /** 칸의 속도와 늦었는지. 새로 못 받으면 [FlowAge.OLD_MS] 안의 지난 것까지만 씀 */
+    private suspend fun tileSpeeds(key: String): Pair<Speeds?, Boolean> {
+        val start = System.currentTimeMillis()
+        val memo = synchronized(speedMemo) { speedMemo[key] }
+        if (memo != null && start - memo.got < SPEED_KEEP_MS && !FlowAge.isOld(memo.at, start)) return memo to false
+        val text = get("w/its/roadflow?tile=$key")
+        val sp = parseSpeeds(text)
         val now = System.currentTimeMillis()
-        synchronized(speedMemo) { speedMemo[key]?.takeIf { now - it.first < SPEED_KEEP_MS }?.second }?.let { return it }
-        val sp = parseSpeeds(get("w/its/roadflow?tile=$key"))
-        if (sp.isNotEmpty()) synchronized(speedMemo) { speedMemo[key] = now to sp }
-        return sp.ifEmpty { synchronized(speedMemo) { speedMemo[key]?.second }.orEmpty() }
+        val best = if (sp.isNotEmpty()) Speeds(now, FlowAge.time(parseTime(text)) ?: now, sp).also { synchronized(speedMemo) { speedMemo[key] = it } } else memo
+        val fresh = best?.takeIf { !FlowAge.isOld(it.at, now) }
+        return fresh to (fresh == null && (best != null || text == null))
     }
 
     /** 지도 층: 화면 (남, 서, 북, 동) 에 걸친 칸의 소통 선. 너무 넓게 보면 빈 목록 */
     suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
-        if (n - s > MAX_SPAN * 1.6 || e - w > MAX_SPAN * 2) return emptyList()
+        if (n - s > MAX_SPAN * 1.6 || e - w > MAX_SPAN * 2) { late = false; return emptyList() }
         val keys = tilesIn(s, w, n, e, tileIndex())
-        if (keys.isEmpty()) return emptyList()
+        if (keys.isEmpty()) { late = false; return emptyList() }
         val perTile = coroutineScope { keys.map { k -> async { tileLinks(k) to tileSpeeds(k) } }.awaitAll() }
+        late = perTile.any { (ls, sp) -> ls.isNotEmpty() && sp.second }
         return withContext(Dispatchers.Default) {
-            perTile.flatMap { (ls, sp) ->
+            perTile.flatMap { (ls, got) ->
+                val sp = got.first?.map.orEmpty()
                 segments(ls, sp).map { (g, pts, l) ->
                     val mid = pts[pts.size / 2]
                     val kmh = sp[l.id]
@@ -188,6 +204,7 @@ object RoadFlow {
                         mid.lat, mid.lng,
                         path = pts,
                         sideHave = SIDE_HAVE_M,
+                        at = got.first?.at,
                     )
                 }
             }

@@ -164,6 +164,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -396,6 +397,12 @@ fun MapScreen(
         }
     }
 
+    // 도로 소통: 화면이 보이는 동안 1분마다 새로 받고 오래된 색은 지움 (예전엔 지도를 움직일 때만 받음)
+    val flowOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(flowOwner) {
+        flowOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { vm.tickFlow(); delay(61_000) } }
+    }
+
     BoxWithConstraints(Modifier.fillMaxSize()) {
       val sheet = remember(constraints.maxHeight) { Sheet(sheetFrac, constraints.maxHeight.toFloat()) }
       CompositionLocalProvider(LocalSheet provides sheet) {
@@ -457,11 +464,23 @@ fun MapScreen(
             }
             // 나침반은 이 버튼들 바로 밑에 오게 지도에 위치를 알려 줌
             val density = androidx.compose.ui.platform.LocalDensity.current
-            mapButtons(
-                Modifier
-                    .align(Alignment.End)
-                    .onGloballyPositioned { c -> osm.setCompassTop(c.boundsInRoot().bottom + with(density) { 8.dp.toPx() }) },
-            )
+            // 도로 소통이 오래돼 색을 지웠을 때 안내 (웹 지도 .flowlate 와 같은 말): 단추 왼쪽 (단추 밑은 아래 패널에 가려짐)
+            val flowLate by vm.flowLate.collectAsStateWithLifecycle()
+            Box(Modifier.fillMaxWidth()) {
+                if (flowLate) Surface(
+                    Modifier.align(Alignment.TopStart).padding(top = 6.dp, end = 60.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 2.dp,
+                ) {
+                    Text("교통정보가 늦어지고 있어요", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                }
+                mapButtons(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .onGloballyPositioned { c -> osm.setCompassTop(c.boundsInRoot().bottom + with(density) { 8.dp.toPx() }) },
+                )
+            }
             // 지도를 아예 못 띄울 때의 안내만 보임 (부가 기능의 경고·'확대하면 …' 안내는 지움)
             mapFailure?.let { Banner(it) { vm.mapFailure.value = null } }
             // 숨은 조작(지도 길게 누르기)은 처음 한 번만 짧게 알려 줌

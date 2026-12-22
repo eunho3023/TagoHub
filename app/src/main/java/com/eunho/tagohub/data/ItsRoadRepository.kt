@@ -22,6 +22,8 @@ data class ItsRoadFeature(
     val path: List<LatLng>? = null,
     /** 한 방향 도로 소통 선: 자료가 이미 길 가운데에서 벌어진 m (그릴 때 PathMath.flowSide 로 비킴). null 이면 비키지 않음 */
     val sideHave: Double? = null,
+    /** 실시간 소통을 측정한 때 (ms). 오래되면 지도에서 뺌 ([FlowAge]). null 이면 시각과 상관없는 자료 */
+    val at: Long? = null,
 )
 
 data class ItsTrafficRow(
@@ -324,7 +326,7 @@ class ItsRoadRepository(
             HighwayFlow.features(south, west, north, east).takeIf { it.isNotEmpty() }?.let { return it }
             return ExMapLayers.flowIn(doubleArrayOf(south, west, north, east)).filter { f ->
                 f.path?.any { it.lat in south..north && it.lng in west..east } ?: (f.lat in south..north && f.lng in west..east)
-            }
+            }.also { fs -> if (fs.any { it.at != null && !FlowAge.isOld(it.at) }) HighwayFlow.late = false }
         }
         if (layer in ExMapLayers.IDS) {
             return ExMapLayers.features(layer).filter { it.lat in south..north && it.lng in west..east }

@@ -332,6 +332,9 @@ textarea:focus { border-color: var(--primary); }
 .trafficbtn { top: 62px; }
 /* 지도 위 분류 단추 줄 (chips.js): 확대 단추와 내 위치 단추 사이, 넘치면 옆으로 밀어 봄 */
 .chipbar { position: absolute; left: 54px; right: 62px; top: 10px; z-index: 640; pointer-events: none; }
+/* 소통 자료가 늦을 때 안내 (topis.js): 분류 단추 줄 바로 밑, 레이어 단추 왼쪽 */
+.flowlate { position: absolute; right: 66px; top: 58px; z-index: 630; pointer-events: none; padding: 6px 14px; border-radius: 16px; background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; box-shadow: 0 1px 4px rgba(0,0,0,.25); white-space: nowrap; }
+.flowlate[hidden] { display: none; }
 .chiprow { display: flex; gap: 6px; padding: 2px; }
 .chipscroll { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; padding: 2px 0 4px; }
 .chipscroll::-webkit-scrollbar { display: none; }
@@ -590,6 +593,7 @@ small.live { color: #1E9E5A; font-weight: 600; }
 [data-theme="dark"] .homemap .bigsearch { background: #2A2A2D; }
 /* 지도 위 단추들: 떠 있는 검색창 아래로 */
 .homemap .home-map .leaflet-top, .homemap .home-map .locbtn, .homemap .home-map .chipbar { top: calc(70px + var(--newsh, 0px) + env(safe-area-inset-top)); }
+.homemap .home-map .flowlate { top: calc(118px + var(--newsh, 0px) + env(safe-area-inset-top)); }
 .homemap .home-map .trafficbtn, .homemap .home-map .layermenu { top: calc(122px + var(--newsh, 0px) + env(safe-area-inset-top)); }
 .homemap .home-map .leaflet-bottom { bottom: 180px; }
 .homemap .locbtn { border: 0; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }

@@ -138,6 +138,24 @@ export const exflowNow = () => getJson("w/ex/flow");
 // 서버 /w/ex/flow 가 {t, s: {링크 번호: 시속}, src: "its"} 를 주면, 고속국도·도시고속 링크 모양(data/files/ex_links.json,
 // pipeline/build_ex_links.py)에 속도 색을 칠함. 링크는 한 방향씩이라 상·하행이 따로 그려짐.
 
+// ── 오래된 소통 지우기 (2026-12-22 사용자 "오래된 교통정보 지우기", 앱 data/FlowAge.kt 와 같게) ──
+/** 측정한 지 이보다 오래된 소통은 색을 칠하지 않음 (평소 3~8분 늦게 옴) */
+export const FLOW_OLD_MS = 20 * 60000;
+/** 측정 시각 "202612220925"(한국 시각) → ms. 모양이 다르면 null */
+export function flowTime(t) {
+  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(String(t || ""));
+  return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4] - 9, +m[5]) : null;
+}
+/** 아직 보여 줄 만한 소통인지. 측정 시각이 없으면 받은 때([got])로 */
+export const flowFresh = (t, got, now = Date.now()) => now - (flowTime(t) ?? got ?? 0) < FLOW_OLD_MS;
+/** 고속도로 답 {t, s, v, vt} 에서 오래된 쪽을 뺀 것 {s, v} (둘 다 오래됐으면 null). s 가 없는 답은 t 가 도로공사 시각 */
+export function freshHighway(ex, got, now = Date.now()) {
+  if (!ex) return null;
+  const s = ex.s && flowFresh(ex.t, got, now) ? ex.s : null;
+  const v = ex.v && flowFresh(ex.s ? ex.vt : ex.t, got, now) ? ex.v : null;
+  return s || v ? { s, v } : null;
+}
+
 /** 시속 → 등급 (서버 exFlowGrade 와 같은 기준: 70 이상 원활, 40 이상 서행, 그 밑 정체) */
 export const speedGrade = (v) => (!(v > 0) ? 0 : v >= 70 ? 1 : v >= 40 ? 2 : 3);
 /**
