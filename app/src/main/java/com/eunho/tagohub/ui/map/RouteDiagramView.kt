@@ -212,7 +212,9 @@ private fun DiagramCanvas(
     val pickColor = MaterialTheme.colorScheme.primary
     // 고치는 중에는 아래로 한 줄 더 (정류장을 새 줄로 옮길 수 있게)
     val rows = ((cells.maxOfOrNull { it.y } ?: 0f).toInt() + 1) + (if (editing) 1 else 0)
-    val rowH = 92.dp
+    // 큰 글씨면 줄 사이를 벌려 정류장 이름이 아랫줄과 겹치지 않게
+    val bigText = density.fontScale >= com.eunho.tagohub.ui.common.BIG_TEXT_SCALE
+    val rowH = if (bigText) 92.dp * (1f + (density.fontScale - 1f) * 0.6f) else 92.dp
     val rhPx = with(density) { rowH.toPx() }
     val animated = busMotions.any { it.animated }
     // 동적 Canvas 만 이 값을 읽는다 (화면 전체 재구성 없이 버스 레이어만 무효화)
@@ -303,7 +305,7 @@ private fun DiagramCanvas(
                             s.name,
                             TextStyle(fontSize = 11.sp, color = ink),
                             overflow = TextOverflow.Ellipsis,
-                            maxLines = 2,
+                            maxLines = if (bigText) 3 else 2,
                             constraints = Constraints(maxWidth = (widthPx / PER_ROW * 0.9f).toInt().coerceAtLeast(1)),
                         )
                     }
@@ -314,7 +316,7 @@ private fun DiagramCanvas(
                 if (endLabels.size == 2) {
                     listOf(0 to 0, pts.lastIndex to 1).forEach { (i, k) ->
                         val t = endLabels[k]
-                        drawText(t, topLeft = Offset(pts[i].x - t.size.width / 2f, pts[i].y - 24.dp.toPx()))
+                        drawText(t, topLeft = Offset(pts[i].x - t.size.width / 2f, pts[i].y - 10.dp.toPx() - t.size.height))
                     }
                 }
             }

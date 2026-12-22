@@ -56,7 +56,7 @@ internal fun FreeDriveOverlay(vm: MapViewModel, modifier: Modifier = Modifier) {
         vm.followMe(s.lat, s.lng, s.speedKmh, s.heading)
     }
 
-    Column(modifier.fillMaxSize()) {
+    com.eunho.tagohub.ui.common.DriveTextScale { Column(modifier.fillMaxSize()) {
         // 위: 앞쪽 알림
         Column(
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 12.dp, end = 12.dp, top = 12.dp),
@@ -73,17 +73,19 @@ internal fun FreeDriveOverlay(vm: MapViewModel, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.weight(1f))
         // 아래: 속도 + 방향 + 종료
-        Row(
+        // 한 줄에 안 들어가면(큰 글씨) 속도 아래에 방향·종료 칸
+        androidx.compose.foundation.layout.FlowRow(
             Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
         ) {
             // 앞 단속카메라 제한속도가 있으면 그것, 없으면 지금 도로의 제한속도
             SpeedGauge(
                 speedKmh = snap?.speedKmh ?: 0,
                 limitKmh = snap?.zones?.firstOrNull { it.zone.kind.isCamera }?.zone?.limitKmh ?: snap?.roadLimitKmh,
                 lanes = snap?.lanes ?: 0,
+                modifier = Modifier.align(Alignment.Bottom),
             )
-            Spacer(Modifier.weight(1f))
             Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -101,7 +103,7 @@ internal fun FreeDriveOverlay(vm: MapViewModel, modifier: Modifier = Modifier) {
                 }
             }
         }
-    }
+    } }
 }
 
 @Composable

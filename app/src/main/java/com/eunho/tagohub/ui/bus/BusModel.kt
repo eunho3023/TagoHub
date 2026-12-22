@@ -80,7 +80,8 @@ internal fun hideDuplicateNumbers(rows: List<StopRouteRow>): List<StopRouteRow> 
 internal fun staleBusNote(at: LocalTime?, now: LocalTime, hasBuses: Boolean): String? {
     if (at == null || !hasBuses) return null
     val sec = Math.floorMod(java.time.Duration.between(at, now).seconds, 86_400L)
-    if (sec < STALE_BUS_SEC) return null
+    // 화면 시계는 10초마다 바뀌어 방금 받은 시각이 시계보다 몇 초 앞설 수 있음 → 하루 전 자료로 잘못 셌음 (2026-12-22)
+    if (sec < STALE_BUS_SEC || sec > 86_400L - STALE_BUS_SEC) return null
     val min = sec / 60
     return if (min >= 10) "연결이 불안정해요 · 10분 넘게 새 위치를 못 받았어요" else "연결이 불안정해요 · ${min}분 전에 받은 위치예요 (다시 받는 중)"
 }

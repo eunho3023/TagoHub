@@ -12,6 +12,9 @@ class StaleBusNoteTest {
     @Test
     fun freshOrNothingShowsNoNote() {
         assertNull(staleBusNote(now.minusSeconds(30), now, hasBuses = true))
+        // 방금 받은 시각이 10초마다 바뀌는 화면 시계보다 앞섬
+        assertNull(staleBusNote(now.plusSeconds(8), now, hasBuses = true))
+        assertNull(staleBusNote(LocalTime.of(0, 0, 3), LocalTime.of(23, 59, 58), hasBuses = true))
         assertNull(staleBusNote(null, now, hasBuses = true))
         assertNull(staleBusNote(now.minusSeconds(300), now, hasBuses = false))
     }
