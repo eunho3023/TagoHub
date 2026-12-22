@@ -13,6 +13,9 @@ const TWIN_M = 25;               // 가장 가까운 길보다 이만큼 안이�
 const NEAR_M = 15000, MID_M = 80000;
 /** 제한속도에 곱하는 값 (등급 101 고속국도 … 107 시군도): 신호·교차로·평소 흐름을 어림 */
 const FACTOR = { 1: 0.88, 2: 0.78, 3: 0.72, 4: 0.55, 5: 0.68, 6: 0.68, 7: 0.5 };
+/** 무료도로 길찾기에서 유료 링크 하나에 더 치는 값(초): 막지 않고 크게 피함 (영종도처럼 유료 다리뿐인 곳도 길은 나오게).
+ *  요금소 링크는 수십 m 라 곱하기로는 모자라서 더함 */
+const TOLL_ADD = 1800;
 const RAMP = 0.65;               // 나들목 연결로
 const TOP_MPS = 120 * 0.88 / 3.6;
 const KY = 111000;
@@ -21,7 +24,7 @@ const kx = (lat) => 111000 * Math.cos((lat * Math.PI) / 180);
 export const dist = (a, b) => Math.hypot((a[0] - b[0]) * KY, (a[1] - b[1]) * kx((a[0] + b[0]) / 2));
 const lineLen = (pts) => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
 
-/** 칸 파일 → { names, nodes: Map(id → [위도, 경도]), links: [{a, b, spd, rank, ramp, name, pts}], turns: [{a, v, b, kind}] } */
+/** 칸 파일 → { names, nodes: Map(id → [위도, 경도]), links: [{a, b, spd, rank, ramp, toll, name, pts}], turns: [{a, v, b, kind}] } */
 export function decodeTile(buf) {
   const b = new Uint8Array(buf);
   const empty = { nodes: new Map(), links: [], turns: [] };
@@ -45,7 +48,7 @@ export function decodeTile(buf) {
     const pts = [[y / 1e5, x / 1e5]];
     for (let i = 0; i < cnt; i++) { y += zz(); x += zz(); pts.push([y / 1e5, x / 1e5]); }
     pts.push([at[bb][0] / 1e5, at[bb][1] / 1e5]);
-    links.push({ a: ids[a], b: ids[bb], spd, rank: info & 7, ramp: !!(info & 8), name: nm ? names[nm - 1] : "", pts });
+    links.push({ a: ids[a], b: ids[bb], spd, rank: info & 7, ramp: !!(info & 8), toll: info & 32 ? !!(info & 16) : null, name: nm ? names[nm - 1] : "", pts });
   }
   const turns = [];
   for (let k = u32(); k > 0; k--) { const a = uv(), v = uv(), c = uv(); turns.push({ a: ids[a], v: ids[v], b: ids[c], kind: b[o++] }); }
@@ -137,13 +140,15 @@ function snap(g, p) {
 
 /**
  * 그래프에서 a → b 가장 빠른 길 → { pts, m, sec, guides, gaps } 또는 null.
- * 링크 단위로 찾음(들어온 링크에 따라 회전 제한이 다르므로). opt: "recommend"(기본) | "shortest" | "nomotorway"(고속국도 빼기)
+ * 링크 단위로 찾음(들어온 링크에 따라 회전 제한이 다르므로). opt: "recommend"(기본) | "shortest" | "nomotorway"(고속국도 빼기) | "notoll"(유료 구간 피하기).
+ * 답의 toll: 유료 구간을 지나면 true, 안 지나면 false, 유료 여부가 없는 옛 조각이면 null
  */
 export function route(g, a, b, opt = "recommend") {
   const sa = snap(g, a), sb = snap(g, b);
   if (!sa.length || !sb.length) return null;
   const L = g.links, N = L.length, GOAL = N;
-  const cost = L.map((l) => linkCost(l, l.len, opt));
+  const real = L.map((l) => linkCost(l, l.len, opt));
+  const cost = opt === "notoll" ? L.map((l, i) => real[i] + (l.toll ? TOLL_ADD : 0)) : real;
   const usable = (l) => !(opt === "nomotorway" && l.rank === 1);
   const goalAt = new Map(sb.map((s) => [s.li, s]));
   const gs = new Float64Array(N + 1).fill(Infinity), prev = new Int32Array(N + 1).fill(-1), done = new Uint8Array(N + 1);
@@ -226,14 +231,17 @@ export function route(g, a, b, opt = "recommend") {
   const pts = [], parts = [];
   for (const c of chain) {
     const pp = piece(L[c.li], c.from, c.to);
-    parts.push({ l: L[c.li], pts: pp, m: Math.max(0, c.to - c.from), sec: cost[c.li] * (Math.max(0, c.to - c.from) / Math.max(1, L[c.li].len)) });
+    const share = Math.max(0, c.to - c.from) / Math.max(1, L[c.li].len);
+    // over: 유료 구간을 피하려고 더 친 만큼 (걸리는 시간에서 뺌)
+    parts.push({ l: L[c.li], pts: pp, m: Math.max(0, c.to - c.from), sec: real[c.li] * share, over: (cost[c.li] - real[c.li]) * share });
     for (const p of pp) { const q = pts[pts.length - 1]; if (!q || q[0] !== p[0] || q[1] !== p[1]) pts.push(p); }
   }
   if (pts.length < 2) return null;
   const m = parts.reduce((x, p) => x + p.m, 0) + s0.d + e0.d;
-  const sec = opt === "shortest" ? parts.reduce((x, p) => x + linkCost(p.l, p.m, "recommend"), 0) : gs[GOAL];
+  const sec = opt === "shortest" ? parts.reduce((x, p) => x + linkCost(p.l, p.m, "recommend"), 0) : gs[GOAL] - parts.reduce((x, p) => x + p.over, 0);
+  const toll = parts.some((p) => p.l.toll) ? true : parts.some((p) => p.l.toll == null) ? null : false;
   const gaps = [[a, pts[0]], [pts[pts.length - 1], b]].filter(([p, q]) => dist(p, q) >= 1);
-  return { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps };
+  return { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll };
 }
 
 /** 이어지는 같은 이름 길을 묶은 구간 [{name, m, sec, pts}] (앱 DriveRoad 와 같은 꼴) */

@@ -186,6 +186,8 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .shops { margin-top: 6px; font-size: 13px; }
 /* 장소 카드의 "(지번) … · (우) …" 줄 */
 .side-card small.lot { margin-top: 2px; font-size: 12px; }
+/* 고른 곳이 휴게소일 때 주유 가격 등 (app.js) */
+.side-card .restin { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
 .shops summary { cursor: pointer; color: var(--primary); font-weight: 600; }
 .shops .shopfl { display: flex; gap: 8px; padding: 3px 0; border-top: 1px solid var(--line); }
 .shops .shopfl b { flex: 0 0 72px; font-size: 12px; }

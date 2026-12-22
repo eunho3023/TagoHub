@@ -688,6 +688,7 @@ internal fun DriveRoutePanel(
                 val toll = if (on) plan.tollWon else alt?.tollWon
                 val taxi = if (on) plan.taxiWon else alt?.taxiWon
                 val pub = (if (on) plan.drive?.publicData else alt?.publicData) == true
+                val tollRoad = if (on) plan.drive?.tollRoad else alt?.tollRoad
                 val ink = if (on) Color.White else MaterialTheme.colorScheme.onSurface
                 val sub = if (on) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                 Surface(
@@ -704,8 +705,8 @@ internal fun DriveRoutePanel(
                         if (meters != null) {
                             val fare = buildList {
                                 add(NavText.short(meters.toDouble()))
-                                // 공공 자료 길은 통행료를 모름 ("없음"이라고 하면 틀릴 수 있음)
-                                add(if (toll != null && toll > 0) "통행료 ${"%,d".format(toll)}원" else if (pub) "통행료 정보 없음" else "통행료 없음")
+                                // 공공 자료 길은 요금이 얼마인지는 모르고, 유료 구간을 지나는지만 앎 (CarRouter)
+                                add(if (toll != null && toll > 0) "통행료 ${"%,d".format(toll)}원" else if (pub) com.eunho.tagohub.data.CarRouter.tollText(tollRoad) else "통행료 없음")
                                 taxi?.takeIf { it > 0 }?.let { add("택시 ${"%,d".format(it)}원") }
                             }
                             Text(fare.joinToString(" · "), fontSize = 12.sp, color = sub, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))

@@ -253,6 +253,8 @@ data class KakaoDriveRoute(
     val roads: List<DriveRoad> = emptyList(),
     /** 공공 표준노드링크(CarRouter)로 찾은 길이면 true: 통행료·택시 요금 없음, 시간은 제한속도로 어림 */
     val publicData: Boolean = false,
+    /** 공공 자료 길이 통행료 내는 구간을 지나는지 (모르면 null) */
+    val tollRoad: Boolean? = null,
 )
 
 object KakaoDrive {

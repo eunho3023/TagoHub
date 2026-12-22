@@ -53,6 +53,32 @@ fun ShopFloorList(shops: List<PublicGeo.Shop>) {
     }
 }
 
+/** 장소 카드: 누른 자리가 고속도로 휴게소면 주유 가격·편의시설·입점 매장·메뉴 (휴게소 층의 상세와 같은 자료). 아니면 아무것도 안 그림 */
+@Composable
+fun PlaceRestArea(lat: Double, lng: Double, name: String) {
+    val repo = remember { com.eunho.tagohub.data.ExRestRepository() }
+    val rest by produceState<ItsRoadFeature?>(null, lat, lng, name) {
+        value = runCatching { com.eunho.tagohub.data.ExMapLayers.features(com.eunho.tagohub.data.ExMapLayers.REST) }.getOrNull()?.let { com.eunho.tagohub.data.ExRestParser.near(it, lat, lng, name) }
+    }
+    val r = rest ?: return
+    val lines by produceState<List<Pair<String, String>>?>(null, r.id) {
+        value = runCatching { com.eunho.tagohub.data.ExRestParser.lines(repo.detail(r.id.substringAfter(':'), r.title)) }.getOrDefault(emptyList())
+    }
+    Column(Modifier.padding(top = 4.dp, end = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(r.title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+        when {
+            lines == null -> Text("주유 가격·편의시설을 불러오는 중...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            lines!!.isEmpty() -> Text("자세한 정보가 없어요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> lines!!.forEach { (k, v) ->
+                Row {
+                    Text(k, Modifier.width(76.dp), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text(v, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
 /** 장소 카드: 누른 자리 60m 안 전동휠체어 충전기·자동차 정비소 (지도 층 대신, data/Amenity.kt CARD, 2026-12-20 사용자). 없으면 아무것도 안 그림 */
 @Composable
 fun PlaceNearAmenity(lat: Double, lng: Double) {

@@ -15,12 +15,14 @@
   "CR1"
   이름 수 u32, 이름마다 [바이트 수 varint, UTF-8]
   노드 수 u32, 노드마다 [NODE_ID 앞 노드와 차이 varint, 위도·경도 1e-5° 앞 노드와 차이 zigzag varint (첫 노드는 0 에서)]
-  링크 수 u32, 링크마다 [시작 노드 varint, 끝 노드 varint, 제한속도 km/h u8, 정보 u8 (아래 3비트 ROAD_RANK-100, 8 = 연결로),
+  링크 수 u32, 링크마다 [시작 노드 varint, 끝 노드 varint, 제한속도 km/h u8, 정보 u8 (아래 3비트 ROAD_RANK-100, 8 = 연결로, 16 = 통행료를 내는 구간, 32 = 유료 여부를 아는 자료),
                           이름 번호+1 varint (0 = 이름 없음), 가운데 점 수 varint, 가운데 점 (앞 점과 차이 zigzag varint, 첫 점은 시작 노드에서)]
   회전 수 u32, 회전마다 [들어오는 링크의 시작 노드, 교차 노드, 나가는 링크의 끝 노드 (모두 varint 노드 번호), 종류 u8 (0 금지, 1 유턴 허용)]
   회전은 두 링크가 모두 그 층에 있을 때만, 교차 노드가 있는 칸에 넣음.
 
-  python pipeline/build_car_tiles.py --nodelink <NODELINKDATA.zip> --out <폴더>
+  유료 구간은 표준노드링크에 없어서 요금소 위치로 찾음 (car_tolls.py). 16·32 를 모르는 예전 앱은 그냥 지나침.
+
+  python pipeline/build_car_tiles.py --nodelink <NODELINKDATA.zip> --ngi <연속수치지도 폴더 (N3P_C0540000 요금징수소)> --out <폴더>
 """
 import argparse
 import collections
@@ -34,6 +36,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_incheon_shapes as ic  # noqa: E402
+import car_tolls  # noqa: E402
 from build_walk_tiles import simplify, _uv, _zz  # noqa: E402
 
 MAGIC = b"CR1"
@@ -95,6 +98,8 @@ def read_links(zpath):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodelink", required=True)
+    ap.add_argument("--ngi", required=True)
+    ap.add_argument("--ex", default=str(pathlib.Path(__file__).resolve().parent.parent / "server/tago-proxy/public/data/files/ex_places.json"))
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     t0 = time.time()
@@ -116,6 +121,12 @@ def main():
         geo[lid] = pts
         if i % 200000 == 0:
             print(f"  좌표 {i:,}/{len(links):,} ({time.time() - t0:.0f}초)", flush=True)
+
+    ngi, ex = car_tolls.read_ngi(a.ngi), car_tolls.read_ex(a.ex)
+    if len(ngi) < 400 or len(ex) < 300:
+        sys.exit(f"요금소가 너무 적음 (연속수치지도 {len(ngi)} · 도로공사 {len(ex)}): 유료 구간을 무료로 알릴 수 있어 멈춤")
+    tolls, lost = car_tolls.find_tolls(links, geo, car_tolls.read_node_names(a.nodelink), ngi + ex)
+    print(f"유료 링크 {len(tolls):,} · 길에 못 붙인 요금소 {len(lost)} {lost} ({time.time() - t0:.0f}초)", flush=True)
 
     out = pathlib.Path(a.out)
     for li, (deg, ranks, tol) in enumerate(LAYERS):
@@ -161,7 +172,8 @@ def main():
                     name_ix[name] = len(names); names.append(name)
                 _uv(nix[fn], lbody); _uv(nix[tn], lbody)
                 lbody.append(spd)
-                lbody.append((int(rank) - 100 if rank.isdigit() and 101 <= int(rank) <= 107 else 7) | (8 if conn else 0))
+                lbody.append((int(rank) - 100 if rank.isdigit() and 101 <= int(rank) <= 107 else 7) | (8 if conn else 0)
+                             | (16 if lid in tolls else 0) | 32)
                 _uv(name_ix[name] + 1 if name else 0, lbody)
                 mid = pts[1:-1]
                 _uv(len(mid), lbody)

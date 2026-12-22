@@ -1136,6 +1136,8 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.Work) }) { Text("회사로 저장") }
                 TextButton(onClick = { vm.saveHomeWork(com.eunho.tagohub.data.SavedKind.School) }) { Text("학교로 저장") }
             }
+            // 휴게소면 주유 가격·편의시설·메뉴
+            PlaceRestArea(p.lat, p.lng, p.name)
             // 둘레 전동휠체어 충전기·자동차 정비소 (층 대신 카드에)
             PlaceNearAmenity(p.lat, p.lng)
             // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
