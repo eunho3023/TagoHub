@@ -1,8 +1,8 @@
 # 보안 정책 (2026-12-22). 화면에 나쁜 코드가 끼어들어도 돌지 못하게(script-src), 정보를 다른 곳으로 못 보내게(connect-src),
 # 다른 사이트가 타볼까를 자기 화면에 끼워 속이지 못하게(frame-ancestors). HTML 안의 <script>코드</script>·onclick="" 은 막히므로 쓰지 않음.
-# 밖의 것: hls.js(CCTV 재생)·ktict.co.kr(CCTV 영상, 8082 포트로 넘어감)·dapi.kakao.com·t1.daumcdn.net(관리자 지도 고치기의 카카오 지도)·깃허브(공지 예비)
+# 밖의 것: hls.js(CCTV 재생)·ktict.co.kr(CCTV 영상, 8082 포트로 넘어감)·dapi.kakao.com·t1.daumcdn.net·t1.kakaocdn.net(관리자 지도 고치기의 카카오 지도)·깃허브(공지 예비)
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/hls.js/ https://dapi.kakao.com https://t1.daumcdn.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.ktict.co.kr:* https://raw.githubusercontent.com; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/hls.js/ https://dapi.kakao.com https://t1.daumcdn.net https://t1.kakaocdn.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.ktict.co.kr:* https://raw.githubusercontent.com; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   X-Content-Type-Options: nosniff
