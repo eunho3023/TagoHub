@@ -6,12 +6,22 @@
 let pending = 0, lastFlush = 0, ready = false;
 export const D1_DAILY_READS = 5_000_000;
 
+// 쓴 줄 수도 셈 (2026-12-23). 하루 무료 한도 10만 줄을 넘기자 중계 주소가 안 적혀, 켜져 있는 중계를 9시간 동안 못 썼음
+// (버스 위치를 한 번 볼 때마다 운행 기록·노선 모양·관심도가 20~40줄). 부가 기록은 WRITE_ROOM 까지만 쓰고 나머지는 중계·로그인·연동 몫으로 남김
+export const D1_DAILY_WRITES = 100_000, WRITE_ROOM = 60_000;
+let wPending = 0, wDay = "", wTotal = 0;
+export const writeKey = (now = Date.now()) => "d1write:" + new Date(now).toISOString().slice(0, 10);
+/** 운행 기록·노선 모양처럼 없어도 되는 기록을 더 써도 되는지 (다른 서버가 쓴 것은 1분마다 셈을 더할 때 앎) */
+export function roomToWrite(now = Date.now()) { return (wDay === writeKey(now) ? wTotal : 0) + wPending < WRITE_ROOM; }
+
 /** 오늘(UTC) 열쇠 */
 export const readKey = (now = Date.now()) => "d1read:" + new Date(now).toISOString().slice(0, 10);
 
 function add(meta) {
   const n = meta && Number(meta.rows_read);
   if (n > 0) pending += n;
+  const w = meta && Number(meta.rows_written);
+  if (w > 0) wPending += w;
 }
 
 function wrapStmt(s) {
@@ -51,10 +61,10 @@ export function countingDb(db) {
 
 /** 쌓인 줄 수를 D1 에 더함 (1분에 한 번 또는 5만 줄 넘으면). 실패해도 조용히 */
 export async function flushReads(db, now = Date.now()) {
-  if (!db || pending < 1) return 0;
-  if (now - lastFlush < 60000 && pending < 50000) return 0;
-  const n = pending;
-  pending = 0;
+  if (!db || (pending < 1 && wPending < 1)) return 0;
+  if (now - lastFlush < 60000 && pending < 50000 && wPending < 2000) return 0;
+  const n = pending, w = wPending + 2;   // 세는 줄 두 개도 쓰기
+  pending = 0; wPending = 0;
   lastFlush = now;
   const raw = db.__raw || db;
   try {
@@ -63,10 +73,17 @@ export async function flushReads(db, now = Date.now()) {
       ready = true;
     }
     await raw.prepare("INSERT INTO poll_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v").bind(readKey(now), n).run();
+    const key = writeKey(now);
+    const row = await raw.prepare("INSERT INTO poll_meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = v + excluded.v RETURNING v").bind(key, w).first();
+    wDay = key; wTotal = Number(row && row.v) || w;
     return n;
-  } catch (_) { return 0; }
+  } catch (e) {
+    // 이미 한도를 넘겨 막혔으면 오늘은 부가 기록을 쓰지 않음
+    if (/daily row write limit/i.test(String(e && e.message))) { wDay = writeKey(now); wTotal = D1_DAILY_WRITES; }
+    return 0;
+  }
 }
 
 /** 시험용 */
-export function _resetCount() { pending = 0; lastFlush = 0; ready = false; }
+export function _resetCount() { pending = 0; lastFlush = 0; ready = false; wPending = 0; wDay = ""; wTotal = 0; }
 export const _pending = () => pending;

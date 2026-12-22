@@ -266,6 +266,8 @@ export function stopScreen(root, p) {
     else if (live.state === "failed") status = downNote ? downNote + ". 받는 대로 저절로 보여 드려요." : "실시간 도착을 받지 못했어요. " + tryLater();
     else if (live.partial && downNote) status = downNote + ". 일부 도착이 빠졌을 수 있어요.";
     else if (!rows.length) status = "이 정류장에 서는 버스 정보가 없어요";
+    // 일부를 못 받고 비었으면 버스가 없는 것인지 모름 (2026-12-23 출근 시간에 "버스가 없어요"로 보였음)
+    else if (!arr.length && live.partial) status = "실시간 도착을 받지 못했어요. 아래는 시간표예요. " + tryLater();
     else if (!arr.length) status = "지금 도착 예정인 버스가 없어요";
     const loading = !both ? "불러오는 중" : !live ? "받는 중" : live.state === "retry" ? "다시 받는 중" : "";
     const sub = [city, stop.no ? "정류장 번호 " + stop.no : null, toward ? toward + " 방면" : null].filter(Boolean).join(" · ");

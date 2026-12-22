@@ -117,7 +117,7 @@ async function work() {
       return;
     }
   } catch (e) {
-    status.error = e instanceof TypeError ? Account.NET : String(e.message || e);
+    status.error = e instanceof TypeError ? Account.NET : /^HTTP/.test(e.message) ? "지금은 맞출 수 없어요. 잠시 뒤 저절로 다시 해요" : String(e.message || e);
   } finally { status.busy = false; notify(); }
 }
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { countingDb, flushReads, readKey, _resetCount, _pending } from "../src/d1count.js";
+import { countingDb, flushReads, readKey, writeKey, roomToWrite, _resetCount, _pending } from "../src/d1count.js";
 import { extraChecks } from "../src/health.js";
 
 /** D1 흉내: 질의마다 meta.rows_read 를 줌, poll_meta 쓰기는 기억 */
@@ -45,5 +45,39 @@ test("/w/health: 오늘 D1 읽기 줄 (80% 넘으면 고장)", async () => {
   assert.equal(row.ok, true); assert.match(row.msg, /^120만 줄 · 하루 한도 500만의 24%/);
   raw.meta.set(readKey(now), 4_300_000);
   row = (await extraChecks({ DB: raw }, now)).find((c) => c.name === "d1_reads");
+  assert.equal(row.ok, false);
+});
+
+test("쓴 줄: 6만을 넘으면 부가 기록을 멈추고, 날이 바뀌면(UTC) 다시 씀", async () => {
+  _resetCount();
+  const now = Date.UTC(2026, 11, 22, 12, 0);
+  let total = 59_000, fail = false;
+  const db = countingDb({
+    prepare: (sql) => { const st = { bind: (...a) => { st.a = a; return st; },
+      all: async () => ({ results: [], meta: { rows_read: 1 } }),
+      first: async () => { total += st.a[1]; return { v: total }; },
+      run: async () => { if (fail && /poll_meta \(k, v\)/.test(sql)) throw new Error("D1_ERROR: Your account has exceeded D1's free tier daily row write limit."); return { meta: { rows_read: 1, rows_written: 700 } }; } }; return st; },
+  });
+  await db.prepare("INSERT x").run();
+  assert.equal(roomToWrite(now), true);
+  await flushReads(db, now);                    // 다른 서버가 쓴 59,000 + 702
+  assert.equal(roomToWrite(now), true);
+  await db.prepare("INSERT x").run();
+  assert.equal(roomToWrite(now), false);
+  assert.equal(roomToWrite(now + 86400000), true);
+  assert.equal(writeKey(now), "d1write:2026-12-22");
+  _resetCount(); fail = true;                   // 벌써 막혔으면 오늘은 그만
+  await db.prepare("SELECT x").all();
+  await flushReads(db, now);
+  assert.equal(roomToWrite(now), false);
+});
+
+test("/w/health: 오늘 D1 쓰기 줄 (90% 넘으면 고장)", async () => {
+  const now = Date.UTC(2026, 11, 22, 3, 0), raw = fakeD1(0);
+  raw.meta.set(writeKey(now), 64_000);
+  let row = (await extraChecks({ DB: raw }, now)).find((c) => c.name === "d1_writes");
+  assert.equal(row.ok, true); assert.match(row.msg, /64% · 운행 기록 모으기는/);
+  raw.meta.set(writeKey(now), 95_000);
+  row = (await extraChecks({ DB: raw }, now)).find((c) => c.name === "d1_writes");
   assert.equal(row.ok, false);
 });

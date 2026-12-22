@@ -3,7 +3,7 @@
 //  GET /w/health → {at, now, checks: [{name, label, ok, msg, ms, at, lastOk, failSince}]} (웹 설정 화면 「자료 연결 상태」)
 // 키·토큰은 응답·기록에 넣지 않음.
 
-import { readKey, D1_DAILY_READS } from "./d1count.js";
+import { readKey, D1_DAILY_READS, writeKey, D1_DAILY_WRITES, WRITE_ROOM } from "./d1count.js";
 import { encodeKey, seoulArrivalUrl } from "./proxy.js";
 
 const DG = "https://apis.data.go.kr/";
@@ -293,6 +293,14 @@ export async function extraChecks(env, now = Date.now()) {
     const man = (x) => (x >= 10000 ? Math.round(x / 10000) + "만" : String(x));
     out.push({ name: "d1_reads", label: "서버 저장소 오늘 읽기 (D1)", ok, info: ok,
       msg: `${man(n)} 줄 · 하루 한도 500만의 ${pct}%` + (ok ? "" : " · 오전 9시에 풀릴 때까지 넘으면 노선 모양 저장·운행 기록이 멈춤"),
+      ms: null, at: now, lastOk: ok ? now : null, failSince: ok ? null : now });
+  }
+  // 오늘 쓴 줄: 6만을 넘으면 부가 기록을 멈춤(정상), 9만을 넘으면 중계 주소·로그인 저장이 막힐 수 있어 고장으로
+  const wrote = await env.DB.prepare("SELECT v FROM poll_meta WHERE k = ?").bind(writeKey(now)).first().catch(() => null);
+  if (wrote && wrote.v != null) {
+    const n = +wrote.v, pct = Math.round((n / D1_DAILY_WRITES) * 100), ok = n < D1_DAILY_WRITES * 0.9;
+    out.push({ name: "d1_writes", label: "서버 저장소 오늘 쓰기 (D1)", ok, info: ok,
+      msg: `하루 한도 10만 줄의 ${pct}%` + (!ok ? " · 넘으면 오전 9시까지 로그인·연동 저장이 멈춤" : n >= WRITE_ROOM ? " · 운행 기록 모으기는 오전 9시까지 쉼" : ""),
       ms: null, at: now, lastOk: ok ? now : null, failSince: ok ? null : now });
   }
   // 이번 주 노선 자료: 지난주보다 정류장 순서가 바뀐·새로 생긴·없어진 노선 (자료 갱신 build_data.route_changes → 웹 자료 manifest).

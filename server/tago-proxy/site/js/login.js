@@ -68,6 +68,8 @@ export function loginScreen(root, p) {
     try { await block(); } catch (e) { error = NET; }
     busy = false; draw();
   }
+  /** 로그인·가입한 뒤: 연동을 아직 안 켰으면 이 자리에서 물어보고(켜는 줄 몰라 폰 앱과 안 맞는 일이 없게, 2026-12-23), 켰으면 앞 화면으로 */
+  const joined = (msg) => { if (Sync.enabled()) done(msg); else info = msg; };
   const done = (msg) => { info = msg; history.length > 1 ? history.back() : go("settings"); };
 
   function body() {
@@ -101,8 +103,13 @@ export function loginScreen(root, p) {
           info = "계정과 저장한 데이터를 모두 지웠어요";
         }));
     }
-    if (current() && page === "login") {
-      return `<p class="authhint">${esc(current().username)} 아이디로 로그인했어요${current().dev ? " · 개발자" : ""}.</p>` +
+    if (current() && (page === "login" || page === "signup")) {
+      const who = `<p class="authhint">${esc(current().username)} 아이디로 로그인했어요${current().dev ? " · 개발자" : ""}.</p>`;
+      if (info && !Sync.enabled()) return who +
+        `<p class="authhint"><b>즐겨찾기를 폰 앱·다른 브라우저와 같게 맞출까요?</b><br>켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해요. 설정에서 언제든 끌 수 있어요.</p>` +
+        `<button class="btn authbtn" ${act(() => { Sync.enable(); done("즐겨찾기 연동을 켰어요"); })}>즐겨찾기 연동 켜기</button>` +
+        `<button class="link authlink" ${act(() => done(info))}>나중에 할게요</button>`;
+      return who +
         `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>` +
         `<button class="link authlink" ${act(() => doing(async () => { const m = await logout(); if (m) error = m; }))}>로그아웃</button>` +
         adminLink();
@@ -111,7 +118,7 @@ export function loginScreen(root, p) {
       return input("username", "아이디", "text", 'autocomplete="username" autocapitalize="none"') +
         input("password", "비밀번호", "password", 'autocomplete="current-password"') +
         `<label class="authcheck"><input type="checkbox" name="autoLogin" ${form.autoLogin ? "checked" : ""}> 자동 로그인</label>` +
-        submit("로그인", () => doing(async () => { setRemember(form.autoLogin); const m = await login(form.username, form.password); if (m) error = m; else done("로그인했어요"); })) +
+        submit("로그인", () => doing(async () => { setRemember(form.autoLogin); const m = await login(form.username, form.password); if (m) error = m; else joined("로그인했어요"); })) +
         `<div class="authlinks"><button class="link" ${act(() => go("login", "findid"))}>아이디 찾기</button><button class="link" ${act(() => go("login", "reset"))}>비밀번호 찾기</button><button class="link" ${act(() => go("login", "signup"))}>회원가입</button></div>` +
         adminLink();
     }
@@ -132,7 +139,7 @@ export function loginScreen(root, p) {
           if (u && (!idCheck || idCheck.u !== u)) idCheck = { u, free: await usernameFree(u) };
           if (u && idCheck.free === false) { error = "이미 쓰는 아이디예요"; return; }
           const m = await signUp({ ...form, email: signupEmail() });
-          if (m) error = m; else done("가입했어요. 환영해요!");
+          if (m) error = m; else joined("가입했어요. 환영해요!");
         }));
     }
     if (page === "findid") {
@@ -169,12 +176,14 @@ export function loginScreen(root, p) {
   }
 
   function draw() {
+    const failed = error;
     root.innerHTML = header(TITLES[page], null, { back: true }) +
       `<form class="authform" autocomplete="on"><h2 ${page === "login" ? act(tapTitle) : ""}>${TITLES[page]}</h2>` +
       (page === "login" && !current() ? `<p class="authsub">타볼까 아이디로 로그인해요. 폰 앱과 같은 아이디예요.</p>` : "") +
-      body() +
-      (info ? `<p class="authinfo">${esc(info)}</p>` : "") + (error ? `<p class="autherr">${esc(error)}</p>` : "") + `</form>`;
+      (info && current() ? `<p class="authinfo">${esc(info)}</p>` : "") + body() +
+      (info && !current() ? `<p class="authinfo">${esc(info)}</p>` : "") + (error ? `<p class="autherr">${esc(error)}</p>` : "") + `</form>`;
     const f = root.querySelector(".authform");
+    if (failed) f.lastElementChild.scrollIntoView({ block: "center" });   // 긴 회원가입 화면에서 오류 글이 아래 탭에 가렸음
     // 보안 정책(CSP)이 HTML 안의 onsubmit 을 막으므로 여기서 (안 막으면 비밀번호가 주소에 붙어 페이지가 다시 열림)
     f.addEventListener("submit", (e) => e.preventDefault());
     f.addEventListener("input", (e) => {
