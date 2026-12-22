@@ -335,6 +335,8 @@ async function leafletImpl() {
   // 손을 떼야 다시 그려져서, 노선 화면에서 지도를 누르고 움직이면 선이 사라졌다 나오는 것처럼 보였음 (2026-11-24)
   // tapHold: 폰·태블릿에서 꾹 누르면 contextmenu (출발·도착·경유 고르기). 안드로이드 크롬은 브라우저도 contextmenu 를 내서 fireCtx 가 한 번만 받음
   const map = L.map(el, { zoomControl: true, renderer: L.svg({ padding: 1 }), tapHold: true }).setView([START[0], START[1]], START_ZOOM);
+  // 넓은 화면에서 처음 열면 전국의 왼쪽 절반이 목록(440px) 뒤에 있었음 → 보이는 자리 가운데로 (2026-12-23)
+  if (START_ZOOM === 7 && el.closest("#side") && matchMedia("(min-width: 860px)").matches) map.panBy([-220, 0], { animate: false });
   const tiles = tileSet(L);
   let base = null, type = "normal";
   /** 지금 지도 종류·밝기에 맞는 그림 층 (브이월드 그림이 안 오면 OpenStreetMap 으로 바꿈) */
@@ -474,6 +476,9 @@ const ready = (async () => {
   if (mapType !== "normal") impl.setType(mapType);
   if (myPos) impl.me(myPos);
   if (pendingView) { const v = pendingView; pendingView = null; v(); }
+  // 지도보다 먼저 만든 층은 확대 정도를 몰라 아무것도 안 받음 → 지도가 생기면 한 번 알림
+  // (켜 둔 도로 소통이 새로 열면 지도를 옮길 때까지 안 나왔음, 2026-12-23)
+  idleCbs.forEach((f) => f());
   return impl;
 })();
 

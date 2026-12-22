@@ -5,6 +5,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import com.eunho.tagohub.core.Chosung
+import com.eunho.tagohub.core.CityPrefix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -56,14 +57,26 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
     fun search(q: String, limit: Int = 200): List<BusStop> {
         val k = q.replace(" ", "")
         if (k.isEmpty()) return emptyList()
-        return query(
+        val hit = query(
             """SELECT id, name, lat, lng, no, city FROM stops
                WHERE (replace(name, ' ', '') LIKE ? OR no = ?)$notHidden
                ORDER BY (replace(name, ' ', '') = ?) DESC, (no = ?) DESC, length(name), name
                LIMIT $limit""",
             arrayOf("%$k%", k, k, k),
         ) { it.toStop() }
+        return hit.ifEmpty { searchInCity(k, limit) }
     }
+
+    /** "대전시청" → 대전의 "시청" (이름 그대로는 하나도 없을 때만) */
+    private fun searchInCity(k: String, limit: Int): List<BusStop> =
+        CityPrefix.parts(k, cityCache).flatMap { (code, rest) ->
+            query(
+                """SELECT id, name, lat, lng, no, city FROM stops
+                   WHERE city = ? AND replace(name, ' ', '') LIKE ?$notHidden
+                   ORDER BY (replace(name, ' ', '') LIKE ?) DESC, length(name), name LIMIT $limit""",
+                arrayOf(code, "%$rest%", "$rest%"),
+            ) { it.toStop() }
+        }.take(limit)
 
     /** 공백을 뺀 정류장 이름 목록 (초성 검색용. 처음 한 번만 읽어 메모리에 둠) */
     private val distinctNames: List<String> by lazy {

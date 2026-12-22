@@ -38,3 +38,13 @@ test("노선 번호 검색: '-' 가 있으면 '-' 까지 맞아야 함 (3-1 → 
   assert.equal(routeMatch("3-1", "31"), 0);   // '-' 없이 쳐도 3-1 은 나옴
   assert.equal(routeMatch("310", "31"), 1);
 });
+
+test("앞에 지역 이름이 붙은 정류장 검색: 대전시청 → 대전의 시청 (앱 CityPrefixTest 와 같은 값)", async () => {
+  const { cityPrefix } = await import("../site/js/busdata.js");
+  const names = { 25: "대전광역시", 24: "광주광역시", 31250: "경기도 광주시", 37010: "경상북도 포항시" };
+  assert.deepEqual(cityPrefix("대전시청", names), [{ code: "25", rest: "시청" }]);
+  assert.deepEqual(cityPrefix("대전광역시청", names), [{ code: "25", rest: "시청" }]);
+  assert.deepEqual(cityPrefix("광주시청", names).map((x) => x.code), ["24", "31250"]);
+  assert.deepEqual(cityPrefix("대전역", names), []);
+  assert.deepEqual(cityPrefix("포항", names), []);
+});
