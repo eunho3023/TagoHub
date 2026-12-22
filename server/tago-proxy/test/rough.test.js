@@ -1,0 +1,48 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { rough, roughRange, cellSpots, sortPlaces, cellStores, meters } from "../site/js/rough.js";
+import { pubRequest } from "../src/pubgeo.js";
+
+test("보내는 자리는 약 1km 칸: 같은 칸이면 어디서 물어도 같은 값", () => {
+  assert.deepEqual(rough({ lat: 35.82412, lng: 127.14788 }), { lat: 35.82, lng: 127.15 });
+  assert.deepEqual(rough({ lat: 35.8163, lng: 127.1532 }), rough({ lat: 35.8242, lng: 127.1468 }));
+  assert.equal(rough(null), null);
+  assert.equal(rough({ lat: NaN, lng: 1 }), null);
+  assert.deepEqual(roughRange({ lat: 35.82412, lng: 127.14788 }, "1.5"), { lat: 35.824, lng: 127.148, r: "1.6" });
+  assert.equal(roughRange({ lat: 35, lng: 127 }, "20.0").r, "20.0");
+});
+
+test("장소를 정확한 자리에서 다시 줄 세움: 꼭 맞는 이름, 가까운 곳, 먼 곳", () => {
+  const at = { lat: 35.8241, lng: 127.1478 };
+  const l = [{ name: "하이마트 군산점", lat: 35.97, lng: 126.7 }, { name: "롯데하이마트 나", lat: 35.83, lng: 127.15 }, { name: "롯데하이마트 가", lat: 35.8242, lng: 127.148 }, { name: "하이마트", lat: 37.5, lng: 127 }];
+  assert.deepEqual(sortPlaces(l, "하이마트", at).map((p) => p.name), ["하이마트", "롯데하이마트 가", "롯데하이마트 나", "하이마트 군산점"]);
+  assert.equal(sortPlaces(l, "하이마트", null), l);
+});
+
+test("가게: 칸 가운데에서 45곳이 안 차면 한 번만, 차면 아홉 자리로. 보내는 자리는 칸에서만 나옴", async () => {
+  const c = rough({ lat: 35.82412, lng: 127.14788 }), one = (n) => Array.from({ length: n }, (_, i) => ({ name: "g" + i, lat: 35.82, lng: 127.15 }));
+  let asked = [];
+  let r = await cellStores("CS2", c, async (k, p) => { asked.push(p); return one(10); });
+  assert.equal(asked.length, 1); assert.equal(r.list.length, 10); assert.equal(r.whole, true);
+  asked = [];
+  r = await cellStores("CS2", c, async (k, p) => { asked.push(p); if (asked.length === 4) throw new Error("x"); return one(45); });
+  assert.equal(asked.length, 10); assert.equal(r.list.length, 45 * 9); assert.equal(r.whole, false);
+  assert.deepEqual(asked.slice(1), cellSpots(c));
+  asked = [];
+  await cellStores("BK9", c, async (k, p) => { asked.push(p); return one(45); });
+  assert.equal(asked.length, 1);
+});
+
+test("칸을 나눈 아홉 자리의 300m 원이 1km 칸을 다 덮음", () => {
+  const c = { lat: 37.5, lng: 127.03 }, spots = cellSpots(c);
+  for (let a = -5; a <= 5; a++) for (let o = -5; o <= 5; o++) {
+    const la = c.lat + a / 1000, lo = c.lng + o / 1000;
+    assert.ok(Math.min(...spots.map((s) => meters(la, lo, s.lat, s.lng))) < 300);
+  }
+  assert.equal(pubRequest("/w/pub/store", "?cat=FD6&lat=37.4965&lng=127.0265&n=all").cacheKey, "store3?cat=FD6&lat=37.4965&lng=127.0265&n=all");
+});
+
+test("서버: 옛 앱이 정확한 자리를 보내도 약 1km 로 (범위 검색은 그대로)", () => {
+  assert.equal(pubRequest("/w/pub/place", "?q=a&x=127.14788&y=35.82412").cacheKey, "place3?q=a&y=35.82&x=127.15");
+  assert.match(pubRequest("/w/pub/place", "?q=a&x=127.148&y=35.824&r=1.6").cacheKey, /y=35\.824&x=127\.148&r=1\.6/);
+});

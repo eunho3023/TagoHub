@@ -1000,12 +1000,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun findNearby(code: String, label: String) {
         val p = picked.value ?: return
-        viewModelScope.launch { nearby.value = label to nearbyPlaces(code, p.lat, p.lng) }
+        viewModelScope.launch { nearby.value = label to nearbyPlaces(code, p.lat, p.lng, rough = false) }
     }
 
     /** 주변 지하철역(SW8)은 앱에 든 역 자료로, 나머지는 [com.eunho.tagohub.data.GeoLookup.category] */
-    private suspend fun nearbyPlaces(code: String, lat: Double, lng: Double): List<com.eunho.tagohub.data.Place2> {
-        if (code != "SW8") return com.eunho.tagohub.data.GeoLookup.category(code, lat, lng)
+    private suspend fun nearbyPlaces(code: String, lat: Double, lng: Double, rough: Boolean): List<com.eunho.tagohub.data.Place2> {
+        if (code != "SW8") return com.eunho.tagohub.data.GeoLookup.category(code, lat, lng, rough)
         return withContext(Dispatchers.Default) {
             index?.nearbyGroups(lat, lng, 1500.0, 15).orEmpty().map { (g, m) ->
                 com.eunho.tagohub.data.Place2(g.name, g.displayLines.joinToString(" · "), g.lat, g.lng, category = "지하철역", distance = m.toInt())
@@ -1018,19 +1018,27 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun onMapTouched() { hideKeyboard.tryEmit(Unit) }
 
     /** 검색창의 장소 검색 (공공기관 브이월드, 타볼까 서버를 거침) */
-    /** AI 장소 검색 (내 위치나 지도 가운데 근처부터) */
+    /** 서버에 보내는 자리: 지도 가운데만 (GPS 는 보내지 않음). [com.eunho.tagohub.data.PublicGeo] 가 약 1km 로 뭉뚱그려 보냄 */
+    private fun viewSpot(): LatLng? = lastView?.let { LatLng(it.first, it.second) }
+    /** 기기 안에서 가까운 순으로 줄 세우는 자리: 내 위치, 보는 지도가 20km 넘게 떨어졌으면 지도 가운데 */
+    private fun sortSpot(): LatLng? {
+        val v = viewSpot()
+        return me?.let { LatLng(it.first, it.second) }?.takeIf { v == null || Geo.meters(it.lat, it.lng, v.lat, v.lng) < 20_000 } ?: v
+    }
+
+    /** AI 장소 검색 (지도 가운데 근처부터) */
     suspend fun aiPlaces(q: String): com.eunho.tagohub.data.PublicGeo.AiPlaces {
-        val near = me?.let { LatLng(it.first, it.second) } ?: lastView?.let { LatLng(it.first, it.second) }
-        return com.eunho.tagohub.data.PublicGeo.aiPlaces(q.trim(), near)
+        val r = com.eunho.tagohub.data.PublicGeo.aiPlaces(q.trim(), viewSpot())
+        val at = sortSpot()
+        return if (r.near && at != null) r.copy(places = com.eunho.tagohub.data.RoughSpot.nearest(r.places, at.lat, at.lng)) else r
     }
 
     suspend fun searchPlaces(q: String): List<com.eunho.tagohub.data.Place2> {
         // 장소 검색은 초성을 못 알아듣고 엉뚱한 결과만 줌 → 초성이 섞인 말은 지하철역·정류소 등 앱 안 자료로만 찾음
         if (q.isBlank() || Chosung.hasInitials(q)) return emptyList()
-        val near = me?.let { LatLng(it.first, it.second) } ?: lastView?.let { LatLng(it.first, it.second) }
         // 주소처럼 보이면(숫자가 있으면) 주소 검색 결과를 앞에 (브이월드 주소로 좌표 변환)
         val addr = if (q.any(Char::isDigit)) com.eunho.tagohub.data.GeoLookup.address(q) else emptyList()
-        return addr + com.eunho.tagohub.data.PlaceSearch.search(q, near)
+        return addr + com.eunho.tagohub.data.RoughSpot.sortPlaces(com.eunho.tagohub.data.PlaceSearch.search(q, viewSpot()), q, sortSpot())
     }
 
     /**
@@ -1039,7 +1047,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      */
     suspend fun nearbyCategory(code: String, here: Pair<Double, Double>?): List<com.eunho.tagohub.data.Place2>? {
         val (lat, lng) = me ?: here ?: lastView?.let { it.first to it.second } ?: return null
-        return nearbyPlaces(code, lat, lng).sortedBy { it.distance ?: Int.MAX_VALUE }
+        return nearbyPlaces(code, lat, lng, rough = true).sortedBy { it.distance ?: Int.MAX_VALUE }
     }
 
     /**
@@ -1060,7 +1068,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (code == null) return
         val (lat, lng) = lastView?.let { it.first to it.second } ?: me ?: run { chipPlaces.value = emptyList(); return }
         chipJob = viewModelScope.launch {
-            val list = runCatching { nearbyPlaces(code, lat, lng) }.getOrDefault(emptyList())
+            val list = runCatching { nearbyPlaces(code, lat, lng, rough = true) }.getOrDefault(emptyList())
                 .map { p -> if (p.distance != null) p else p.copy(distance = com.eunho.tagohub.core.Geo.meters(lat, lng, p.lat, p.lng).toInt()) }
                 .sortedBy { it.distance ?: Int.MAX_VALUE }.take(CHIP_MAX)
             if (chip.value != code) return@launch
@@ -1154,13 +1162,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         searchPlacesFound.value = null
         pushSearchMarks()
         searchPlaceJob = viewModelScope.launch {
-            val near = LatLng(v.lat, v.lng)
+            // 지도를 아직 못 열어 기준이 내 위치면 자리를 보내지 않고 전국에서 찾음 (거리는 아래에서 기기 안에서)
+            val near = if (lastView == null) null else LatLng(v.lat, v.lng)
             val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.GeoLookup.address(v.q) }.getOrDefault(emptyList()) else emptyList()
-            val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r) }.getOrNull().orEmpty()
+            val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r.takeIf { near != null }) }.getOrNull().orEmpty()
             val list = (addr + found)
                 // 정류장은 정류장 탭에 (장소 목록에서 뺌)
                 .filterNot { p -> p.category?.let { it.contains("정류장") || it.contains("승강장") } == true }
                 .map { p -> p.copy(distance = com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, p.lat, p.lng).toInt()) }
+                // 범위 검색은 자리를 뭉뚱그리느라 조금 넓게 받았으므로 보이는 범위로 거름
+                .filter { p -> r == null || (p.distance ?: 0) <= r * 1000 }
                 .sortedBy { it.distance }
             if (searchView.value?.q != v.q) return@launch
             searchPlacesFound.value = list

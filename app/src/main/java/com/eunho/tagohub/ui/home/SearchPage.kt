@@ -257,7 +257,7 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
             l == null -> item { Text("찾는 중…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             l.isEmpty() -> item {
                 Text(
-                    if (noLocation) "내 위치를 알 수 없어요. 위치 권한과 위치(GPS)를 켜 주세요." else "주변 1.5km 안에 ${cat.label}이(가) 없어요.",
+                    if (noLocation) "내 위치를 알 수 없어요. 위치 권한과 위치(GPS)를 켜 주세요." else "가까운 곳에 ${cat.label}이(가) 없어요.",
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

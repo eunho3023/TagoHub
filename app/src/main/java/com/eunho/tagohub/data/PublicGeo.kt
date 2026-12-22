@@ -3,6 +3,9 @@ package com.eunho.tagohub.data
 import android.util.Log
 import com.eunho.tagohub.core.MiniJson
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -174,10 +177,29 @@ object PublicGeo {
     /** 상가정보로 찾는 분류 단추 (은행은 서버가 브이월드 장소로): 편의점·카페·음식점·약국·병원·은행 */
     val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8", "BK9")
 
-    /** 주변 상가 1.5km 안 가까운 45곳 (분류 단추 목록, 웹과 같음. null: 서버에 못 물음) */
-    suspend fun stores(code: String, lat: Double, lng: Double): List<Place2>? =
-        get("store", "cat" to code, "n" to "45", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng))
+    /** 주변 상가 1.5km 안 가까운 45곳, [all] 이면 300m 안 모두 (분류 단추 목록, 웹과 같음. null: 서버에 못 물음) */
+    suspend fun stores(code: String, lat: Double, lng: Double, all: Boolean = false): List<Place2>? =
+        get("store", "cat" to code, "n" to (if (all) "all" else "45"), "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng))
             ?.let { parsePlaces(it) }
+
+    /**
+     * 내 주변·지도 가운데 둘레 가게: 정확한 자리 대신 약 1km 칸으로 물음 (웹 site/js/stores.js cellStores 와 같음).
+     * 칸 가운데에서 45곳이 안 차면 둘레 1.5km 가 다 온 것이고, 차면(도심) 칸을 아홉으로 나눠 자리마다 300m 안을 모두 받음 (3곳씩). 거리는 기기 안에서
+     */
+    suspend fun storesRough(code: String, lat: Double, lng: Double): List<Place2>? {
+        val c = RoughSpot.km(lat, lng)
+        val first = stores(code, c.lat, c.lng) ?: return null
+        val rest = if (first.size < 45 || code == "BK9") emptyList() else RoughSpot.cellSpots(c).chunked(3).flatMap { part ->
+            coroutineScope { part.map { p -> async { stores(code, p.lat, p.lng, all = true).orEmpty() } }.awaitAll() }.flatten()
+        }
+        return RoughSpot.nearest(first + rest, lat, lng).take(45)
+    }
+
+    /** 내 주변·지도 가운데 둘레 주유소 1.5km: 약 1km 칸 둘레를 넉넉히(2.5km) 받아 기기 안에서 거름 */
+    suspend fun gasRough(lat: Double, lng: Double): List<Place2>? {
+        val c = RoughSpot.km(lat, lng)
+        return gas(c.lat, c.lng, 2500)?.let { l -> RoughSpot.nearest(l, lat, lng).filter { (it.distance ?: 0) <= 1500 } }
+    }
 
     /** 주유소 목록 → [Place2] (분류 칸에 상표·휘발유 값) */
     fun parseGas(root: Map<*, *>?): List<Place2> =
@@ -192,9 +214,11 @@ object PublicGeo {
 
     /** 장소 이름 검색 (null: 서버에 못 물음) */
     suspend fun places(q: String, near: LatLng?, r: Double? = null): List<Place2>? {
-        val root = get("place", "q" to q, "x" to near?.lng?.toString(), "y" to near?.lat?.toString(),
+        // 자리는 약 1km(범위 검색은 약 100m) 로 뭉뚱그려 보냄. 거리 계산과 차례는 부른 쪽이 기기 안에서 ([RoughSpot])
+        val at = near?.let { if (r == null) RoughSpot.km(it.lat, it.lng) else RoughSpot.block(it.lat, it.lng) }
+        val root = get("place", "q" to q, "x" to at?.lng?.toString(), "y" to at?.lat?.toString(),
             // r(km): 지도 가운데 둘레 그 반경 안만 (「현 지도에서 검색」, 서버가 0.5~20 으로 자름)
-            "r" to r?.let { "%.1f".format(java.util.Locale.ROOT, it) })
+            "r" to r?.let { "%.1f".format(java.util.Locale.ROOT, (it + 0.1).coerceAtMost(20.0)) })
         val list = root?.let { parsePlaces(it) }
         // 서버가 브이월드에 못 물었거나(vwerr) 서버에 못 닿았는데 빈 결과 = "없다"가 아니라 "지금 못 찾았다" (2026-12-20)
         placesDown = root == null || (root["vwerr"] != null && list.isNullOrEmpty())
@@ -205,7 +229,9 @@ object PublicGeo {
     @Volatile var placesDown = false
 
     /** AI 장소 검색 결과: 찾은 곳, 검색어와 설명, ai=false 면 AI 없이 꾸밈말만 빼고 찾음, 실패면 error (busy·fail) */
-    data class AiPlaces(val places: List<Place2>, val queries: List<String>, val explain: String?, val error: String? = null, val ai: Boolean = true)
+    data class AiPlaces(val places: List<Place2>, val queries: List<String>, val explain: String?, val error: String? = null, val ai: Boolean = true,
+        /** 가까운 곳을 찾는 말이었는지 (그러면 기기 안에서 다시 가까운 순으로) */
+        val near: Boolean = false)
 
     private val aiClient by lazy { Http.builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).build() }
 
@@ -216,7 +242,7 @@ object PublicGeo {
     suspend fun aiPlaces(q: String, near: LatLng?): AiPlaces = withContext(Dispatchers.IO) {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext AiPlaces(emptyList(), emptyList(), null, "fail")
         val url = "$base/w/ai/place".toHttpUrl().newBuilder().addQueryParameter("q", q).apply {
-            if (near != null) { addQueryParameter("x", near.lng.toString()); addQueryParameter("y", near.lat.toString()) }
+            near?.let { RoughSpot.km(it.lat, it.lng) }?.let { addQueryParameter("x", it.lng.toString()); addQueryParameter("y", it.lat.toString()) }
         }.build()
         runCatching {
             aiClient.newCall(Request.Builder().url(url).build()).execute().use { r ->
@@ -225,7 +251,7 @@ object PublicGeo {
                     val e = root?.get("error").str()
                     AiPlaces(emptyList(), emptyList(), null, if (r.code == 429 || e == "busy") "busy" else "fail")
                 } else AiPlaces(parsePlaces(root), (root?.get("queries") as? List<*>).orEmpty().mapNotNull { it.str() }, root?.get("explain").str(),
-                    ai = root?.get("ai") != false)
+                    ai = root?.get("ai") != false, near = root?.get("near") == true)
             }
         }.onFailure { Log.w("TagoMap", "AI 장소 검색 실패: ${it.message}") }.getOrElse { AiPlaces(emptyList(), emptyList(), null, "fail") }
     }
@@ -239,8 +265,8 @@ object PublicGeo {
             it["road"].str(), it["parcel"].str(), it["zip"].str()?.takeIf { z -> z.length == 5 && z.all(Char::isDigit) }) }
 
     /** 주변 주유소 1.5km 가까운 순 (null: 서버에 못 물음) */
-    suspend fun gas(lat: Double, lng: Double): List<Place2>? =
-        get("gas", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng), "r" to "1500")?.let(::parseGas)
+    suspend fun gas(lat: Double, lng: Double, r: Int = 1500): List<Place2>? =
+        get("gas", "lat" to "%.5f".format(java.util.Locale.ROOT, lat), "lng" to "%.5f".format(java.util.Locale.ROOT, lng), "r" to r.toString())?.let(::parseGas)
 
     /** 주변 주차장 1.5km (앱 주차장 자료: 공공데이터 표준데이터·한국교통안전공단), 가까운 순 */
     suspend fun parking(lat: Double, lng: Double): List<Place2> {

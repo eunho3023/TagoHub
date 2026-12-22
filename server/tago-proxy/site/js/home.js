@@ -4,6 +4,7 @@ import { dataBadge, liveKind } from "./databadge.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
+import { rough } from "./rough.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import * as B from "./busdata.js";
 import { remember } from "./bus.js";
@@ -449,11 +450,11 @@ export function render(root, _p, ctx) {
     const out = body.querySelector("#aiplaces");
     if (!out) return;
     out.innerHTML = note("AI가 찾는 중...");
-    // 내 위치를 못 받으면 지금 보는 지도 가운데 근처에서 (앱 MapViewModel.aiPlaces 와 같게)
+    // 서버에는 지도 가운데를 약 1km 로 뭉뚱그려 보내고, 내 위치(GPS)는 받은 뒤 거리와 차례에만 씀 (앱 MapViewModel.aiPlaces 와 같게, 2026-12-22)
     const me = await locate().catch(() => null);
-    const here = me || MapView.center();
+    const c = MapView.center(), at = c ? rough({ lat: c[0], lng: c[1] }) : null;
     let res;
-    try { res = JSON.parse(await getText("w/ai/place", { q, x: here?.[1], y: here?.[0] })); }
+    try { res = JSON.parse(await getText("w/ai/place", { q, x: at?.lng, y: at?.lat })); }
     catch (e) {
       const m = String(e?.message || "");
       res = { error: /429/.test(m) ? "busy" : "fail" };
@@ -464,6 +465,9 @@ export function render(root, _p, ctx) {
       return;
     }
     const ps = res.places || [];
+    // 가까운 곳을 찾는 말이면 정확한 자리에서 다시 가까운 순 (내가 지도 근처에 없으면 지도 가운데에서)
+    const from = me && (!c || meters(me[0], me[1], c[0], c[1]) < 20000) ? me : c;
+    if (res.near && from) ps.sort((a, z) => meters(from[0], from[1], a.lat, a.lng) - meters(from[0], from[1], z.lat, z.lng));
     const said = res.ai === false ? "지금은 AI를 쓸 수 없어 AI 없이 찾았어요" : res.explain;
     const head = said || res.queries?.length ? `<p class="muted" style="margin:8px 4px">${esc([said, res.queries?.length ? "찾은 말: " + res.queries.join(", ") : null].filter(Boolean).join(" · "))}</p>` : "";
     out.innerHTML = head + (ps.length ? `<div class="list">${ps.map((pl, i) => `<button class="row" data-i="${i}"><span class="grow"><b>${esc(pl.name)}</b><small>${esc([pl.category, me ? distText(meters(me[0], me[1], pl.lat, pl.lng)) : null, pl.address].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : note("맞는 장소를 못 찾았어요"));

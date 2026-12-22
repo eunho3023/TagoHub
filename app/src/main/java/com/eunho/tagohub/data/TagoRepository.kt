@@ -179,8 +179,10 @@ class TagoRepository(private val api: TagoApi) {
             .distinctBy { it.routeId }
     }
 
+    /** 앱 안 정류장 자료를 못 열었을 때만 씀. 자리는 약 100m 로 뭉뚱그려 보냄 */
     suspend fun busStopsNear(lat: Double, lng: Double) = run {
-        val stops = all(listOf(100), 2) { p, n -> api.busStopsNear(lat, lng, p, n) }.map { Mappers.busStop(it) }
+        val spot = RoughSpot.block(lat, lng)
+        val stops = all(listOf(100), 2) { p, n -> api.busStopsNear(spot.lat, spot.lng, p, n) }.map { Mappers.busStop(it) }
         BusSearch(
             stops = stops.sortedBy { s -> if (s.lat != null && s.lng != null) Geo.meters(lat, lng, s.lat!!, s.lng!!) else Double.MAX_VALUE },
             routes = emptyList(),
