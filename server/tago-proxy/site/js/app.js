@@ -380,7 +380,8 @@ export function stopsMap(host, focus) {
   let traffic = null;
   let dotHandler = null;   // 점을 눌렀을 때 (분류 단추 목록에서 고른 곳도 같은 카드로, home.js → ChipResults.open)
   const draw = () => {
-    MapView.lines([...(traffic ? traffic.lines() : []), ...[...moves.values()].map((m) => ({ pts: [m.orig, m.to], color: "#9aa3b2", width: 2, dash: true }))]);
+    MapView.flow(traffic ? traffic.flows() : []);
+    MapView.lines([...moves.values()].map((m) => ({ pts: [m.orig, m.to], color: "#9aa3b2", width: 2, dash: true })));
     // 점이 빽빽하면(300개 넘게) 화면 22px 칸마다 하나만 (mapdiff.js thinDots): 확대·축소 때 지도가 점 수백 개를 다시 맞추느라 멈췄음.
     // 정류장을 먼저 (교통 점보다 앞에), 고른 정류장(이름표)은 늘 남김
     MapView.dots(thinDots(

@@ -808,7 +808,8 @@ export function routeScreen(root, p, ctx) {
     }
     // 레이어(소통 선)는 노선 선 아래에. 같은 선은 지도가 그대로 둠 (map.js)
     // 길 모양을 아직 못 받았으면(서버가 처음 만드는 중) 정류장을 곧게 이은 선은 가는 점선으로, 화살표 없이 (진짜 길처럼 보였음, 2026-11-30 구례 1-1)
-    MapView.lines([...(traffic ? traffic.lines() : []), road ? { pts: drawn, color, width: LINE_W } : { pts: drawn, color, width: 3, dash: true }]);
+    MapView.flow(traffic ? traffic.flows() : []);
+    MapView.lines([road ? { pts: drawn, color, width: LINE_W } : { pts: drawn, color, width: 3, dash: true }]);
     const z = MapView.zoom(), z0 = z;
     // 다른 정류장·지하철역 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
     const mine = new Set(r.stops.map((s) => s.id && B.legacyId(s.id)).filter(Boolean));

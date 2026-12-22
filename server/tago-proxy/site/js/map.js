@@ -4,6 +4,8 @@
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
+import { flowCanvas } from "./flowcanvas.js";
+import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
 
 const el = document.createElement("div");
@@ -342,6 +344,7 @@ async function leafletImpl() {
   map.on("contextmenu", (e) => fireCtx(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null));
   const lineLayer = L.layerGroup().addTo(map), dotLayer = L.layerGroup().addTo(map), meLayer = L.layerGroup().addTo(map);
   paint();
+  const flow = flowCanvas(L, map);
   let meMark = null, meCircle = null, lineObjs = new Map(), dotObjs = new Map();
   return {
     view(lat, lng, z) {
@@ -389,6 +392,7 @@ async function leafletImpl() {
           turnDot(o._tagoEl, d);
         });
     },
+    flow,
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },
     zoom() { return map.getZoom(); },
     center() { const c = map.getCenter(); return [c.lat, c.lng]; },
@@ -405,16 +409,21 @@ async function leafletImpl() {
   };
 }
 
-let pendLines = null, pendDots = null, paintAsked = false;
+let pendLines = null, pendDots = null, pendFlow = null, lastLines = [], lastFlow = [], paintAsked = false;
+/** 소통 묶음 → 선 목록 (소통 그림 층이 없는 카카오 지도) */
+const flowLines = (gs, z) => gs.flatMap((g) => g.lines.map((l) => ({ pts: offsetRight(l.pts, flowSide(z, g.have)), color: l.color, width: g.width, casing: false })));
 function paintSoon() {
   if (paintAsked) return;
   paintAsked = true;
   ready.then((m) => {
     const run = () => {
       paintAsked = false;
-      const ls = pendLines, ds = pendDots;
-      pendLines = pendDots = null;
-      if (ls) m.lines(ls);
+      const ls = pendLines, ds = pendDots, fs = pendFlow;
+      pendLines = pendDots = pendFlow = null;
+      if (ls) lastLines = ls;
+      if (fs) lastFlow = fs;
+      if (m.flow) { if (fs) m.flow(fs); if (ls) m.lines(ls); }
+      else if (ls || fs) m.lines([...flowLines(lastFlow, m.zoom()), ...lastLines]);
       if (ds) m.dots(ds);
     };
     // 화면이 숨겨져 있으면 requestAnimationFrame 이 멈춰서 바로 그림
@@ -513,8 +522,10 @@ export const MapView = {
   fit(pts) { if (impl) impl.fit(pts); else pendingView = () => impl.fit(pts); },
   // 그리기는 다음 화면 갱신 때 한 번만 (자료가 잇달아 오면 마지막 것만 그림: 정류장·소통 속도·자전거·주차장·편의시설이 따로 옴)
   lines(ls) { pendLines = ls; paintSoon(); },
+  /** 도로 소통 선 묶음 (topis.js flows): 노선 선 아래에 그림으로 (flowcanvas.js) */
+  flow(gs) { pendFlow = gs; paintSoon(); },
   dots(ds, onDot) { dotCb = onDot || null; pendDots = ds; paintSoon(); },
-  clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; paintSoon(); },
+  clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; pendFlow = []; paintSoon(); },
   onTap(f) { tapCb = f; },
   /** 지금 그리는 지도 (kakao · leaflet) */
   engine() { return engine; },
