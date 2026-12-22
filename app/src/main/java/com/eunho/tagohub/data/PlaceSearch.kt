@@ -179,7 +179,7 @@ object KakaoExtra {
         bearing: Double? = null,
     ): Pair<String, KakaoDriveRoute?> = withContext(Dispatchers.IO) {
         // 광고 앱에서는 카카오모빌리티 길찾기를 쓰지 않음 (AdTerms)
-        if (!AdTerms.CAR_ROUTE) return@withContext "OFF" to null
+        if (!AdTerms.KAKAO_DRIVE) return@withContext "OFF" to null
         val key = key()
         if (key.isEmpty()) return@withContext "NO_KEY" to null
         runCatching {

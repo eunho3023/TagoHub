@@ -206,6 +206,13 @@ object CarRouter {
         return len / max(2.0, v)
     }
 
+    /** 갈림길에서 기다리는 시간(초): 좌회전·유턴은 신호를 더 기다림 */
+    private fun turnWait(l: Link, m: Link, choices: Int): Double {
+        if (choices < 2 || m.ramp || m.rank < 3) return 0.0
+        val t = turnAngle(l.at(l.count - 2), l.at(l.count - 1), m.at(0), m.at(1))
+        return if (m.b == l.a) 40.0 else if (t < -45) 22.0 else if (t > 45) 8.0 else 4.0
+    }
+
     /** 안내 문구 (TurnKind 가 읽는 말) */
     fun turnText(t: Double, fromHighway: Boolean, toHighway: Boolean): String? = when {
         !fromHighway && toHighway -> "고속도로 입구"
@@ -279,11 +286,7 @@ object CarRouter {
                 if (k == 0) continue
                 val back = m.b == l.a
                 if (back && k != 1 && choices > 0) continue
-                var pen = 0.0
-                if (!shortest && choices >= 2 && !m.ramp && m.rank >= 3) {
-                    val t = turnAngle(l.at(l.count - 2), l.at(l.count - 1), m.at(0), m.at(1))
-                    pen = if (back) 40.0 else if (t < -45) 22.0 else if (t > 45) 8.0 else 4.0
-                }
+                val pen = if (shortest) 0.0 else turnWait(l, m, choices)
                 val base = gs[u] + pen
                 goalAt[j]?.let { e ->
                     val gc = base + cost[j] * (e.off / max(1.0, m.len))
@@ -320,7 +323,8 @@ object CarRouter {
         for (p in parts) for (q in p.pts) if (pts.lastOrNull() != q) pts += q
         if (pts.size < 2) return null
         val meters = parts.sumOf { it.m } + s0.d + e0.d
-        val sec = if (shortest) parts.sumOf { linkCost(it.l, it.m, false) } else gs[goal] - parts.sumOf { it.over }
+        // 최단거리도 시간에는 갈림길 대기를 넣음 (안 넣으면 추천보다 빠르게 보임)
+        val sec = if (shortest) parts.sumOf { it.sec } + parts.zipWithNext { p, q -> turnWait(p.l, q.l, g.outs(p.l.b).count { L[it].b != p.l.a }) }.sum() else gs[goal] - parts.sumOf { it.over }
         val toll = if (parts.any { it.l.toll == true }) true else if (parts.any { it.l.toll == null }) null else false
         val roads = ArrayList<DriveRoad>()
         for (p in parts) {
@@ -456,7 +460,7 @@ object CarRouter {
     }
 }
 
-/** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter) 먼저, 못 찾으면 카카오모빌리티 (키가 있을 때) */
+/** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter)만. 카카오모빌리티는 쓰지 않음 (AdTerms) */
 object Drive {
     suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null): Pair<String, KakaoDriveRoute?> {
         try {
@@ -466,7 +470,6 @@ object Drive {
         } catch (e: Exception) {
             android.util.Log.w("TagoMap", "공공 자동차 길찾기 실패: ${e.message}")
         }
-        if (!KakaoExtra.available) return "NOT_FOUND" to null
-        return KakaoExtra.drive(a, b, option, vias, bearing)
+        return "NOT_FOUND" to null
     }
 }

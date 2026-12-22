@@ -2815,7 +2815,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(PlanMode.shown) { option ->
+                items(PlanMode.entries) { option ->
                     val icon = when (option) {
                         PlanMode.Transit -> Icons.Filled.DirectionsBus
                         PlanMode.Car -> Icons.Filled.DirectionsCar
