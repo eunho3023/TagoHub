@@ -67,7 +67,7 @@ class WalkRouterTest {
                 0 to listOf(y0 + 0.0004 to x[0], y0 + 0.0004 to x[0] + 0.0002),
             ),
         )
-        val r = WalkRouter.route(g, LatLng(y0 + 0.0004, x[0] + 0.0001), LatLng(y0, x[2]), bicycle = false)
+        val r = WalkRouter.route(g, LatLng(y0 + 0.0004, x[0] + 0.0001), LatLng(y0, x[2]), WalkRouter.Mode.Walk)
         assertNotNull(r)
         assertTrue(r!!.meters.toString(), r.meters in 340..420)
     }
@@ -75,13 +75,13 @@ class WalkRouterTest {
     /** 300m 안에 이어진 길이 없으면 1km 까지 찾음 (섬 선착장) */
     @Test fun route_snapsFartherWhenNothingIsClose() {
         val g = net(tile(0 to listOf(y0 to x[0], y0 to x[2])))
-        assertNotNull(WalkRouter.route(g, LatLng(y0 + 0.006, x[0]), LatLng(y0, x[2]), bicycle = false))
-        assertNull(WalkRouter.route(g, LatLng(y0 + 0.012, x[0]), LatLng(y0, x[2]), bicycle = false))
+        assertNotNull(WalkRouter.route(g, LatLng(y0 + 0.006, x[0]), LatLng(y0, x[2]), WalkRouter.Mode.Walk))
+        assertNull(WalkRouter.route(g, LatLng(y0 + 0.012, x[0]), LatLng(y0, x[2]), WalkRouter.Mode.Walk))
     }
 
     /** 표준노드링크에 도로가 없는 섬: 도로중심선 길을 시속 30km 자동차 경로로 */
     @Test fun plainDrive_keepsTheLineAndSaysSo() {
-        val r = WalkRouter.route(grid(), LatLng(y0, x[0]), LatLng(y1, x[2]), bicycle = true)!!
+        val r = WalkRouter.route(grid(), LatLng(y0, x[0]), LatLng(y1, x[2]), WalkRouter.Mode.Bicycle)!!
         val d = com.eunho.tagohub.data.CarRouter.plainDrive(r)
         assertTrue(d.plain)
         assertEquals(r.points, d.points)
@@ -92,7 +92,7 @@ class WalkRouterTest {
 
     @Test fun route_turnsAtCrossings() {
         val a = LatLng(y0 + 0.0001, x[0]); val b = LatLng(y1, x[2] - 0.0001)
-        val r = WalkRouter.route(grid(), a, b, bicycle = false)
+        val r = WalkRouter.route(grid(), a, b, WalkRouter.Mode.Walk)
         assertNotNull(r)
         assertTrue(r!!.meters.toString(), r.meters in 521..619)
         assertEquals(a, r.points.first())
@@ -104,7 +104,7 @@ class WalkRouterTest {
     @Test fun route_offRoadEndsAreGaps() {
         // 가로 길에서 북쪽으로 약 33m 떨어진 출발 (운동장 한가운데처럼): 길 위는 points, 떨어진 부분은 gaps
         val a = LatLng(y0 + 0.0003, (x[0] + x[1]) / 2); val b = LatLng(y0, x[2])
-        val r = WalkRouter.route(grid(), a, b, bicycle = false)!!
+        val r = WalkRouter.route(grid(), a, b, WalkRouter.Mode.Walk)!!
         assertEquals(y0, r.points.first().lat, 1e-7)
         assertEquals((x[0] + x[1]) / 2, r.points.first().lng, 1e-7)
         assertEquals(1, r.gaps.size)
@@ -114,7 +114,7 @@ class WalkRouterTest {
     }
 
     @Test fun route_sameLinkGoesStraight() {
-        val r = WalkRouter.route(grid(), LatLng(y0, 127.3005), LatLng(y0, 127.3015), bicycle = false)!!
+        val r = WalkRouter.route(grid(), LatLng(y0, 127.3005), LatLng(y0, 127.3015), WalkRouter.Mode.Walk)!!
         assertTrue(r.meters.toString(), r.meters in 86..91)
         assertTrue(r.points.all { it.lat == y0 })
     }
@@ -128,8 +128,8 @@ class WalkRouterTest {
             ),
         )
         val a = LatLng(y0, x[1]); val b = LatLng(y1, x[1])
-        val walk = WalkRouter.route(links, a, b, bicycle = false)!!
-        val bike = WalkRouter.route(links, a, b, bicycle = true)!!
+        val walk = WalkRouter.route(links, a, b, WalkRouter.Mode.Walk)!!
+        val bike = WalkRouter.route(links, a, b, WalkRouter.Mode.Bicycle)!!
         assertTrue(walk.points.none { abs(it.lng - w) < 1e-7 })
         assertTrue(bike.points.any { abs(it.lng - w) < 1e-7 })
         assertTrue(bike.meters > walk.meters)
@@ -137,12 +137,22 @@ class WalkRouterTest {
 
     @Test fun route_nullWhenDisconnectedOrFar() {
         val links = net(tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 + 0.02 to x[2], y1 + 0.02 to 127.306)))
-        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(y1 + 0.02, 127.305), bicycle = false))
-        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(36.6, 127.3), bicycle = false))
+        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(y1 + 0.02, 127.305), WalkRouter.Mode.Walk))
+        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(36.6, 127.3), WalkRouter.Mode.Walk))
     }
 
     @Test fun tilesFor_coversCorridorOnly() {
         assertTrue(WalkRouter.tilesFor(LatLng(36.5, 127.3), LatLng(36.5, 127.31)).contains(730 to 2546))
         assertTrue(WalkRouter.tilesFor(LatLng(36.0, 127.0), LatLng(36.3, 127.3)).size < 60)
+    }
+
+    @Test fun 자전거도로를_먼저_고르고_자동차는_자전거길로_안_감() {
+        assertEquals(1.0, WalkRouter.costOf(8, WalkRouter.Mode.Bicycle), 0.0)
+        assertEquals(1.25, WalkRouter.costOf(0, WalkRouter.Mode.Bicycle), 0.0)
+        assertEquals(1.1, WalkRouter.costOf(0, WalkRouter.Mode.Walk), 0.0)
+        assertEquals(1.0, WalkRouter.costOf(4, WalkRouter.Mode.Walk), 0.0)
+        assertTrue(WalkRouter.costOf(16, WalkRouter.Mode.Car).isInfinite() && WalkRouter.costOf(32, WalkRouter.Mode.Car).isInfinite())
+        assertEquals("인도 있는 길 1.2km (80%) · 육교 1곳", WalkRouter.kindText(1500, 1200, 0, 1, false))
+        assertEquals("자전거도로 거의 없음", WalkRouter.kindText(1500, 1200, 0, 0, true))
     }
 }

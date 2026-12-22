@@ -3,9 +3,20 @@
 // 고속국도·도시고속도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
 
 const TILE_E5 = 5000;
-export const SPEED = { walk: 4000 / 3600, bicycle: 15000 / 3600 };   // m/초 (걷기 시속 4km, 자전거 15km)
-export const MAX_M = { walk: 20000, bicycle: 50000 };                  // 직선거리가 이보다 멀면 찾지 않음
-const NARROW_COST = { walk: 1.0, bicycle: 1.3 };
+export const SPEED = { walk: 4000 / 3600, bicycle: 15000 / 3600, car: 15000 / 3600 };   // m/초 (걷기 시속 4km, 자전거 15km)
+export const MAX_M = { walk: 20000, bicycle: 50000, car: 50000 };                  // 직선거리가 이보다 멀면 찾지 않음
+/** 길 표시 (pipeline/build_walk_paths.mjs): 1 좁은 길, 4 인도 있음, 8 자전거도로 있음, 16 자전거·보행자 길, 32 육교 */
+export const FLAG = { NARROW: 1, SIDEWALK: 4, BIKE: 8, PATH: 16, OVERPASS: 32 };
+/**
+ * 길마다 거리에 곱하는 값 (1 = 가장 좋은 길). 조금 돌아도 걸을 때는 인도, 자전거는 자전거도로 있는 길을 고름 (2026-12-22).
+ * 걷기: 인도 없는 길 1.1배(좁은 골목은 그대로). 자전거: 자전거도로 없는 길 1.25배, 좁은 길 1.6배, 육교(끌고 건넘) 3배.
+ * 자동차(표준노드링크에 도로가 없는 곳): 자전거·보행자 길과 육교는 못 감
+ */
+export function costOf(flag, mode) {
+  if (mode === "car") return flag & (FLAG.PATH | FLAG.OVERPASS) ? Infinity : flag & FLAG.NARROW ? 1.3 : 1;
+  if (mode === "bicycle") return flag & FLAG.OVERPASS ? 3 : flag & (FLAG.BIKE | FLAG.PATH) ? 1 : flag & FLAG.NARROW ? 1.6 : 1.25;
+  return flag & (FLAG.SIDEWALK | FLAG.PATH | FLAG.OVERPASS | FLAG.NARROW) ? 1 : 1.1;
+}
 const SNAP_M = 300;                                                    // 출발·도착에서 이만큼 안의 길에 붙임
 const SNAP_FAR_M = 1000;                                               // 그 안에 이어지는 길이 없으면 여기까지 (섬 선착장·넓은 부지)
 const KX = 88000, KY = 111000;                                         // 위경도 1° ≈ m (한국 위도)
@@ -59,9 +70,10 @@ const lineLen = (pts) => { let s = 0; for (let i = 1; i < pts.length; i++) s += 
  * p 에서 maxM 안의 길을 이어진 길 묶음마다 가장 가까운 것 하나씩 → Map(묶음 → { li, i, d, at }).
  * 가장 가까운 길 하나만 보면, 바깥과 이어지지 않은 광장·주차장 안 짧은 길에 붙어 길을 못 찾았음 (서울시청·원주시청, 2026-12-22)
  */
-function snaps(links, p, comp, maxM) {
+function snaps(links, p, comp, maxM, road) {
   const best = new Map(), padY = maxM / KY + 0.0003, padX = maxM / KX + 0.0006;
   for (let li = 0; li < links.length; li++) {
+    if (road && links[li].flag & (FLAG.PATH | FLAG.OVERPASS)) continue;
     const pts = links[li].pts;
     for (let i = 0; i + 1 < pts.length; i++) {
       // 빠른 거르기: 조각 상자가 maxM 밖이면 건너뜀
@@ -77,9 +89,9 @@ function snaps(links, p, comp, maxM) {
   return best;
 }
 /** 출발·도착을 서로 이어진 길에 붙임: 두 거리의 합이 가장 짧은 묶음 → [출발, 도착] 또는 null */
-function snapPair(links, a, b, comp) {
+function snapPair(links, a, b, comp, road) {
   for (const r of [SNAP_M, SNAP_FAR_M]) {
-    const sa = snaps(links, a, comp, r), sb = snaps(links, b, comp, r);
+    const sa = snaps(links, a, comp, r, road), sb = snaps(links, b, comp, r, road);
     let best = null;
     for (const [c, x] of sa) { const y = sb.get(c); if (y && (!best || x.d + y.d < best[0].d + best[1].d)) best = [x, y]; }
     if (best) return best;
@@ -117,15 +129,23 @@ export class Heap {
  * 길 끝점이 교차점: 같은 좌표면 같은 점. 출발·도착은 가장 가까운 길 조각에 붙여 그 길 양 끝으로 이음
  */
 export function route(links, a, b, mode = "walk") {
-  const narrow = NARROW_COST[mode] || 1;
+  const near = routeFrom(links, a, b, mode, false);
+  if (!near || mode === "car" || !near.onPath) return near;
+  // 강가 자전거길에 붙었으면 그 옆 큰길에서도 찾아 보고 덜 드는 쪽 (제방 아래 길에 붙어 0.6km 돌아갔음, 대전 갑천 2026-12-22)
+  const road = routeFrom(links, a, b, mode, true);
+  return road && road.cost < near.cost ? road : near;
+}
+/** road: 출발·도착을 자전거·보행자 길과 육교 말고 도로에 붙임 */
+function routeFrom(links, a, b, mode, road) {
+  if (mode === "car") links = links.filter((l) => costOf(l.flag, mode) < Infinity);
   const ids = new Map(), at = [];
   const node = (p) => { const key = Math.round(p[0] * 1e5) * 2e7 + Math.round(p[1] * 1e5); let n = ids.get(key); if (n === undefined) { n = at.length; ids.set(key, n); at.push(p); } return n; };
   const out = [];   // 점마다 [{ from, to, cost, len, pts, back }] (back: pts 를 거꾸로 따라감)
-  const edge = (u, v, pts, f, back = false, len = lineLen(pts)) => {
+  const edge = (u, v, pts, flag, back = false, len = lineLen(pts)) => {
     while (out.length <= Math.max(u, v)) out.push([]);
-    out[u].push({ from: u, to: v, cost: len * f, len, pts, back });
+    out[u].push({ from: u, to: v, cost: len * costOf(flag, mode), len, pts, back, flag });
   };
-  const lf = (l) => (l.flag & 1 ? narrow : 1);
+  const lf = (l) => l.flag;
   // 이어진 길 묶음 (합집합 찾기): 점마다 대표 점
   const up = [], root = (n) => { while (up[n] !== n) { up[n] = up[up[n]]; n = up[n]; } return n; }, first = new Array(links.length);
   links.forEach((l, li) => {
@@ -136,7 +156,7 @@ export function route(links, a, b, mode = "walk") {
     edge(u, v, l.pts, lf(l), false, len);
     edge(v, u, l.pts, lf(l), true, len);
   });
-  const pair = snapPair(links, a, b, (li) => root(first[li]));
+  const pair = snapPair(links, a, b, (li) => root(first[li]), road);
   if (!pair) return null;
   const [sa, sb] = pair;
   const S = at.length, T = S + 1;
@@ -174,17 +194,30 @@ export function route(links, a, b, mode = "walk") {
   chain.reverse();
   // 길 위만 pts. 출발·도착 점과 가장 가까운 길 사이(학교 운동장·건물 안 등 길이 없는 곳)는 gaps 로 따로 (지도에 옅은 점선)
   const pts = [sa.at];
-  let m = dist(a, sa.at);
+  let m = dist(a, sa.at), side = 0, bike = 0, over = 0;
   for (const e of chain) {
     const geom = e.back ? e.pts.slice().reverse() : e.pts;
     m += e.len;
+    if (e.flag & (FLAG.SIDEWALK | FLAG.PATH)) side += e.len;
+    if (e.flag & (FLAG.BIKE | FLAG.PATH)) bike += e.len;
+    if (e.flag & FLAG.OVERPASS) over++;
     for (const p of geom) { const q = pts[pts.length - 1]; if (q[0] !== p[0] || q[1] !== p[1]) pts.push(p); }
   }
   m += dist(sb.at, b);
   const q = pts[pts.length - 1];
   if (q[0] !== sb.at[0] || q[1] !== sb.at[1]) pts.push(sb.at);
   const gaps = [[a, sa.at], [sb.at, b]].filter(([p, r]) => dist(p, r) >= 1);
-  return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]) };
+  return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]), side: Math.round(side), bike: Math.round(bike), over,
+    cost: g[T] + 2 * (sa.d + sb.d), onPath: !!((la.flag | lb.flag) & (FLAG.PATH | FLAG.OVERPASS)) };
+}
+
+/** 길 종류 한 줄: "인도 있는 길 1.2km (78%) · 육교 1곳", 자전거는 "자전거도로 3.1km (45%)". 모르면 "" (앱 WalkRouter.kindText 와 같음) */
+export function kindText(r, mode) {
+  const part = mode === "bicycle" ? r?.bike : r?.side;
+  if (!r?.m || part == null) return "";
+  const km = part >= 1000 ? (part / 1000).toFixed(1) + "km" : Math.round(part) + "m", pct = Math.min(100, Math.round((part / r.m) * 100));
+  const head = mode === "bicycle" ? (part < 50 ? "자전거도로 거의 없음" : `자전거도로 ${km} (${pct}%)`) : part < 50 ? "인도 표시된 길 거의 없음" : `인도 있는 길 ${km} (${pct}%)`;
+  return head + (r.over ? ` · 육교 ${r.over}곳` : "");
 }
 
 let lost = 0;              // 인터넷이 끊기거나 서버 오류로 못 받은 칸 수 (없는 칸 404 는 아님)

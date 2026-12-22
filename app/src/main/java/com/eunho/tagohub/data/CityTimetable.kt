@@ -21,12 +21,14 @@ object CityTimetable {
     /** 노선 ID 앞 글자 → 지역 (서버 src/timetable.js 와 같음) */
     private val AREAS = mapOf(
         "USB" to "ulsan", "CAB" to "cheonan", "CWB" to "changwon", "DGB" to "daegu",
-        "JEB" to "jeju", "JJB" to "jinju", "GMB" to "gumi",
+        "JEB" to "jeju", "JJB" to "jinju", "GMB" to "gumi", "JUB" to "jeonju",
+        "ADB" to "andong", "GJB" to "geoje", "GNB" to "gangneung", "SKB" to "sokcho", "JCB" to "jecheon", "MYB" to "miryang",
     )
     /** 노선 번호가 있어야 받을 수 있는 지역 */
     private val NEEDS_NO = setOf("daegu", "jeju")
     /** 서버가 못 받아 배포 때 받아 둔 자료 조각이 있는 지역 */
-    private val STATIC = setOf("cheonan", "gumi")
+    private val STATIC_ONLY = setOf("andong", "geoje", "gangneung", "sokcho", "jecheon", "miryang")
+    private val STATIC = setOf("cheonan", "gumi") + STATIC_ONLY
     private const val TTL_MS = 60 * 60_000L
 
     data class Table(val days: Set<DayKind>, val points: List<String>, val trips: List<List<Int?>>)
@@ -53,10 +55,12 @@ object CityTimetable {
     fun parse(json: String): Deps? {
         val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
         val weekday = ints(o.optJSONArray("weekday"))
-        if (weekday.isEmpty()) return null
+        if (weekday.isEmpty() && ints(o.optJSONArray("holi")).isEmpty()) return null
+        // exact(제천): 빈 요일 칸은 그날 운행 없음
+        val exact = o.optBoolean("exact")
         val sat = ints(o.optJSONArray("sat"))
         val holi = ints(o.optJSONArray("holi"))
-        val starts = mapOf(DayKind.Weekday to weekday, DayKind.Saturday to sat.ifEmpty { weekday }, DayKind.Holiday to holi.ifEmpty { sat.ifEmpty { weekday } })
+        val starts = mapOf(DayKind.Weekday to weekday, DayKind.Saturday to if (exact) sat else sat.ifEmpty { weekday }, DayKind.Holiday to if (exact) holi else holi.ifEmpty { sat.ifEmpty { weekday } })
         val wd = ints(o.optJSONArray("weekdayDown"))
         val down = if (wd.isEmpty()) emptyMap() else mapOf(DayKind.Weekday to wd, DayKind.Saturday to ints(o.optJSONArray("satDown")), DayKind.Holiday to ints(o.optJSONArray("holiDown")))
         val tables = o.optJSONArray("tables")?.let { arr ->
@@ -87,7 +91,7 @@ object CityTimetable {
         val deps = withContext(Dispatchers.IO) {
             val q = if (area in NEEDS_NO && !routeNo.isNullOrBlank()) "?no=" + URLEncoder.encode(routeNo, "UTF-8") else ""
             if (area in NEEDS_NO && q.isEmpty()) return@withContext null
-            get("$base/w/bus/time/$area/$num$q")?.let(::parse)
+            (if (area in STATIC_ONLY) null else get("$base/w/bus/time/$area/$num$q"))?.let(::parse)
                 ?: if (area in STATIC) {
                     val file = staticCache[area]?.takeIf { nowMs - it.first < TTL_MS }?.second
                         ?: get("$base/data/times/$area.json")?.let { runCatching { JSONObject(it) }.getOrNull() }.also { staticCache[area] = nowMs to it }

@@ -10,6 +10,8 @@ object TransitPlan {
         val type: String, val guidance: String?, val distance: Int, val time: Int, val stops: List<String>, val vehicles: List<Vehicle>, val points: List<LatLng>,
         /** 정류장 TAGO ID 차례, 노선 TAGO ID, 기다림 어림(초) */
         val stopIds: List<String> = emptyList(), val routeId: String? = null, val waitSec: Int? = null,
+        /** 배차(초, 모르면 0), 시간표로 맞춘 출발 시각(하루 중 초) */
+        val headSec: Int = 0, val sched: Int? = null,
     )
     data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>)
 
@@ -17,7 +19,10 @@ object TransitPlan {
     fun toPlan(r: Route, source: String): TripPlan? {
         val rides = r.steps.filter { it.type == "BUS" || it.type == "SUBWAY" }
         if (rides.isEmpty()) return null
-        val legs = rides.map { s ->
+        // 탈것마다 바로 앞에 걷는 초
+        var walked = 0
+        val before = r.steps.mapNotNull { s -> if (s.type == "WALKING") { walked += s.time; null } else walked.also { walked = 0 } }
+        val legs = rides.mapIndexed { n, s ->
             val sub = s.type == "SUBWAY"
             val no = s.vehicles.firstOrNull()?.name ?: s.guidance ?: if (sub) "지하철" else "버스"
             val board = s.stops.firstOrNull() ?: ""
@@ -41,6 +46,7 @@ object TransitPlan {
                 alternatives = s.vehicles.drop(1).map { it.name },
                 liveStopId = s.stopIds.firstOrNull(),
                 liveRouteId = s.routeId?.takeIf { it.isNotEmpty() },
+                liveAlightId = s.stopIds.lastOrNull(), walkBeforeSec = before.getOrElse(n) { 0 }, waitSec = s.waitSec, headSec = s.headSec, schedSec = s.sched,
             )
         }
         val firstRide = r.steps.indexOfFirst { it.type != "WALKING" }

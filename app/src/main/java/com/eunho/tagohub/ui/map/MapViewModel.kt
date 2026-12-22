@@ -352,6 +352,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 지금 보는 곳의 도로 소통이 늦어 색을 지웠는지 (지도 위 안내) */
     val flowLate = MutableStateFlow(false)
     val itsRoadCachedLayers = MutableStateFlow<Set<String>>(emptySet())
+    /** 실시간 레이어마다 받은 때·새로 못 받았는지 (지도설정 창에 보임, 2026-12-22) */
+    val layerGot = MutableStateFlow<Map<String, com.eunho.tagohub.data.LayerGot>>(emptyMap())
+    private fun markLayer(id: String, ok: Boolean) {
+        if (id !in LIVE_LAYERS) return
+        layerGot.value = layerGot.value + (id to if (ok) com.eunho.tagohub.data.LayerGot(System.currentTimeMillis()) else com.eunho.tagohub.data.LayerGot(layerGot.value[id]?.at, true))
+    }
     val selectedItsRoadFeature = MutableStateFlow<ItsRoadFeature?>(null)
     private val itsRoadItems = mutableMapOf<String, List<ItsRoadFeature>>()
     private val itsRoadJobs = mutableMapOf<String, Job>()
@@ -372,6 +378,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private data class CachedItsRoadLayer(
         val features: List<ItsRoadFeature>,
         val bounds: DoubleArray,
+        val fetchedAt: Long,
     )
 
     private fun refreshUticIncidents() {
@@ -390,9 +397,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         uticJob = viewModelScope.launch {
             try {
                 uticItems = uticIncidentsRepo.incidents()
+                markLayer(UTIC_INCIDENTS_OVERLAY, true)
                 pushUticIncidents()
             } catch (e: IOException) {
                 uticRequestedAt = 0L
+                markLayer(UTIC_INCIDENTS_OVERLAY, false)
                 banner.value = "UTIC 돌발정보를 불러오지 못했어요: ${e.message}"
             } finally {
                 if (generation == uticGeneration) {
@@ -479,12 +488,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     north = requestBox[2],
                     east = requestBox[3],
                 )
+                markLayer(ITS_CCTV_OVERLAY, true)
                 pushItsCctvs()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
                 itsCctvRequestedAt = 0L
                 itsCctvBox = null
+                markLayer(ITS_CCTV_OVERLAY, false)
                 banner.value = "ITS CCTV를 불러오지 못했어요: ${e.message}"
             } finally {
                 if (generation == itsCctvGeneration) {
@@ -529,11 +540,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (id !in overlays.value || id in STATIC_ITS_ROAD_LAYERS) return
         val box = lastBox ?: return
         val seoul = id in com.eunho.tagohub.data.SeoulTopis.LAYERS
-        if (!seoul && com.eunho.tagohub.BuildConfig.ITS_API_KEY.isBlank()) {
+        // 재난·통제 레이어(댐·수위·특보·여객선)는 전국을 한 번에 받으므로 화면 넓이와 상관없음
+        val nation = id in com.eunho.tagohub.data.AlertLayers.LAYERS
+        if (!seoul && !nation && com.eunho.tagohub.BuildConfig.ITS_API_KEY.isBlank()) {
             banner.value = com.eunho.tagohub.core.DevMode.msg("ITS 도로정보를 사용하려면 local.properties에 ITS_API_KEY를 설정하세요.")
             return
         }
-        if (box[2] - box[0] > ITS_ROAD_MAX_LAT_SPAN || box[3] - box[1] > ITS_ROAD_MAX_LNG_SPAN) return
+        if (!nation && (box[2] - box[0] > ITS_ROAD_MAX_LAT_SPAN || box[3] - box[1] > ITS_ROAD_MAX_LNG_SPAN)) return
         // 건물 가게는 많이 확대했을 때만 (넓게 받은 빈 범위를 받은 것으로 여겨 확대해도 안 뜨지 않게, 묻기 전에 거름)
         if (id == com.eunho.tagohub.data.BuildingShops.LAYER &&
             (box[2] - box[0] > com.eunho.tagohub.data.BuildingShops.MAX_SPAN || box[3] - box[1] > com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.25)) return
@@ -544,29 +557,33 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val town = id == com.eunho.tagohub.data.RoadFlow.LAYER && box.padded(0.25).let { com.eunho.tagohub.data.RoadFlow.wantsTown(it[0], it[1], it[2], it[3]) } &&
             itsRoadCoverage[id]?.let { !com.eunho.tagohub.data.RoadFlow.wantsTown(it[0], it[1], it[2], it[3]) } == true
         val covered = !town && itsRoadCoverage[id]?.coversBounds(box) == true && itsRoadItems.containsKey(id)
-        if (covered && now - (itsRoadRequestedAt[id] ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
+        val asked = itsRoadRequestedAt[id]
+        if (nation) { if (asked != null && now - asked < (if (layerGot.value[id]?.failed == true) ITS_ROAD_REFRESH_INTERVAL_MS else NATION_REFRESH_MS)) return }
+        else if (covered && now - (asked ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
         if (itsRoadJobs[id]?.isActive == true) { itsRoadPending += id; return }
         val wide = box.padded(0.25)
-        val requestBox = if (wide[2] - wide[0] <= ITS_ROAD_MAX_LAT_SPAN && wide[3] - wide[1] <= ITS_ROAD_MAX_LNG_SPAN) wide else box.copyOf()
+        val requestBox = if (nation) com.eunho.tagohub.data.AlertLayers.KOREA else if (wide[2] - wide[0] <= ITS_ROAD_MAX_LAT_SPAN && wide[3] - wide[1] <= ITS_ROAD_MAX_LNG_SPAN) wide else box.copyOf()
         itsRoadRequestedAt[id] = now
         itsRoadLoading.value = itsRoadLoading.value + id
         val generation = (itsRoadGenerations[id] ?: 0) + 1
         itsRoadGenerations[id] = generation
         itsRoadJobs[id] = viewModelScope.launch {
             try {
-                val features = if (seoul) com.eunho.tagohub.data.SeoulTopis.features(getApplication(), id, requestBox[0], requestBox[1], requestBox[2], requestBox[3])
+                val features = if (nation) com.eunho.tagohub.data.AlertLayers.features(id) else if (seoul) com.eunho.tagohub.data.SeoulTopis.features(getApplication(), id, requestBox[0], requestBox[1], requestBox[2], requestBox[3])
                 else itsRoadRepo.features(id, requestBox[0], requestBox[1], requestBox[2], requestBox[3])
                 itsRoadItems[id] = features
                 itsRoadCoverage[id] = requestBox
+                markLayer(id, true)
                 itsRoadCachedLayers.value = itsRoadCachedLayers.value - id
                 persistItsRoadCache(id, features, requestBox)
                 pushItsRoadFeatures()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                itsRoadRequestedAt[id] = 0L
+                itsRoadRequestedAt[id] = if (nation) android.os.SystemClock.elapsedRealtime() else 0L
+                markLayer(id, false)
                 banner.value = "ITS 도로정보를 불러오지 못했어요: ${e.message}"
-                if (id in FLOW_LAYERS) pushItsRoadFeatures()
+                if (id in FLOW_LAYERS || id in DROP_LAYERS) pushItsRoadFeatures()
             } finally {
                 if (itsRoadGenerations[id] == generation) {
                     itsRoadJobs.remove(id)
@@ -667,6 +684,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .filter { id ->
                 id in STATIC_ITS_ROAD_LAYERS || itsRoadCoverage[id]?.intersectsBounds(box) == true
             }
+            // 새로 못 받은 채 30분 지난 돌발·정체·자전거 대수는 뺌 (지난 일을 지금 것처럼 보이지 않게)
+            .filter { id -> id !in DROP_LAYERS || layerGot.value[id]?.at?.let { now - it < com.eunho.tagohub.data.LayerGot.DROP_MS } != false }
             // 건물 가게 점은 많이 확대했을 때만 (넓게 보면 점이 너무 많음)
             .filter { id -> id != com.eunho.tagohub.data.BuildingShops.LAYER || box[2] - box[0] <= com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.6 }
             .flatMap { id ->
@@ -674,7 +693,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val lngMargin = (box[3] - box[1]).coerceAtLeast(0.0) * 0.1
                 // 서울 도로 소통을 켰으면 같은 도로(경부·경인고속도로 서울 구간)의 고속도로 소통 선은 빼서 겹치지 않게
                 val hideUnderSeoul = id == "ex_flow" && com.eunho.tagohub.data.SeoulTopis.FLOW in overlays.value
-                val features = itsRoadItems[id].orEmpty().filter {
+                // 하천 수위: 멀리 볼 때는 관심 단계 이상만 (평소 수위 관측소 1,000곳은 확대했을 때, 웹과 같음)
+                val calm = id == com.eunho.tagohub.data.AlertLayers.RIVER && box[2] - box[0] > 1.0
+                val features = itsRoadItems[id].orEmpty().filter { !calm || !it.id.startsWith("river:0:") }.filter {
                     // 소통 선은 화면에 걸치기만 해도 (선 가운데가 화면 밖이면 긴 선이 통째로 안 보였음, 2026-12-22)
                     (it.path?.let { p -> com.eunho.tagohub.data.PathMath.touches(p, box[0] - latMargin, box[1] - lngMargin, box[2] + latMargin, box[3] + lngMargin) }
                         ?: (it.lat in (box[0] - latMargin)..(box[2] + latMargin) && it.lng in (box[1] - lngMargin)..(box[3] + lngMargin))) &&
@@ -697,13 +718,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 1분마다 (지도 화면이 보일 때만): 지도를 움직이지 않아도 소통을 새로 받고, 그사이 오래된 색은 지움 (2026-12-22) */
     fun tickFlow() {
-        val on = FLOW_LAYERS.filter { it in overlays.value }
+        val on = (FLOW_LAYERS + DROP_LAYERS + com.eunho.tagohub.data.AlertLayers.LAYERS).filter { it in overlays.value }
         if (on.isEmpty()) return
         pushItsRoadFeatures()
         on.filter { itsRoadJobs[it]?.isActive != true }.forEach(::refreshItsRoadLayer)
     }
 
     private fun persistItsRoadCache(id: String, features: List<ItsRoadFeature>, bounds: DoubleArray) {
+        if (id in com.eunho.tagohub.data.AlertLayers.LAYERS) return   // 특보·통제는 지난 것을 다시 보이지 않게 저장 안 함
         // 실시간 소통·돌발·따릉이 대수는 저장해 두면 오래된 것이 보이므로 저장하지 않음
         if (id == "ex_flow" || id == com.eunho.tagohub.data.RoadFlow.LAYER || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.SeoulTopis.ACC || id == com.eunho.tagohub.data.SeoulTopis.BIKE) return
         val saved = features.asSequence().filter {
@@ -759,7 +781,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     lng = lng,
                 )
             }
-            CachedItsRoadLayer(rows, bounds)
+            CachedItsRoadLayer(rows, bounds, fetchedAt)
         } catch (e: org.json.JSONException) {
             android.util.Log.w("TagoITS", "저장된 ITS $id 캐시를 읽지 못했어요.", e)
             prefs.edit().remove(itsRoadCacheKey(id)).apply()
@@ -1581,6 +1603,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     itsRoadItems[id] = cached.features
                     itsRoadCoverage[id] = cached.bounds
                     itsRoadCachedLayers.value = itsRoadCachedLayers.value + id
+                    if (id in LIVE_LAYERS) layerGot.value = layerGot.value + (id to com.eunho.tagohub.data.LayerGot(cached.fetchedAt))
                 }
             }
             pushItsRoadFeatures()
@@ -4139,6 +4162,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             "ex_burst",
             "ex_flow",
             "ex_safe",
+            // 댐 방류·하천 수위·기상특보·여객선 통제 (data/AlertLayers.kt, 웹과 같은 레이어 2026-12-22)
+            com.eunho.tagohub.data.AlertLayers.DAM, com.eunho.tagohub.data.AlertLayers.RIVER, com.eunho.tagohub.data.AlertLayers.WARN, com.eunho.tagohub.data.AlertLayers.FERRY,
             // 서울 실시간 교통 (TOPIS, data/SeoulTopis.kt): 도로 소통 색 선, 돌발, 따릉이 대여소
             com.eunho.tagohub.data.SeoulTopis.FLOW,
             com.eunho.tagohub.data.SeoulTopis.ACC,
@@ -4164,6 +4189,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val ITS_CCTV_MAX_MARKERS = 300
         /** 실시간 도로 소통 선 레이어 */
         val FLOW_LAYERS = listOf("ex_flow", com.eunho.tagohub.data.RoadFlow.LAYER, com.eunho.tagohub.data.SeoulTopis.FLOW)
+        /** 새로 못 받으면 [com.eunho.tagohub.data.LayerGot.DROP_MS] 뒤 지우는 레이어 */
+        val DROP_LAYERS = listOf("ex_burst", "ex_congest", "its_events", com.eunho.tagohub.data.SeoulTopis.ACC, com.eunho.tagohub.data.SeoulTopis.BIKE)
+        /** 받은 때를 보여 줄 실시간 레이어 */
+        val LIVE_LAYERS = FLOW_LAYERS + DROP_LAYERS + com.eunho.tagohub.data.AlertLayers.LAYERS + UTIC_INCIDENTS_OVERLAY + ITS_CCTV_OVERLAY + com.eunho.tagohub.data.EvCharger.LAYER
+        /** 재난·통제 레이어를 새로 받는 간격 (서버가 5~10분 저장) */
+        const val NATION_REFRESH_MS = 5 * 60_000L
         const val ITS_ROAD_REFRESH_INTERVAL_MS = 60_000L
         const val ITS_ROAD_MAX_LAT_SPAN = 4.0
         const val ITS_ROAD_MAX_LNG_SPAN = 4.0

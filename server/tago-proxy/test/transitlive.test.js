@@ -70,3 +70,30 @@ test("실시간: 같은 정류장은 한 번만 묻고 경로마다 고침", asy
   const c = route();
   assert.equal(await L.refineWaits([c], { stopAt: async () => ({}), arrivals: async () => { throw new Error("x"); } }), false);
 });
+
+test("갈아타는 버스는 공식 시간표로, 앞 버스가 실시간으로 바뀌면 뒤 환승도 다시", async () => {
+  const T = await import("../site/js/transitroute.js");
+  const mk = () => { const r = route(); r.steps.splice(2, 0, { type: "BUS", time: 600, wait: 1800, headway: 3600, routeId: "GNB1", vehicles: ["9"], stops: ["나", "다"], stopIds: ["S2", "S3"], points: [[0, 0.01], [0, 0.02]] }); r.totalTime = 240 + 300 + 900 + 60 + 1800 + 600 + 60; return r; };
+  const at = 10 * 3600;   // 10:00. 첫 버스 어림이면 10:25 에 내림 → 10:40 차
+  const deps = (arr) => ({ stopAt: async (id) => ({ id }), arrivals: async () => ({ state: "ok", list: arr }), timesAt: async (s) => (s.routeId === "GNB1" ? [9 * 60, 10 * 60 + 40, 11 * 60 + 40] : null) });
+  const a = mk();
+  assert.equal(await L.refineWaits([a], deps([]), null, at), true);
+  assert.equal(a.steps[2].sched, 38400);
+  assert.equal(a.totalTime, 2400 + 600 + 60);
+  assert.equal(L.waitText(a.steps[2]), "10:40쯤 도착 (배차시간표)");
+  assert.match(L.timeNote(a), /버스는 지자체 배차시간표로 맞췄고/);
+  // 첫 버스가 30분 뒤 오면 10:40 차를 놓치고 11:40 차
+  const b = mk();
+  await L.refineWaits([b], deps([{ routeId: "SEB100100409", arrSeconds: 1800 }]), null, at);
+  assert.equal(b.steps[2].sched, 42000);
+  assert.equal(b.totalTime, 6000 + 600 + 60);
+  assert.equal(b.missed, false);
+  // 3시간 안에 차가 없으면 막차가 지난 것
+  const c = mk();
+  await L.refineWaits([c], deps([]), null, 20 * 3600);
+  assert.equal(c.missed, true);
+  // 드문 노선: 갈아탈 때는 배차 절반을 1시간까지, 처음 탈 때는 15분까지
+  assert.equal(T.waitOf({ head: 7200 }), 900);
+  assert.equal(T.waitOf({ head: 7200 }, true), 3600);
+  assert.match(L.waitText({ type: "BUS", headway: 7200 }), /드물게/);
+});

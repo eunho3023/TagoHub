@@ -37,6 +37,17 @@ export function dataBadge(kind, at = null, now = Date.now()) {
   return `<span class="dbadge ${kind}"${live ? ` data-at="${Math.round(at)}"` : ""}>${esc(badgeText(kind, at, now))}</span>`;
 }
 
+/** 레이어 고르기 창의 받은 때 한 줄 (앱 LayerGot.note 와 같음): "방금 받음" · "3분 전 받음" · "연결 지연 · 12분 전" · "받지 못했어요" */
+export function layerNote(got, now = Date.now()) {
+  if (!got) return "";
+  if (!got.at) return got.failed ? "받지 못했어요" : "";
+  const s = Math.max(0, Math.floor((now - got.at) / 1000));
+  const ago = s < 60 ? "방금" : s < 3600 ? Math.floor(s / 60) + "분 전" : Math.floor(s / 3600) + "시간 전";
+  return got.failed ? `연결 지연 · ${ago}` : `${ago} 받음`;
+}
+/** 새로 못 받은 채 이만큼(ms) 지난 돌발·정체·자전거 대수는 지도에서 뺌 */
+export const DROP_MS = 30 * 60000;
+
 /** 배지를 누르면 보이는 뜻 풀이 */
 export const HELP = {
   live: "기관이 방금 보내 준 실제 값이에요.",

@@ -51,4 +51,24 @@ class TransitLiveTest {
         assertNull(TransitLive.apply(plan().copy(estWaitSec = null), listOf(arr("SEB100100409", "421", 600))))
         assertTrue(TransitLive.matches(arr("ICB165000012", "9", 1), leg("10", "ICB365000012")))
     }
+
+    /** 걷기 4분 + 기다림 5분 + 타기 15분 + 환승 1분 + 기다림 30분 + 타기 10분 + 걷기 1분 = 66분 (웹 시험과 같은 경우) */
+    private fun two() = plan(leg().copy(rideSec = 900, waitSec = 300, walkBeforeSec = 240)).let {
+        it.copy(fixedMinutes = 66, legs = it.legs + leg("9", "GNB1").copy(rideSec = 600, waitSec = 1800, headSec = 3600))
+    }
+    private val times = { l: TripLeg -> if (l.liveRouteId == "GNB1") listOf(540, 640, 700) else null }
+
+    @Test fun 갈아타는_버스는_공식_시간표로() {
+        val a = TransitLive.retime(two(), 36000, times, null)!!
+        assertEquals(38400, a.legs[1].schedSec)
+        assertEquals(51, a.minutes)
+        assertEquals("10:40쯤 도착 (배차시간표)", TransitLive.legWaitText(a.legs[1]))
+        // 첫 버스가 30분 뒤에 오면 다음 차 11:40
+        val live = TransitLive.apply(two(), listOf(arr("SEB100100409", "421", 1800)))!!
+        val b = TransitLive.retime(live, 36000, times, null)!!
+        assertEquals(42000, b.legs[1].schedSec)
+        assertEquals(111, b.minutes)
+        assertNull(TransitLive.retime(two(), 72000, times, null))   // 막차 지남
+        val c = two(); assertTrue(TransitLive.retime(c, 36000, { null }, null) === c)
+    }
 }

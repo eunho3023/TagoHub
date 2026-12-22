@@ -70,3 +70,10 @@
 - 필요: 저장소 Settings → Secrets and variables → Actions 에 `UTIC_API_KEY`, `ITS_API_KEY` 추가 (local.properties 와 같은 값)
 - 로컬 시험: `python pipeline/build_overlays.py` (키는 local.properties 에서 읽음) → `pipeline/out_overlays/`
 - 실시간 도착정보·영상은 저장본으로 못 만든다 (도착정보는 API, 영상은 `tools/cctv_proxy.py` 중계)
+
+## 도보·자전거 길에 인도·자전거도로·육교 넣기 (`build_walk_paths.mjs`)
+
+국토지리정보원 연속수치지형도(인도·자전거도로, 육교, 교량)를 걷기 도로망 조각(`cache/walk/walk`)에 더해 `cache/walk/walk_paths` 를 만든다. 원본은 그대로 두고, `deploy.ps1` 은 `walk_paths` 가 있으면 그것을 올린다.
+
+- 실행 (약 2분): `node --max-old-space-size=10000 pipeline/build_walk_paths.mjs "<연속수치지형도 폴더>"`
+- 횡단보도·지하도는 전국 자료가 모자라 넣지 않는다

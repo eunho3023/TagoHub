@@ -96,7 +96,13 @@ async function route(request, env, ctx) {
       const { success } = await env.WEB_LIMIT.limit({ key: "app:" + (request.headers.get("CF-Connecting-IP") || "unknown") });
       if (!success) return new Response("too many requests", { status: 429, headers: { "Retry-After": "60" } });
     }
-    if (url.pathname.startsWith("/log/")) return handleLog(request, url, env, ctx);
+    if (url.pathname.startsWith("/log/")) {
+      // 기록 올리기는 더 작은 한도 (누가 토큰을 뽑아 가짜 운행 기록을 쏟아 넣지 못하게, src/memlimit.js)
+      if (request.method === "POST" && env.WEB_LIMIT && !(await env.WEB_LIMIT.limit({ key: "log:" + (request.headers.get("CF-Connecting-IP") || "unknown") })).success) {
+        return new Response("too many requests", { status: 429, headers: { "Retry-After": "60" } });
+      }
+      return handleLog(request, url, env, ctx);
+    }
     // 앱이 만든 노선 모양 나눠 쓰기 (src/appshape.js)
     if (url.pathname.startsWith("/appshape/")) return handleAppShape(request, url, env);
     if (request.method !== "GET") return new Response("GET only", { status: 405 });

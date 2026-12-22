@@ -343,3 +343,8 @@ test("웹 CCTV 새 영상 주소: 그 CCTV 둘레만 9443 으로 묻고, 같은 
   assert.equal(pickCctvUrl(xml, "없는 이름", 37.406, 127.0951), "https://cctvsec.ktict.co.kr/1/aa");
   assert.equal(pickCctvUrl("<x/>", "가", 37.4, 127.0), null);
 });
+
+test("앱 토큰으로는 앱이 쓰는 공공 자료 길만 부를 수 있음", () => {
+  for (const p of ["https/apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst", "https/apihub.kma.go.kr/api/typ01/url/sea_obs.php", "https/bigdata.kepco.co.kr/openapi/v1/EVchargeManage.do"]) assert.ok(hostTarget("/h/" + p), p);
+  for (const p of ["https/apis.data.go.kr/1741000/x", "https/apis.data.go.kr/13600001/x", "https/apihub.kma.go.kr/api/typ02/x", "https/ws.bus.go.kr/", "https/ws.bus.go.kr/api/rest/%2e%2e/x"]) assert.equal(hostTarget("/h/" + p), null, p);
+});

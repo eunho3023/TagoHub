@@ -1,7 +1,9 @@
 // 대중교통 길찾기의 첫 버스 기다림을 실시간 도착으로 (2026-12-18 사용자 "1번부터": 배차로 어림한 기다림 → 실제 도착).
 // 공공 자료 경로(transitroute.js)는 정류장·노선 ID 가 TAGO 와 같아서, 타는 정류장의 실시간 도착에서 그 노선을 바로 찾음.
 // 걸어서 정류장에 닿는 시각 뒤에 오는 첫 버스를 타는 것으로 보고, 걸리는 시간을 (실제 기다림 - 어림 기다림) 만큼 고침.
-// 갈아탄 뒤 버스는 아직 먼 미래라 배차 어림 그대로.
+// 갈아타는 버스(와 실시간이 없는 첫 버스)는 지자체 공식 배차시간표가 있으면 그 시각으로, 없으면 배차 어림 (2026-12-22).
+
+import { retime } from "./transitroute.js";
 
 /** 노선 ID 비교용: 인천은 바뀐 ID(ICB3·ICB4)를 옛 ID(ICB1·ICB2)로 (busdata.legacyId 와 같음) */
 const bare = (id) => { const v = String(id || ""); return v.length >= 5 && v.startsWith("ICB") ? (v[3] === "3" ? "ICB1" + v.slice(4) : v[3] === "4" ? "ICB2" + v.slice(4) : v) : v; };
@@ -41,8 +43,10 @@ const hhmm = (sec) => { const m = Math.floor(sec / 60) % 1440; return String(Mat
 /** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 지하철 시간표면 "08:42 출발 (시간표)", 아니면 "배차 약 8분" */
 /** 실시간 도착을 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (databadge.STALE_SEC 과 같음) */
 export const STALE_SEC = 120;
+/** 배차가 이보다 뜸하면 시간표를 확인하라고 덧붙임 */
+export const RARE_S = 2400;
 export function waitText(s, now = Date.now()) {
-  if (s.sched != null) return `${hhmm(s.sched)} 출발 (시간표)`;
+  if (s.sched != null) return s.type === "BUS" ? `${hhmm(s.sched)}쯤 도착 (배차시간표)` : `${hhmm(s.sched)} 출발 (시간표)`;
   if (s.live) {
     // 받은 뒤 지난 만큼 줄여 보여 줌. 2분 넘게 지났으면 몇 분 전 자료인지 함께 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 숫자 그대로 멈춰 있었음)
     // 지난 시간은 초 단위로 내림 (받자마자 그리면 몇 밀리초 지나 9분이 8분으로 보이던 것)
@@ -51,14 +55,15 @@ export function waitText(s, now = Date.now()) {
     if (gone > STALE_SEC) return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` (${Math.floor(gone / 60)}분 전 실시간 자료)`;
     return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
   }
-  return s.headway ? `배차 약 ${Math.max(1, Math.round(s.headway / 60))}분` : "";
+  return s.headway ? `배차 약 ${Math.max(1, Math.round(s.headway / 60))}분` + (s.headway >= RARE_S ? " · 드물게 다녀요, 시간표를 확인하세요" : "") : "";
 }
 
 /**
- * 공공 자료 경로들의 첫 버스를 실시간 도착으로. deps = {stopAt(id, lat, lng), arrivals(stop)} (busdata.js).
- * 같은 정류장은 한 번만 물음. 하나라도 고쳤으면 true
+ * 공공 자료 경로들의 첫 버스를 실시간 도착으로, 나머지 버스는 공식 시간표로. 이어서 뒤 환승 시각까지 다시 맞춤.
+ * deps = {stopAt(id, lat, lng), arrivals(stop), timesAt(단계) → 그 정류장 시각(분) 목록 또는 null} (busdata.js).
+ * 같은 정류장·노선은 한 번만 물음. 하나라도 고쳤으면 true
  */
-export async function refineWaits(routes, deps) {
+export async function refineWaits(routes, deps, lookup = null, nowSec = null) {
   const byStop = new Map();
   for (const r of routes) {
     if (!r.pub) continue;
@@ -69,6 +74,13 @@ export async function refineWaits(routes, deps) {
     byStop.get(id).routes.push(r);
   }
   let changed = false;
+  const asked = new Map();
+  const planned = deps.timesAt && nowSec != null ? Promise.all(routes.filter((r) => r.pub).flatMap((r) => r.steps).filter((s) => s.type === "BUS" && s.routeId && s.stopIds?.[0]).map(async (s) => {
+    const k = s.stopIds[0] + "|" + s.routeId;
+    if (!asked.has(k)) asked.set(k, Promise.resolve(deps.timesAt(s)).catch(() => null));
+    const ts = await asked.get(k);
+    if (ts?.length) s.times = ts;
+  })) : null;
   await Promise.all([...byStop].map(async ([id, g]) => {
     try {
       const stop = await deps.stopAt(id, g.at[0], g.at[1]);
@@ -78,14 +90,18 @@ export async function refineWaits(routes, deps) {
       for (const r of g.routes) if (applyLive(r, got.list)) changed = true;
     } catch (e) { /* 실시간을 못 받으면 어림 그대로 */ }
   }));
+  if (planned) {
+    await planned;
+    for (const r of routes) if (r.pub && retime(r, nowSec, lookup)) changed = true;
+  }
   return changed;
 }
 
 /** 경로 아래 안내: 시간을 무엇으로 맞췄는지 */
 export function timeNote(r) {
-  const live = r.steps.some((s) => s.live), sched = r.steps.some((s) => s.sched != null);
-  const guess = r.steps.some((s) => (s.type === "BUS" && !s.live) || (s.type === "SUBWAY" && s.sched == null));
-  const done = [live ? "첫 버스는 실시간 도착" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
+  const live = r.steps.some((s) => s.live), sched = r.steps.some((s) => s.type === "SUBWAY" && s.sched != null), bus = r.steps.some((s) => s.type === "BUS" && s.sched != null);
+  const guess = r.steps.some((s) => (s.type === "BUS" && !s.live && s.sched == null) || (s.type === "SUBWAY" && s.sched == null));
+  const done = [live ? "첫 버스는 실시간 도착" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
   return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
     (done ? (guess ? `${done}로 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}로 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요");
 }

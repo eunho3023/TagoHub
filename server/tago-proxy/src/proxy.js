@@ -107,6 +107,22 @@ export const HOSTS = [
   "bigdata.kepco.co.kr",   // 한국전력 전력데이터 개방포털 (전기차 충전소, 키 apiKey)
 ];
 
+/**
+ * 호스트마다 앱이 실제로 쓰는 길 앞부분만 (2026-12-22). 앱 공통 토큰은 APK 를 뜯으면 나오므로, 토큰이 새어 나가도
+ * 우리 키로 아무 공공데이터나 부르지는 못하게. 앱에 새 자료를 넣으면 여기에도 더함
+ */
+export const HOST_PATHS = {
+  "apis.data.go.kr": ["1613000", "1360000", "4641000", "4810000", "6260000", "6290000", "6300000", "6310000", "6410000",
+    "B551177", "B551178", "B551457", "B551982", "B552584", "B553881", "B554035"],
+  "openapi.kric.go.kr": ["openapi"],
+  "swopenapi.seoul.go.kr": ["api/subway"],
+  "t-data.seoul.go.kr": ["apig/apiman-gateway/tapi"],
+  "data.ex.co.kr": ["openapi", "exopenapi"],
+  "ws.bus.go.kr": ["api/rest"],
+  "apihub.kma.go.kr": ["api/typ01/url/sea_obs.php"],
+  "bigdata.kepco.co.kr": ["openapi/v1/EVchargeManage.do"],
+};
+
 // 서버 비밀 값으로 둘 수 있는 키 이름 (자리표시 TAGOHUB_<이름>)
 export const KEY_NAMES = [
   "TAGO_SERVICE_KEY", "KLID_BUS_KEY", "KAC_API_KEY", "KRIC_SUBWAY_KEY",
@@ -120,7 +136,8 @@ export function hostTarget(pathname) {
   const m = /^\/h\/(https?)\/([a-z0-9.-]+)(\/.*)?$/.exec(pathname);
   if (!m || !HOSTS.includes(m[2])) return null;
   const path = m[3] || "/";
-  if (path.includes("..")) return null;
+  if (path.includes("..") || path.includes("//") || /%2e|%2f|%5c/i.test(path)) return null;
+  if (!HOST_PATHS[m[2]].some((p) => path === "/" + p || path.startsWith("/" + p + "/"))) return null;
   return { scheme: m[1], host: m[2], path };
 }
 

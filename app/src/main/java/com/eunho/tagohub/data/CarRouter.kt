@@ -457,7 +457,7 @@ object CarRouter {
         val legs = stops.zipWithNext().mapIndexed { i, (p, q) ->
             if (dist(p, q) > MAX_M) return null
             withGraph(base, p, q) { route(it, p, q, option, if (i == 0) heading else null) }
-                ?: (if (dist(p, q) <= PLAIN_MAX_M) WalkRouter.find(p, q, bicycle = true)?.let(::plainDrive) else null)
+                ?: (if (dist(p, q) <= PLAIN_MAX_M) WalkRouter.find(p, q, WalkRouter.Mode.Car)?.let(::plainDrive) else null)
                 ?: return null
         }
         if (legs.size == 1) return legs[0]

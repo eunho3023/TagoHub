@@ -14,6 +14,7 @@ export const ACCESS_M = 900;                 // 출발·도착에서 정류장�
 export const TRANSFER_M = 300;               // 갈아탈 때 걸어갈 수 있는 정류장 사이 직선거리
 export const MAX_RIDES = 4;
 export const MAX_WAIT_S = 900;               // 배차를 몰라도 이 이상은 안 기다린다고 봄
+export const MAX_TRANSFER_WAIT_S = 3600;     // 갈아탈 때는 시각을 맞춰 나갈 수 없어 드문 노선은 배차 절반을 1시간까지 그대로 봄 (2026-12-22)
 export const UNKNOWN_WAIT_S = 600;           // 배차를 모를 때(하루 한 번 등) 기다림
 export const TRANSFER_EXTRA_S = 60;          // 갈아탈 때 더 드는 시간 (내리고 타는 데)
 export const MAX_KM = 600;                   // 직선거리가 이보다 멀면 찾지 않음
@@ -68,8 +69,8 @@ export function stopsNear(net, la, lo, r) {
   return out.sort((a, b) => a[1] - b[1]);
 }
 
-/** 묶음을 탈 때 기다리는 초 (배차의 절반) */
-export const waitOf = (p) => (p.head > 0 ? Math.min(MAX_WAIT_S, p.head / 2) : UNKNOWN_WAIT_S);
+/** 묶음을 탈 때 기다리는 초 (배차의 절반). transfer: 갈아타서 타는 것인지 */
+export const waitOf = (p, transfer = false) => (p.head > 0 ? Math.min(transfer ? MAX_TRANSFER_WAIT_S : MAX_WAIT_S, p.head / 2) : UNKNOWN_WAIT_S);
 /** 지금(하루 중 초, now) 그 정류장(pos)에서 탈 수 있게 다니는지: 첫 정류장 출발이 첫차~막차 사이 */
 export function runs(p, pos, absSec) {
   if (absSec == null) return true;
@@ -112,7 +113,7 @@ export function raptor(net, from, to, nowSec = null, ban = new Set()) {
     }
     const improved = new Set();
     for (const [pi, start] of queue) {
-      const p = net.pats[pi], w = waitOf(p) + (k > 1 ? TRANSFER_EXTRA_S : 0);
+      const p = net.pats[pi], w = waitOf(p, k > 1) + (k > 1 ? TRANSFER_EXTRA_S : 0);
       let base = Infinity, board = -1;
       for (let pos = start; pos < p.stops.length; pos++) {
         const s = p.stops[pos];
@@ -189,7 +190,7 @@ export function toRoute(net, r, nowSec, from = null) {
     steps.push({
       type: subway ? "SUBWAY" : "BUS", guidance: null, distance: m, time: Math.round(p.cum[L.j] - p.cum[L.i]),
       stops: ss.map((s) => net.name[s]), vehicles: [busLabel(p)], points: pts,
-      stopIds: ss.map((s) => net.id[s]), routeId: p.live || null, kind: p.kind, cate: p.cate || "", wait: Math.round(waitOf(p)), headway: p.head || null,
+      stopIds: ss.map((s) => net.id[s]), routeId: p.live || null, kind: p.kind, cate: p.cate || "", wait: Math.round(waitOf(p, steps.some((s) => s.type !== "WALKING"))), headway: p.head || null,
     });
   }
   const rides = steps.filter((s) => s.type !== "WALKING").length;
@@ -329,11 +330,33 @@ export function subLookup(files) {
  */
 export function subwayTimes(r, lookup, nowSec) {
   if (!lookup || !lookup.size || nowSec == null) return false;
-  let t = r.access || 0, rides = 0, changed = false;
+  return retime(r, nowSec, lookup);
+}
+/**
+ * 경로를 처음부터 따라가며 탈것마다 기다림을 시각표로 다시 맞춤 (앞 구간이 바뀌면 뒤 환승 시각도 달라지므로 한꺼번에).
+ * 지하철은 역 시간표(lookup). 버스는 s.times(그 정류장 공식 시간표 시각, 하루 중 분)가 있으면 그 뒤 첫 차, 실시간(s.live)이면 그대로.
+ * 3시간 안에 탈 차가 없으면 r.missed
+ */
+export function retime(r, nowSec, lookup) {
+  // 걷기 단계를 끼우기 전에는 첫 걷기가 r.access 에만 있음
+  let t = r.steps[0]?.type === "WALKING" ? 0 : r.access || 0, rides = 0, changed = false;
+  const take = (s, at, dep) => {
+    const wait = Math.round(dep - at), sched = ((dep % 86400) + 86400) % 86400;
+    if (wait === s.wait && sched === s.sched) return;
+    r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
+    s.wait = wait; s.sched = sched; changed = true;
+  };
+  r.missed = false;
   for (const s of r.steps) {
     if (s.type === "WALKING") { t += s.time || 0; continue; }
     if (rides++ > 0) t += TRANSFER_EXTRA_S;
-    if (s.type === "SUBWAY" && s.stopIds?.length >= 2) {
+    if (s.type === "BUS" && !s.live && s.times?.length) {
+      const at = nowSec + t;
+      let dep = Infinity;
+      for (const m of s.times) for (const v of [m * 60, m * 60 - 86400, m * 60 + 86400]) if (v >= at && v < dep) dep = v;
+      if (dep - at <= 3 * 3600) take(s, at, dep); else r.missed = true;
+    }
+    if (s.type === "SUBWAY" && lookup && s.stopIds?.length >= 2) {
       const a = s.stopIds[0], z = s.stopIds[s.stopIds.length - 1];
       const deps = lookup.get(a);
       if (deps && deps.length) {
@@ -345,11 +368,7 @@ export function subwayTimes(r, lookup, nowSec) {
           for (const v of [d, d - 86400, d + 86400]) if (v >= at && v < dep) dep = v;
         }
         if (dep !== Infinity && dep - at <= 3 * 3600) {
-          const wait = Math.round(dep - at);
-          r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
-          s.wait = wait;
-          s.sched = ((dep % 86400) + 86400) % 86400;
-          changed = true;
+          take(s, at, dep);
         } else if (deps.some(([, seq]) => { const i = seq.indexOf(a); return i >= 0 && seq.indexOf(z, i + 1) > i; })) {
           r.missed = true;   // 이 구간을 가는 열차는 있는데 3시간 안에 없음 (막차가 지남)
         }
@@ -380,5 +399,5 @@ export async function findTransit(from, to, base = "", nowMs = Date.now()) {
   const subs = await Promise.all(tilesFor(from, to, have.sub).map((k) => loadTile("sub_" + k, base)));
   const lookup = subLookup(subs), now = kstDaySec(nowMs);
   const routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
-  return { status: routes.length ? "OK" : "NO_RESULTS", routes };
+  return { status: routes.length ? "OK" : "NO_RESULTS", routes, lookup };
 }
