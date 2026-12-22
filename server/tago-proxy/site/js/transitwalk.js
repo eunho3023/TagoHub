@@ -1,6 +1,7 @@
 // 대중교통 경로의 걷기 단계 (2026-12-18). 노선망 길찾기는 탈것 구간만 주므로
 // 출발→첫 정류장, 갈아타기, 내린 정류장→도착 걷기를 끼워 넣고, 경로를 고르면 공공 도로중심선 길(walkroute.js)로 바꿈.
 import { findRide, dist as meters, SPEED } from "./walkroute.js";
+import { findDrive } from "./carroute.js";
 
 /** 걷기 단계 (처음엔 직선으로 어림, 경로를 고르면 walkSteps 가 공공 도로중심선 길로 바꿈) */
 export function walkStep(a, b, guidance) {
@@ -110,6 +111,33 @@ export function rideLine(line, stops) {
     if (best) { out.push(...best.slice(1)); good += n; i += n; } else { out.push(stops[++i]); }
   }
   return good * 2 >= stops.length - 1 ? out : null;
+}
+
+/** 정류장 사이가 이보다 멀면 (m) 도로를 따라 이음 */
+const ROAD_MIN_M = 1000;
+/** 도로로 이은 길이가 직선의 이 배를 넘으면 버스가 다니는 길로 보지 않음 */
+const ROAD_MAX_X = 2.2;
+const REST = /휴게소/;
+/**
+ * 노선 모양이 없는 버스 구간(시외·고속버스 등)을 정류장 사이마다 자동차 길찾기로 이음 (못 찾은 사이는 직선 그대로).
+ * 전에는 터미널끼리 직선이라 산과 강을 가로질렀음 (사용자 보고 2026-12-22). 앱 TripController.coachRoad 와 같음
+ */
+export async function coachRoads(r, base, drive = findDrive) {
+  let changed = false;
+  for (const s of r.steps) {
+    if (s.type !== "BUS" || s.onRoad || s.points.length < 2) continue;
+    s.onRoad = true;
+    const out = [s.points[0]];
+    let got = false;
+    for (let i = 0; i + 1 < s.points.length; i++) {
+      const a = s.points[i], b = s.points[i + 1], far = meters(a, b);
+      const d = far < ROAD_MIN_M ? null : await drive(a, b, "recommend", base, [REST.test(s.stops[i] || ""), REST.test(s.stops[i + 1] || "")]).catch(() => null);
+      if (d && d.m <= far * ROAD_MAX_X) { out.push(...d.pts); got = true; }
+      out.push(b);
+    }
+    if (got) { s.points = out; changed = true; }
+  }
+  return changed;
 }
 
 /** 고른 경로의 걷기 단계를 실제 길(공공 도로중심선)로 (못 찾으면 직선 그대로) */

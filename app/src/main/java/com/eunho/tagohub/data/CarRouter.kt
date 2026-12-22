@@ -172,10 +172,11 @@ object CarRouter {
 
     private class Snap(val li: Int, val d: Double, val off: Double, val at: LatLng)
 
-    private fun snap(g: Graph, p: LatLng): List<Snap> {
+    private fun snap(g: Graph, p: LatLng, highway: Boolean = false): List<Snap> {
         val c = ArrayList<Snap>()
         g.links.forEachIndexed { li, l ->
-            if (l.rank <= 2 || l.ramp) return@forEachIndexed
+            // highway: 고속도로에만 (휴게소 정류장)
+            if ((l.rank <= 2) != highway || l.ramp) return@forEachIndexed
             // 멀리 있는 링크는 바로 넘김 (도로망 전체를 훑으므로)
             val far = SNAP_M + l.len
             if (dist(l.lat(0), l.lng(0), p.lat, p.lng) > far) return@forEachIndexed
@@ -187,7 +188,7 @@ object CarRouter {
             }
             if (best != null && best.d <= SNAP_M) c += best
         }
-        if (c.isEmpty()) return c
+        if (c.isEmpty()) return if (highway) snap(g, p) else c
         val m = c.minOf { it.d }
         return c.filter { it.d <= m + TWIN_M }
     }
@@ -237,8 +238,8 @@ object CarRouter {
      * a → b 가장 빠른 길 (링크 단위 A*: 들어온 링크에 따라 회전 제한이 다름). 못 찾으면 null.
      * [heading] 달리는 중인 방향(도): 주면 반대 방향으로 출발하는 링크는 1분 더 침 (재탐색 때 유턴 안내를 줄임)
      */
-    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null): DriveRoute? {
-        val sa = snap(g, a); val sb = snap(g, b)
+    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false): DriveRoute? {
+        val sa = snap(g, a, restA); val sb = snap(g, b, restB)
         if (sa.isEmpty() || sb.isEmpty()) return null
         val shortest = option == DriveOption.Shortest
         val noToll = option == DriveOption.NoToll
@@ -448,6 +449,14 @@ object CarRouter {
         return DriveRoute(r.meters, sec, r.points,
             guides = listOf(DriveGuide("", "출발", 0, DriveGuide.TYPE_START, a.lat, a.lng), DriveGuide("", "도착", r.meters, DriveGuide.TYPE_DESTINATION, b.lat, b.lng)),
             roads = listOf(DriveRoad("", r.meters, sec, 0, r.points)), tollRoad = false, plain = true)
+    }
+
+    /** 시외버스 정류장 사이의 길. 휴게소 정류장은 고속도로에 바로 붙임 (웹 findDrive 의 rest 와 같음) */
+    suspend fun coach(a: LatLng, b: LatLng, restA: Boolean, restB: Boolean): DriveRoute? {
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return null
+        if (dist(a, b) > MAX_M) return null
+        return withGraph(base, a, b) { route(it, a, b, restA = restA, restB = restB) }
+            ?: if (dist(a, b) <= PLAIN_MAX_M) WalkRouter.find(a, b, WalkRouter.Mode.Car)?.let(::plainDrive) else null
     }
 
     /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null */

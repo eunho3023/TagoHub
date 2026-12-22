@@ -169,3 +169,15 @@ test("무료도로: 요금소 링크만 유료로 짧게 표시돼 있어도 피
   assert.deepEqual(names(route(g, from, to)), ["고속"]);
   assert.deepEqual(names(route(g, from, to, "notoll")), ["국도"]);
 });
+
+test("휴게소 정류장은 고속도로에 바로 붙임 (보통은 마을길)", () => {
+  // 고속국도(1) 한 줄과 조금 떨어진 마을길(7)
+  const nn = { 1: [36.5, 127.3], 2: [36.53, 127.3], 3: [36.5, 127.3015], 4: [36.53, 127.3015] };
+  const g = buildGraph([decodeTile(encodeTile(nn, [[1, 2, 100, 1, "고속도로"], [3, 4, 50, 7, "마을길"], [4, 3, 50, 7, "마을길"]]))]);
+  const a = [36.505, 127.301], b = [36.525, 127.301];
+  assert.equal(route(g, a, b).roads[0].name, "마을길");
+  assert.equal(route(g, a, b, "recommend", [true, true]).roads[0].name, "고속도로");
+  // 고속도로가 없는 곳이면 보통 길로
+  const v = buildGraph([decodeTile(encodeTile(nn, [[3, 4, 50, 7, "마을길"]]))]);
+  assert.equal(route(v, a, b, "recommend", [true, true]).roads[0].name, "마을길");
+});

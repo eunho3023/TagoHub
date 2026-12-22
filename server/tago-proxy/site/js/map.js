@@ -55,12 +55,16 @@ function drawIn(polys, delay, dash) {
     }
     const len = p.getTotalLength();
     if (!(len > 0)) continue;
-    p.style.strokeDasharray = `${len} ${len}`;
-    p.style.strokeDashoffset = String(len);
+    // 길이를 1 로 정해 두고 그 비율로 그림: 픽셀 길이로 하면 그리는 사이 지도를 맞추거나 확대했을 때, 화면을 다시 그려 움직임이 취소됐을 때
+    // 옛 길이가 남아 선이 토막토막 끊겨 보였음 (사용자 보고 2026-12-22)
+    p.setAttribute("pathLength", "1");
+    p.style.strokeDasharray = "1 2";
+    p.style.strokeDashoffset = "1";
     p.getBoundingClientRect();
     p.style.transition = `stroke-dashoffset ${Math.round(Math.min(900, 300 + len / 2))}ms cubic-bezier(.22,1,.36,1) ${delay}ms`;
     p.style.strokeDashoffset = "0";
-    p.addEventListener("transitionend", () => { p.style.strokeDasharray = ""; p.style.strokeDashoffset = ""; p.style.transition = ""; }, { once: true });
+    const done = () => { p.style.strokeDasharray = ""; p.style.strokeDashoffset = ""; p.style.transition = ""; p.removeAttribute("pathLength"); };
+    for (const ev of ["transitionend", "transitioncancel"]) p.addEventListener(ev, done, { once: true });
   }
 }
 
