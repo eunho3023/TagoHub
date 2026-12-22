@@ -25,7 +25,7 @@ import kotlin.math.roundToInt
  * 자동차 길찾기 (공공 자료, 2026-12-18): 국토교통부 표준노드링크를 층·칸으로 나눈 조각
  * (서버 data/car/<층>/<칸>.bin, pipeline/build_car_tiles.py)을 필요한 곳만 받아 폰에서 가장 빠른 길을 찾음.
  * 웹 site/js/carroute.js 와 같은 방법. 링크는 한 방향씩이라 일방통행이 그대로 지켜지고, 회전 제한과 유턴 허용 지점을 따름.
- * 시간은 제한속도와 도로 등급으로 어림 (실시간 막힘은 반영 안 됨). 결과는 [DriveRoute] 꼴이라
+ * 시간은 제한속도와 도로 등급으로 어림 (지금 도로 속도는 찾은 뒤 [CarLive] 가 넣음). 결과는 [DriveRoute] 꼴이라
  * 미리보기·안내(DriveGuidance)를 그대로 씀.
  */
 object CarRouter {
@@ -334,7 +334,11 @@ object CarRouter {
                 last.copy(distance = last.distance + p.m.roundToInt(), duration = last.duration + p.sec.roundToInt(), points = last.points + p.pts.drop(1))
             } else DriveRoad(p.l.name, p.m.roundToInt(), p.sec.roundToInt(), 0, p.pts)
         }
-        return DriveRoute(meters.roundToInt(), sec.roundToInt(), pts, guides = guides(parts, g), roads = roads, tollRoad = toll)
+        val steps = parts.mapIndexed { i, p ->
+            val wait = if (i == 0) 0.0 else parts[i - 1].l.let { q -> turnWait(q, p.l, g.outs(q.b).count { L[it].b != q.a }) }
+            DrivePart(p.l.a, p.l.b, p.l.rank, p.l.ramp, p.l.spd, p.l.name, p.m, p.sec, wait, p.pts)
+        }
+        return DriveRoute(meters.roundToInt(), sec.roundToInt(), pts, guides = guides(parts, g), roads = roads, tollRoad = toll, parts = steps)
     }
 
     private fun piece(l: Link, fromOff: Double, toOff: Double): List<LatLng> {
@@ -473,6 +477,8 @@ object CarRouter {
             guides = guides, roads = legs.flatMap { it.roads },
             tollRoad = if (legs.any { it.tollRoad == true }) true else if (legs.any { it.tollRoad == null }) null else false,
             plain = legs.any { it.plain },
+            // 섬처럼 도로중심선으로 찾은 구간이 섞이면 지금 속도를 넣지 않음 (구간 시간을 모름)
+            parts = if (legs.any { it.plain }) emptyList() else legs.flatMap { it.parts },
         )
     }
 }
@@ -481,7 +487,7 @@ object CarRouter {
 object Drive {
     suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null): Pair<String, DriveRoute?> {
         try {
-            CarRouter.find(a, b, option, vias, bearing)?.let { return "OK" to it }
+            CarRouter.find(a, b, option, vias, bearing)?.let { return "OK" to CarLive.refresh(it, if (bearing == null) CarLive.TIMEOUT_MS else CarLive.TIMEOUT_DRIVING_MS) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

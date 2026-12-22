@@ -83,7 +83,7 @@ jobs:
         run: python3 pipeline/test_check_data.py
 
       - name: 국도·지방도 소통 링크 잇기 시험 (파이썬)
-        run: python3 pipeline/test_build_road_links.py
+        run: python3 pipeline/test_build_road_links.py && python3 pipeline/test_overlays_safety.py
 
       - name: 소통 선을 차로 자리로 옮기기 시험 (파이썬)
         run: python3 pipeline/test_lane_side.py

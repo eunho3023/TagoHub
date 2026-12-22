@@ -39,7 +39,7 @@ data class DriveRoad(
     val points: List<LatLng>,
 )
 
-/** 자동차 경로 (공공 자료, [CarRouter]): 통행료·택시 요금은 모르고, 시간은 제한속도로 어림 */
+/** 자동차 경로 (공공 자료, [CarRouter]): 통행료·택시 요금은 모르고, 시간은 제한속도로 어림하고 지금 도로 속도를 넣음 ([CarLive]) */
 data class DriveRoute(
     val distanceMeters: Int,
     val durationSeconds: Int,
@@ -50,6 +50,10 @@ data class DriveRoute(
     val tollRoad: Boolean? = null,
     /** 표준노드링크에 도로가 없는 곳(섬 등)이라 도로중심선으로 찾은 길: 일방통행·회전 금지를 모르고 시속 30km 로 어림 */
     val plain: Boolean = false,
+    /** 링크마다의 구간 ([CarLive] 가 지금 속도를 넣는 데 씀) */
+    val parts: List<DrivePart> = emptyList(),
+    /** 길의 몇 % 에 지금 도로 속도를 넣었는지 */
+    val livePercent: Int = 0,
 ) {
     companion object {
         /** 경유지는 최대 5곳 */

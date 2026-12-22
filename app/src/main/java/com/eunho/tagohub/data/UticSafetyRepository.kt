@@ -45,6 +45,17 @@ object UticSafetySnapshot {
     }
 }
 
+/** 엑셀 칸 이름 ↔ 차례 (A 0, Z 25, AA 26) */
+object XlsxColumn {
+    fun index(reference: String): Int = reference.takeWhile(Char::isLetter).fold(0) { n, c -> n * 26 + (c - 'A' + 1) } - 1
+    fun name(index: Int): String {
+        var i = index + 1
+        val out = StringBuilder()
+        while (i > 0) { out.insert(0, 'A' + (i - 1) % 26); i = (i - 1) / 26 }
+        return out.toString()
+    }
+}
+
 object UticSafetyRowParser {
     fun parse(
         category: String,
@@ -190,7 +201,8 @@ class UticSafetyRepository(
         private val output: MutableList<UticSafetyPoint>,
     ) : DefaultHandler() {
         private var rowNumber = 0
-        private var cellReference: String? = null
+        /** 지금 칸이 몇 번째인지 (A 0). 2026-12 초부터 칸 번호(r)가 빠진 엑셀이 와서, 없으면 차례로 셈 */
+        private var cellIndex = -1
         private var cellType: String? = null
         private var currentCell: StringBuilder? = null
         private var inValue = false
@@ -201,9 +213,10 @@ class UticSafetyRepository(
                 "row" -> {
                     rowNumber = attributes.getValue("r")?.toIntOrNull() ?: rowNumber + 1
                     row = LinkedHashMap()
+                    cellIndex = -1
                 }
                 "c" -> {
-                    cellReference = attributes.getValue("r")
+                    cellIndex = attributes.getValue("r")?.let(XlsxColumn::index) ?: (cellIndex + 1)
                     cellType = attributes.getValue("t")
                     currentCell = StringBuilder()
                 }
@@ -219,13 +232,8 @@ class UticSafetyRepository(
             when (element(localName, qName)) {
                 "v", "t" -> inValue = false
                 "c" -> {
-                    val reference = cellReference
                     val raw = currentCell?.toString().orEmpty()
-                    if (reference != null) {
-                        val value = if (cellType == "s") sharedStrings.getOrNull(raw.toIntOrNull() ?: -1).orEmpty() else raw
-                        row[column(reference)] = value
-                    }
-                    cellReference = null
+                    row[XlsxColumn.name(cellIndex)] = if (cellType == "s") sharedStrings.getOrNull(raw.toIntOrNull() ?: -1).orEmpty() else raw
                     currentCell = null
                 }
                 "row" -> if (rowNumber > 1) {
@@ -233,9 +241,6 @@ class UticSafetyRepository(
                 }
             }
         }
-
-        private fun column(reference: String): String =
-            reference.takeWhile(Char::isLetter)
     }
 
     private companion object {

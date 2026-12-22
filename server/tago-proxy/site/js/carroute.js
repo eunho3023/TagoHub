@@ -1,7 +1,7 @@
 // 자동차 길찾기 (공공 자료, 2026-12-18): 국토교통부 표준노드링크를 층·칸으로 나눈 조각(data/car/<층>/<칸>.bin,
 // pipeline/build_car_tiles.py)을 필요한 곳만 받아 브라우저에서 가장 빠른 길을 찾음. 앱 CarRouter.kt 와 같은 방법.
 // 링크는 한 방향씩이라 일방통행이 그대로 지켜지고, 회전 제한(좌회전·직진·우회전 금지)과 유턴 허용 지점을 따름.
-// 시간은 제한속도와 도로 등급으로 어림 (실시간 막힘은 반영 안 됨).
+// 시간은 제한속도와 도로 등급으로 어림 (지금 도로 속도는 찾은 뒤 carlive.js 가 넣음).
 import { Heap, findRide } from "./walkroute.js";
 
 /** 층마다 칸 크기(°): 0층 고속국도·도시고속·국도, 1층 + 시도·지방도, 2층 모든 길 */
@@ -248,7 +248,9 @@ export function route(g, a, b, opt = "recommend") {
   const sec = opt === "shortest" ? parts.reduce((x, p, i) => x + linkCost(p.l, p.m, "recommend") + wait(p, i), 0) : gs[GOAL] - parts.reduce((x, p) => x + p.over, 0);
   const toll = parts.some((p) => p.l.toll) ? true : parts.some((p) => p.l.toll == null) ? null : false;
   const gaps = [[a, pts[0]], [pts[pts.length - 1], b]].filter(([p, q]) => dist(p, q) >= 1);
-  return { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll };
+  // 구간마다 노드·제한속도로 어림한 시간 (carlive.js 가 지금 속도로 바꿔 셈)
+  const legs = parts.map((p, i) => ({ a: p.l.a, b: p.l.b, rank: p.l.rank, ramp: !!p.l.ramp, spd: p.l.spd, name: p.l.name, m: p.m, sec: opt === "shortest" ? linkCost(p.l, p.m, "recommend") : p.sec, wait: wait(p, i), pts: p.pts }));
+  return { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll, parts: legs };
 }
 
 /** 이어지는 같은 이름 길을 묶은 구간 [{name, m, sec, pts}] (앱 DriveRoad 와 같은 꼴) */

@@ -1,7 +1,7 @@
 // 전국 길찾기 점검(tools/route_check.mjs)의 판정: 경로 없음·걷기보다 느림·너무 빠름·돌아감·갈아타기
 import test from "node:test";
 import assert from "node:assert/strict";
-import { judge, CASES, LIMITS, townCases } from "../tools/route_check.mjs";
+import { tooManyWarns, judge, CASES, LIMITS, townCases } from "../tools/route_check.mjs";
 
 const A = [37.5663, 126.9779], B = [37.4979, 127.0276];   // 직선 약 8.7km
 const route = (min, extra = {}) => ({
@@ -59,4 +59,9 @@ test("시·군 구간(route_cases.json): 100곳 넘고, 좌표가 한국 안, 2~
     const km = Math.hypot((a[0] - b[0]) * 110.574, (a[1] - b[1]) * 111.32 * Math.cos((a[0] * Math.PI) / 180));
     assert.ok(km >= 1.9 && km <= 15.1, name);
   }
+});
+
+test("주의가 6%를 넘으면 실패로 알림", () => {
+  assert.equal(tooManyWarns(2, 170), false);
+  assert.equal(tooManyWarns(11, 170), true);
 });

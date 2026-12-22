@@ -85,7 +85,7 @@ object HighwayFlow {
         return ls
     }
 
-    private suspend fun current(): Now? {
+    internal suspend fun current(): Now? {
         val t = System.currentTimeMillis()
         now?.takeIf { t - it.first < KEEP_MS }?.let { (got, n) -> n.fresh(got, t)?.let { return it } }
         parseNow(get("w/ex/flow"))?.let { now = System.currentTimeMillis() to it }

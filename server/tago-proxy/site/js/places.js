@@ -5,6 +5,8 @@
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
 import { findRide } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
+import { withLive, liveNote } from "./carlive.js";
+import { EXFLOW_COLORS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
 import { addWalks, walkSteps, rideLine, walkHint } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
@@ -19,6 +21,8 @@ import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
 
 export const MY_PLACE = "내 위치";
+/** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */
+const slowLines = (o) => (o.live?.m ? o.roads : []).filter((x) => (x.state === 1 || x.state === 3) && x.pts.length > 1).map((x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.state === 1 ? 3 : 2], width: 5 }));
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
 export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {}, carOpt: "recommend" };
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
@@ -118,11 +122,19 @@ async function ride(kind) {
   if (legs.some((x) => !x)) return { none: true };
   return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []) };
 }
+/** 자동차 시간에 넣을 지금 도로 속도 (carlive.js). 20분 넘은 것은 쓰지 않음 */
+const LIVE_IO = {
+  text: cachedText,
+  highway: async () => freshHighway(await exflowNow(), Date.now()),
+  road: async (tile, city) => { const x = await (city ? townTileNow : roadTileNow)(tile); return x?.s && flowFresh(x.t, Date.now()) ? x.s : null; },
+};
 /** 자동차: 공공 표준노드링크로 구간마다 찾아 이어 붙임 (한 구간이라도 못 찾으면 없음) */
 async function car() {
-  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], dir.carOpt, BASE)));
+  const opt = dir.carOpt;
+  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE).then((r) => withLive(r, LIVE_IO))));
   if (legs.every(Boolean)) {
     return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), plain: legs.some((x) => x.plain),
+      roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
       tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false,
       // 회전 안내: 구간마다 출발·도착을 빼고 이어 붙임 (경유지 도착은 경유로)
       guides: legs.flatMap((x, i) => x.guides.filter((g) => g.type !== 100 && (g.type !== 101 || i === legs.length - 1))
@@ -339,9 +351,9 @@ export function directionsScreen(root, p, ctx) {
     const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : "";
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${forced}${turns}` +
-      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지키고, 시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요") : `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요`) + `</div>`;
+      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live)) : `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
-    MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...(o.gaps || []).map((g) => GAP_LINE(g))]);
+    MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);
     MapView.dots(endDots());
     MapView.fit([...o.pts, ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
   }
