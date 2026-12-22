@@ -7,7 +7,7 @@ import { findRide, kindText } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
 import { withLive, liveNote } from "./carlive.js";
 import { EXFLOW_COLORS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
-import { addWalks, walkSteps, rideLine, walkHint } from "./transitwalk.js";
+import { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwalk.js";
 import { findTransit, kstDaySec } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { rough, roughRange, sortPlaces } from "./rough.js";
@@ -79,7 +79,7 @@ async function busShapes(r) {
   await Promise.all(r.steps.filter((s) => s.type === "BUS" && s.routeId && s.points.length >= 2).map(async (s) => {
     const line = await routeShape(s.routeId, null, null, s.vehicles[0]).catch(() => null);
     const cut = line && rideLine(line, s.points);
-    if (cut) { s.points = cut; changed = true; }
+    if (cut) { s.points = cut; s.onRoad = true; changed = true; }
   }));
   return changed;
 }
@@ -181,7 +181,7 @@ export function startDirections(to) {
 export function directionsScreen(root, p, ctx) {
   let alive = true, seq = 0;
   // 움직임: 출발·도착 바꾸기 단추 돌기, 수단 탭 밑줄이 옮겨 가는 출발점, 처음 보이는 목록만 차례로 떠오르게
-  let swapSpin = false, lastMode = -1, enteredList = null, enteredDetail = null;
+  let swapSpin = false, lastMode = -1, enteredList = null, enteredDetail = null, movedMap = null;
   // 지도에서 고르기: 지도를 누른 자리 [위도, 경도]와 그 이름·주소
   let picking = false, pickAt = null, pickName = null, pickSeq = 0;
   const box = (k, title, place) => `<button class="pbox ${dir.editing === k ? "on" : ""}" ${act(() => { dir.editing = k; dir.q = ""; draw(); })}><small>${title}</small><b>${esc(place?.name || "장소 찾기")}</b></button>`;
@@ -280,15 +280,22 @@ export function directionsScreen(root, p, ctx) {
         ${note(timeNote(r))}</div>`;
       root.innerHTML = html;
       if (enteredDetail !== r) { enteredDetail = r; staggerIn(root.querySelector(".list:last-of-type")); }
-      ctx.useMap(root.querySelector(".map-slot"));
+      const slot = root.querySelector(".map-slot");
+      ctx.useMap(slot);
+      // 선을 받아 다시 그릴 때, 그 사이 손으로 옮기거나 확대한 지도는 되돌리지 않음
+      for (const ev of ["pointerdown", "wheel"]) slot.addEventListener(ev, () => { movedMap = r; }, { capture: true, passive: true });
       MapView.lines([
         ...r.steps.filter((s) => s.points.length >= 2).map((s) => ({ pts: s.points, color: stepColor(s.type), width: s.type === "WALKING" ? 4 : 6, dash: s.type === "WALKING" })),
         ...r.steps.flatMap((s) => s.gaps || []).map((g) => GAP_LINE(g)),
       ]);
       walkSteps(r, BASE).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
-      busShapes(r).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
+      const shown = () => alive && dir.routes?.[dir.picked] === r;
+      busShapes(r).then((ch) => {
+        if (ch && shown()) draw();
+        return shown() && coachRoads(r, BASE);
+      }).then((ch) => { if (ch && shown()) draw(); });
       MapView.dots(endDots());
-      MapView.fit([...r.steps.flatMap((s) => s.points), ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
+      if (movedMap !== r) MapView.fit([...r.steps.flatMap((s) => s.points), ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
       return;
     }
     root.innerHTML = html + walkRow + `<div class="list">${dir.routes.map((x, i) => {

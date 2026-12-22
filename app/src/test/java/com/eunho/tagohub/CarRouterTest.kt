@@ -152,4 +152,12 @@ class CarRouterTest {
         assertEquals(listOf("국도"), names(CarRouter.route(tollNet(false), tn[7]!!, tn[8]!!, DriveOption.NoToll)))
         assertEquals(listOf("유료도로 지나요", "통행료 없음", "통행료 정보 없음"), listOf(true, false, null).map { CarRouter.tollText(it) })
     }
+
+    @Test fun 휴게소_정류장은_고속도로에_바로_붙임() {
+        val nn = mapOf(1L to LatLng(36.5, 127.3), 2L to LatLng(36.53, 127.3), 3L to LatLng(36.5, 127.3015), 4L to LatLng(36.53, 127.3015))
+        val g = CarRouter.buildGraph(listOf(CarRouter.decodeTile(encode(nn, listOf(L(1, 2, "고속도로", 100, 1), L(3, 4, "마을길"), L(4, 3, "마을길"))))))
+        val a = LatLng(36.505, 127.301); val b = LatLng(36.525, 127.301)
+        assertEquals("마을길", CarRouter.route(g, a, b)!!.roads[0].name)
+        assertEquals("고속도로", CarRouter.route(g, a, b, restA = true, restB = true)!!.roads[0].name)
+    }
 }

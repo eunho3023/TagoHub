@@ -747,7 +747,7 @@ class TripController(
                 segs += TripSegment(line, WALK, true); all += line
             }
             p.legs.forEachIndexed { i, leg ->
-                val path = (if (pub) busRoad(leg) else null) ?: legPath(leg, db)
+                val path = (if (pub) busRoad(leg) ?: coachRoad(leg) else null) ?: legPath(leg, db)
                 segs += TripSegment(path, LEG_COLORS[i % LEG_COLORS.size], false)
                 all += path
                 nameTag(leg, path, i)?.let { marks += it }
@@ -810,6 +810,22 @@ class TripController(
         val stops = leg.path?.takeIf { !leg.subway && it.size >= 2 } ?: return null
         val line = kotlinx.coroutines.withTimeoutOrNull(8000) { com.eunho.tagohub.data.AppShapes.ride(id, leg.routeNo) } ?: return null
         return withContext(Dispatchers.Default) { Shapes.rideLine(line, stops) }
+    }
+
+    /** 노선 모양이 없는 버스 구간(시외·고속버스 등): 1km 넘는 정류장 사이를 자동차 길찾기로 이음. 못 찾은 사이는 직선 (웹 transitwalk.js coachRoads 와 같음) */
+    private suspend fun coachRoad(leg: TripLeg): List<LatLng>? {
+        val stops = leg.path?.takeIf { !leg.subway && it.size >= 2 } ?: return null
+        val rest = { i: Int -> "휴게소" in leg.pathNames.getOrElse(i) { "" } }
+        val out = arrayListOf(stops[0])
+        var got = false
+        for (i in 0 until stops.lastIndex) {
+            val a = stops[i]; val b = stops[i + 1]
+            val far = com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng)
+            val road = if (far < 1000) null else kotlinx.coroutines.withTimeoutOrNull(20000) { com.eunho.tagohub.data.CarRouter.coach(a, b, rest(i), rest(i + 1)) }
+            if (road != null && road.distanceMeters <= far * 2.2) { out += road.points; got = true }
+            out += b
+        }
+        return out.takeIf { got }
     }
 
     /** 버스 구간 선: 전주시 노선 모양을 탄 정류장~내린 정류장 사이만 잘라서. 실패하면 정류장끼리 직선 */

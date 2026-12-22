@@ -120,11 +120,11 @@ export function buildGraph(tiles) {
   return { nodes, links, out, turns };
 }
 
-/** p 에서 SNAP_M 안의 후보 링크 [{li, off(링크 시작부터 m), seg, at, d}] (고속도로·연결로는 빼고, 가장 가까운 것 + TWIN_M 안) */
-function snap(g, p) {
+/** p 에서 SNAP_M 안의 후보 링크 [{li, off(링크 시작부터 m), seg, at, d}] (고속도로·연결로는 빼고, 가장 가까운 것 + TWIN_M 안). hw: 고속도로에만 (휴게소 정류장) */
+function snap(g, p, hw = false) {
   const c = [];
   g.links.forEach((l, li) => {
-    if (l.rank <= 2 || l.ramp) return;
+    if ((l.rank <= 2) !== hw || l.ramp) return;
     let best = null, off = 0;
     for (let i = 0; i + 1 < l.pts.length; i++) {
       const r = proj(p, l.pts[i], l.pts[i + 1]);
@@ -133,7 +133,7 @@ function snap(g, p) {
     }
     if (best && best.d <= SNAP_M) c.push({ li, ...best });
   });
-  if (!c.length) return [];
+  if (!c.length) return hw ? snap(g, p) : [];
   const m = Math.min(...c.map((x) => x.d));
   return c.filter((x) => x.d <= m + TWIN_M);
 }
@@ -148,10 +148,11 @@ function turnWait(l, m, choices) {
 /**
  * 그래프에서 a → b 가장 빠른 길 → { pts, m, sec, guides, gaps } 또는 null.
  * 링크 단위로 찾음(들어온 링크에 따라 회전 제한이 다르므로). opt: "recommend"(기본) | "shortest" | "nomotorway"(고속국도 빼기) | "notoll"(유료 구간 피하기).
- * 답의 toll: 유료 구간을 지나면 true, 안 지나면 false, 유료 여부가 없는 옛 조각이면 null
+ * 답의 toll: 유료 구간을 지나면 true, 안 지나면 false, 유료 여부가 없는 옛 조각이면 null.
+ * rest: [출발, 도착]이 고속도로 휴게소 정류장인지 (고속도로에 바로 붙임, 시외버스 선)
  */
-export function route(g, a, b, opt = "recommend") {
-  const sa = snap(g, a), sb = snap(g, b);
+export function route(g, a, b, opt = "recommend", rest = [false, false]) {
+  const sa = snap(g, a, rest[0]), sb = snap(g, b, rest[1]);
   if (!sa.length || !sb.length) return null;
   const L = g.links, N = L.length, GOAL = N;
   const real = L.map((l) => linkCost(l, l.len, opt));
@@ -320,12 +321,12 @@ const PLAIN_MAX_M = 50000, PLAIN_MPS = 30 / 3.6;
  * a, b [위도, 경도] → { pts, m, sec, guides, roads, gaps } 또는 null (멀거나 길을 못 찾음). 도로망을 못 받아 못 찾은 것이면 오류.
  * 표준노드링크에 도로가 없는 곳(울릉도를 뺀 섬·일부 시골길)은 국토지리정보원 도로중심선으로 (plain: 일방통행·회전 금지를 모름, 시속 30km 로 어림)
  */
-export async function findDrive(a, b, opt = "recommend", base = "") {
+export async function findDrive(a, b, opt = "recommend", base = "", rest = undefined) {
   if (dist(a, b) > MAX_M) return null;
   const before = lost;
   const tiles = await Promise.all(tilesFor(a, b).map(([l, ty, tx]) => loadTile(l, ty, tx, base)));
   const g = buildGraph(tiles);
-  const r = g.links.length ? route(g, a, b, opt) : null;
+  const r = g.links.length ? route(g, a, b, opt, rest) : null;
   if (r) return r;
   if (lost > before) throw new Error("도로망을 받지 못함");
   return dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "car", base)) : null;

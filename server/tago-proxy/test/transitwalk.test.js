@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addWalks, walkHint } from "../site/js/transitwalk.js";
+import { addWalks, walkHint, coachRoads } from "../site/js/transitwalk.js";
 
 const bus = (no, stops, points) => ({ type: "BUS", guidance: null, distance: 1000, time: 300, stops, vehicles: [no], points });
 const from = { name: "영생고", lat: 35.8160, lng: 127.0933 }, to = { name: "동암고등학교", lat: 35.8060, lng: 127.1012 };
@@ -38,4 +38,18 @@ test("walkHint: 걷기가 빠르거나 비슷하면 안내, 멀면 안 함", () 
   assert.equal(walkHint(22, 20).faster, false);    // 3분 안: 비슷
   assert.equal(walkHint(26, 26).text, "걸어서 약 26분 · 대중교통과 비슷해요");
   assert.equal(walkHint(10, null).text, "걸어서 약 10분이면 가요");   // 대중교통 경로 없음
+});
+
+test("시외버스 구간은 도로를 따라 잇고, 못 찾거나 너무 돌아가면 직선 그대로", async () => {
+  const A = [35.87, 127.07], R = [36.57, 127.12], C = [36.82, 127.15], N = [36.821, 127.151];
+  const asked = [];
+  const drive = async (a, b, opt, base, rest) => { asked.push(rest); return a === A ? { m: 90000, pts: [[36, 127.1], [36.3, 127.2]] } : { m: 900000, pts: [[1, 1]] }; };
+  const s = bus("시외", ["전주", "정안(상행)<휴게소>[공주]", "천안", "천안역"], [A, R, C, N]);
+  const city = { ...bus("1", ["가", "나"], [A, C]), onRoad: true };
+  const r = { steps: [s, city] };
+  assert.equal(await coachRoads(r, "", drive), true);
+  assert.deepEqual(s.points, [A, [36, 127.1], [36.3, 127.2], R, C, N]);
+  assert.deepEqual(asked, [[false, true], [true, false]]);   // 1km 안(천안→천안역)은 묻지 않음
+  assert.deepEqual(city.points, [A, C]);
+  assert.equal(await coachRoads(r, "", drive), false);       // 한 번만
 });

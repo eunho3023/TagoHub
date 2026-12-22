@@ -155,6 +155,8 @@ data class TripLeg(
     val alightLng: Double? = null,
     /** 이 구간의 실제 경로 좌표 (길찾기 결과) — 있으면 지도에 그대로 그림 */
     val path: List<LatLng>? = null,
+    /** [path] 의 정류장 이름 차례 (공공 자료 길찾기) */
+    val pathNames: List<String> = emptyList(),
     /** 노선 종류 (간선·지선·광역·마을·시외·농어촌 …) */
     val vehicleType: String? = null,
     /** 같은 구간을 가는 다른 노선 ("76" 외 "76-1" 등) */

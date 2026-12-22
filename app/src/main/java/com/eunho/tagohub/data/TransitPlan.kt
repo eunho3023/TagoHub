@@ -42,6 +42,7 @@ object TransitPlan {
                 boardLat = s.points.firstOrNull()?.lat, boardLng = s.points.firstOrNull()?.lng,
                 alightLat = s.points.lastOrNull()?.lat, alightLng = s.points.lastOrNull()?.lng,
                 path = s.points.takeIf { it.size >= 2 },
+                pathNames = s.stops,
                 vehicleType = s.vehicles.firstOrNull()?.type,
                 alternatives = s.vehicles.drop(1).map { it.name },
                 liveStopId = s.stopIds.firstOrNull(),
