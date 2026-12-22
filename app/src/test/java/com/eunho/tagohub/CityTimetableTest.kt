@@ -16,7 +16,7 @@ class CityTimetableTest {
         assertEquals("ulsan", CityTimetable.areaOf("USB388000131"))
         assertEquals("daegu", CityTimetable.areaOf("DGB4080006000"))
         assertEquals("gumi", CityTimetable.areaOf("GMB1010"))
-        assertNull(CityTimetable.areaOf("JUB305001764"))   // 전주는 앱이 따로
+        assertEquals("jeonju", CityTimetable.areaOf("JUB305001764"))   // 길찾기 환승 시각에 씀 (2026-12-22)
         assertNull(CityTimetable.areaOf("SEB100100549"))
     }
 

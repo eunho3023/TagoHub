@@ -42,3 +42,12 @@ test("뜻 풀이는 네 종류 모두 있고, installBadges 는 document 가 없
   for (const k of Object.keys(KINDS)) assert.ok(HELP[k] && HELP[k].length > 10, k);
   assert.doesNotThrow(() => installBadges());
 });
+
+test("레이어 받은 때 한 줄 (앱 LayerGot.note 와 같음)", async () => {
+  const { layerNote } = await import("../site/js/databadge.js");
+  assert.equal(layerNote({ at: 1000 }, 20000), "방금 받음");
+  assert.equal(layerNote({ at: 1000 }, 1000 + 180000), "3분 전 받음");
+  assert.equal(layerNote({ at: 1000, failed: true }, 1000 + 720000), "연결 지연 · 12분 전");
+  assert.equal(layerNote({ failed: true }), "받지 못했어요");
+  assert.equal(layerNote(null), "");
+});

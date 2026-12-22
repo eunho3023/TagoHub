@@ -122,6 +122,10 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.DirectionsBoat
+import androidx.compose.material.icons.filled.Thunderstorm
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.Water
 import androidx.compose.material.icons.filled.Construction
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material.icons.filled.Shield
@@ -602,7 +606,12 @@ fun MapScreen(
             title = feature.title,
             body = (lines - period.toSet()).joinToString("\n").ifBlank { "ITS에서 제공한 도로 정보입니다." },
             period = period,
-            source = if (feature.layer.startsWith("ex_")) "한국도로공사 제공" else "국토교통부 제공",
+            source = when (feature.layer) {
+                "dam", "river" -> "한강홍수통제소 제공"
+                "warn" -> "기상청 제공"
+                "ferry" -> "한국해양교통안전공단 제공"
+                else -> if (feature.layer.startsWith("ex_")) "한국도로공사 제공" else "국토교통부 제공"
+            },
             onDismiss = vm::dismissItsRoadFeature,
         )
     }
@@ -625,6 +634,7 @@ fun MapScreen(
             itsCctvLoading = itsCctvLoading,
             loadingLayers = itsRoadLoading,
             cachedLayers = itsRoadCachedLayers,
+            layerGot = vm.layerGot.collectAsStateWithLifecycle().value,
             onBaseSelect = vm::setBaseMap,
             onToggle = vm::toggleOverlay,
             zoom = vm.viewZoom(),
@@ -650,6 +660,7 @@ private fun MapLayerSheet(
     uticRiskLoading: Boolean,
     uticSafetyLoading: Boolean,
     itsCctvLoading: Boolean,
+    layerGot: Map<String, com.eunho.tagohub.data.LayerGot>,
     loadingLayers: Set<String>,
     cachedLayers: Set<String>,
     onBaseSelect: (BaseMap) -> Unit,
@@ -693,6 +704,11 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("ex_congest"), "정체구간", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_burst"), "고속도로 돌발", Icons.Filled.Warning),
         MapLayerOption(listOf("ex_safe"), "안전주행 안내", Icons.Filled.Warning),
+        // 댐 방류·하천 수위·기상특보·여객선 통제 (data/AlertLayers.kt, 웹과 같음 2026-12-22)
+        MapLayerOption(listOf("dam"), "댐 방류", Icons.Filled.WaterDrop),
+        MapLayerOption(listOf("river"), "하천 수위", Icons.Filled.Water),
+        MapLayerOption(listOf("warn"), "기상특보", Icons.Filled.Thunderstorm),
+        MapLayerOption(listOf("ferry"), "여객선 통제", Icons.Filled.DirectionsBoat),
         MapLayerOption(listOf("ex_rest"), "휴게소", Icons.Filled.Place),
         MapLayerOption(listOf("ex_toll", "ex_ic"), "영업소·IC", Icons.Filled.Directions),
     )
@@ -793,6 +809,14 @@ private fun MapLayerSheet(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        // 실시간 레이어: 언제 받았는지, 새로 못 받았는지 (여러 자료면 못 받은 것·오래된 것 먼저, 2026-12-22)
+                        else if (on) option.ids.filter { it in overlays }.mapNotNull { layerGot[it] }
+                            .minWithOrNull(compareBy({ !it.failed }, { it.at ?: 0L }))?.let { g ->
+                                Text(
+                                    g.note(), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                                    color = if (g.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                     }
                 }
                 // 마지막 줄 빈칸을 채워 정렬 유지
@@ -809,6 +833,8 @@ internal fun layerMinZoom(id: String): Double = when (id) {
     "seoul_flow", "ex_flow" -> 8.0
     "road_flow" -> 11.0
     "its_cctv", "utic_safety" -> 11.0
+    "warn" -> 0.0
+    "dam", "river", "ferry" -> 7.0
     else -> 10.0
 }
 
@@ -2858,8 +2884,13 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 )
                                 Text(distance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (result.kinds.isNotEmpty()) Text(
+                                result.kinds, Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
+                            )
                             Text(
-                                "국토지리정보원 도로중심선(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로" else "자전거 경로"),
+                                "국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로 · 인도 있는 길" else "자전거 경로 · 자전거도로") +
+                                    "을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요",
                                 Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3232,7 +3263,8 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             p.legs.drop(1).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.boardName }?.let { "$it 환승" },
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
             "걷기 ${p.walkMinutes}분",
-            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now) },
+            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now) }
+                ?: p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { (if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
             p.fare?.let { "요금 " + fareText(p, it) },
             p.source,
         ).filter { it.isNotBlank() }
@@ -3279,10 +3311,12 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                     (if (i == 0) "" else "환승  ") + (if (leg.subway) "${leg.routeNo} 탑승  ${leg.boardName}역" else "${(listOf(leg.routeNo) + leg.alternatives).joinToString(" · ")}번 ${if (leg.intercity) "시외·고속버스" else "시내버스"} 탑승  ${leg.boardName}") +
                         (if (i == 1) p.transferRemark?.let { " ($it)" }.orEmpty() else ""),
                     when {
+                        leg.subway && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
                         leg.subway -> "실시간 도착은 지도에서 역을 누르면 볼 수 있어요"
-                        i > 1 -> "갈아탈 때 정류장에서 확인"
+                        i > 0 && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
+                        i > 1 -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "갈아탈 때 정류장에서 확인"
                         live == null -> "도착 정보 확인 중"
-                        arrivals.isNullOrEmpty() -> "지금 오는 버스 정보가 없어요"
+                        arrivals.isNullOrEmpty() -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "지금 오는 버스 정보가 없어요"
                         else -> arrivals.take(2).joinToString("   ") { a ->
                             com.eunho.tagohub.data.ArrivalText.line(a)
                         }

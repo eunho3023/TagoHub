@@ -328,7 +328,7 @@ export async function findDrive(a, b, opt = "recommend", base = "") {
   const r = g.links.length ? route(g, a, b, opt) : null;
   if (r) return r;
   if (lost > before) throw new Error("도로망을 받지 못함");
-  return dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "bicycle", base)) : null;
+  return dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "car", base)) : null;
 }
 /** 도로중심선 길(walkroute.js) → 자동차 경로 꼴 */
 export function plainDrive(r) {

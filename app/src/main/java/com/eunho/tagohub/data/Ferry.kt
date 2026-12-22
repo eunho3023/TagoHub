@@ -148,6 +148,9 @@ object FerryClient {
             .sortedBy { it.name }
     }
 
+    /** 그날 운항 스케줄 모두 (지도 여객선 통제 레이어, [AlertLayers]) */
+    suspend fun sailingsOf(date: LocalDate): List<Ferry.Sailing> = sailings(date)
+
     private val sailCache = HashMap<String, Pair<Long, List<Ferry.Sailing>>>()
 
     private suspend fun sailings(date: LocalDate): List<Ferry.Sailing> = withContext(Dispatchers.IO) {

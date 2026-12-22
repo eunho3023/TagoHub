@@ -164,6 +164,12 @@ data class TripLeg(
     val liveRouteId: String? = null,
     /** 경로검색이 준 타고 가는 시간(초). 모르면 0 → 거리로 어림 */
     val rideSec: Int = 0,
+    /** 공공 자료 길찾기: 내리는 곳 ID, 타러 걷는 초, 기다리는 초(어림 또는 시간표), 배차(초, 모르면 0), 시간표로 맞춘 출발 시각(하루 중 초) */
+    val liveAlightId: String? = null,
+    val walkBeforeSec: Int = 0,
+    val waitSec: Int? = null,
+    val headSec: Int = 0,
+    val schedSec: Int? = null,
 ) {
     /** 시외·고속버스 구간 (노선 종류에 '시외'·'고속'). 아니면 시내버스 */
     val intercity: Boolean get() = !subway && vehicleType?.let { "시외" in it || "고속" in it } == true

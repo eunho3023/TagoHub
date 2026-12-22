@@ -33,6 +33,8 @@ object TransitRouter {
     const val TRANSFER_M = 300.0
     const val MAX_RIDES = 4
     const val MAX_WAIT_S = 900.0
+    /** 갈아탈 때는 시각을 맞춰 나갈 수 없어 드문 노선은 배차 절반을 1시간까지 그대로 봄 (웹과 같음, 2026-12-22) */
+    const val MAX_TRANSFER_WAIT_S = 3600.0
     const val UNKNOWN_WAIT_S = 600.0
     const val TRANSFER_EXTRA_S = 60.0
     const val MAX_KM = 600.0
@@ -120,7 +122,7 @@ object TransitRouter {
             Array(id.size) { atL[it].toIntArray() }, gridL.mapValues { it.value.toIntArray() })
     }
 
-    fun waitOf(p: Pat) = if (p.head > 0) min(MAX_WAIT_S, p.head / 2.0) else UNKNOWN_WAIT_S
+    fun waitOf(p: Pat, transfer: Boolean = false) = if (p.head > 0) min(if (transfer) MAX_TRANSFER_WAIT_S else MAX_WAIT_S, p.head / 2.0) else UNKNOWN_WAIT_S
 
     /** 하루 중 초(abs)에 그 정류장(pos)에서 탈 수 있게 다니는지 (GTFS 의 24:xx 는 새벽) */
     fun runs(p: Pat, pos: Int, abs: Double?): Boolean {
@@ -176,7 +178,7 @@ object TransitRouter {
             val improved = HashSet<Int>()
             for ((pi, start) in queue) {
                 val p = net.pats[pi]
-                val w = waitOf(p) + if (k > 1) TRANSFER_EXTRA_S else 0.0
+                val w = waitOf(p, k > 1) + if (k > 1) TRANSFER_EXTRA_S else 0.0
                 var base = Double.POSITIVE_INFINITY; var board = -1
                 for (pos in start until p.stops.size) {
                     val s = p.stops[pos]
@@ -294,13 +296,14 @@ object TransitRouter {
                 for (x in 1 until pts.size) m += meters(pts[x - 1].lat, pts[x - 1].lng, pts[x].lat, pts[x].lng)
                 val sub = p.kind == SUBWAY
                 if (rideN++ > 0) t += TRANSFER_EXTRA_S
-                var wait = waitOf(p)
+                var wait = waitOf(p, rideN > 1)
+                var sched: Int? = null
                 if (sub && tt != null && now != null) {
                     val atSec = now + t.roundToInt()
                     when (val dep = nextTrain(tt, net.id[ss.first()], net.id[ss.last()], atSec)) {
                         null -> return null
                         -1 -> {}
-                        else -> { total += (dep - atSec) - wait; wait = (dep - atSec).toDouble() }
+                        else -> { total += (dep - atSec) - wait; wait = (dep - atSec).toDouble(); sched = Math.floorMod(dep, 86400) }
                     }
                 }
                 val ride = p.cum[L.j] - p.cum[L.i]
@@ -308,7 +311,7 @@ object TransitRouter {
                 t += wait + ride
                 steps += TransitPlan.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
                     ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
-                    stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt())
+                    stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt(), headSec = p.head, sched = sched)
             }
         }
         if (r.egress > 20) steps += walkStep("${net.name[r.last]}에서 내려 걷기", r.egress, at(r.last), to)
@@ -386,6 +389,9 @@ object TransitRouter {
     fun kstDaySec(ms: Long = System.currentTimeMillis()): Int = Math.floorMod(ms / 1000 + 9 * 3600, 86400L).toInt()
 
     // ── 받기 ──
+    /** 마지막 길찾기에 쓴 지하철 시간표 (버스 시각이 바뀌면 뒤 지하철 환승도 다시 맞춤, [TransitLive.retime]) */
+    @Volatile var lastTrains: Timetable? = null
+        private set
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
     private var index: Set<String>? = null
     private var subIndex: Set<String> = emptySet()
@@ -439,6 +445,7 @@ object TransitRouter {
         val routes = RouteWork.lock.withLock {
             withContext(Dispatchers.Default) {
                 val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts)
+                lastTrains = tt
                 plan(buildNet(tiles), from, to, kstDaySec(nowMs), tt)
             }
         }

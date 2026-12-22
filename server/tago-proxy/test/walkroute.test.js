@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTile, tilesFor, route, SPEED } from "../site/js/walkroute.js";
+import { decodeTile, tilesFor, route, SPEED, kindText } from "../site/js/walkroute.js";
 
 // pipeline/build_walk_tiles.py encode_link 와 같은 방법으로 칸 파일 만들기
 function encodeTile(links, ty, tx) {
@@ -105,4 +105,25 @@ test("받을 칸: 출발·도착 둘레 띠만", () => {
   assert.ok(t.length <= 9, String(t.length));
   const far = tilesFor([36.0, 127.0], [36.3, 127.3]);
   assert.ok(far.length < 60, String(far.length));   // 네모 전체(약 10×9칸)가 아니라 띠
+});
+
+test("인도·자전거도로 있는 길을 먼저 고르고, 자동차는 자전거길·육교로 안 감", () => {
+  // 위아래 두 길: 아래(Y0)가 조금 짧고, 위(Y1)로 돌면 세로 길만큼 더 멂
+  const Y = 36.5002, a = [Y0, X[0]], b = [Y0, X[2]], up = (flag) => [{ flag: 0, pts: [a, b] }, { flag, pts: [a, [Y, X[0]], [Y, X[2]], b] }];
+  assert.ok(route(up(8), a, b, "bicycle").bike > 350);     // 자전거도로로 돌아감 (44m 더 멂)
+  assert.equal(route(up(8), a, b, "walk").bike, 0);        // 걷기는 자전거도로를 따로 고르지 않음
+  assert.equal(route(up(0), a, b, "bicycle").bike, 0);
+  assert.equal(route(up(16), a, b, "car").m, route([up(0)[0]], a, b, "car").m);
+  assert.equal(route([{ flag: 16, pts: [a, b] }], a, b, "car"), null);
+  const r = route([{ flag: 4, pts: [a, [Y0, X[1]]] }, { flag: 32, pts: [[Y0, X[1]], b] }], a, b, "walk");
+  assert.equal(r.over, 1);
+  assert.match(kindText(r, "walk"), /^인도 있는 길 \d+m \(50%\) · 육교 1곳$/);
+  assert.equal(kindText({ m: 1000, bike: 0, side: 0, over: 0 }, "bicycle"), "자전거도로 거의 없음");
+});
+
+test("강가 자전거길에 붙어 크게 돌면 옆 큰길에서 시작", () => {
+  const a = [Y0, X[0]], b = [Y0 + 0.0005, X[2]], up = 36.52;   // 자전거길은 2km 위까지 올라가야 큰길과 이어짐
+  const links = [{ flag: 0, pts: [[Y0 + 0.0005, X[0]], [Y0 + 0.0005, X[2]]] }, { flag: 16, pts: [[Y0, X[0]], [up, X[0]], [Y0 + 0.0005, X[2]]] }];
+  assert.ok(route(links, a, b, "walk").m < 700);
+  assert.equal(route(links.slice(1), a, b, "walk").bike > 3000, true);
 });

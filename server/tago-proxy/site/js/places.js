@@ -3,16 +3,16 @@
 // 모두 공공 자료만 (2026-12-22 부터 카카오 예비 없음).
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
-import { findRide } from "./walkroute.js";
+import { findRide, kindText } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
 import { withLive, liveNote } from "./carlive.js";
 import { EXFLOW_COLORS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
 import { addWalks, walkSteps, rideLine, walkHint } from "./transitwalk.js";
-import { findTransit } from "./transitroute.js";
+import { findTransit, kstDaySec } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { rough, roughRange, sortPlaces } from "./rough.js";
 import { parseStations } from "./stations.js";
-import { shape as routeShape, stopAt, arrivals, searchStops } from "./busdata.js";
+import { shape as routeShape, stopAt, arrivals, officialTimes, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -68,7 +68,7 @@ export async function searchPlaces(q, near, r = null) {
 /** 대중교통 한 구간: 공공 자료(국가교통DB GTFS). 자료를 못 받았으면 오류로 (못 찾은 것과 다르게 알림) */
 async function transit(from, to) {
   const pub = await findTransit(from, to, BASE);
-  if (pub && pub.routes.length) return { status: "OK", routes: pub.routes.map((r) => ({ ...r, steps: addWalks(r.steps, from, to) })) };
+  if (pub && pub.routes.length) return { status: "OK", lookup: pub.lookup, routes: pub.routes.map((r) => ({ ...r, steps: addWalks(r.steps, from, to) })) };
   return { status: (pub && pub.status) || "NO_RESULTS", routes: [] };
 }
 /** 버스 구간 선을 노선 도로 모양(공공 노선 모양, busdata.shape)에서 탄 정류장~내린 정류장만 잘라 바꿈 (못 받으면 정류장을 이은 선 그대로) */
@@ -120,7 +120,8 @@ async function rideLeg(kind, a, b) {
 async function ride(kind) {
   const legs = await Promise.all(legsOf().map(([a, b]) => rideLeg(kind, a, b)));
   if (legs.some((x) => !x)) return { none: true };
-  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []) };
+  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []),
+    ...Object.fromEntries(["side", "bike", "over"].map((k) => [k, legs.reduce((a, x) => a + (x[k] || 0), 0)])) };
 }
 /** 자동차 시간에 넣을 지금 도로 속도 (carlive.js). 20분 넘은 것은 쓰지 않음 */
 const LIVE_IO = {
@@ -222,8 +223,10 @@ export function directionsScreen(root, p, ctx) {
       // 첫 버스 기다림을 실시간 도착으로 (경유 없는 공공 자료 경로만, transitlive.js). 목록을 보고 있으면 빠른 순으로 다시 늘어놓음
       if (!dir.vias.length && r.routes.length) {
         const list = r.routes;
-        refineWaits(list, { stopAt, arrivals }).then((ch) => {
+        refineWaits(list, { stopAt, arrivals, timesAt: officialTimes }, r.lookup, kstDaySec()).then((ch) => {
           if (!ch || my !== seq || dir.routes !== list) return;
+          // 시간표로 맞춰 보니 막차가 지난 경로는 뺌 (다른 경로가 있을 때, 고르기 전에만)
+          if (dir.picked == null && list.some((x) => !x.missed)) for (let i = list.length - 1; i >= 0; i--) if (list[i].missed) list.splice(i, 1);
           if (dir.picked == null) list.sort((a, b) => a.totalTime + 300 * a.transfers - (b.totalTime + 300 * b.transfers));
           if (alive) draw();
         });
@@ -348,10 +351,10 @@ export function directionsScreen(root, p, ctx) {
       return;
     }
     const forced = dir.mode === "car" && dir.carOpt === "notoll" && o.tollRoad ? note("유료도로를 안 지나고는 갈 수 없거나 아주 멀리 돌아야 해서, 유료 구간이 들어 있어요") : "";
-    const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : "";
+    const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : kindText(o, dir.mode);
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${forced}${turns}` +
-      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live)) : `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요`) + `</div>`;
+      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길" : "자전거도로"}을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
     MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);
     MapView.dots(endDots());

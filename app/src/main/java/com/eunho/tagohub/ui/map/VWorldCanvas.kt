@@ -633,12 +633,12 @@ class VWorldCanvas(
         }
         points.forEach { f ->
             val grade = when {
-                f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" || f.layer == com.eunho.tagohub.data.BuildingShops.LAYER -> f.id.split(':').getOrNull(1)
+                f.layer in com.eunho.tagohub.data.AlertLayers.LAYERS || f.layer == "ex_flow" || f.layer == "seoul_bike" || f.layer == "ev" || f.layer == com.eunho.tagohub.data.BuildingShops.LAYER -> f.id.split(':').getOrNull(1)
                 f.layer == "parking" && f.id.startsWith("parking:live:") -> f.id.split(':').getOrNull(2)
                 else -> null
             }
             val at = LatLng(f.lat, f.lng)
-            add(at, "itsRoad:${f.layer}${grade.orEmpty()}", 10.0, { roadBadge(f.layer, grade) }) { showCallout(f.title, at) { vm.onItsRoadFeatureClick(f.id) } }
+            add(at, "itsRoad:${f.layer}${grade.orEmpty()}", if (f.layer in com.eunho.tagohub.data.AlertLayers.LAYERS) layerMinZoom(f.layer) else 10.0, { roadBadge(f.layer, grade) }) { showCallout(f.title, at) { vm.onItsRoadFeatureClick(f.id) } }
         }
         mapView.invalidate()
     }
@@ -651,6 +651,7 @@ class VWorldCanvas(
         "its_vms" -> icons.letterBadge(0xFF1565C0.toInt(), "전")
         "its_vds" -> icons.letterBadge(0xFF546E7A.toInt(), "D")
         "its_ice_sections" -> icons.letterBadge(0xFF00ACC1.toInt(), "빙")
+        in com.eunho.tagohub.data.AlertLayers.LAYERS -> icons.letterBadge(com.eunho.tagohub.data.AlertLayers.color(layer, grade).toInt(), com.eunho.tagohub.data.AlertLayers.label(layer))
         "ex_rest" -> icons.letterBadge(0xFF2E7D32.toInt(), "휴")
         "ex_toll" -> icons.letterBadge(0xFF1565C0.toInt(), "톨")
         "ex_ic" -> icons.letterBadge(0xFF6D4C41.toInt(), "IC")

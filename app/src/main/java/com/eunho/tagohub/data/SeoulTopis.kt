@@ -117,8 +117,10 @@ object SeoulTopis {
         out
     }
 
-    suspend fun accidents(): List<Acc> {
-        val arr = get("acc")?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return emptyList()
+    suspend fun accidents(): List<Acc> = parseAcc(get("acc"))
+
+    private fun parseAcc(body: String?): List<Acc> {
+        val arr = body?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val o = arr.optJSONObject(i) ?: return@mapNotNull null
             Acc(o.optString("id"), o.optString("type").ifBlank { null }, o.optString("sub").ifBlank { null }, o.optDouble("lat"), o.optDouble("lng"),
@@ -153,7 +155,7 @@ object SeoulTopis {
     /** 지도 층 (화면 범위) */
     suspend fun features(context: Context, layer: String, s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
         // 공영자전거는 서울 밖(대전·세종·창원 등)도 있음
-        if (layer == BIKE) return bikes().filter { it.lat in s..n && it.lng in w..e }.map(::bikeFeature)
+        if (layer == BIKE) return parseBikes(get("bike") ?: throw java.io.IOException("공영자전거 대수를 받지 못했어요")).filter { it.lat in s..n && it.lng in w..e }.map(::bikeFeature)
         if (layer == Parking.LAYER) return Parking.features(s, w, n, e)
         if (layer == EvCharger.LAYER) return EvCharger.features(s, w, n, e)
         if (layer == BuildingShops.LAYER) return BuildingShops.features(s, w, n, e)
@@ -183,7 +185,7 @@ object SeoulTopis {
                     )
                 }
             }
-            ACC -> accidents().filter { it.lat in s..n && it.lng in w..e }.map { a ->
+            ACC -> parseAcc(get("acc") ?: throw java.io.IOException("서울 돌발정보를 받지 못했어요")).filter { it.lat in s..n && it.lng in w..e }.map { a ->
                 val when_ = listOfNotNull(a.from?.let { "$it 부터" }, a.to?.let { "$it 까지" }).joinToString(" ")
                 ItsRoadFeature("$ACC:${a.id}", ACC, accName(a), listOf(a.info.replace(Regex("\\n+"), " "), when_).filter { it.isNotBlank() }.joinToString("\n"), a.lat, a.lng)
             }

@@ -44,6 +44,47 @@ object TransitLive {
         return p.copy(fixedMinutes = max(1, ceil(rest / 60.0).toInt()), firstWaitSec = arr, firstWaitAt = nowMs, estWaitSec = null)
     }
 
+    /**
+     * 앞에서부터 따라가며 탈것마다 기다림을 시간표로 다시 맞춤 (웹 transitroute.js retime 과 같음, 2026-12-22).
+     * [times] (구간 → 그 정류장 공식 시간표 시각, 하루 중 분; 없으면 null) 가 있는 버스는 그 뒤 첫 차, 지하철은 [trains] 역 시간표.
+     * 첫 버스를 실시간으로 맞췄으면 그것은 그대로. 바뀐 게 없으면 받은 그대로, 3시간 안에 탈 차가 없으면 null
+     */
+    fun retime(p: TripPlan, nowSec: Int, times: (TripLeg) -> List<Int>?, trains: TransitRouter.Timetable?): TripPlan? {
+        val fixed = p.fixedMinutes ?: return p
+        if (p.legs.any { it.waitSec == null }) return p
+        var t = 0; var delta = 0; var firstWait = p.estWaitSec
+        val legs = p.legs.mapIndexed { i, leg ->
+            if (i == 0 && p.firstWaitSec != null) { t = p.firstWaitSec + leg.rideSec; return@mapIndexed leg }
+            t += leg.walkBeforeSec + if (i > 0) TransitRouter.TRANSFER_EXTRA_S.toInt() else 0
+            val at = nowSec + t
+            val dep: Int? = if (leg.subway) {
+                val a = leg.liveStopId; val z = leg.liveAlightId
+                if (a == null || z == null) null else when (val d = TransitRouter.nextTrain(trains, a, z, at)) { null -> return null; -1 -> null; else -> d }
+            } else times(leg)?.takeIf { it.isNotEmpty() }?.let { l ->
+                l.flatMap { m -> listOf(m * 60 - 86400, m * 60, m * 60 + 86400) }.filter { it >= at }.minOrNull()?.takeIf { it - at <= 3 * 3600 } ?: return null
+            }
+            val wait = if (dep != null) dep - at else leg.waitSec!!
+            delta += wait - leg.waitSec!!
+            if (i == 0) firstWait = wait
+            t += wait + leg.rideSec
+            if (dep == null) leg else leg.copy(waitSec = wait, schedSec = Math.floorMod(dep, 86400))
+        }
+        if (legs == p.legs) return p
+        return p.copy(legs = legs, fixedMinutes = max(1, ceil((fixed * 60 + delta) / 60.0).toInt()), estWaitSec = firstWait)
+    }
+
+    /** 배차가 이보다 뜸하면(초) 시간표를 확인하라고 덧붙임 */
+    const val RARE_S = 2400
+    /** 구간 기다림 문구: "14:20쯤 도착 (배차시간표)" · "08:42 출발 (시간표)" · "배차 약 8분". 모르면 null (웹 waitText 와 같음) */
+    fun legWaitText(leg: TripLeg): String? {
+        leg.schedSec?.let { s ->
+            val c = "%02d:%02d".format(s / 3600 % 24, s / 60 % 60)
+            return if (leg.subway) "$c 출발 (시간표)" else "${c}쯤 도착 (배차시간표)"
+        }
+        if (leg.headSec <= 0) return null
+        return "배차 약 ${max(1, Math.round(leg.headSec / 60.0).toInt())}분" + if (leg.headSec >= RARE_S) " · 드물게 다녀요, 시간표를 확인하세요" else ""
+    }
+
     /** 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (웹 transitlive.js STALE_SEC 과 같음) */
     const val STALE_S = 120
 

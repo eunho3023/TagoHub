@@ -261,10 +261,12 @@ Get-ChildItem (Join-Path $PSScriptRoot 'site') | Copy-Item -Destination $dist -R
 if (Test-Path (Join-Path $pub 'data')) { Copy-Item (Join-Path $pub 'data') -Destination $dist -Recurse -Force }
 # 걷기·자전거 길찾기 도로망 조각 (공공 도로중심선, pipeline/build_walk_tiles.py 로 만들어 pipeline/cache/walk/walk 에 둠).
 # 도로중심선이 바뀔 때만 다시 만들면 되고, 올릴 때는 바뀐 파일만 올라감 (약 4,600개). 없으면 걷기·자전거 길찾기가 안 됨
-$walk = Join-Path $PSScriptRoot '..\..\pipeline\cache\walk\walk'
+# 인도·자전거도로·육교까지 넣은 것(pipeline/build_walk_paths.mjs → walk_paths)이 있으면 그것을 올림
+$walk = Join-Path $PSScriptRoot '..\..\pipeline\cache\walk\walk_paths'
+if (-not (Test-Path $walk)) { $walk = Join-Path $PSScriptRoot '..\..\pipeline\cache\walk\walk' }
 if (Test-Path $walk) {
-    New-Item -ItemType Directory (Join-Path $dist 'data') -Force | Out-Null
-    Copy-Item $walk -Destination (Join-Path $dist 'data') -Recurse -Force
+    New-Item -ItemType Directory (Join-Path $dist 'data\walk') -Force | Out-Null
+    Copy-Item (Join-Path $walk '*.bin') -Destination (Join-Path $dist 'data\walk') -Force
     Write-Host "  걷기 도로망 조각 $(@(Get-ChildItem $walk -File).Count)개 같이 올림"
 }
 # 자동차 길찾기 도로망 조각 (국토교통부 표준노드링크, pipeline/build_car_tiles.py → pipeline/cache/car/<층>, 약 4,700개).

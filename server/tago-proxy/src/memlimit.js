@@ -18,9 +18,10 @@ export function memLimiter({ limit = 3000, periodMs = 60_000, maxKeys = 20_000, 
 
 /**
  * 할 일마다 분당 한도 (열쇠 앞머리로 가름, 2026-12-22). 화면 자료는 한 번에 수십 개씩 물어 [limit] 이 커야 하지만,
- * AI 검색(하루 300번을 모두가 나눠 씀)·글 보내기는 사람이 1분에 몇 번 못 하므로 훨씬 작게
+ * AI 검색(하루 300번을 모두가 나눠 씀)·글 보내기는 사람이 1분에 몇 번 못 하므로 훨씬 작게.
+ * app: 앱 토큰으로 공공데이터를 그대로 부르는 길 (토큰이 새어 나가도 우리 하루 한도를 한 곳에서 다 쓰지 못하게)
  */
-export const KIND_LIMITS = { "ai:": 10, "report:": 10, "timefix:": 20, "notice:": 30, "edit:": 120 };
+export const KIND_LIMITS = { "ai:": 10, "report:": 10, "timefix:": 20, "notice:": 30, "edit:": 120, "log:": 300, "app:": 1000 };
 /** 먼저 할 일마다 한도를 보고, 통과하면 [base] 한도도 봄 */
 export function kindLimiter(base, limits = KIND_LIMITS, opts = {}) {
   const by = Object.entries(limits).map(([k, limit]) => [k, memLimiter({ ...opts, limit })]);

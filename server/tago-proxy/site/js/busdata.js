@@ -1253,6 +1253,17 @@ export async function routeDeps(id, no) {
   if ((!deps || !Array.isArray(deps.weekday)) && FILE_TIME_AREAS.has(area)) deps = (await cached(`data/times/${area}.json`).catch(() => ({})))[id.slice(3)] || null;
   return deps && Array.isArray(deps.weekday) && (deps.weekday.length || (deps.holi || []).length) ? deps : null;
 }
+/**
+ * 길찾기의 버스 단계(정류장 stopIds[0], 노선 routeId): 오늘 그 정류장 시각(하루 중 분) 목록.
+ * 지자체 공식 배차시간표나 고친 시간표가 있는 노선만, 배차 어림뿐이면 null (transitlive.js)
+ */
+export async function officialTimes(s) {
+  const id = s.routeId, no = s.vehicles?.[0] || "";
+  if (!TIME_AREAS[String(id).slice(0, 3)] && !Edits.busTimeFix(id)) return null;
+  const stop = await stopAt(s.stopIds[0], s.points[0][0], s.points[0][1]);
+  const p = stop && await plannedFor(stop, { id, no });
+  return p && p.sum && p.sum.deps && !p.alightOnly ? plannedTimes(p.sum, p.offset, scheduleDay(), p.downOffset) : null;
+}
 /** 오늘(한국 시각 요일) 시간표 칸: 토 → sat, 일·공휴일 → holi, 나머지 weekday. 빈 칸은 평일 것으로 (exact 면 빈 채로) */
 export function todayDeps(deps, dow = scheduleDay() % 7) {
   if (!deps) return [];

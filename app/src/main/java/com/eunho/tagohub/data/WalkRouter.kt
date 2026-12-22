@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 /**
  * 걷기·자전거 길찾기 (공공 자료, 2026-12-18): 국토지리정보원 도로중심선을 0.05° 칸으로 나눈 조각
  * (서버 data/walk/<칸>.bin, pipeline/build_walk_tiles.py)을 출발·도착 둘레만 받아 폰에서 가장 짧은 길(A*)을 찾음.
- * 웹 site/js/walkroute.js 와 같은 방법. 고속국도·도시고속도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
+ * 인도·자전거도로·육교 표시는 pipeline/build_walk_paths.mjs (2026-12-22). 웹 site/js/walkroute.js 와 같은 방법. 고속국도·도시고속도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
  */
 object WalkRouter {
     private const val TILE_E5 = 5000
@@ -33,6 +33,32 @@ object WalkRouter {
     private const val SNAP_FAR_M = 1000.0
     private const val KX = 88000.0
     private const val KY = 111000.0
+
+    /** 무엇으로 가는지. Car 는 표준노드링크에 도로가 없는 곳의 자동차 길 (자전거·보행자 길과 육교로는 못 감) */
+    enum class Mode { Walk, Bicycle, Car }
+    /** 길 표시: 좁은 길, 인도 있음, 자전거도로 있음, 자전거·보행자 길, 육교 */
+    private const val NARROW = 1
+    private const val SIDEWALK = 4
+    private const val BIKE = 8
+    private const val PATH = 16
+    private const val OVERPASS = 32
+    /** 길마다 거리에 곱하는 값 (웹 walkroute.js costOf 와 같음). 못 가는 길은 무한대 */
+    fun costOf(flag: Int, mode: Mode): Double = when (mode) {
+        Mode.Car -> if (flag and (PATH or OVERPASS) != 0) Double.POSITIVE_INFINITY else if (flag and NARROW != 0) 1.3 else 1.0
+        Mode.Bicycle -> if (flag and OVERPASS != 0) 3.0 else if (flag and (BIKE or PATH) != 0) 1.0 else if (flag and NARROW != 0) 1.6 else 1.25
+        Mode.Walk -> if (flag and (SIDEWALK or PATH or OVERPASS or NARROW) != 0) 1.0 else 1.1
+    }
+
+    /** 길 종류 한 줄: "인도 있는 길 1.2km (78%) · 육교 1곳", 자전거는 "자전거도로 3.1km (45%)" (웹 kindText 와 같음) */
+    fun kindText(meters: Int, side: Int, bike: Int, over: Int, bicycle: Boolean): String {
+        if (meters <= 0) return ""
+        val part = if (bicycle) bike else side
+        val km = if (part >= 1000) String.format(java.util.Locale.US, "%.1fkm", part / 1000.0) else "${part}m"
+        val pct = min(100, (part * 100.0 / meters).roundToInt())
+        val head = if (bicycle) (if (part < 50) "자전거도로 거의 없음" else "자전거도로 $km ($pct%)")
+        else if (part < 50) "인도 표시된 길 거의 없음" else "인도 있는 길 $km ($pct%)"
+        return head + if (over > 0) " · 육교 ${over}곳" else ""
+    }
 
     /** 칸 하나: 받은 원본과 칸 번호 */
     class Tile(val bytes: ByteArray, val ty: Int, val tx: Int)
@@ -80,6 +106,15 @@ object WalkRouter {
         private fun root(n: Int): Int { var x = n; while (up[x] != x) { up[x] = up[up[x]]; x = up[x] }; return x }
         init { for (l in 0 until size) up[root(first[l])] = root(last[l]) }
         internal fun group(l: Int) = root(first[l])
+        /** 자동차용 묶음: 자전거·보행자 길과 육교를 뺀 이어짐 (그 길로만 이어진 두 곳을 이어졌다고 보지 않게) */
+        private val carUp: IntArray by lazy {
+            val u = IntArray(nodes.size) { it }
+            fun r(n: Int): Int { var x = n; while (u[x] != x) { u[x] = u[u[x]]; x = u[x] }; return x }
+            for (l in 0 until size) if (flag(l) and (16 or 32) == 0) u[r(first[l])] = r(last[l])
+            for (n in u.indices) u[n] = r(n)
+            u
+        }
+        internal fun group(l: Int, car: Boolean) = if (car) carUp[first[l]] else group(l)
         internal fun line(l: Int) = List(count(l)) { at(l, it) }
     }
 
@@ -88,7 +123,9 @@ object WalkRouter {
      * (학교 운동장·건물 안처럼 길이 없는 곳, 1m 넘을 때만, 아니면 null) → [gaps] 로 지도에 옅은 점선으로 따로.
      * [meters] 에는 그 연결도 넣음
      */
-    data class Ride(val points: List<LatLng>, val meters: Int, val seconds: Int, val offStart: LatLng? = null, val offEnd: LatLng? = null) {
+    data class Ride(val points: List<LatLng>, val meters: Int, val seconds: Int, val offStart: LatLng? = null, val offEnd: LatLng? = null,
+        /** 인도(또는 보행자 길)·자전거도로로 가는 거리 m, 지나는 육교 수 */
+        val side: Int = 0, val bike: Int = 0, val over: Int = 0) {
         val gaps: List<List<LatLng>> get() = listOfNotNull(offStart?.let { listOf(it, points.first()) }, offEnd?.let { listOf(points.last(), it) })
         /** 연결까지 한 줄로 (대중교통 걷기처럼 따로 그리지 않을 때) */
         val full: List<LatLng> get() = listOfNotNull(offStart) + points + listOfNotNull(offEnd)
@@ -157,55 +194,65 @@ object WalkRouter {
      * p 에서 maxM 안의 길을 이어진 길 묶음마다 가장 가까운 것 하나씩.
      * 가장 가까운 길 하나만 보면, 바깥과 이어지지 않은 광장·주차장 안 짧은 길에 붙어 길을 못 찾았음 (서울시청·원주시청, 웹 walkroute.js 와 같음)
      */
-    private fun snaps(net: Net, p: LatLng, maxM: Double): Map<Int, Snap> {
+    private fun snaps(net: Net, p: LatLng, maxM: Double, mode: Mode, road: Boolean): Map<Int, Snap> {
         val best = HashMap<Int, Snap>()
         val padY = maxM / KY + 0.0003; val padX = maxM / KX + 0.0006
-        for (l in 0 until net.size) for (i in 0 until net.count(l) - 1) {
+        for (l in 0 until net.size) if (costOf(net.flag(l), mode) < Double.POSITIVE_INFINITY && !(road && net.flag(l) and (PATH or OVERPASS) != 0)) for (i in 0 until net.count(l) - 1) {
             val la = net.lat(l, i); val lb = net.lat(l, i + 1)
             if (min(la, lb) - p.lat > padY || p.lat - max(la, lb) > padY) continue
             val na = net.lng(l, i); val nb = net.lng(l, i + 1)
             if (min(na, nb) - p.lng > padX || p.lng - max(na, nb) > padX) continue
             val (d, at) = project(p, LatLng(la, na), LatLng(lb, nb))
             if (d > maxM) continue
-            val g = net.group(l); val old = best[g]
+            val g = net.group(l, mode == Mode.Car); val old = best[g]
             if (old == null || d < old.d) best[g] = Snap(l, i, d, at)
         }
         return best
     }
 
     /** 출발·도착을 서로 이어진 길에 붙임: 두 거리의 합이 가장 짧은 묶음 */
-    private fun snapPair(net: Net, a: LatLng, b: LatLng): Pair<Snap, Snap>? {
+    private fun snapPair(net: Net, a: LatLng, b: LatLng, mode: Mode, road: Boolean): Pair<Snap, Snap>? {
         for (r in doubleArrayOf(SNAP_M, SNAP_FAR_M)) {
-            val sa = snaps(net, a, r); val sb = snaps(net, b, r)
+            val sa = snaps(net, a, r, mode, road); val sb = snaps(net, b, r, mode, road)
             sa.mapNotNull { (g, x) -> sb[g]?.let { x to it } }.minByOrNull { (x, y) -> x.d + y.d }?.let { return it }
         }
         return null
     }
 
     /** 출발·도착 점과 가장 가까운 길을 잇는 조각 */
-    private class Edge(val from: Int, val to: Int, val cost: Double, val len: Double, val pts: List<LatLng>)
+    private class Edge(val from: Int, val to: Int, val cost: Double, val len: Double, val pts: List<LatLng>, val flag: Int)
     private class Item(val f: Double, val n: Int)
 
     private fun length(pts: List<LatLng>) = pts.zipWithNext().sumOf { (p, q) -> dist(p, q) }
 
     /** 도로망에서 a → b 가장 짧은 길 (A*), 못 찾으면 null */
-    fun route(net: Net, a: LatLng, b: LatLng, bicycle: Boolean): Ride? {
-        val (sa, sb) = snapPair(net, a, b) ?: return null
-        val narrow = if (bicycle) 1.3 else 1.0
-        fun lf(l: Int) = if (net.flag(l) and 1 != 0) narrow else 1.0
+    fun route(net: Net, a: LatLng, b: LatLng, mode: Mode): Ride? {
+        val near = routeFrom(net, a, b, mode, false) ?: return null
+        if (mode == Mode.Car || !near.onPath) return near.ride
+        // 강가 자전거길에 붙었으면 그 옆 큰길에서도 찾아 보고 덜 드는 쪽 (제방 아래 길에 붙어 0.6km 돌아갔음, 대전 갑천 2026-12-22)
+        val road = routeFrom(net, a, b, mode, true)
+        return if (road != null && road.cost < near.cost) road.ride else near.ride
+    }
+
+    private class Found(val ride: Ride, val cost: Double, val onPath: Boolean)
+
+    /** [road]: 출발·도착을 자전거·보행자 길과 육교 말고 도로에 붙임 */
+    private fun routeFrom(net: Net, a: LatLng, b: LatLng, mode: Mode, road: Boolean): Found? {
+        val (sa, sb) = snapPair(net, a, b, mode, road) ?: return null
+        fun lf(l: Int) = costOf(net.flag(l), mode)
         val s = net.nodeCount; val t = s + 1
         val ends = ArrayList<Edge>(5)
-        fun edge(u: Int, v: Int, pts: List<LatLng>, f: Double) { val len = length(pts); ends += Edge(u, v, len * f, len, pts) }
+        fun edge(u: Int, v: Int, pts: List<LatLng>, l: Int) { val len = length(pts); ends += Edge(u, v, len * lf(l), len, pts, net.flag(l)) }
         val la = sa.li; val lb = sb.li
         val pa = net.line(la); val pb = net.line(lb)
-        edge(s, net.from(la * 2), listOf(sa.at) + pa.subList(0, sa.i + 1).asReversed(), lf(la))
-        edge(s, net.to(la * 2), listOf(sa.at) + pa.subList(sa.i + 1, pa.size), lf(la))
-        edge(net.from(lb * 2), t, pb.subList(0, sb.i + 1) + sb.at, lf(lb))
-        edge(net.to(lb * 2), t, pb.subList(sb.i + 1, pb.size).asReversed() + sb.at, lf(lb))
+        edge(s, net.from(la * 2), listOf(sa.at) + pa.subList(0, sa.i + 1).asReversed(), la)
+        edge(s, net.to(la * 2), listOf(sa.at) + pa.subList(sa.i + 1, pa.size), la)
+        edge(net.from(lb * 2), t, pb.subList(0, sb.i + 1) + sb.at, lb)
+        edge(net.to(lb * 2), t, pb.subList(sb.i + 1, pb.size).asReversed() + sb.at, lb)
         if (la == lb) {
             val fwd = sa.i < sb.i || (sa.i == sb.i && dist(pa[sa.i], sa.at) <= dist(pa[sa.i], sb.at))
             val mid = if (fwd) pa.subList(sa.i + 1, sb.i + 1) else pa.subList(sb.i + 1, sa.i + 1).asReversed()
-            edge(s, t, listOf(sa.at) + mid + sb.at, lf(la))
+            edge(s, t, listOf(sa.at) + mid + sb.at, la)
         }
         fun h(n: Int) = if (n == t) 0.0 else dist(if (n == s) sa.at else net.nodeAt(n), sb.at)
         val g = DoubleArray(t + 1) { Double.POSITIVE_INFINITY }
@@ -233,21 +280,26 @@ object WalkRouter {
             val p = prev[n]
             val e = if (p < 0) ends[-2 - p] else {
                 val line = net.line(p / 2)
-                Edge(net.from(p), n, 0.0, net.len[p / 2], if (p and 1 == 0) line else line.asReversed())
+                Edge(net.from(p), n, 0.0, net.len[p / 2], if (p and 1 == 0) line else line.asReversed(), net.flag(p / 2))
             }
             chain.add(e); n = e.from
         }
         chain.reverse()
         val pts = arrayListOf(sa.at)
-        var m = dist(a, sa.at)
+        var m = dist(a, sa.at); var side = 0.0; var bike = 0.0; var over = 0
         for (e in chain) {
             m += e.len
+            if (e.flag and (SIDEWALK or PATH) != 0) side += e.len
+            if (e.flag and (BIKE or PATH) != 0) bike += e.len
+            if (e.flag and OVERPASS != 0) over++
             for (p in e.pts) if (pts.last() != p) pts.add(p)
         }
         m += dist(sb.at, b)
         if (pts.last() != sb.at) pts.add(sb.at)
-        return Ride(pts, m.roundToInt(), (m / (if (bicycle) BIKE_MPS else WALK_MPS)).roundToInt(),
-            offStart = a.takeIf { dist(it, sa.at) >= 1.0 }, offEnd = b.takeIf { dist(sb.at, it) >= 1.0 })
+        val ride = Ride(pts, m.roundToInt(), (m / (if (mode == Mode.Walk) WALK_MPS else BIKE_MPS)).roundToInt(),
+            offStart = a.takeIf { dist(it, sa.at) >= 1.0 }, offEnd = b.takeIf { dist(sb.at, it) >= 1.0 },
+            side = side.roundToInt(), bike = bike.roundToInt(), over = over)
+        return Found(ride, g[t] + 2 * (dist(a, sa.at) + dist(sb.at, b)), (net.flag(la) or net.flag(lb)) and (PATH or OVERPASS) != 0)
     }
 
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
@@ -283,15 +335,15 @@ object WalkRouter {
     }
 
     /** 공공 도로중심선으로 a → b 걷기(또는 자전거) 길. 멀거나 자료가 없거나 못 찾으면 null */
-    suspend fun find(a: LatLng, b: LatLng, bicycle: Boolean): Ride? {
-        if (dist(a, b) > (if (bicycle) MAX_BIKE_M else MAX_WALK_M)) return null
+    suspend fun find(a: LatLng, b: LatLng, mode: Mode): Ride? {
+        if (dist(a, b) > (if (mode == Mode.Walk) MAX_WALK_M else MAX_BIKE_M)) return null
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         // 띠 안에서 이어지지 않으면(산·강을 멀리 돌아가는 길) 띠를 세 배로 넓혀 한 번 더
-        return ride(base, a, b, bicycle, 1) ?: ride(base, a, b, bicycle, 3)
+        return ride(base, a, b, mode, 1) ?: ride(base, a, b, mode, 3)
     }
 
-    private suspend fun ride(base: String, a: LatLng, b: LatLng, bicycle: Boolean, wide: Int): Ride? {
-        val got = coroutineScope { tilesFor(a, b).map { (ty, tx) -> async { Tile(tile(base, ty, tx), ty, tx) } }.awaitAll() }.filter { it.bytes.isNotEmpty() }
+    private suspend fun ride(base: String, a: LatLng, b: LatLng, mode: Mode, wide: Int): Ride? {
+        val got = coroutineScope { tilesFor(a, b, wide).map { (ty, tx) -> async { Tile(tile(base, ty, tx), ty, tx) } }.awaitAll() }.filter { it.bytes.isNotEmpty() }
         // 넓힌 띠가 너무 크면 그만 (도로망을 만들다 메모리가 모자라 앱이 꺼지지 않게)
         if (got.isEmpty() || (wide > 1 && got.sumOf { it.bytes.size } > CACHE_BYTES)) return null
         val key = got.joinToString { "${it.ty}_${it.tx}" }
@@ -301,7 +353,7 @@ object WalkRouter {
                     lastNet = null
                     buildNet(got).also { lastNet = key to SoftReference(it) }
                 }
-                route(net, a, b, bicycle)
+                route(net, a, b, mode)
             }
         }
     }
