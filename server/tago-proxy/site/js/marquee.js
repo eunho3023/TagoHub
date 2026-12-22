@@ -1,5 +1,6 @@
 // 잘린 이름은 옆으로 천천히 흘려 다 보이게 (사용자 요청 2026-12-21: "이름 짤리면 옆으로 넘어가서 보이게").
 // 글자가 칸보다 길어 "…"로 잘리는 곳만 골라, 잠깐 멈췄다가 끝까지 옆으로 갔다가 다시 처음으로 돌아옴.
+// 글을 안쪽 칸(.marq-in)에 담아 transform 으로 밂: 예전 text-indent 는 1px 씩 뚝뚝 끊겼음 (2026-12-23 사용자 "부드럽게 안 움직이는데").
 // 화면이 새로 그려져도(정류장 화면은 1초마다) 같은 글자는 흐르던 자리에서 이어서. 움직임 줄이기를 켠 기기에서는 하지 않음 (그대로 "…")
 
 /** 흘릴 곳: 화면 제목·부제, 정류장·노선 이름, 도착 줄 등 한 줄로 자르는 곳 */
@@ -20,16 +21,22 @@ const started = new Map();   // 글자 → 처음 흐른 때 (ms)
 function fit(el, now) {
   const text = el.textContent;
   const sig = text + "|" + el.clientWidth;
-  if (el.dataset.mq === sig) return;
+  const old = el.querySelector(":scope > .marq-in");
+  if (el.dataset.mq === sig && (old || !el.classList.contains("marq"))) return;
   el.dataset.mq = sig;
   el.classList.remove("marq");
+  if (old) old.replaceWith(...old.childNodes);
   const over = el.scrollWidth - el.clientWidth;
   if (over <= 4) return;
   const secs = marqSeconds(over + 6);
   if (!started.has(text)) { if (started.size > 300) started.clear(); started.set(text, now); }
   el.style.setProperty("--marq", -(over + 6) + "px");
   el.style.setProperty("--marq-s", secs + "s");
-  el.style.animationDelay = marqDelay((now - started.get(text)) / 1000, secs).toFixed(2) + "s";
+  const inner = document.createElement("span");
+  inner.className = "marq-in";
+  inner.style.animationDelay = marqDelay((now - started.get(text)) / 1000, secs).toFixed(3) + "s";
+  inner.append(...el.childNodes);
+  el.append(inner);
   el.classList.add("marq");
 }
 

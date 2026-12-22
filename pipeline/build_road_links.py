@@ -18,6 +18,9 @@
 2 = 제한속도 30km/h 이하인 좁은 길(20·10km/h: 막히지 않아도 27%가 15km/h 아래라 온통 정체로 보였음).
   <tx>_<ty>.json · index.json 은 0.1도 칸, ids.tsv 는 중계가 받는 0.5도 칸마다 한 줄
 
+선 자리는 마지막에 국토지리정보원 도로중심선에 맞춤 (center_align.py, 국도와 시내 도로를 함께 옮겨야 교차로에서 끝이 닿음):
+  python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --reshape --out <road_links> --city-out <road_links_city> --centerlines <도로중심선 폴더>
+
   python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --its <trafficInfo.json> --out pipeline/cache/road_links
 """
 import argparse
@@ -30,7 +33,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import build_incheon_shapes as ic  # noqa: E402
 from build_car_tiles import read_links  # noqa: E402
 from build_web_data import encode_polyline, sido_of  # noqa: E402
-from lane_side import LaneSide, read_lanes  # noqa: E402
+import center_align  # noqa: E402
+from lane_side import GAP, LANE_M, LaneSide, read_lanes  # noqa: E402
 
 RANKS = {"103", "104", "105", "106"}
 CITY = "104"
@@ -207,6 +211,38 @@ def reshape(links, lanes, out):
     return sum(len(v["l"]) for v in files.values()), size
 
 
+def realign(links, lanes, dirs, centerlines, log=print):
+    """만들어 둔 폴더들([dirs])의 링크 목록은 그대로, 선을 도로중심선에 맞춰 다시 (center_align.py)"""
+    from build_walk_tiles import simplify
+    files = {os.path.join(d, n): json.load(open(os.path.join(d, n), encoding="utf-8"))
+             for d in dirs for n in os.listdir(d) if n.endswith(".json") and n != "index.json"}
+    ids = {r[0] for v in files.values() for r in v["l"] if r[0] in links}
+    side = LaneSide(links, ids, lanes)
+    lines = {}
+    for k in ids:
+        v, g = links[k], side.gap(k)
+        pts = [ic.grs80_to_wgs84(x, y) for x, y in zip(v[6], v[7])]
+        if g is not None and GAP[0] <= g <= GAP[1]:
+            lines[k] = (v[0], v[1], pts, g, min(g / 2, (lanes.get(k) or 99) * LANE_M / 2))
+        else:   # 짝이 없거나 넓게 갈라진 길은 제 중심선에, 좁게 붙은 두 선은 이웃만 따라감
+            lines[k] = (v[0], v[1], pts, None, 0.0 if g is None or g > GAP[1] else None)
+    side = None
+    links.clear()   # 전국 링크(수 GB)는 이제 필요 없음
+    log(f"링크 {len(lines):,}개, 도로중심선과 맞추는 중", flush=True)
+    matched = center_align.measure_all(lines, centerlines, log=log)
+    out = center_align.align(lines, matched)
+    for p, v in files.items():
+        for r in v["l"]:
+            if r[0] in out:
+                pts = out[r[0]]
+                kx = 111320 * math.cos(math.radians(pts[0][0]))
+                keep = simplify([(b - pts[0][1]) * kx for _, b in pts], [(a - pts[0][0]) * 110950 for a, _ in pts], 0.8)
+                r[3] = encode_polyline([pts[i] for i in keep], 5)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(v, f, ensure_ascii=False, separators=(",", ":"))
+    return len(lines), len(matched)
+
+
 def build(links, keep_ids=None, where=None, sido=None, lanes=None):
     """→ ({칸: [[링크, 시작, 끝, 폴리라인, 시내], …]}, 자료 있는 링크 모음).
     [sido] (위도, 경도 → 시도) 를 주면 [where] 에 자료 있는 링크마다 시도를 적음"""
@@ -330,7 +366,13 @@ def main():
     ap.add_argument("--city-out", help="시내 도로(시군도), --its 필요")
     ap.add_argument("--stops", help="버스 정류장 DB (주면 index.json 에 칸·시도별 링크 수, 시도별 점검용)")
     ap.add_argument("--reshape", action="store_true", help="--out 의 링크 목록은 그대로, 선 모양만 다시")
+    ap.add_argument("--centerlines", help="--reshape 와 함께: 도로중심선(.cl) 폴더. --out 과 --city-out 을 함께 맞춤")
     a = ap.parse_args()
+    if a.centerlines:
+        links, _ = read_links(a.nodelink)
+        n, m = realign(links, read_lanes(a.nodelink), [d for d in (a.out, a.city_out) if d], a.centerlines)
+        print(f"도로중심선에 맞춤: 링크 {n:,}개 중 {m:,}개에서 나란한 중심선을 찾음")
+        return
     if not a.out and not a.city_out or a.city_out and not (a.its or a.ids_from):
         ap.error("--out 이나, --its(또는 --ids-from) 와 함께 --city-out 이 필요함")
     keep = its_ids(a.its) if a.its else saved_ids(*a.ids_from) if a.ids_from else None   # 폴더를 새로 쓰기 전에 읽음

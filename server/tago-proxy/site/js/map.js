@@ -133,6 +133,21 @@ function trainTrail(m, to, calcAt) {
   if (!m._follow) m._follow = requestAnimationFrame(step);
 }
 
+/** 지연을 고쳐 자리가 바뀐 열차 (topis.js followTrain): 한 번에 뛰지 않고 선로(d.slide.pts)를 따라 1.2초에 옮김 */
+function trainSlide(m, d) {
+  if (m._follow) cancelAnimationFrame(m._follow);
+  m._follow = 0;
+  const from = m.getLatLng(), at = glidePath([from.lat, from.lng], [d.lat, d.lng], d.slide.pts.length ? d.slide.pts : null), t0 = performance.now();
+  m._sliding = true;
+  const step = (t) => {
+    const k = Math.min(1, Math.max(0, (t - t0) / 1200));
+    m.setLatLng(at(k * k * (3 - 2 * k)));
+    m._follow = k < 1 ? requestAnimationFrame(step) : 0;
+    if (k >= 1) { m._sliding = false; m._trail = [[performance.now(), d.lat, d.lng]]; }
+  };
+  m._follow = requestAnimationFrame(step);
+}
+
 const esc3d = (v) => String(v ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 function dotEl(d) {
@@ -383,14 +398,16 @@ async function leafletImpl() {
     dots(ds) {
       popSeq = 0;
       dotObjs = reconcile(dotObjs, ds, dotKeys(),
-        (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; return m; },
+        (d) => { const el = dotEl(d), m = L.marker([d.lat, d.lng], { icon: L.divIcon({ html: el, className: "", iconSize: [0, 0] }), zIndexOffset: d.label ? 1000 : d.bus3d ? -1000 : 0 }).addTo(dotLayer); m._tagoEl = el; m._slideKey = d.slide && d.slide.key; return m; },
         (o) => { if (o._glide) cancelAnimationFrame(o._glide); if (o._follow) cancelAnimationFrame(o._follow); dotLayer.removeLayer(o); },
         // 달리는 열차·버스: 같은 그림을 옮김 (누르는 사이 새로 만들어져 누름이 사라지지 않게). 버스·열차는 미끄러지게
         (o, d) => {
           const t = o._glideTo || o.getLatLng(), same = Array.isArray(t) ? t[0] === d.lat && t[1] === d.lng : t.lat === d.lat && t.lng === d.lng;
           if (!same) {
             o._glideTo = [d.lat, d.lng];
-            if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo, d.at);
+            if (d.slide && o._slideKey !== d.slide.key && !REDUCE() && !document.hidden) { o._slideKey = d.slide.key; trainSlide(o, d); }
+            else if (o._sliding) { /* 옮기는 중: 다음 갱신 때 이어 감 */ }
+            else if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo, d.at);
             else if (d.bus3d) glide(o, o._glideTo, d.via); else o.setLatLng(o._glideTo);
           }
           turnDot(o._tagoEl, d);

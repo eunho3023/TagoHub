@@ -45,6 +45,8 @@ test("빽빽한 점 솎기: 300개 넘을 때만, 화면 22px 칸마다 하나, 
   assert.equal(thinDots(near.slice(0, 300), 5).length, 300);                // 300개까지는 그대로
   const picked = { ...near[1], id: "picked", labelUp: true, label: "시청" };
   assert.ok(thinDots([...near, picked], 5).some((d) => d.id === "picked"));  // 고른 정류장은 남음
+  const train = { ...near[1], id: "tr:r:2", label: "KTX 2" }, bus = { ...near[1], id: "lb:1", bus3d: { no: "9" } };
+  assert.deepEqual(thinDots([...near, train, bus], 5).slice(-2), [train, bus]);   // 달리는 열차·버스도 남음 (정류장 위를 지날 때 깜박였음)
   assert.equal(thinDots(near, null), near);                                // 축척을 모르면 그대로
 });
 
