@@ -27,6 +27,36 @@ object HomeText {
             if (left <= 0) null else r.copy(text = shortEta(left), seconds = left)
         }.sortedWith(compareBy({ it.seconds ?: Int.MAX_VALUE }, { it.routeNo }))
 
+    /**
+     * 즐겨찾기 정류장 줄 아래 한마디 (글, 오류인지). [count]: 받은 노선 수(아직 못 받았으면 null), [missed]: 이번에 못 받음.
+     * 버스가 안 오는 것과 정보를 못 받은 것을 다르게 알림 (웹 home.js 와 같음, 2026-12-22)
+     */
+    fun favoriteNote(count: Int?, missed: Boolean): Pair<String, Boolean>? = when {
+        missed && (count ?: 0) > 0 -> "새로 받지 못해 조금 전 정보예요" to true
+        missed -> "도착 정보를 받지 못했어요" to true
+        count == null -> "확인하는 중" to false
+        count == 0 -> "지금 오는 버스 없음" to false
+        else -> null
+    }
+
+    /** 연동 상태 (제목, 설명) */
+    fun syncLine(signedIn: Boolean, s: com.eunho.tagohub.data.CloudSync.State, now: Long): Pair<String, String> {
+        if (!signedIn) return "연동 안 함" to "이 휴대폰에만 저장돼요. 로그인하면 웹·다른 휴대폰과 같게 맞춰요"
+        val min = (now - s.at) / 60_000
+        val last = when {
+            s.at <= 0 -> "아직 맞춘 적이 없어요"
+            min < 1 -> "마지막 연동 방금"
+            min < 60 -> "마지막 연동 ${min}분 전"
+            min < 1440 -> "마지막 연동 ${min / 60}시간 전"
+            else -> "마지막 연동 ${min / 1440}일 전"
+        }
+        return when {
+            s.busy -> "연동 중" to last
+            s.failed -> "연동하지 못했어요" to "인터넷 연결을 확인해 주세요 · $last"
+            else -> "연동 켜짐" to last
+        }
+    }
+
     /** 30초 이하는 "곧", 그 밖은 올림한 분 ("1분", "3분") — 홈 화면은 짧게 */
     fun shortEta(seconds: Int): String = if (seconds <= 30) "곧" else "${(seconds + 59) / 60}분"
 }

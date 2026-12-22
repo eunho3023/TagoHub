@@ -150,6 +150,7 @@ fun SearchPage(
                 RecentItems.add(RecentItem.of(Favorite.of(r.routeId, r.routeNo, r.routeType, r.cityCode, r.startName, r.endName), now()))
                 SearchHistory.add(query); onClose(); actions.onRoute(r)
             },
+            onEnd = actions.onEnd?.let { go -> { p, from -> SearchHistory.add(query); onClose(); go(p, from) } },
         )
     }
     fun openRecent(r: RecentItem) {
@@ -198,7 +199,7 @@ fun SearchPage(
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                    item { SearchResults(vm, SearchScope.All, query, picked) }
+                    item { SearchResults(vm, SearchScope.All, query, picked) { query = it } }
                 }
                 return@Column
             }

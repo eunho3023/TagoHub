@@ -5,7 +5,7 @@ import { findDrive } from "./carroute.js";
 
 /** 걷기 단계 (처음엔 직선으로 어림, 경로를 고르면 walkSteps 가 공공 도로중심선 길로 바꿈) */
 export function walkStep(a, b, guidance) {
-  const m = Math.round(meters(a, b) * 1.3);
+  const m = Math.round(meters(a, b) * 1.25);   // 총 시간에 들어 있는 걷기(transitroute.js DETOUR)와 같은 어림
   return { type: "WALKING", guidance, distance: m, time: Math.round(m / SPEED.walk), stops: [], vehicles: [], points: [a, b], from: a, to: b, rough: true };
 }
 /**
@@ -142,16 +142,31 @@ export async function coachRoads(r, base, drive = findDrive) {
   return changed;
 }
 
-/** 고른 경로의 걷기 단계를 실제 길(공공 도로중심선)로. 못 찾으면 직선 그대로 두고 straight 로 표시 (화면이 어림이라고 알림, 2026-12-22) */
-export async function walkSteps(r, base) {
+/** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음 */
+export const inStation = (steps, i) => steps[i - 1]?.type === "SUBWAY" && steps[i + 1]?.type === "SUBWAY";
+/** 바깥 길이 직선의 이 배를 넘고 이만큼(m) 넘게 돌면, 역·건물 안 통로가 자료에 없어서일 수 있다고 알림 */
+export const DETOUR_X = 3, DETOUR_M = 400;
+export const isDetour = (m, far) => m > far * DETOUR_X && m - far > DETOUR_M;
+/** 이 안(m)의 지하철역이 멀리 돌아야 하는 것으로 나오면 출구·지하 통로가 자료에 없는 것으로 보고 어림한 걷기를 그대로 씀 (passage) */
+export const PASSAGE_M = 500;
+/**
+ * 걷기 단계를 실제 길(공공 도로중심선)로 바꾸고, 달라진 만큼 총 시간·거리도 고침 (2026-12-22: 목록은 걷기 4분인데 열면 21분이고 총 시간은 그대로였음).
+ * 실시간·시간표를 맞추기(refineWaits) 전에 부름. 못 찾으면 직선 그대로 두고 straight 로 표시. 앱 TransitLive.withWalks 와 같음
+ */
+export async function walkSteps(r, base, find = findRide) {
   if (r.walked) return false;
   r.walked = true;
   let changed = false;
-  await Promise.all(r.steps.filter((s) => s.rough).map(async (s) => {
-    const w = await findRide(s.from, s.to, "walk", base).catch(() => null);
-    if (!w) { s.straight = true; changed = true; return; }
-    Object.assign(s, { points: w.pts, gaps: w.gaps, distance: w.m, time: w.sec, rough: false });
+  await Promise.all(r.steps.map(async (s, i) => {
+    if (!s.rough || inStation(r.steps, i)) return;
+    const w = await find(s.from, s.to, "walk", base).catch(() => null);
     changed = true;
+    if (!w) { s.straight = true; return; }
+    const far = meters(s.from, s.to), detour = isDetour(w.m, far);
+    if (detour && far <= PASSAGE_M && (r.steps[i - 1]?.type === "SUBWAY" || r.steps[i + 1]?.type === "SUBWAY")) { s.passage = true; s.rough = false; return; }
+    r.totalTime = Math.max(1, r.totalTime + w.sec - s.time);
+    if (r.totalDistance != null) r.totalDistance += w.m - s.distance;
+    Object.assign(s, { points: w.pts, gaps: w.gaps, distance: w.m, time: w.sec, rough: false, detour });
   }));
   return changed;
 }

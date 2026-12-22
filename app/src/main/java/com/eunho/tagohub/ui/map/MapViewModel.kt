@@ -243,6 +243,34 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("favorites", com.eunho.tagohub.data.FavoriteCodec.encode(favorites.value)).apply()
     }
 
+    private fun saveFavorites(list: List<com.eunho.tagohub.data.Favorite>) {
+        favorites.value = list
+        prefs.edit().putString("favorites", com.eunho.tagohub.data.FavoriteCodec.encode(list)).apply()
+    }
+
+    /** 고른 즐겨찾기 여러 개 지우기 (관리 화면) */
+    fun removeFavorites(list: Collection<com.eunho.tagohub.data.Favorite>) = saveFavorites(favorites.value - list.toSet())
+
+    /** 즐겨찾기 순서 바꾸기 (관리 화면) */
+    fun moveFavorite(f: com.eunho.tagohub.data.Favorite, by: Int, kind: com.eunho.tagohub.data.Favorite.Kind?) =
+        saveFavorites(com.eunho.tagohub.data.FavoriteCodec.move(favorites.value, f, by, kind))
+
+    private fun savedHomes() = com.eunho.tagohub.data.FavoriteFile.HOME_KEYS.associateWith { prefs.getString(it, null) }
+
+    /** 즐겨찾기·집·회사·학교를 파일 글로 */
+    fun exportFavorites(): String = com.eunho.tagohub.data.FavoriteFile.export(favorites.value, savedHomes())
+
+    /** 파일 글의 즐겨찾기를 더함. 더한 수, 우리 파일이 아니면 null */
+    fun importFavorites(text: String): Int? {
+        val r = com.eunho.tagohub.data.FavoriteFile.import(text, favorites.value, savedHomes()) ?: return null
+        if (r.homes.isNotEmpty()) {
+            prefs.edit().apply { r.homes.forEach { (k, v) -> putString(k, v) } }.apply()
+            trip.homeWork.reload()
+        }
+        if (r.favorites != favorites.value) { saveFavorites(r.favorites); fixStationFavorites() }
+        return r.added
+    }
+
     /** 즐겨찾기 모두 지우기 (관리 화면) */
     fun clearFavorites() {
         favorites.value = emptyList()
@@ -1440,6 +1468,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         closePick()
     }
 
+    /** 검색 결과 줄의 「출발」「도착」: 그곳을 바로 길찾기에 넣음 */
+    fun useAs(point: PlanPoint, asOrigin: Boolean) = setTripEndpoint(point, asOrigin)
+
     private fun setTripEndpoint(point: PlanPoint, asOrigin: Boolean) {
         clearBusSearch()
         panel.value = MapPanel.Plan
@@ -2481,6 +2512,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     // ───────────────────────── 지하철 검색 ─────────────────────────
 
     /** 역 이름 검색 (내장 데이터) */
+    /** 찾는 말과 비슷한 역·정류장 이름 (정류장은 첫 글자가 같은 것만, 웹과 같음) */
+    suspend fun similarNames(q: String): List<String> = withContext(Dispatchers.Default) {
+        val first = q.trim().firstOrNull() ?: return@withContext emptyList()
+        val stops = if (first in '가'..'힣') com.eunho.tagohub.data.StopDb.peek()?.namesFrom(first).orEmpty() else emptyList()
+        com.eunho.tagohub.data.Suggest.similar(q, index?.groups.orEmpty().map { it.name } + stops)
+    }
+
     fun searchStations(q: String, limit: Int = 8): List<StationGroup> {
         val idx = index ?: return emptyList()
         val k = q.replace(" ", "").removeSuffix("역")

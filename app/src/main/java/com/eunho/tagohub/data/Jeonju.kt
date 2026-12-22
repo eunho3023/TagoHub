@@ -215,7 +215,7 @@ data class TripPlan(
 }
 
 object TripPlanner {
-    const val WALK_M_PER_MIN = 72.0       // 1.2 m/s
+    const val WALK_M_PER_MIN = 4000.0 / 60   // 시속 4km (길찾기·웹과 같음)
     const val BUS_M_PER_MIN = 300.0       // 시내버스 평균 18km/h
     const val DWELL_MIN_PER_STOP = 0.3    // 정차 시간
     const val MIN_PER_STOP = 1.6          // 거리를 모를 때 정류장당

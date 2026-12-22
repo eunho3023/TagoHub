@@ -70,6 +70,9 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         query("SELECT DISTINCT replace(name, ' ', '') FROM stops", emptyArray()) { it.getString(0) }
     }
 
+    /** 이 글자로 시작하는 정류장 이름 (비슷한 이름 추천용) */
+    fun namesFrom(first: Char): List<String> = distinctNames.filter { it.startsWith(first) }
+
     /** 초성("ㄱㄴ")이나 초성과 글자가 섞인 검색어로 정류장 찾기. 이름이 짧고 앞에서 맞는 것부터 */
     fun searchInitials(q: String, limit: Int = 200): List<BusStop> {
         val k = q.replace(" ", "")

@@ -7,7 +7,7 @@ const storedListeners = new Set();
 export function onStored(f) { storedListeners.add(f); return () => storedListeners.delete(f); }
 function storeSet(k, v) {
   put(k, v);
-  if (/^(fav|recent|home$|work$|school$)/.test(k)) storedListeners.forEach((f) => { try { f(k); } catch (e) { console.error(e); } });
+  if (/^(fav(Stops|Stations)|recent|home$|work$|school$)/.test(k)) storedListeners.forEach((f) => { try { f(k); } catch (e) { console.error(e); } });
 }
 
 const clean = (s) => String(s ?? "").replace(/[\t\n]/g, " ");
@@ -47,6 +47,14 @@ function list(key, dec, enc, max, front) {
     },
     remove(same) { items = items.filter((y) => !same(y)); save(); },
     clear() { items = []; save(); },
+    /** 순서 바꾸기 (from 번째를 to 번째로). 바꿨으면 true */
+    move(from, to) {
+      if (from === to || !items[from] || !items[to]) return false;
+      const next = [...items];
+      next.splice(to, 0, ...next.splice(from, 1));
+      items = next; save();
+      return true;
+    },
     /** 통째로 바꾸기 (연동) */
     replace(list) { items = list; save(); },
   };
@@ -64,6 +72,12 @@ export const Favorites = {
   toggleStation(s) { this.hasStation(s) ? this.stations.remove((x) => x.id === s.id) : this.stations.add(s, byId); },
 };
 
+/** 홈에서 즐겨찾기 정류장을 내가 정한 순서 그대로 볼지 (순서를 바꾸면 켜짐). 아니면 이 시간에 자주 보는 순서 */
+export const FavOrder = {
+  get on() { return storeGet("favOrder") === "1"; },
+  set(on) { storeSet("favOrder", on ? "1" : ""); },
+};
+
 export const Recent = {
   stops: list("recentStops", decStop, encStop, 10, true),
   stations: list("recentStations", decStation, encStation, 10, true),
@@ -71,6 +85,7 @@ export const Recent = {
   addStop(s) { this.stops.add(s, byId); },
   addStation(s) { this.stations.add(s, byId); },
   addPlace(p) { this.places.add(p, samePlace); },
+  removePlace(p) { this.places.remove((x) => samePlace(x, p)); },
 };
 
 export const HomeWork = {

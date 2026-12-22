@@ -649,8 +649,10 @@ private fun SavedPlaces(vm: MapViewModel, onGoTo: (SavedPlace) -> Unit) {
 internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
     val favs by vm.favorites.collectAsStateWithLifecycle()
     val shown = remember(favs) { favs.take(4) }
-    Text("즐겨찾기", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("즐겨찾기", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+        androidx.compose.material3.TextButton(onClick = { FavoriteManage.open.value = true }) { Text(if (favs.size > shown.size) "관리 · ${favs.size}개" else "관리") }
+    }
     if (shown.isEmpty()) {
         Text(
             "정류장이나 노선의 ★ 를 누르면 여기에 모여요.",
@@ -660,6 +662,8 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
         )
         return
     }
+    // 이번에 못 받은 정류장 (오는 버스가 없는 것과 다르게 보여 줌)
+    var missed by remember(shown) { mutableStateOf(emptySet<String>()) }
     val etas by produceState(emptyMap<String, List<RouteEta>>(), shown) {
         val stops = shown.filter { it.kind == Favorite.Kind.Stop }
         var fails = 0
@@ -669,14 +673,16 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
             com.eunho.tagohub.core.AppState.awaitForeground()
             val got = LinkedHashMap<String, List<RouteEta>>(value)
             var failed = false
+            val miss = HashSet<String>()
             kotlinx.coroutines.coroutineScope {
                 stops.forEach { f ->
                     launch {
-                        got[f.id] = when (val r = runCatching { arrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
-                            is TagoResult.Success -> HomeText.routeEtas(r.data)
-                            else -> { failed = true; got[f.id] ?: emptyList() }   // 이번에 못 받으면 지난 값을 그대로 둠
+                        when (val r = runCatching { arrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
+                            is TagoResult.Success -> got[f.id] = HomeText.routeEtas(r.data)
+                            else -> { failed = true; miss += f.id }   // 이번에 못 받으면 지난 값을 그대로 둠
                         }
                         value = LinkedHashMap(got)
+                        missed = if (f.id in miss) missed + f.id else missed - f.id
                     }
                 }
             }
@@ -746,6 +752,9 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
                                     }
                                 }
                             }
+                        }
+                        if (f.kind == Favorite.Kind.Stop) HomeText.favoriteNote(etas[f.id]?.size, f.id in missed)?.let { (note, bad) ->
+                            Text(note, fontSize = 13.sp, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (f.kind == Favorite.Kind.Station && !f.sub.isNullOrBlank()) {
                             Text(f.sub, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)

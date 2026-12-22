@@ -70,3 +70,22 @@ test("길을 못 찾아 직선으로 둔 구간은 표시 (화면이 어림이�
     assert.ok(r.steps.filter((x) => x.type === "WALKING").every((x) => x.straight));
   } finally { globalThis.fetch = real; }
 });
+
+test("걷기를 실제 길로 바꾸면 총 시간·거리도 달라진 만큼 고침, 역 안 환승은 그대로", async () => {
+  const steps = addWalks([bus("604", ["가", "나"], [[35.8150, 127.0940], [35.8070, 127.0990]])], from, to);
+  const est = steps[0].time + steps[2].time, m = steps[0].distance + steps[2].distance;
+  const r = { totalTime: 300 + est, totalDistance: 1000 + m, steps };
+  assert.equal(await walkSteps(r, "", async () => ({ pts: [[1, 1], [2, 2]], gaps: [], m: 1400, sec: 1260 })), true);
+  assert.equal(r.totalTime, 300 + 2520);
+  assert.equal(r.totalDistance, 1000 + 2800);
+  assert.equal(steps[0].detour, true);
+  // 가까운 지하철역이 멀리 돌아야 하는 것으로 나오면 출구·통로가 없는 자료라 어림 그대로
+  const near = { totalTime: 900, steps: addWalks([{ ...bus("4호선", ["서울역", "명동"], [[35.8150, 127.0940], [to.lat, to.lng]]), type: "SUBWAY" }], from, to) };
+  await walkSteps(near, "", async () => ({ pts: [[1, 1], [2, 2]], gaps: [], m: 1400, sec: 1260 }));
+  assert.equal(near.totalTime, 900);
+  assert.equal(near.steps[0].passage, true);
+  const sub = (a, b) => ({ ...bus("1호선", ["가", "나"], [a, b]), type: "SUBWAY" });
+  const t = { totalTime: 900, steps: addWalks([sub([from.lat, from.lng], [35.8100, 127.0950]), sub([35.8110, 127.0960], [to.lat, to.lng])], from, to) };
+  assert.equal(await walkSteps(t, "", async () => assert.fail("역 안은 묻지 않음")), false);
+  assert.equal(t.totalTime, 900);
+});

@@ -287,7 +287,7 @@ export function stopScreen(root, p) {
       return `<button class="row route" ${act(() => go("route", r.id, { from: stop.id, city: r.city || (/^\d+$/.test(stop.city) ? stop.city : null), no: r.no, type: r.type }))}>
         <span class="grow">${r.type ? `<span class="badge rtype" style="background:${busColor(r.type)}">${esc(String(r.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(r.type)}">${esc(r.no)}</span><small>${esc(ends)}</small></span>
         <span class="right" data-r="${i}"></span></button>`;
-    }).join("")}</div>${!both ? skeleton(6) : ""}${lateHtml}`;
+    }).join("")}</div>${!both ? skeleton(6) : ""}${lateHtml}${both ? `<button class="link pad" ${act(() => go("report", null, { about: `정류장 ${stop.name}${stop.no ? " " + stop.no : ""} · ${stop.id}` }))}>틀린 정보 알리기</button>` : ""}`;
     if (!entered && rows.length) { entered = true; staggerIn(root.querySelector(".list")); }
     tickTimes();
   };

@@ -577,14 +577,35 @@ class TripController(
             modeMinutes.value = modeMinutes.value + (PlanMode.Transit to found.minOf { it.minutes })
             prefetchTimes(LatLng(o.lat, o.lng), d)
             canvas()?.fitTo(listOf(LatLng(o.lat, o.lng), LatLng(d.lat, d.lng)))
-            // 공공 자료 경로: 첫 버스 기다림을 실시간 도착으로 고쳐 다시 늘어놓음 (TransitLive)
-            val refined = liveWaits(shown.value)
+            // 공공 자료 경로: 걷는 시간을 실제 길로 먼저 고치고(그래야 어느 버스를 탈 수 있는지 맞음), 첫 버스 기다림을 실시간 도착으로 고쳐 다시 늘어놓음 (TransitLive)
+            val walked = realWalks(shown.value)
+            val refined = liveWaits(walked) ?: walked.takeIf { it != shown.value }
             if (refined != null && plans.value === shown) {
                 plans.value = Load.Ok(refined.sortedBy { it.minutes })
                 modeMinutes.value = modeMinutes.value + (PlanMode.Transit to refined.minOf { it.minutes })
             }
         }
     }
+
+    /** 경로들의 걷는 구간(두 점만 이은 선)을 실제 길로. 같은 구간은 한 번만 찾고, 못 찾으면 어림 그대로 (웹 walkSteps 와 같음) */
+    private suspend fun realWalks(list: List<TripPlan>): List<TripPlan> {
+        val live = com.eunho.tagohub.data.TransitLive
+        val memo = HashMap<Pair<LatLng, LatLng>, com.eunho.tagohub.data.WalkRouter.Ride?>()
+        return list.map { p ->
+            val slots = live.walkSlots(p) ?: return@map p
+            live.withWalks(p, p.walkPaths.orEmpty().mapIndexed { k, w ->
+                if (w.size != 2 || live.inStation(p, slots[k])) return@mapIndexed null
+                val key = w[0] to w[1]
+                if (key !in memo) memo[key] = findWalk(w[0], w[1])
+                memo[key]?.takeIf { !live.isPassage(p, slots[k], it.meters, com.eunho.tagohub.core.Geo.meters(w[0].lat, w[0].lng, w[1].lat, w[1].lng)) }
+                    ?.let { com.eunho.tagohub.data.TransitLive.Walked(it.full, it.meters, it.seconds) }
+            })
+        }
+    }
+
+    private suspend fun findWalk(a: LatLng, b: LatLng): com.eunho.tagohub.data.WalkRouter.Ride? = try {
+        com.eunho.tagohub.data.WalkRouter.find(a, b, com.eunho.tagohub.data.WalkRouter.Mode.Walk)
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
 
     /** 첫 구간이 버스인 공공 자료 경로들의 기다림을 실시간 도착으로. 같은 정류장은 한 번만 물음. 고친 게 없으면 null */
     private suspend fun liveWaits(list: List<TripPlan>): List<TripPlan>? {
@@ -737,7 +758,7 @@ class TripController(
         val marks = ArrayList<TripMark>()
         val all = ArrayList<LatLng>()
         straightNote.value = null
-        var walkMissed = false; var roadMissed = false
+        var walkMissed = false; var roadMissed = false; var passage = false; var detour = false
         val os = LatLng(p.origin.lat ?: 0.0, p.origin.lng ?: 0.0)
         val ds = LatLng(p.dest.lat ?: 0.0, p.dest.lng ?: 0.0)
         p.walkPaths?.let { walks ->
@@ -747,8 +768,22 @@ class TripController(
                 c.setTrip(walks.map { TripSegment(it, WALK, true) } + p.legs.mapIndexedNotNull { i, l -> l.path?.let { TripSegment(it, LEG_COLORS[i % LEG_COLORS.size], false) } }, emptyList())
                 c.fitTo(walks.flatten() + p.legs.flatMap { it.path.orEmpty() })
             }
-            walks.forEach { w ->
-                val line = if (pub && w.size == 2) walkLine(w[0], w[1]) { walkMissed = true } else w
+            val slots = com.eunho.tagohub.data.TransitLive.walkSlots(p)
+            walks.forEachIndexed { k, w ->
+                val slot = slots?.get(k); val a = w.first(); val b = w.last()
+                val far = com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng)
+                val line = when {
+                    !pub || w.size > 2 || far < 30 || (slot != null && com.eunho.tagohub.data.TransitLive.inStation(p, slot)) -> w
+                    else -> {
+                        val r = findWalk(a, b)
+                        when {
+                            r == null -> w.also { walkMissed = true }
+                            slot != null && com.eunho.tagohub.data.TransitLive.isPassage(p, slot, r.meters, far) -> w.also { passage = true }
+                            else -> r.full
+                        }
+                    }
+                }
+                if (pub && line.size > 2 && com.eunho.tagohub.data.TransitLive.isDetour(line.zipWithNext { x, y -> com.eunho.tagohub.core.Geo.meters(x.lat, x.lng, y.lat, y.lng) }.sum().toInt(), far)) detour = true
                 segs += TripSegment(line, WALK, true); all += line
             }
             p.legs.forEachIndexed { i, leg ->
@@ -769,6 +804,8 @@ class TripController(
             straightNote.value = listOfNotNull(
                 "걷는 길을 찾지 못한 곳은 직선으로 표시했어요. 거리와 시간이 실제와 다를 수 있어요".takeIf { walkMissed },
                 "버스 도로를 찾지 못한 구간은 직선으로 표시했어요".takeIf { roadMissed },
+                "역 출구·통로 자료가 없는 곳은 걷는 거리를 직선으로 어림했어요".takeIf { passage },
+                "역·건물 안 통로는 자료에 없어 바깥 길로 계산했어요. 실제로는 더 가까울 수 있어요".takeIf { detour },
             ).joinToString("\n").ifEmpty { null }
             return
         }
@@ -885,5 +922,5 @@ class TripController(
     }
 }
 
-/** 길찾기 결과 정렬 (최단시간·최소도보·최소환승) — 화면에서도 쓰므로 파일 최상위 */
-enum class PlanSort(val label: String) { Fast("최단시간"), LessWalk("최소도보"), LessTransfer("최소환승") }
+/** 길찾기 결과 정렬 (최단시간·최소도보·최소환승·최저요금) */
+typealias PlanSort = com.eunho.tagohub.data.TransitPick.Sort

@@ -2,6 +2,7 @@ package com.eunho.tagohub.ui.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsSubway
@@ -31,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +63,21 @@ class SearchActions(
     val onStation: (StationGroup) -> Unit,
     val onStop: (BusStop) -> Unit,
     val onRoute: (BusRoute) -> Unit,
+    /** 결과 줄의 「출발」「도착」 (true = 출발). 없으면 단추를 안 보임 */
+    val onEnd: ((com.eunho.tagohub.ui.map.PlanPoint, Boolean) -> Unit)? = null,
 )
+
+/** 결과 줄 오른쪽 「출발」「도착」: 그곳을 바로 길찾기에 넣음 (웹 검색 결과와 같음, 2026-12-22) */
+@Composable
+private fun EndButtons(actions: SearchActions, name: String, sub: String?, lat: Double?, lng: Double?) {
+    val go = actions.onEnd ?: return
+    if (lat == null || lng == null) return
+    val point = com.eunho.tagohub.ui.map.PlanPoint(name, sub, lat, lng)
+    for ((label, from) in listOf("출발" to true, "도착" to false)) androidx.compose.material3.TextButton(
+        onClick = { go(point, from) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp),
+        modifier = Modifier.widthIn(min = 44.dp).semantics { contentDescription = "$name $label" },
+    ) { Text(label) }
+}
 
 /**
  * 검색창 + 그 아래 결과. 지도를 띄우지 않고 이 화면 안에서 결과를 보여 준다.
@@ -89,6 +107,7 @@ fun SearchPanel(
             onStation = { com.eunho.tagohub.data.SearchHistory.add(typed.value); actions.onStation(it) },
             onStop = { com.eunho.tagohub.data.SearchHistory.add(typed.value); actions.onStop(it) },
             onRoute = { com.eunho.tagohub.data.SearchHistory.add(typed.value); actions.onRoute(it) },
+            onEnd = actions.onEnd?.let { go -> { p, from -> com.eunho.tagohub.data.SearchHistory.add(typed.value); go(p, from) } },
         )
     }
     val history by com.eunho.tagohub.data.SearchHistory.items.collectAsStateWithLifecycle()
@@ -116,7 +135,7 @@ fun SearchPanel(
             if (focused) whenFocused()
             return@Column
         }
-        SearchResults(vm, scope, query, actions)
+        SearchResults(vm, scope, query, actions, onQuery)
     }
 }
 
@@ -126,7 +145,7 @@ fun SearchPanel(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: SearchActions) {
+fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: SearchActions, onQuery: (String) -> Unit) {
     val busResult by vm.busResult.collectAsStateWithLifecycle()
     val progress by vm.busProgress.collectAsStateWithLifecycle()
     val names by vm.cityNames.collectAsStateWithLifecycle()
@@ -196,6 +215,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    EndButtons(actions, pl.name, pl.address, pl.lat, pl.lng)
                 }
             }
         }
@@ -216,6 +236,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                             }
                         }
                     }
+                    EndButtons(actions, g.name + if (g.name.endsWith("역")) "" else "역", null, g.lat, g.lng)
                 }
             }
         }
@@ -231,7 +252,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                         val near = remember(r.value.stops) { r.value.stops.sortedBy { far(it.lat, it.lng) ?: Int.MAX_VALUE } }
                         near.take(30).forEach { st ->
                             val dir by produceState<String?>(null, st.nodeId) { value = vm.stopDirection(st.nodeId)?.let { "$it 방면" } }
-                            StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) }
+                            Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) } }; EndButtons(actions, st.name, null, st.lat, st.lng) }
                         }
                     }
                     r.value.warning?.let { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -242,6 +263,17 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
         }
         val nothing = settled == query && progress == null && places.isEmpty() && stations.isEmpty() &&
             (scope == SearchScope.Subway || (busResult as? Load.Ok)?.value?.let { it.stops.isEmpty() && it.routes.isEmpty() } == true)
+        // 영어 자판으로 친 말이나 한두 글자 틀린 이름이면 비슷한 이름 추천 (휴대폰 안에서만 찾음)
+        val korean = remember(query) { com.eunho.tagohub.data.Suggest.toKorean(query) }
+        val near by produceState(emptyList<String>(), query, nothing) { value = if (nothing && korean == null) vm.similarNames(query) else emptyList() }
+        val hints = listOfNotNull(korean) + near
+        if (hints.isNotEmpty()) FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("이걸 찾으세요?", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            hints.forEach { h -> com.eunho.tagohub.ui.common.PillChip(h, false, { onQuery(h) }) }
+        }
         // 서버가 장소를 못 찾아 온 것이면 "없다"고 하지 않고 다시 해 보라고 (역·정류장은 앱 안 자료로 찾음)
         if (nothing) MessageBox(if (placesDown) "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 보세요. (역·정류장 이름은 찾을 수 있어요)" else "검색 결과가 없어요.")
     }

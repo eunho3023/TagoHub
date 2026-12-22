@@ -126,6 +126,7 @@ fun MainScreen() {
         onStation = { mapVm.focusStation(it); openMap(MapMode.Subway) },
         onStop = { mapVm.pickStop(it); openBus() },
         onRoute = { mapVm.pickRoute(it); openBus() },
+        onEnd = { p, from -> mapVm.useAs(p, from); openMap(MapMode.Transit) },
     )
 
     LaunchedEffect(Unit) {
@@ -280,9 +281,11 @@ fun MainScreen() {
     com.eunho.tagohub.ui.common.FirstLoginPrompt()
     // 자유주행·경로 안내가 끝나면 주행 기록 (위치별 속도, 단속카메라 앞 과속 여부)
     com.eunho.tagohub.ui.map.DriveLogHost()
-    if (showHistory) com.eunho.tagohub.ui.home.HistoryManageDialog(
+    val manageFavorites by com.eunho.tagohub.ui.home.FavoriteManage.open.collectAsStateWithLifecycle()
+    if (showHistory || manageFavorites) com.eunho.tagohub.ui.home.HistoryManageDialog(
         mapVm,
-        onDismiss = { showHistory = false },
+        onDismiss = { showHistory = false; com.eunho.tagohub.ui.home.FavoriteManage.open.value = false },
+        startTab = if (manageFavorites) 2 else 0,
         // 경로 기록을 누르면 그 도착지로 다시 길찾기
         onGoRoute = { r ->
             openMap(MapMode.Transit)
