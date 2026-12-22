@@ -18,7 +18,7 @@ class CarLiveTest {
     private fun route(vararg p: DrivePart) = DriveRoute(0, 0, emptyList(), parts = p.toList())
 
     @Test fun pairsFromFile() {
-        val p = CarLive.pairs("""{"l": [["11",1220042803,1220299300,"a\\\"[b",0],["12",2,3,"zz",1,["11",""]],["13",3,4,"q","VDS1"]]}""")
+        val p = CarLive.pairs("""{"l": [["11",1220042803,1220299300,"a\\\"[b",0],["12",2,3,"zz",1,["11",""]],["13",3,4,"q[","VDS1"]]}""")
         assertEquals("11" to null, p.find(1220042803, 1220299300))
         assertEquals("12" to null, p.find(2, 3))
         assertEquals("13" to "VDS1", p.find(3, 4))

@@ -34,7 +34,6 @@ object CarLive {
     /** 안내 중 다시 찾을 때는 더 짧게 (새 길 안내가 늦지 않게) */
     const val TIMEOUT_DRIVING_MS = 2500L
 
-    private val LINK = Regex("\\[\"(\\d+)\",(\\d+),(\\d+),\"(?:[^\"\\\\]|\\\\.)*+\",(?:\"([^\"]*)\")?")
     private fun key(a: Long, b: Long) = (a shl 32) or b   // 노드 번호는 32비트 안
 
     /** 링크 모양 파일 하나의 (시작, 끝 노드) → 링크·검지기. 좌표는 버리고 번호만 (메모리) */
@@ -45,10 +44,36 @@ object CarLive {
 
     fun pairs(text: String): Pairs {
         class Row(val k: Long, val id: Long, val vds: String?)
-        val rows = LINK.findAll(text).map { m ->
-            val (id, a, b, v) = m.destructured
-            Row(key(a.toLong(), b.toLong()), id.toLong(), v.ifEmpty { null })
-        }.sortedBy { it.k }.toList()
+        val rows = ArrayList<Row>()
+        val n = text.length
+        var i = 0
+        // 정규식은 안드로이드에서 찾을 때마다 글자 전체(1MB)를 복사해 앱이 멈춤 (2026-12-22 에뮬레이터) → 한 번만 훑음
+        fun number(end: Char): Long {
+            var v = 0L; val from = i
+            while (i < n && text[i] in '0'..'9') { v = v * 10 + (text[i] - '0'); i++ }
+            if (i == from || i >= n || text[i] != end) return -1
+            i++
+            return v
+        }
+        while (true) {
+            i = text.indexOf("[\"", i)
+            if (i < 0) break
+            i += 2
+            val id = number('"'); if (id < 0) continue
+            if (i < n && text[i] == ',') i++ else continue
+            val a = number(','); if (a < 0) continue
+            val b = number(','); if (b < 0) continue
+            if (i < n && text[i] == '"') i++ else continue
+            while (i < n && text[i] != '"') i += if (text[i] == '\\') 2 else 1
+            i++   // 선 끝 따옴표
+            var vds: String? = null
+            if (i + 1 < n && text[i] == ',' && text[i + 1] == '"') {
+                val end = text.indexOf('"', i + 2)
+                if (end > i + 2) { vds = text.substring(i + 2, end); i = end }
+            }
+            rows += Row(key(a, b), id, vds)
+        }
+        rows.sortBy { it.k }
         return Pairs(LongArray(rows.size) { rows[it].k }, LongArray(rows.size) { rows[it].id }, Array(rows.size) { rows[it].vds })
     }
 
