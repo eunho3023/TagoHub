@@ -1,7 +1,6 @@
 // 길찾기: 장소 찾기는 공공기관 /w/pub/place (2026-12-01부터 카카오 예비 없음), 대중교통은 국가교통DB 전국 GTFS 로 브라우저에서 직접
-// (transitroute.js, 2026-12-18, 못 찾으면 카카오 /w/kakao/transit),
-// 자동차는 국토교통부 표준노드링크로 브라우저에서 직접 (carroute.js, 2026-12-18, 못 찾으면 카카오모빌리티 /w/kakao/car),
-// 도보·자전거는 공공 도로중심선으로 브라우저에서 직접 (walkroute.js, 2026-12-18). 거기서 못 찾은 구간만 카카오 /w/kakao/walk·bicycle.
+// (transitroute.js), 자동차는 국토교통부 표준노드링크(carroute.js), 도보·자전거는 공공 도로중심선(walkroute.js).
+// 모두 공공 자료만 (2026-12-22 부터 카카오 예비 없음).
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
 import { findRide } from "./walkroute.js";
@@ -23,7 +22,7 @@ export const MY_PLACE = "내 위치";
 export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {}, carOpt: "recommend" };
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
 const CAR_OPTS = [["recommend", "추천"], ["notoll", "무료도로"], ["nomotorway", "고속도로 제외"], ["shortest", "최단거리"]];
-/** 경유지 최대 (카카오모빌리티 자동차 길찾기 한도와 같음, 앱 KakaoDrive.MAX_WAYPOINTS) */
+/** 경유지 최대 (앱과 같음) */
 const MAX_VIAS = 5;
 /** 경유지마다 대중교통 갈아타기 여유 (앱 TripController.joinVia 와 같게 3분) */
 const VIA_BUFFER_S = 180;
@@ -58,16 +57,15 @@ export async function searchPlaces(q, near, r = null) {
   return fb;
 }
 
-/** 대중교통 한 구간: 공공 자료(국가교통DB GTFS)로 먼저, 하나도 못 찾으면 카카오 */
+/** 대중교통 한 구간: 공공 자료(국가교통DB GTFS). 자료를 못 받았으면 오류로 (못 찾은 것과 다르게 알림) */
 async function transit(from, to) {
-  const pub = await findTransit(from, to, BASE).catch(() => null);
+  const pub = await findTransit(from, to, BASE);
   if (pub && pub.routes.length) return { status: "OK", routes: pub.routes.map((r) => ({ ...r, steps: addWalks(r.steps, from, to) })) };
-  if (pub && (pub.status === "EQUAL_POINTS")) return pub;
-  return kakaoTransit(from, to);
+  return { status: (pub && pub.status) || "NO_RESULTS", routes: [] };
 }
 /** 버스 구간 선을 노선 도로 모양(공공 노선 모양, busdata.shape)에서 탄 정류장~내린 정류장만 잘라 바꿈 (못 받으면 정류장을 이은 선 그대로) */
 async function busShapes(r) {
-  if (!r.pub || r.shaped) return false;
+  if (r.shaped) return false;
   r.shaped = true;
   let changed = false;
   await Promise.all(r.steps.filter((s) => s.type === "BUS" && s.routeId && s.points.length >= 2).map(async (s) => {
@@ -76,25 +74,6 @@ async function busShapes(r) {
     if (cut) { s.points = cut; changed = true; }
   }));
   return changed;
-}
-
-async function kakaoTransit(from, to) {
-  const body = JSON.parse(await getText("w/kakao/transit", { sx: from.lng, sy: from.lat, ex: to.lng, ey: to.lat }));
-  const routes = (body.routes || []).map((r) => {
-    const p = r.properties || {};
-    return {
-      totalDistance: +p.totalDistance || 0, totalTime: +p.totalTime || 0, transfers: +p.transfers || 0, fare: p.fare?.value != null ? +p.fare.value : null,
-      steps: addWalks((r.steps || []).map((s) => {
-        const sp = s.properties || {};
-        return {
-          type: sp.type, guidance: sp.guidance || null, distance: +sp.distance || 0, time: +sp.time || 0,
-          stops: (sp.stops || []).map((x) => x.name).filter(Boolean), vehicles: (sp.vehicles || []).map((x) => x.name).filter(Boolean),
-          points: (s.path?.points || []).map((xy) => [parseFloat(xy[1]), parseFloat(xy[0])]).filter((p2) => Number.isFinite(p2[0])),
-        };
-      }).filter((s) => s.type), from, to),
-    };
-  });
-  return { status: body.status || "INVALID_RESPONSE", routes: routes.map((r) => ({ ...r, kakao: true })) };
 }
 
 /** 대중교통 (경유지가 있으면 구간마다 받아 빠른 3개씩 이어 붙임, 경유마다 3분 여유 — 앱 TripController.plan 과 같게) */
@@ -126,49 +105,26 @@ function joinRoutes(parts) {
 
 /** 도보·자전거 한 구간 {sec, m, pts} (못 찾으면 null) */
 async function rideLeg(kind, a, b) {
-  const pub = await findRide([a.lat, a.lng], [b.lat, b.lng], kind, BASE).catch(() => null);
-  if (pub) return { ...pub, src: "pub" };
-  const body = JSON.parse(await getText("w/kakao/" + kind, { sx: a.lng, sy: a.lat, ex: b.lng, ey: b.lat }));
-  const r = body.route || {}, p = r.properties || {}, pts = [];
-  for (const leg of r.legs || []) for (const st of leg.steps || []) for (const xy of st.path?.points || []) {
-    const q = [parseFloat(xy[1]), parseFloat(xy[0])];
-    if (Number.isFinite(q[0]) && Number.isFinite(q[1])) pts.push(q);
-  }
-  return body.status === "OK" && pts.length >= 2 ? { sec: +p.totalTime || 0, m: +p.totalDistance || 0, pts } : null;
+  const pub = await findRide([a.lat, a.lng], [b.lat, b.lng], kind, BASE);
+  return pub;
 }
 /** 도보·자전거: 경유지가 있으면 구간을 이어 붙임 */
 async function ride(kind) {
   const legs = await Promise.all(legsOf().map(([a, b]) => rideLeg(kind, a, b)));
   if (legs.some((x) => !x)) return { none: true };
-  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []), pub: legs.every((x) => x.src === "pub") };
+  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []) };
 }
-/** 자동차: 공공 표준노드링크로 구간마다 찾아 이어 붙임 (한 구간이라도 못 찾으면 카카오모빌리티로 전체를 한 번에) */
+/** 자동차: 공공 표준노드링크로 구간마다 찾아 이어 붙임 (한 구간이라도 못 찾으면 없음) */
 async function car() {
-  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], dir.carOpt, BASE).catch(() => null)));
+  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], dir.carOpt, BASE)));
   if (legs.every(Boolean)) {
-    return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), pub: true,
+    return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), plain: legs.some((x) => x.plain),
       tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false,
       // 회전 안내: 구간마다 출발·도착을 빼고 이어 붙임 (경유지 도착은 경유로)
       guides: legs.flatMap((x, i) => x.guides.filter((g) => g.type !== 100 && (g.type !== 101 || i === legs.length - 1))
         .map((g) => (g.type === 101 && i < legs.length - 1 ? { ...g, guidance: "경유지" } : g))) };
   }
-  // 카카오 예비는 추천 길만 되므로, 다른 조건은 못 찾았다고 알림 (유료 길을 무료도로라고 보여 주지 않게)
-  return dir.carOpt === "recommend" ? kakaoCar() : { none: true };
-}
-/** 자동차 (카카오모빌리티, 경유지는 한 번에): {sec, m, toll, taxi, pts} */
-async function kakaoCar() {
-  const body = JSON.parse(await getText("w/kakao/car", {
-    sx: dir.from.lng, sy: dir.from.lat, ex: dir.to.lng, ey: dir.to.lat, via: dir.vias.map((v) => v.lng + "," + v.lat).join("|"),
-  }));
-  const r = (body.routes || [])[0];
-  if (!r || r.result_code !== 0 || !r.summary) return { none: true, msg: r?.result_msg || null };
-  const pts = [];
-  for (const sec of r.sections || []) for (const road of sec.roads || []) {
-    const v = road.vertexes || [];
-    for (let i = 0; i + 1 < v.length; i += 2) pts.push([+v[i + 1], +v[i]]);
-  }
-  const s = r.summary;
-  return { sec: +s.duration || 0, m: +s.distance || 0, toll: s.fare?.toll ?? null, taxi: s.fare?.taxi ?? null, pts };
+  return { none: true };
 }
 
 const MESSAGES = { EQUAL_POINTS: "출발지와 도착지가 같아요", STARTNODES_NULL: "출발지 근처에 대중교통이 없어요", ENDNODES_NULL: "도착지 근처에 대중교통이 없어요", NO_RESULTS: "대중교통 경로를 찾지 못했어요", FAR: "너무 멀어서 대중교통 경로를 찾지 못했어요" };
@@ -248,7 +204,7 @@ export function directionsScreen(root, p, ctx) {
       dir.status = r.status; dir.routes = r.routes;
       if (r.routes.length && dir.to.name !== MY_PLACE) Recent.addPlace(dir.to);
       // 첫 버스 기다림을 실시간 도착으로 (경유 없는 공공 자료 경로만, transitlive.js). 목록을 보고 있으면 빠른 순으로 다시 늘어놓음
-      if (!dir.vias.length && r.routes.some((x) => x.pub)) {
+      if (!dir.vias.length && r.routes.length) {
         const list = r.routes;
         refineWaits(list, { stopAt, arrivals }).then((ch) => {
           if (!ch || my !== seq || dir.routes !== list) return;
@@ -295,14 +251,14 @@ export function directionsScreen(root, p, ctx) {
     const r = dir.routes[dir.picked];
     if (r) {
       html += `<button class="link pad" ${act(() => { dir.picked = null; draw(); })}>← 다른 경로</button><div class="map-slot"></div>
-        <div class="list tl"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · " + (r.pub ? "요금 약 " : "") + won(r.fare) + (r.pub ? " (교통카드 성인)" : "") : ""}</div>
+        <div class="list tl"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · 요금 약 " + won(r.fare) + " (교통카드 성인)" : ""}</div>
         <div class="step start"><span class="sico" style="--c:#2E9E5B">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.from.name)}</b><small>출발</small></span></div>
         ${r.steps.map((s, si) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}` :
-          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${r.pub && waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}"${s.live ? ` data-w="${dir.picked}:${si}"` : ""}>${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
+          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}"${s.live ? ` data-w="${dir.picked}:${si}"` : ""}>${esc(waitText(s))}</small>` : ""}`}</span></div>`).join("")}
         <div class="step end"><span class="sico" style="--c:#D7262E">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.to.name)}</b><small>도착</small></span></div>
-        ${note(r.pub ? timeNote(r) : "카카오 대중교통 길찾기 결과예요")}</div>`;
+        ${note(timeNote(r))}</div>`;
       root.innerHTML = html;
       if (enteredDetail !== r) { enteredDetail = r; staggerIn(root.querySelector(".list:last-of-type")); }
       ctx.useMap(root.querySelector(".map-slot"));
@@ -319,7 +275,7 @@ export function directionsScreen(root, p, ctx) {
     root.innerHTML = html + walkRow + `<div class="list">${dir.routes.map((x, i) => {
       const total = Math.max(1, x.steps.reduce((a, s) => a + s.time, 0));
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
-        <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + (x.pub ? "약 " : "") + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
+        <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + "약 " + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
         <span class="bar8">${x.steps.map((s) => { const mn = Math.ceil(s.time / 60), f = Math.max(1, s.time) / total; return `<i${s.type === "WALKING" ? ' class="w"' : ""} style="flex:${f};background:${stepColor(s.type)}">${f > 0.12 && mn > 0 ? `<em>${mn}분</em>` : ""}</i>`; }).join("")}</span>
         <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live"${f.live ? ` data-w="${i}:${x.steps.indexOf(f)}"` : ""}>${esc(waitText(f))}</small>` : ""; })()}</button>`;
     }).join("")}</div>`;
@@ -372,14 +328,14 @@ export function directionsScreen(root, p, ctx) {
     if (dir.mode === "car") html += `<div class="chips">${CAR_OPTS.map(([k, l]) => `<button class="chip ${dir.carOpt === k ? "on" : ""}" ${act(() => { if (dir.carOpt === k) return; dir.carOpt = k; delete dir.other.car; draw(); })}>${l}</button>`).join("")}</div>`;
     if (!o) { root.innerHTML = html + skeleton(3, "trips"); return; }
     if (o.none) {
-      root.innerHTML = html + note(o.err ? "경로를 받지 못했어요. " + tryLater() : `${name} 경로를 찾지 못했어요${o.msg ? " (" + o.msg + ")" : ""}`);
+      root.innerHTML = html + note(o.err ? "경로를 받지 못했어요. " + tryLater() : `${name} 경로를 찾지 못했어요`);
       return;
     }
     const forced = dir.mode === "car" && dir.carOpt === "notoll" && o.tollRoad ? note("유료도로를 안 지나고는 갈 수 없거나 아주 멀리 돌아야 해서, 유료 구간이 들어 있어요") : "";
-    const extra = dir.mode === "car" ? [o.toll ? "통행료 " + won(o.toll) : o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : null, o.taxi ? "택시 약 " + won(o.taxi) : null].filter(Boolean).join(" · ") : "";
+    const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : "";
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${forced}${turns}` +
-      note(dir.mode === "car" ? (o.pub ? "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지키고, 시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요" : "카카오모빌리티 자동차 길찾기 결과예요 (지금 길 막힘 반영)") : (o.pub ? `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요` : `카카오 ${name} 길찾기 결과예요`)) + `</div>`;
+      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지키고, 시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요") : `국토지리정보원 도로중심선(공공 자료)으로 찾은 ${name} 길이에요`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
     MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...(o.gaps || []).map((g) => GAP_LINE(g))]);
     MapView.dots(endDots());

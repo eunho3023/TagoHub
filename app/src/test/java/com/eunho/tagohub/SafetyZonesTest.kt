@@ -1,7 +1,6 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.core.Geo
-import com.eunho.tagohub.data.KakaoDrive
 import com.eunho.tagohub.data.NavRoute
 import com.eunho.tagohub.data.SafetyZone
 import com.eunho.tagohub.data.SafetyZoneSnapshot
@@ -18,11 +17,7 @@ import org.junit.Test
 import java.io.File
 
 class SafetyZonesTest {
-    private fun route(): NavRoute {
-        val f = listOf("src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json", "app/src/test/resources/fixtures/kakao_drive_gangnam_daejeon.json")
-            .map { File(it) }.first { it.exists() }
-        return NavRoute.from(KakaoDrive.parse(f.readText(Charsets.UTF_8)).second!!)
-    }
+    private fun route(): NavRoute = TestRoutes.nav()
 
     /** 경로 [along] 미터 지점에서 옆으로 [sideM] 미터 벗어난 곳에 둔 안전 지점 */
     private fun zoneAt(r: NavRoute, along: Double, kind: ZoneKind, limit: Int? = null, sideM: Double = 0.0): SafetyZone {

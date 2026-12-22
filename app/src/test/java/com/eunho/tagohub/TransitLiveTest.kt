@@ -13,7 +13,7 @@ import org.junit.Test
 /** 웹 test/transitlive.test.js 와 같은 규칙 */
 class TransitLiveTest {
     private fun leg(no: String = "421", route: String? = "SEB100100409", subway: Boolean = false) = TripLeg(
-        routeId = "KAKAO:BUS:$no", routeNo = no, boardStopId = "KAKAO:가", boardName = "가", alightStopId = "KAKAO:나", alightName = "나",
+        routeId = "PLAN:BUS:$no", routeNo = no, boardStopId = "PLAN:가", boardName = "가", alightStopId = "PLAN:나", alightName = "나",
         fromSeq = 0, toSeq = 0, stops = 5, subway = subway, liveStopId = "SEB101000004", liveRouteId = route,
     )
     // 걷기 4분(267m → 240초), 어림 기다림 5분, 모두 30분

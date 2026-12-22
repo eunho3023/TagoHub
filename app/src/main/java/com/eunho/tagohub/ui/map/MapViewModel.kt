@@ -161,12 +161,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private val itsCctvRepo = ItsCctvRepository()
     private val itsRoadRepo = ItsRoadRepository()
 
-    /** "kakao" | null(준비 전·실패) */
+    /** "map" | null(준비 전·실패) */
     val mode = MutableStateFlow<String?>(null)
     /** 부가 기능(레이어·초정밀 버스 등)의 안내·오류 문구. 화면에는 띄우지 않고 로그에만 남김 */
     val banner = MutableStateFlow<String?>(null)
 
-    /** 지도를 아예 못 띄울 때(카카오 인증 실패 등)의 안내. 이것만 화면에 보임 */
+    /** 지도를 아예 못 띄울 때의 안내. 이것만 화면에 보임 */
     val mapFailure = MutableStateFlow<String?>(null)
     val needZoom = MutableStateFlow(true)
     /** 진행 중인 요청 수 (> 0 이면 상단에 진행 막대) */
@@ -221,7 +221,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("favorites", com.eunho.tagohub.data.FavoriteCodec.encode(favorites.value)).apply()
     }
 
-    // ───────── 카카오 지도: 겹쳐 보기, POI 누르기, 꾹 누르기 → 출발·도착 ─────────
+    // ───────── 지도: 겹쳐 보기, POI 누르기, 꾹 누르기 → 출발·도착 ─────────
 
     /** 지도 겹쳐 보기 (레이어 버튼에서 켠 것) — 저장해 두고 다음에도 */
     private val savedOverlays = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let { s ->
@@ -237,7 +237,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         "its_ice_sections", "its_vms", "its_vsl", "ex_vms", "its_dangerous_cars",
         // 서울 교통량 지점 (쓰는 사람이 적어 뺐음)
         com.eunho.tagohub.data.SeoulTopis.REMOVED_VOL,
-        // 카카오 지도 시절 겹쳐 보기 (자전거도로·지형도): 브이월드 지도로 바꾼 뒤 그리지 못해 눌러도 아무것도 안 나왔음 (2026-12-17)
+        // 예전 지도의 겹쳐 보기 (자전거도로·지형도): 브이월드 지도로 바꾼 뒤 그리지 못해 눌러도 아무것도 안 나왔음 (2026-12-17)
         "bicycle_road", "hill_shading",
         // 건물 가게 레이어 (위치를 누르면 나오는 「이 건물 가게」 목록과 겹쳐 뺌, 2026-12-17)
         com.eunho.tagohub.data.BuildingShops.LAYER,
@@ -953,7 +953,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                            val category: String? = null, val phone: String? = null, val url: String? = null,
                            val linkLabel: String? = null, val detail: String? = null)
 
-    /** 장소 카드의 '주변 찾기' 결과 (카카오 카테고리 검색) */
+    /** 장소 카드의 '주변 찾기' 결과 (GeoLookup.category) */
     val nearby = MutableStateFlow<Pair<String, List<com.eunho.tagohub.data.Place2>>?>(null)
 
     /**
@@ -1003,9 +1003,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { nearby.value = label to nearbyPlaces(code, p.lat, p.lng) }
     }
 
-    /** 주변 지하철역(SW8)은 앱에 든 역 자료로 (2026-12-01, 카카오 대신), 나머지는 [com.eunho.tagohub.data.KakaoExtra.category] */
+    /** 주변 지하철역(SW8)은 앱에 든 역 자료로, 나머지는 [com.eunho.tagohub.data.GeoLookup.category] */
     private suspend fun nearbyPlaces(code: String, lat: Double, lng: Double): List<com.eunho.tagohub.data.Place2> {
-        if (code != "SW8") return com.eunho.tagohub.data.KakaoExtra.category(code, lat, lng)
+        if (code != "SW8") return com.eunho.tagohub.data.GeoLookup.category(code, lat, lng)
         return withContext(Dispatchers.Default) {
             index?.nearbyGroups(lat, lng, 1500.0, 15).orEmpty().map { (g, m) ->
                 com.eunho.tagohub.data.Place2(g.name, g.displayLines.joinToString(" · "), g.lat, g.lng, category = "지하철역", distance = m.toInt())
@@ -1025,16 +1025,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun searchPlaces(q: String): List<com.eunho.tagohub.data.Place2> {
-        // 카카오 장소 검색은 초성을 못 알아듣고 엉뚱한 결과만 줌 → 초성이 섞인 말은 지하철역·정류소 등 앱 안 자료로만 찾음
+        // 장소 검색은 초성을 못 알아듣고 엉뚱한 결과만 줌 → 초성이 섞인 말은 지하철역·정류소 등 앱 안 자료로만 찾음
         if (q.isBlank() || Chosung.hasInitials(q)) return emptyList()
         val near = me?.let { LatLng(it.first, it.second) } ?: lastView?.let { LatLng(it.first, it.second) }
         // 주소처럼 보이면(숫자가 있으면) 주소 검색 결과를 앞에 (브이월드 주소로 좌표 변환)
-        val addr = if (q.any(Char::isDigit)) com.eunho.tagohub.data.KakaoExtra.address(q) else emptyList()
+        val addr = if (q.any(Char::isDigit)) com.eunho.tagohub.data.GeoLookup.address(q) else emptyList()
         return addr + com.eunho.tagohub.data.PlaceSearch.search(q, near)
     }
 
     /**
-     * 검색 화면의 분류(음식점·카페 …) 버튼: 내 위치 주변 그 분류 장소, 가까운 순 (카카오 분류 검색). 위치를 전혀 모르면 null.
+     * 검색 화면의 분류(음식점·카페 …) 버튼: 내 위치 주변 그 분류 장소, 가까운 순. 위치를 전혀 모르면 null.
      * 지도 화면이 아직 안 열렸으면 지도가 내 위치를 몰라서, 화면이 휴대폰에서 받은 위치([here])를 씀. 그것도 없으면 지도 가운데.
      */
     suspend fun nearbyCategory(code: String, here: Pair<Double, Double>?): List<com.eunho.tagohub.data.Place2>? {
@@ -1155,7 +1155,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         pushSearchMarks()
         searchPlaceJob = viewModelScope.launch {
             val near = LatLng(v.lat, v.lng)
-            val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.KakaoExtra.address(v.q) }.getOrDefault(emptyList()) else emptyList()
+            val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.GeoLookup.address(v.q) }.getOrDefault(emptyList()) else emptyList()
             val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r) }.getOrNull().orEmpty()
             val list = (addr + found)
                 // 정류장은 정류장 탭에 (장소 목록에서 뺌)
@@ -1216,7 +1216,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
     val picked = MutableStateFlow<PickedPlace?>(null)
 
-    /** 카카오 지도의 POI 를 누름: 정류장이면 정류장, 지하철역이면 역, 아니면 출발·도착 고르기 */
+    /** 지도의 POI 를 누름: 정류장이면 정류장, 지하철역이면 역, 아니면 출발·도착 고르기 */
     fun onMapPoi(name: String, lat: Double, lng: Double) {
         if (mapEdit.value != null) { editTap(lat, lng); return }
         if (stopFix.value != null) { stopFixTap(lat, lng); return }
@@ -1233,7 +1233,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             } else null
             // 전국 정류소 좌표(내장 DB): 반경 300m 후보를 넉넉히 받아 이름·좌표로 맞춘다
             val dbStops = stopDb?.let { db -> withContext(Dispatchers.IO) { db.near(lat, lng, 300.0, 60) } }.orEmpty().map { it.first }
-            // 카카오의 버스 정류장 아이콘 이름이 "삼례터미널"처럼 '터미널'로 끝나면 터미널 장소로 보고 장소 카드가 떴음.
+            // 지도의 버스 정류장 아이콘 이름이 "삼례터미널"처럼 '터미널'로 끝나면 터미널 장소로 보고 장소 카드가 떴음.
             // 이름이 똑같은 정류장이 바로 옆(60m)에 있으면 정류장으로 연다 (웹과 같은 우리 정류장 위치·도착 정보)
             val coachStop = if (poiKind == com.eunho.tagohub.ui.ModeJump.Kind.Coach) {
                 com.eunho.tagohub.data.PoiMatch.sameNameNear(name, lat, lng, dbStops, { it.name }, { s -> s.lat?.let { la -> s.lng?.let { la to it } } }, COACH_STOP_M)
@@ -1297,7 +1297,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 지도 바닥을 꾹 누름: 그 자리를 출발·도착으로 (이름은 카카오 좌표→주소로) */
+    /** 지도 바닥을 꾹 누름: 그 자리를 출발·도착으로 (이름은 브이월드 좌표→주소로) */
     fun onMapLongPress(lat: Double, lng: Double) {
         if (mapEdit.value != null) { editTap(lat, lng); return }
         if (stopFix.value != null) { stopFixTap(lat, lng); return }
@@ -1336,7 +1336,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun updatePickedAddress(p: PickedPlace) {
         viewModelScope.launch {
-            val w = com.eunho.tagohub.data.KakaoExtra.placeWhere(p.lat, p.lng)
+            val w = com.eunho.tagohub.data.GeoLookup.placeWhere(p.lat, p.lng)
             val address = w?.name
             val current = picked.value ?: return@launch
             if (current.lat == p.lat && current.lng == p.lng) {
@@ -1926,10 +1926,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             while (klidBusCityCode == city.code && busLayer && lastLevel >= 2) {
                 com.eunho.tagohub.core.AppState.awaitMapVisible()
                 try {
-                    // 지역 코드: 지도 중심의 법정동 코드(카카오) → 초정밀 버스 제공 지역 (시군구 → 시도)
+                    // 지역 코드: 지도 중심의 법정동 코드(브이월드) → 초정밀 버스 제공 지역 (시군구 → 시도)
                     val activeRegion = region ?: run {
                         val c = lastView ?: throw IOException("지도 위치를 아직 모릅니다.")
-                        val (legal, why) = com.eunho.tagohub.data.KakaoExtra.legalCodeOrReason(c.first, c.second)
+                        val (legal, why) = com.eunho.tagohub.data.GeoLookup.legalCodeOrReason(c.first, c.second)
                         if (legal == null) throw IOException(why ?: "지역 코드를 찾지 못했어요.")
                         withContext(Dispatchers.IO) { repository.resolveByLegalCode(legal) }
                     }
@@ -2987,8 +2987,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (d.shape.value == null) {
             viewModelScope.launch {
                 val pts = d.stops.value.valueOrNull()?.mapNotNull { s -> s.lat?.let { la -> s.lng?.let { LatLng(la, it) } } }.orEmpty()
-                // 노선 선: 공공 자료 노선 길(서버 자료 조각, 인천·대구는 앱 안 파일) → 지역 공식 모양(서울시·경기·전주시) → OSRM.
-                // (카카오 길찾기로 만들던 것은 2026-12-08 에 끔, RoadShapeClient.KAKAO_SHAPES)
+                // 노선 선: 공공 자료 노선 길(서버 자료 조각, 인천·대구는 앱 안 파일) → 지역 공식 모양(서울시·경기·전주시).
                 // 저장해 둔 모양도 지금 정류장과 맞을 때만 씀 (예전에 잘못 저장됐거나 노선이 바뀌었으면 새로 만듦)
                 // 1) 바로 그림: 손으로 고친 모양(받아 둔 것) 또는 폰에 저장된 모양 — 서버를 기다리지 않음 (노선을 열 때마다 늦던 문제)
                 val fixedNow = com.eunho.tagohub.data.MapEdits.busShape(d.routeId)
@@ -3000,7 +2999,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 2) 뒤에서 확인: 지도에서 손으로 고친 모양(웹과 같이 씀, MapEdits), 앱이 만들어 서버에 올린 모양(AppShapes) → 다르면 바꿔 그림
                 com.eunho.tagohub.data.MapEdits.refresh()
                 val fixed = com.eunho.tagohub.data.MapEdits.busShape(d.routeId)
-                // 공공 자료 노선 길이 정류장과 맞으면 그것이 먼저 (폰이 예전에 카카오로 만들어 올린 모양보다):
+                // 공공 자료 노선 길이 정류장과 맞으면 그것이 먼저 (폰이 예전에 만들어 올린 모양보다):
                 // 인천·대구는 앱 안 파일, 그 밖의 전국 노선은 서버 자료 조각(표준노드링크로 이은 길, 웹과 같은 선, 2026-12-01)
                 val incheon = if (fixed == null) (
                     (if (com.eunho.tagohub.data.RouteShapes.isRegionFile(d.routeId))
@@ -3029,15 +3028,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                                 ?.takeIf { pts.size < 2 || com.eunho.tagohub.data.Shapes.fitsStops(it, pts, 120.0, 0.8) }
                         else -> null
                     }
-                    RoadShapeClient.shape(d.routeId, pts, d.routeNo, official)
+                    RoadShapeClient.shape(d.routeId, pts, official)
                 }
                 // 폰에 저장: 다음에 열 때 바로 보이게 (서버 모양이 폰 것과 다르면 서버 것으로 바꿔 저장)
                 if (fixed == null && shape != null && shape != saved) withContext(Dispatchers.IO) { com.eunho.tagohub.data.StaticCache.putShape(d.routeId, shape) }
-                // 이 폰이 가진(만든·저장한) 모양을 서버에 올려 웹·다른 폰도 같은 선을 쓰게 (서버에 이미 있으면 그대로).
-                // 서울·경기는 서버가 공식 경로를 주므로 올리지 않음 (서울 API 401 때 카카오·OSRM 으로 만든 엉뚱한 모양이 올라가 모두에게 퍼졌음)
-                val officialRegion = com.eunho.tagohub.data.SeoulBus.isSeoul(d.routeId) || com.eunho.tagohub.data.Gyeonggi.isGyeonggi(d.routeId) || incheon != null
-                // 2026-12-08 부터 서버가 앱 모양을 받지 않음 (카카오로 만든 모양을 저장·공유하지 않게, RoadShapeClient.KAKAO_SHAPES)
-                if (com.eunho.tagohub.data.RoadShapeClient.KAKAO_SHAPES && fixed == null && shared == null && shape != null && !officialRegion) com.eunho.tagohub.data.AppShapes.upload(d.routeId, shape)
                 if (shape != null && shape != d.shape.value && route.value === d) {
                     d.shape.value = tidyShape(d, shape)
                     pushRoute()
@@ -4169,7 +4163,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
         /** 눌린 곳이 역(노선별 역 위치)에서 이 거리(m) 안이면, 이름이 정류장 같아도(예: "당산역.지하철2호선") 같은 자리의 정류장보다 역을 먼저 엶 */
         const val STATION_FIRST_M = 30.0
-        /** "○○터미널" 카카오 아이콘을 같은 이름 정류장으로 볼 거리 */
+        /** "○○터미널" 지도 아이콘을 같은 이름 정류장으로 볼 거리 */
         const val COACH_STOP_M = 60.0
         const val ITS_ROAD_CACHE_MAX_FEATURES = 150
         const val ITS_ROAD_CACHE_TTL_MS = 24L * 60 * 60 * 1_000

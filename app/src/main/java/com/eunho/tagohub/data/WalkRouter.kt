@@ -29,6 +29,8 @@ object WalkRouter {
     const val MAX_WALK_M = 20000.0
     const val MAX_BIKE_M = 50000.0
     private const val SNAP_M = 300.0
+    /** 그 안에 서로 이어지는 길이 없으면 여기까지 (섬 선착장·넓은 부지) */
+    private const val SNAP_FAR_M = 1000.0
     private const val KX = 88000.0
     private const val KY = 111000.0
 
@@ -73,6 +75,11 @@ object WalkRouter {
             val next = outAt.copyOf()
             for (h in out.indices) out[next[from(h)]++] = h
         }
+        /** 이어진 길 묶음: 점마다 대표 점 (합집합 찾기) */
+        private val up = IntArray(nodes.size) { it }
+        private fun root(n: Int): Int { var x = n; while (up[x] != x) { up[x] = up[up[x]]; x = up[x] }; return x }
+        init { for (l in 0 until size) up[root(first[l])] = root(last[l]) }
+        internal fun group(l: Int) = root(first[l])
         internal fun line(l: Int) = List(count(l)) { at(l, it) }
     }
 
@@ -123,8 +130,8 @@ object WalkRouter {
     }
 
     /** 출발·도착 사이 띠(양옆 max(1km, 거리 15%))에 걸치는 칸 */
-    fun tilesFor(a: LatLng, b: LatLng): List<Pair<Int, Int>> {
-        val margin = max(1000.0, dist(a, b) * 0.15)
+    fun tilesFor(a: LatLng, b: LatLng, wide: Int = 1): List<Pair<Int, Int>> {
+        val margin = max(1000.0, dist(a, b) * 0.15) * wide
         val half = hypot(0.025 * KY, 0.025 * KX)
         val y0 = floor((min(a.lat, b.lat) - margin / KY) * 20).toInt(); val y1 = floor((max(a.lat, b.lat) + margin / KY) * 20).toInt()
         val x0 = floor((min(a.lng, b.lng) - margin / KX) * 20).toInt(); val x1 = floor((max(a.lng, b.lng) + margin / KX) * 20).toInt()
@@ -146,17 +153,33 @@ object WalkRouter {
 
     private class Snap(val li: Int, val i: Int, val d: Double, val at: LatLng)
 
-    private fun snap(net: Net, p: LatLng): Snap? {
-        var best: Snap? = null
+    /**
+     * p 에서 maxM 안의 길을 이어진 길 묶음마다 가장 가까운 것 하나씩.
+     * 가장 가까운 길 하나만 보면, 바깥과 이어지지 않은 광장·주차장 안 짧은 길에 붙어 길을 못 찾았음 (서울시청·원주시청, 웹 walkroute.js 와 같음)
+     */
+    private fun snaps(net: Net, p: LatLng, maxM: Double): Map<Int, Snap> {
+        val best = HashMap<Int, Snap>()
+        val padY = maxM / KY + 0.0003; val padX = maxM / KX + 0.0006
         for (l in 0 until net.size) for (i in 0 until net.count(l) - 1) {
             val la = net.lat(l, i); val lb = net.lat(l, i + 1)
-            if (min(la, lb) - p.lat > 0.003 || p.lat - max(la, lb) > 0.003) continue
+            if (min(la, lb) - p.lat > padY || p.lat - max(la, lb) > padY) continue
             val na = net.lng(l, i); val nb = net.lng(l, i + 1)
-            if (min(na, nb) - p.lng > 0.004 || p.lng - max(na, nb) > 0.004) continue
+            if (min(na, nb) - p.lng > padX || p.lng - max(na, nb) > padX) continue
             val (d, at) = project(p, LatLng(la, na), LatLng(lb, nb))
-            if (d <= SNAP_M && (best == null || d < best.d)) best = Snap(l, i, d, at)
+            if (d > maxM) continue
+            val g = net.group(l); val old = best[g]
+            if (old == null || d < old.d) best[g] = Snap(l, i, d, at)
         }
         return best
+    }
+
+    /** 출발·도착을 서로 이어진 길에 붙임: 두 거리의 합이 가장 짧은 묶음 */
+    private fun snapPair(net: Net, a: LatLng, b: LatLng): Pair<Snap, Snap>? {
+        for (r in doubleArrayOf(SNAP_M, SNAP_FAR_M)) {
+            val sa = snaps(net, a, r); val sb = snaps(net, b, r)
+            sa.mapNotNull { (g, x) -> sb[g]?.let { x to it } }.minByOrNull { (x, y) -> x.d + y.d }?.let { return it }
+        }
+        return null
     }
 
     /** 출발·도착 점과 가장 가까운 길을 잇는 조각 */
@@ -167,8 +190,7 @@ object WalkRouter {
 
     /** 도로망에서 a → b 가장 짧은 길 (A*), 못 찾으면 null */
     fun route(net: Net, a: LatLng, b: LatLng, bicycle: Boolean): Ride? {
-        val sa = snap(net, a) ?: return null
-        val sb = snap(net, b) ?: return null
+        val (sa, sb) = snapPair(net, a, b) ?: return null
         val narrow = if (bicycle) 1.3 else 1.0
         fun lf(l: Int) = if (net.flag(l) and 1 != 0) narrow else 1.0
         val s = net.nodeCount; val t = s + 1
@@ -264,8 +286,14 @@ object WalkRouter {
     suspend fun find(a: LatLng, b: LatLng, bicycle: Boolean): Ride? {
         if (dist(a, b) > (if (bicycle) MAX_BIKE_M else MAX_WALK_M)) return null
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
+        // 띠 안에서 이어지지 않으면(산·강을 멀리 돌아가는 길) 띠를 세 배로 넓혀 한 번 더
+        return ride(base, a, b, bicycle, 1) ?: ride(base, a, b, bicycle, 3)
+    }
+
+    private suspend fun ride(base: String, a: LatLng, b: LatLng, bicycle: Boolean, wide: Int): Ride? {
         val got = coroutineScope { tilesFor(a, b).map { (ty, tx) -> async { Tile(tile(base, ty, tx), ty, tx) } }.awaitAll() }.filter { it.bytes.isNotEmpty() }
-        if (got.isEmpty()) return null
+        // 넓힌 띠가 너무 크면 그만 (도로망을 만들다 메모리가 모자라 앱이 꺼지지 않게)
+        if (got.isEmpty() || (wide > 1 && got.sumOf { it.bytes.size } > CACHE_BYTES)) return null
         val key = got.joinToString { "${it.ty}_${it.tx}" }
         return RouteWork.lock.withLock {
             withContext(Dispatchers.Default) {

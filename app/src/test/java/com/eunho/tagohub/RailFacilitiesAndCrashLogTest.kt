@@ -46,7 +46,7 @@ class RailFacilitiesAndCrashLogTest {
 
     @Test
     fun redactRemovesServiceKeysAndAuthorizationValues() {
-        val text = "java.io.IOException: https://apis.data.go.kr/x?serviceKey=AbC123%2Bxyz%3D&pageNo=1 및 Authorization: KakaoAK 0123456789abcdef"
+        val text = "java.io.IOException: https://apis.data.go.kr/x?serviceKey=AbC123%2Bxyz%3D&pageNo=1 및 Authorization: Bearer 0123456789abcdef"
         val out = CrashLog.redact(text)
         assertFalse(out.contains("AbC123"))
         assertFalse(out.contains("0123456789abcdef"))

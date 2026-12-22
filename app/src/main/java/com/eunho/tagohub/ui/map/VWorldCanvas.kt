@@ -46,8 +46,8 @@ import kotlin.math.roundToInt
 /**
  * 브이월드(국토교통부 공간정보 오픈플랫폼) 지도 — 웹(tabolkka.pages.dev)과 같은 지도 그림 (사용자 요청 2026-11-30, 예전엔 카카오맵).
  * 그리는 도구는 osmdroid, 그림은 브이월드 WMTS(기본 Base, 위성 Satellite + 글자 Hybrid). 키가 없거나 그림이 안 오면 OpenStreetMap.
- * 카카오맵은 지도 안에 정류장·역 아이콘(POI)이 있었지만 브이월드 그림에는 없어서, 정류장(StopPin)·지하철역(StationPin)을 직접 그림.
- * MapCanvas 는 예전 카카오맵 구현과 같게 구현 (ViewModel 은 그대로).
+ * 브이월드 그림에는 없어서, 정류장(StopPin)·지하철역(StationPin)을 직접 그림.
+ * MapCanvas 는 구현 (ViewModel 은 그대로).
  */
 class VWorldCanvas(
     ctx: Context,
@@ -57,7 +57,7 @@ class VWorldCanvas(
     private val res = ctx.resources
     private val density = res.displayMetrics.density
     private val main = Handler(Looper.getMainLooper())
-    private val icons = MarkerBitmaps(density, kakao = false)
+    private val icons = MarkerBitmaps(density)
     // 브이월드 키: init 에서 처음 지도 그림을 고를 때 바로 쓰므로 init 보다 위에 (아래에 두면 그때 아직 null 이라 앱이 켜지자마자 튕김)
     private val vworldKey = BuildConfig.VWORLD_KEY.replace(Regex("[^A-Za-z0-9-]"), "")
     private val mapView: MapView
@@ -256,7 +256,7 @@ class VWorldCanvas(
             override fun onScroll(event: ScrollEvent?): Boolean { scheduleReport(); return false }
             override fun onZoom(event: ZoomEvent?): Boolean { scheduleReport(); return false }
         })
-        // 손으로 지도를 움직이면 안내 중 자동 따라가기를 잠시 멈춤 (카카오맵의 제스처 시작과 같게)
+        // 손으로 지도를 움직이면 안내 중 자동 따라가기를 잠시 멈춤
         mapView.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { touchMoved = false; vm.onMapTouched() }
@@ -265,9 +265,9 @@ class VWorldCanvas(
             false
         }
         applyBase()
-        // 지도가 자리를 잡은 뒤 처음 범위를 알림 (카카오맵 onMapReady 와 같은 때)
+        // 지도가 자리를 잡은 뒤 처음 범위를 알림
         mapView.addOnFirstLayoutListener { _, _, _, _, _ ->
-            vm.onMapMode("kakao")   // MapScreen 은 "지도 준비됨" 뜻으로 이 값을 봄 (지도 종류 메뉴 등)
+            vm.onMapMode("map")   // MapScreen 은 "지도 준비됨" 뜻으로 이 값을 봄 (지도 종류 메뉴 등)
             lastZoom = mapView.zoomLevelDouble.roundToInt()
             redrawAll()
             main.postDelayed({ onMoveEnd() }, 300)
@@ -391,7 +391,7 @@ class VWorldCanvas(
             }
         }
 
-    /** 지도 고치기 중이면 표시를 눌러도 그 자리를 누른 것으로 (카카오맵과 같게) */
+    /** 지도 고치기 중이면 표시를 눌러도 그 자리를 누른 것으로  */
     private fun tapOr(at: LatLng, action: () -> Unit): () -> Unit = {
         if (vm.mapEdit.value != null) vm.editTap(at.lat, at.lng) else action()
     }
@@ -478,7 +478,7 @@ class VWorldCanvas(
 
     private fun drawStops() {
         if (stops.none { it.selected }) popStop = null
-        // 카카오맵은 지도 안 정류장 아이콘을 썼지만 브이월드 그림에는 없어서 직접 그림 (웹처럼 15단계부터, 고른 것은 늘)
+        // 브이월드 그림에는 없어서 직접 그림 (웹처럼 15단계부터, 고른 것은 늘)
         val z = zoom()
         val shown = stops.filter { z >= STOP_ZOOM || it.selected }
         val keyOf = { s: StopPin -> "${s.id}|${s.lat}|${s.lng}|${s.selected}|${if (s.selected) s.name else ""}" }
@@ -515,7 +515,7 @@ class VWorldCanvas(
 
     private fun drawStations() {
         stationLayer.clearAll()
-        // 지하철역도 카카오맵 지도 안 아이콘 대신 직접 (12단계부터 점, 15단계부터 이름)
+        // 지하철역도 직접 (12단계부터 점, 15단계부터 이름)
         val z = zoom()
         for (p in stations) {
             val sel = p.id == selectedStation
@@ -568,7 +568,7 @@ class VWorldCanvas(
 
     private val AMBER = 0xFFFFC107.toInt()
 
-    /** 눌렀을 때 말풍선 → 말풍선을 누르면 자세히 (카카오맵과 같게) */
+    /** 눌렀을 때 말풍선 → 말풍선을 누르면 자세히  */
     private var callout: Marker? = null
 
     private fun clearCallout() {
@@ -754,7 +754,7 @@ class VWorldCanvas(
         return out
     }
 
-    /** 정류장 점을 자기 방향 선 위 가장 가까운 자리로. 선과 60m 넘게 멀면 원래 좌표 (카카오맵과 같게) */
+    /** 정류장 점을 자기 방향 선 위 가장 가까운 자리로. 선과 60m 넘게 멀면 원래 좌표  */
     private fun snapToLine(lines: List<List<LatLng>>, p: RoutePin): LatLng {
         val line = (if (lines.size >= 2) lines.getOrNull(p.part) else lines.firstOrNull()) ?: return LatLng(p.lat, p.lng)
         if (line.size < 2 || p.fixed) return LatLng(p.lat, p.lng)
@@ -834,7 +834,7 @@ class VWorldCanvas(
                 continue
             }
             if (m.styleKey != key) { m.marker.icon = d; m.styleKey = key }
-            // 지금 보이는 자리에서 이어서 (뒤로 순간이동 없음, 카카오맵과 같게)
+            // 지금 보이는 자리에서 이어서 (뒤로 순간이동 없음)
             val shown = LatLng(m.marker.position.latitude, m.marker.position.longitude)
             var startFrac = v.startFrac
             var dur = v.durationMs

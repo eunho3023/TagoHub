@@ -3,10 +3,8 @@ package com.eunho.tagohub.data
 import android.util.Log
 import com.eunho.tagohub.BuildConfig
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -17,15 +15,10 @@ data class Place2(val name: String, val address: String?, val lat: Double, val l
     val bldg: String? = null, val building: String? = null)
 
 /**
- * 장소 이름 검색: 공공기관 [PublicGeo] (국토교통부 브이월드, 타볼까 서버를 거침). 2026-12-01부터 카카오 예비 검색 없음.
+ * 장소 이름 검색: 공공기관 [PublicGeo] (국토교통부 브이월드, 타볼까 서버를 거침).
  * 서버에 못 물으면 빈 결과 → 길찾기는 정류장 이름으로만 목적지를 고른다.
  */
 object PlaceSearch {
-    private val client = Http.builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
-
     val available: Boolean get() = PublicGeo.on()
 
     suspend fun search(query: String, near: LatLng?): List<Place2> =
@@ -36,78 +29,33 @@ object PlaceSearch {
 
     suspend fun searchResult(query: String, near: LatLng?): Result<List<Place2>> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext Result.success(emptyList())
-        // 2026-12-01부터 공공기관(브이월드)만: 서버에 못 물으면 카카오로 다시 묻지 않고 실패로
         if (!PublicGeo.on()) return@withContext Result.failure(IllegalStateException("장소 검색 서버 주소가 설정되지 않았습니다."))
         PublicGeo.places(query, near)?.let { Result.success(it) } ?: Result.failure(IOException("장소 검색 서버에 연결하지 못했어요."))
     }
 }
 
-/**
- * 대중교통 경로: 공공 자료(국가교통DB 전국 GTFS, [TransitRouter])로 먼저 찾고 (2026-12-18),
- * 못 찾으면 카카오맵 REST API 대중교통 경로 조회 (키는 KAKAO_REST_KEY, 카카오맵 사용 설정 ON 필요)
- */
-object KakaoRoutes {
-    private val client = Http.builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
-
-    val available: Boolean get() = BuildConfig.KAKAO_REST_KEY.isNotBlank()
-
-    /** 경로 없거나 실패하면 status 와 함께 빈 목록 (HTTP 오류는 "HTTP 403" 처럼). 공공 자료로 먼저, 못 찾으면 카카오 */
-    suspend fun transit(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> {
-        val pub = runCatching { TransitRouter.find(fromLat, fromLng, toLat, toLng) }
-            .onFailure { Log.w("TagoMap", "공공 대중교통 길찾기 실패: ${it.message}") }.getOrNull()
-        if (pub != null && (pub.second.isNotEmpty() || pub.first == "EQUAL_POINTS")) return pub
-        val (status, plans) = kakao(fromLat, fromLng, toLat, toLng)
-        // 카카오 키가 없거나 실패하면 공공 자료의 결과 코드 (너무 멂·경로 없음)
-        return if (plans.isEmpty() && pub != null && pub.first != "NO_DATA" && (status == "NO_KEY" || status.startsWith("HTTP") || status == "ERROR")) pub else status to plans
-    }
-
-    private suspend fun kakao(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> = withContext(Dispatchers.IO) {
-        val key = BuildConfig.KAKAO_REST_KEY.trim()
-        if (key.isEmpty()) return@withContext "NO_KEY" to emptyList()
-        runCatching {
-            val url = KakaoTransit.URL.toHttpUrl().newBuilder()
-                .addQueryParameter("start_x", fromLng.toString())
-                .addQueryParameter("start_y", fromLat.toString())
-                .addQueryParameter("end_x", toLng.toString())
-                .addQueryParameter("end_y", toLat.toString())
-                .build()
-            client.newCall(Request.Builder().url(url).header("Authorization", "KakaoAK $key").build()).execute().use { res ->
-                val body = res.body?.string().orEmpty()
-                if (!res.isSuccessful) {
-                    Log.w("TagoMap", "카카오 길찾기 ${res.code}: ${KakaoLocal.error(body) ?: body.take(200)}")
-                    return@use (if (KakaoTransit.limited(body)) KakaoTransit.LIMIT else "HTTP ${res.code}") to emptyList()
-                }
-                val r = KakaoTransit.parse(body)
-                r.status to KakaoTransit.dedupe(r.routes.mapNotNull(KakaoTransit::toPlan))
-            }
-        }.onFailure { Log.w("TagoMap", "카카오 길찾기 실패: ${it.message}") }.getOrDefault("ERROR" to emptyList())
+/** 대중교통 경로: 공공 자료(국가교통DB 전국 GTFS, [TransitRouter])로만 찾음 */
+object TransitSearch {
+    /** 경로가 없거나 실패하면 결과 코드([TransitPlan.message])와 함께 빈 목록 */
+    suspend fun find(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> = try {
+        TransitRouter.find(fromLat, fromLng, toLat, toLng)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("TagoMap", "공공 대중교통 길찾기 실패: ${e.message}")
+        "ERROR" to emptyList()
     }
 }
 
-/** 카카오 REST: 대중교통 결과 원본(노선 모양용), 도보·자전거·자동차 경로, 주변 은행. 좌표 → 이름·법정동·주소는 공공기관 [PublicGeo] 만 */
-object KakaoExtra {
-    private val client = Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+/** 좌표 → 이름·법정동·주소, 주소 → 좌표, 주변 분류 장소. 모두 공공기관 자료 ([PublicGeo], 타볼까 서버를 거침) */
+object GeoLookup {
     private val addressCache = android.util.LruCache<String, String>(128)
-    private fun key() = BuildConfig.KAKAO_REST_KEY.trim()
-    val available: Boolean get() = key().isNotEmpty()
 
-    private suspend fun get(url: okhttp3.HttpUrl, http: OkHttpClient = client): String? = withContext(Dispatchers.IO) {
-        if (key().isEmpty()) return@withContext null
-        runCatching {
-            http.newCall(Request.Builder().url(url).header("Authorization", "KakaoAK ${key()}").build()).execute().use { res ->
-                val body = res.body?.string()
-                if (!res.isSuccessful) {
-                    Log.w("TagoMap", "카카오 ${url.encodedPath} ${res.code}: ${body?.let { KakaoLocal.error(it) } ?: ""}")
-                    null
-                } else body
-            }
-        }.onFailure { Log.w("TagoMap", "카카오 ${url.encodedPath} 실패: ${it.message}") }.getOrNull()
-    }
+    /** 분류 단추: 코드(서버와 약속한 이름표) → 이름. 장소 카드의 '주변 찾기' */
+    val CATEGORIES = listOf("SW8" to "지하철역", "CS2" to "편의점", "CE7" to "카페", "FD6" to "음식점", "PK6" to "주차장",
+        "PM9" to "약국", "HP8" to "병원", "OL7" to "주유소", "BK9" to "은행")
 
-    /** 좌표의 법정동 코드 10자리 (브이월드, 2026-12-01부터 카카오 예비 없음) */
+    /** 좌표의 법정동 코드 10자리 (브이월드) */
     suspend fun legalCode(lat: Double, lng: Double): String? =
         if (PublicGeo.on()) PublicGeo.where(lat, lng)?.legal else null
 
@@ -122,90 +70,19 @@ object KakaoExtra {
             ?: (null to "이 위치(%.4f, %.4f)의 법정동 코드를 찾지 못했습니다. (바다·국외이거나 응답이 비어 있음)".format(lat, lng))
     }
 
-    suspend fun transit(a: LatLng, b: LatLng): KakaoTransit.Result? = get(
-        KakaoTransit.URL.toHttpUrl().newBuilder()
-            .addQueryParameter("start_x", a.lng.toString()).addQueryParameter("start_y", a.lat.toString())
-            .addQueryParameter("end_x", b.lng.toString()).addQueryParameter("end_y", b.lat.toString()).build()
-    )?.let(KakaoTransit::parse)
-
-    /** 도보 경로 좌표 (실패하면 null → 직선) */
-    suspend fun walk(a: LatLng, b: LatLng): List<LatLng>? = get(
-        KakaoWalk.URL.toHttpUrl().newBuilder()
-            .addQueryParameter("start_x", a.lng.toString()).addQueryParameter("start_y", a.lat.toString())
-            .addQueryParameter("end_x", b.lng.toString()).addQueryParameter("end_y", b.lat.toString()).build()
-    )?.let(KakaoWalk::parse)?.takeIf { it.first == "OK" && it.second.size >= 2 }?.second
-
-    /** 주소로 좌표 변환 (브이월드, 2026-12-01부터 카카오 예비 없음) */
+    /** 주소로 좌표 변환 (브이월드) */
     suspend fun address(q: String): List<Place2> =
         (if (PublicGeo.on()) PublicGeo.addresses(q) else null).orEmpty()
 
     /**
-     * 카테고리로 장소 검색 (주변 1.5km, 가까운 순). 주유소(OL7)는 오피넷, 주차장(PK6)은 앱 주차장 자료(공공데이터),
-     * 편의점·카페·음식점·약국·병원은 소상공인시장진흥공단 상가정보 (2026-11-24부터). 공공 자료가 있는 분류는 서버에 못 물어도
-     * 카카오로 다시 묻지 않음 (2026-12-01). 은행(BK9)만 카카오 (지하철역은 MapViewModel 이 앱 역 자료로)
+     * 분류로 장소 찾기 (주변 1.5km, 가까운 순). 주유소(OL7)는 오피넷, 주차장(PK6)은 앱 주차장 자료(공공데이터),
+     * 편의점·카페·음식점·약국·병원은 소상공인시장진흥공단 상가정보, 은행(BK9)은 브이월드 장소 (지하철역은 MapViewModel 이 앱 역 자료로)
      */
-    suspend fun category(code: String, lat: Double, lng: Double): List<Place2> {
-        when (code) {
-            "OL7" -> return (if (AdTerms.GAS_STATIONS && PublicGeo.on()) PublicGeo.gas(lat, lng) else null).orEmpty()
-            "PK6" -> return if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
-            in PublicGeo.STORE_CODES -> return (if (PublicGeo.on()) PublicGeo.stores(code, lat, lng) else null).orEmpty()
-        }
-        return get(
-            KakaoLocal.CATEGORY_URL.toHttpUrl().newBuilder().addQueryParameter("category_group_code", code)
-                .addQueryParameter("x", lng.toString()).addQueryParameter("y", lat.toString())
-                .addQueryParameter("radius", "1500").addQueryParameter("sort", "distance").addQueryParameter("size", "15").build()
-        )?.let(KakaoLocal::parse).orEmpty()
-    }
-
-    /** 자전거(bicycle=true)·도보 경로: (경로, 거리 m, 시간 초) */
-    suspend fun ride(a: LatLng, b: LatLng, bicycle: Boolean): Triple<List<LatLng>, Int, Int>? {
-        val body = get(
-            (if (bicycle) KakaoWalk.BICYCLE_URL else KakaoWalk.URL).toHttpUrl().newBuilder()
-                .addQueryParameter("start_x", a.lng.toString()).addQueryParameter("start_y", a.lat.toString())
-                .addQueryParameter("end_x", b.lng.toString()).addQueryParameter("end_y", b.lat.toString()).build()
-        ) ?: return null
-        val (status, path) = KakaoWalk.parse(body)
-        val (d, t) = KakaoWalk.totals(body) ?: return null
-        return if (status == "OK" && path.size >= 2) Triple(path, d, t) else null
-    }
-
-    /** Kakao Mobility car route; uses the Kakao REST key and the same origin/destination coordinates. */
-    suspend fun drive(
-        a: LatLng,
-        b: LatLng,
-        option: DriveOption = DriveOption.Recommend,
-        vias: List<LatLng> = emptyList(),
-        /** 달리는 중이면 가고 있는 방향(도, 북 0). 주면 그 방향으로 출발하는 경로를 줘서 반대 방향·유턴 안내를 막음 */
-        bearing: Double? = null,
-    ): Pair<String, KakaoDriveRoute?> = withContext(Dispatchers.IO) {
-        // 광고 앱에서는 카카오모빌리티 길찾기를 쓰지 않음 (AdTerms)
-        if (!AdTerms.KAKAO_DRIVE) return@withContext "OFF" to null
-        val key = key()
-        if (key.isEmpty()) return@withContext "NO_KEY" to null
-        runCatching {
-            val url = okhttp3.HttpUrl.Builder()
-                .scheme("https")
-                .host("apis-navi.kakaomobility.com")
-                .addPathSegments("v1/directions")
-                .addQueryParameter("origin", "${a.lng},${a.lat}" + (bearing?.let { ",angle=${((it % 360 + 360) % 360).toInt()}" } ?: ""))
-                .addQueryParameter("destination", "${b.lng},${b.lat}")
-                .addQueryParameter("car_fuel", "GASOLINE")
-                .addQueryParameter("car_hipass", "false")
-                .addQueryParameter("alternatives", "false")
-                .addQueryParameter("road_details", "true")
-                .apply { KakaoDrive.waypointsParam(vias)?.let { addQueryParameter("waypoints", it) } }
-                .apply { option.query().forEach { (k, v) -> addQueryParameter(k, v) } }
-                .build()
-            client.newCall(Request.Builder().url(url).header("Authorization", "KakaoAK $key").build()).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) "HTTP ${response.code}" to null
-                else KakaoDrive.parse(body)
-            }
-        }.onFailure {
-            if (it is CancellationException) throw it
-            Log.w("TagoMap", "카카오 자동차 경로 요청 실패: ${it.message}")
-        }
-            .getOrElse { "ERROR" to null }
+    suspend fun category(code: String, lat: Double, lng: Double): List<Place2> = when (code) {
+        "OL7" -> (if (AdTerms.GAS_STATIONS && PublicGeo.on()) PublicGeo.gas(lat, lng) else null).orEmpty()
+        "PK6" -> if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
+        in PublicGeo.STORE_CODES -> (if (PublicGeo.on()) PublicGeo.stores(code, lat, lng) else null).orEmpty()
+        else -> emptyList()
     }
 
     /** 지도에서 누른 곳 주소 묶음 (이름·도로명·지번·우편번호), 공공 위치 서버가 꺼져 있으면 null */
@@ -215,7 +92,7 @@ object KakaoExtra {
     suspend fun placeName(lat: Double, lng: Double): String? {
         val cacheKey = "%.5f,%.5f".format(java.util.Locale.ROOT, lat, lng)
         addressCache.get(cacheKey)?.let { return it }
-        // 브이월드 (건물 이름 → 도로명 → 지번), 2026-12-01부터 카카오 예비 없음
+        // 브이월드 (건물 이름 → 도로명 → 지번)
         val name = (if (PublicGeo.on()) PublicGeo.where(lat, lng)?.name else null)
         if (name != null) addressCache.put(cacheKey, name)
         return name

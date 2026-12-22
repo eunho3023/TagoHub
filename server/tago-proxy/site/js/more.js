@@ -42,7 +42,7 @@ const SIDO_ORDER = ["서울", "부산", "대구", "인천", "광주", "대전", 
 export const sidoOrder = (list) => [...list].sort((a, b) => (SIDO_ORDER.indexOf(a.name) + 1 || 99) - (SIDO_ORDER.indexOf(b.name) + 1 || 99));
 export function settings(root) {
   let adminMsg = "";
-  // 자료 연결 상태: 서버가 30분마다 각 제공처(TAGO·서울·경기·전주·제주·카카오)에 작은 요청을 보내 본 결과 (서버 src/health.js)
+  // 자료 연결 상태: 서버가 30분마다 각 제공처(TAGO·서울·경기·전주·제주)에 작은 요청을 보내 본 결과 (서버 src/health.js)
   let health = null, healthFail = false;
   if (Edits.isAdmin()) getJson("w/health").then((v) => { health = v; draw(); }).catch(() => { healthFail = true; draw(); });
   const healthHtml = () => {

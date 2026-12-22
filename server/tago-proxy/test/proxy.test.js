@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cacheKey, cacheable, encodeKey, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl } from "../src/proxy.js";
+import { cacheKey, cacheable, encodeKey, fillKeys, hostTarget, ttlFor, upstreamPath, upstreamUrl } from "../src/proxy.js";
 
 test("허락한 기관 경로만 중계", () => {
   assert.equal(upstreamPath("/dg/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList"), "1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList");
@@ -49,7 +49,8 @@ test("오류 응답은 저장하지 않음", () => {
 });
 
 test("여러 기관 중계: 허락한 호스트만", () => {
-  assert.deepEqual(hostTarget("/h/https/dapi.kakao.com/v2/local/search/keyword.json"), { scheme: "https", host: "dapi.kakao.com", path: "/v2/local/search/keyword.json" });
+  assert.equal(hostTarget("/h/https/dapi.kakao.com/v2/local/search/keyword.json"), null);   // 2026-12-22 부터 카카오는 쓰지 않음
+  assert.equal(hostTarget("/h/https/apis-navi.kakaomobility.com/v1/directions"), null);
   assert.deepEqual(hostTarget("/h/http/swopenapi.seoul.go.kr/api/subway/TAGOHUB_SEOUL_SUBWAY_KEY/xml/x"), { scheme: "http", host: "swopenapi.seoul.go.kr", path: "/api/subway/TAGOHUB_SEOUL_SUBWAY_KEY/xml/x" });
   // 서울 버스 (앱이 자리표시 키로 보냄)
   assert.deepEqual(hostTarget("/h/http/ws.bus.go.kr/api/rest/busRouteInfo/getRoutePath"), { scheme: "http", host: "ws.bus.go.kr", path: "/api/rest/busRouteInfo/getRoutePath" });
@@ -61,19 +62,13 @@ test("여러 기관 중계: 허락한 호스트만", () => {
 });
 
 test("자리표시를 키로: 주소는 인코딩, 헤더는 그대로, 없는 키는 오류", () => {
-  const env = { TAGO_SERVICE_KEY: "ab+c/d==", KAKAO_REST_KEY: "kk", SEOUL_SUBWAY_KEY: "5a6b" };
+  const env = { TAGO_SERVICE_KEY: "ab+c/d==", SEOUL_SUBWAY_KEY: "5a6b" };
   assert.equal(fillKeys("?serviceKey=TAGOHUB_TAGO_SERVICE_KEY&a=1", env, true), "?serviceKey=ab%2Bc%2Fd%3D%3D&a=1");
-  assert.equal(fillKeys("KakaoAK TAGOHUB_KAKAO_REST_KEY", env, false), "KakaoAK kk");
+  assert.throws(() => fillKeys("TAGOHUB_KAKAO_REST_KEY", { KAKAO_REST_KEY: "kk" }, false), /KAKAO/);   // 카카오 키는 쓰지 않음
   assert.equal(fillKeys("/api/subway/TAGOHUB_SEOUL_SUBWAY_KEY/xml", env, false), "/api/subway/5a6b/xml");
   assert.throws(() => fillKeys("?k=TAGOHUB_EX_API_KEY", env, true), /EX_API_KEY/);
   assert.throws(() => fillKeys("?k=TAGOHUB_PATH_KEY", { PATH_KEY: "x" }, true));   // 목록에 없는 이름은 안 바꿈
   assert.equal(fillKeys("?a=1", env, true), "?a=1");
-});
-
-test("카카오 저장 시간", () => {
-  assert.equal(hostTtl("dapi.kakao.com", "/v2/local/search/keyword.json"), 86400);
-  assert.equal(hostTtl("apis-navi.kakaomobility.com", "/v1/directions"), 60);
-  assert.equal(hostTtl("apis.data.go.kr", "/1613000/ArvlInfoInqireService/x"), 5);
 });
 
 import { webRequest } from "../src/proxy.js";
@@ -154,26 +149,7 @@ test("웹 서울 지하철: 역 이름만", () => {
   assert.equal(seoulArrivalUrl("서울", " k "), "http://swopenapi.seoul.go.kr/api/subway/k/json/realtimeStationArrival/0/60/%EC%84%9C%EC%9A%B8");
 });
 
-import { kakaoWebRequest } from "../src/proxy.js";
 
-test("웹 카카오: 길찾기만 (장소 찾기는 2026-12-01부터 공공기관만), 좌표는 소수 5자리", () => {
-  assert.equal(kakaoWebRequest("/w/kakao/place", "?q=" + encodeURIComponent("대전역")), null);
-  const t = kakaoWebRequest("/w/kakao/transit", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2");
-  assert.equal(t.url, "https://dapi.kakao.com/v2/routing/publictraffic?start_x=127.10000&start_y=36.10000&end_x=127.20000&end_y=36.20000");
-  assert.equal(kakaoWebRequest("/w/kakao/transit", "?sx=126.97068121721812&sy=37.5546788388674&ex=127.0276&ey=37.4979").url,
-    "https://dapi.kakao.com/v2/routing/publictraffic?start_x=126.97068&start_y=37.55468&end_x=127.02760&end_y=37.49790");
-  assert.equal(kakaoWebRequest("/w/kakao/transit", "?sx=1e9&sy=36&ex=127&ey=36"), null);
-  assert.equal(kakaoWebRequest("/w/kakao/boat", "?sx=1&sy=1&ex=1&ey=1"), null);
-  // 도보·자전거·자동차 (경유지 5곳까지, 좌표 아닌 값은 막음)
-  assert.equal(kakaoWebRequest("/w/kakao/walk", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2").url,
-    "https://dapi.kakao.com/v2/routing/walk?start_x=127.10000&start_y=36.10000&end_x=127.20000&end_y=36.20000");
-  assert.equal(kakaoWebRequest("/w/kakao/bicycle", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2").url.split("?")[0], "https://dapi.kakao.com/v2/routing/bicycle");
-  const c = kakaoWebRequest("/w/kakao/car", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2&via=127.15,36.15|127.17,36.17");
-  assert.ok(c.url.startsWith("https://apis-navi.kakaomobility.com/v1/directions?origin=127.10000,36.10000&destination=127.20000,36.20000&waypoints=127.15000,36.15000%7C127.17000,36.17000&priority=RECOMMEND"));
-  assert.equal(c.ttl, 60);
-  assert.equal(kakaoWebRequest("/w/kakao/car", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2&via=" + Array(6).fill("127.1,36.1").join("|")), null);
-  assert.equal(kakaoWebRequest("/w/kakao/car", "?sx=127.1&sy=36.1&ex=127.2&ey=36.2&via=evil"), null);
-});
 
 import { kacWebRequest } from "../src/proxy.js";
 
@@ -333,7 +309,7 @@ test("웹 서울 지하철 열차 위치: 아는 노선만, 10초 저장", async
   assert.equal(seoulPositionUrl("2호선", " k "), "http://swopenapi.seoul.go.kr/api/subway/k/json/realtimePosition/0/300/" + encodeURIComponent("2호선"));
 });
 
-import { ovWebRequest, cctvRows, kakaoWebRequest as kakaoWebRequest2, webRequest as webRequest2 } from "../src/proxy.js";
+import { ovWebRequest, cctvRows, webRequest as webRequest2 } from "../src/proxy.js";
 
 test("웹 CCTV 목록: 고속도로·국도 파일만, XML 을 [이름, 위도, 경도, 주소]로", () => {
   assert.deepEqual(ovWebRequest("/w/ov/cctv/ex"), { file: "ov_its_cctv_ex.xml.gz", type: "ex", ttl: 600 });
@@ -345,10 +321,6 @@ test("웹 CCTV 목록: 고속도로·국도 파일만, XML 을 [이름, 위도, 
     "<data><cctvurl></cctvurl><coordy>37.1</coordy><coordx>127.1</coordx><cctvname>주소 없음</cctvname></data>" +
     "<data><cctvurl>http://a.kr/2</cctvurl><coordy>0</coordy><coordx>0</coordx><cctvname>위치 없음</cctvname></data></response>";
   assert.deepEqual(cctvRows(xml), [["[경부선] 판교", 37.40671, 127.097, "http://a.kr/1/x+y=="]]);
-});
-
-test("웹 주유소: 카카오 장소 분류는 안 씀 (오피넷, 2026-12-01)", () => {
-  assert.equal(kakaoWebRequest2("/w/kakao/category", "?code=OL7&rect=127.02,37.5,127.04,37.52&page=2"), null);
 });
 
 test("웹 여객선 운항: 날짜만 받고 JSON 으로", () => {

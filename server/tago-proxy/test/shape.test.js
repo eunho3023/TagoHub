@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { bucket, build, buildKakao, chunks, decode, encode, fitsStops, handleShape, kakaoRidePath, removeDetours, signature, tagoStops, stopStraights, fillStraights, kakaoGaps } from "../src/shape.js";
+import { bucket, build, chunks, decode, encode, fitsStops, handleShape, removeDetours, signature, tagoStops, stopStraights, fillStraights } from "../src/shape.js";
 
 test("노선 묶음 번호는 앱·자료 만들기와 같음", () => {
   assert.equal(bucket("BSB5200111000"), 992);
@@ -56,24 +56,6 @@ test("정류장 좌표가 큰길 옆 골목에 찍혀 길이 돌아 들어가면
   assert.ok(inside.some((p) => p[1] > 127.001), "'○○내' 정류장은 실제로 들어가는 길이라 그대로");
   const fixed = await build([a, wrong, c], fetcherFor(wrong));
   assert.ok(fixed.every((p) => Math.abs(p[1] - 127.0) < 1e-6), "250m 안 보통 정류장은 큰길로");
-});
-
-test("카카오 경로: 이 노선 번호 버스 구간만, 시작·끝이 정류장 가까이", async () => {
-  const a = [36.0, 127.0], b = [36.01, 127.0];
-  const step = (no, pts) => ({ properties: { type: "BUS", vehicles: [{ name: no }] }, path: { points: pts.map(([la, lo]) => [String(lo), String(la)]) } });
-  const body = { routes: [{ steps: [{ properties: { type: "WALKING" } }, step("101", [a, [36.005, 127.001], b]), step("104번", [a, [36.005, 127.0005], b])] }] };
-  assert.deepEqual(kakaoRidePath(body, "104", a, b), [a, [36.005, 127.0005], b]);
-  assert.equal(kakaoRidePath(body, "999", a, b), null);
-  assert.equal(kakaoRidePath(body, "104", a, [36.05, 127.0]), null);
-  // 정류장 6개씩 카카오로 이어 붙임
-  const stops = Array.from({ length: 11 }, (_, i) => [36.0 + i * 0.001, 127.0]);
-  const fetcher = async (u) => {
-    const q = new URL(u).searchParams;
-    const s0 = [+q.get("start_y"), +q.get("start_x")], e0 = [+q.get("end_y"), +q.get("end_x")];
-    return { ok: true, json: async () => ({ routes: [{ steps: [step("104", [s0, [(s0[0] + e0[0]) / 2, 127.0], e0])] }] }) };
-  };
-  const shape = await buildKakao(stops, "104", "k", fetcher);
-  assert.ok(shape && fitsStops(shape, stops));
 });
 
 test("만든 모양은 저장하고 다음엔 저장한 것을 줌", async () => {
@@ -225,30 +207,6 @@ test("지역 공식 노선 모양: 서울·경기·전주", async () => {
   assert.deepEqual(await officialShape(env, "SEB100100118", fetcher), [[37.5, 126.9], [37.51, 126.91]]);
   assert.equal(await officialShape(env, "BSB5200111000", fetcher), null);
   assert.ok(asked.some((u) => u.includes("routeId=234000015")) && asked.some((u) => u.includes("busRouteId=100100118")));
-});
-
-test("긴 노선: 카카오 경로를 여러 번에 나눠 이어 만듦", async () => {
-  const { kakaoStep, longForKakao } = await import("../src/shape.js");
-  const stops = Array.from({ length: 131 }, (_, i) => [36.0 + i * 0.001, 127.0]);   // 구간 26개 (> 22)
-  assert.ok(longForKakao(stops));
-  const work = new Map();
-  const db = { prepare: (sql) => ({ bind: (...a) => ({
-    first: async () => work.get(a[0]) || null,
-    run: async () => { if (sql.startsWith("INSERT")) work.set(a[0], { sig: a[1], next: a[2], poly: a[3], got: a[4], straight: a[5] }); else work.delete(a[0]); },
-  }) }) };
-  const step = (no, pts) => ({ properties: { type: "BUS", vehicles: [{ name: no }] }, path: { points: pts.map(([la, lo]) => [String(lo), String(la)]) } });
-  const fetcher = async (u) => {
-    const q = new URL(u).searchParams;
-    const s0 = [+q.get("start_y"), +q.get("start_x")], e0 = [+q.get("end_y"), +q.get("end_x")];
-    return { ok: true, json: async () => ({ routes: [{ steps: [step("101", [s0, e0])] }] }) };
-  };
-  const r1 = await kakaoStep(db, "R9", "sig", stops, "101", "k", fetcher);
-  assert.deepEqual([r1.done, r1.next, r1.of], [false, 20, 26]);
-  assert.equal(work.get("R9").next, 20);
-  const r2 = await kakaoStep(db, "R9", "sig", stops, "101", "k", fetcher);
-  assert.equal(r2.done, true);
-  assert.ok(r2.shape && Math.abs(r2.shape[r2.shape.length - 1][0] - 36.13) < 1e-5);
-  assert.ok(!work.has("R9"));
 });
 
 test("회차 정류장에서 조각을 끊어 가는 길·돌아오는 길을 따로 물음 (임실 운암 입석 → 용운입구 → 입석)", async () => {
@@ -448,53 +406,10 @@ test("정류장이 바뀌어 저장 모양이 새 정류장을 안 지나면 열
   assert.equal(movedStops(row("v7:3:old:k"), null), false);
 });
 
-test("카카오 모양: 길찾기가 끊긴 자리에서 정류장까지 곧게 이은 1km 넘는 직선도 고칠 대상 (공식 모양은 아님, 임실 2026-12-02)", async () => {
-  const s0 = [35.60, 127.28], mid = [35.6005, 127.29], s1 = [35.65, 127.30];   // mid 는 정류장 아님, mid→s1 약 5.6km
-  const line = [s0, mid, s1];
-  assert.deepEqual(stopStraights(line, [s0, s1]), []);                  // 예전 규칙: 양쪽 다 정류장일 때만
-  assert.deepEqual(stopStraights(line, [s0, s1], true), [1]);           // 한쪽 끝만 정류장이어도
-  assert.equal(kakaoGaps("abc:k"), true);
-  assert.equal(kakaoGaps("abc:k:o"), true);
-  assert.equal(kakaoGaps("abc"), false);
-  const osrm = async () => ({ ok: true, json: async () => ({ code: "Ok", routes: [{ geometry: encode([mid, [35.62, 127.295], s1], 6) }] }) });
-  const r = await fillStraights(line, [s0, s1], osrm, 20, true);
-  assert.equal(r.fixed, 1);
-  assert.equal(r.line.length, 4);
-});
-
-test("예약 작업의 카카오 하루 사용량: 정한 수까지만 묻고, 한도 초과라고 하면 그날은 더 묻지 않음", async () => {
-  const { kakaoCounter, kakaoQuota, kakaoSpent, kakaoLimitText, kstDay } = await import("../src/shape.js");
-  assert.equal(kstDay(Date.UTC(2026, 11, 7, 15, 30)), "2026-12-08");   // 한국 0시 30분
-  assert.ok(kakaoLimitText('{"errorType":"BadRequest","message":"API limit has been exceeded.","code":-10}'));
-  assert.ok(!kakaoLimitText('{"errorType":"InvalidArgument","code":-2}'));
-  let asked = 0;
-  const kakaoOk = async (u) => { if (u.includes("dapi.kakao.com")) asked++; return { ok: true, status: 200 }; };
-  const q = { day: "2026-12-08", n: 0, off: false };
-  const f = kakaoCounter(kakaoOk, q, 2);
-  await f("https://dapi.kakao.com/v2/routing/publictraffic?a");
-  await f("https://router.project-osrm.org/x");   // 카카오가 아닌 것은 세지 않음
-  await f("https://dapi.kakao.com/v2/routing/publictraffic?b");
-  const r = await f("https://dapi.kakao.com/v2/routing/publictraffic?c");
-  assert.equal(r.ok, false);
-  assert.equal(asked, 2);
-  assert.ok(kakaoSpent(q, 2));
-  // 카카오가 한도 초과라고 하면 남은 몫이 있어도 멈춤
-  const limitRes = () => ({ ok: false, status: 400, clone: () => ({ text: async () => '{"message":"API limit has been exceeded.","code":-10}' }) });
-  const q2 = { day: "2026-12-08", n: 0, off: false };
-  const g = kakaoCounter(async () => limitRes(), q2, 100);
-  await g("https://dapi.kakao.com/v2/routing/publictraffic?a");
-  assert.equal(q2.off, true);
-  assert.ok(kakaoSpent(q2, 100));
-  // 날이 바뀌면 새로
-  const db = { prepare: () => ({ first: async () => ({ v: JSON.stringify({ day: "2026-12-07", n: 300, off: true }) }) }) };
-  assert.deepEqual(await kakaoQuota(db, Date.UTC(2026, 11, 7, 15, 30)), { day: "2026-12-08", n: 0, off: false });
-  assert.deepEqual(await kakaoQuota(db, Date.UTC(2026, 11, 7, 14, 30)), { day: "2026-12-07", n: 300, off: true });
-});
-
-test("예약 작업: 카카오 노선 모양을 끈 뒤(KAKAO_SHAPES)에는 키가 있어도 카카오에 묻지 않고 OSRM 으로", async () => {
+test("예약 작업: 카카오에는 묻지 않음 (키가 남아 있어도)", async () => {
   const { shapeCron } = await import("../src/shape.js");
   const queue = new Map([["R1", { route_id: "R1", city: "35010", no: "104", prio: 0, tries: 0 }]]);
-  const meta = new Map([["ver", "14"], ["kakao", JSON.stringify({ day: "2026-12-08", n: 0, off: true })]]);
+  const meta = new Map([["ver", "14"]]);
   const route = { no: "104", city: "35010", stops: [[1, "A", "가", 36.0, 127.0, "0"], [2, "B", "나", 36.01, 127.0, "0"]] };
   let fetched = 0;
   const db = {
@@ -514,21 +429,21 @@ test("예약 작업: 카카오 노선 모양을 끈 뒤(KAKAO_SHAPES)에는 키�
   const env = { DB: db, KAKAO_REST_KEY: "k", ASSETS: { fetch: async (req) => ({ ok: true, json: async () => (req.url.includes("/routes/") ? { R1: route } : {}) }) } };
   // 홀수 분 + 한국 2026-12-08 낮
   const asked = [];
-  const r = await shapeCron(env, async (u) => { fetched++; asked.push(String(u)); return { ok: false }; }, Date.UTC(2026, 11, 8, 3, 1));
-  assert.equal(r.kakaoWait, undefined);
+  await shapeCron(env, async (u) => { fetched++; asked.push(String(u)); return { ok: false }; }, Date.UTC(2026, 11, 8, 3, 1));
   assert.ok(fetched > 0);
-  assert.ok(!asked.some((u) => u.includes("dapi.kakao.com")), "카카오에 묻지 않음");
+  assert.ok(!asked.some((u) => /kakao/i.test(u)), "카카오에 묻지 않음");
 });
 
-test("카카오로 만들어 저장한 모양(sig 끝 :k)은 주지 않고 지금 다시 만듦 (KAKAO_SHAPES 끔, 2026-12-08)", async () => {
-  const { KAKAO_SHAPES, kakaoMade } = await import("../src/shape.js");
-  assert.equal(KAKAO_SHAPES, false);
-  assert.equal(kakaoMade({ sig: "v7:2:1,2:k" }), true);
-  assert.equal(kakaoMade({ sig: "v7:2:1,2:k:g" }), false);
-  assert.equal(kakaoMade(null), false);
+test("카카오로 만들어 저장한 모양(sig 에 :k, 버스 자리로 다듬은 :k:g 도)은 주지 않고 지금 다시 만듦", async () => {
+  const { oldKakao } = await import("../src/shape.js");
+  assert.equal(oldKakao({ sig: "v7:2:1,2:k" }), true);
+  assert.equal(oldKakao({ sig: "v7:2:1,2:k:g" }), true);
+  assert.equal(oldKakao({ sig: "v7:2:1,2:g" }), false);
+  assert.equal(oldKakao(null), false);
   globalThis.caches = { default: { match: async () => undefined, put: async () => {} } };
   const route = { no: "104", stops: [[1, "A", "가", 36.0, 127.0, "0"], [2, "B", "나", 36.001, 127.0, "0"]] };
-  const store = new Map([["R1", { sig: "v7:old:k", poly: "KAKAO", made: Math.floor(Date.now() / 1000) }]]);
+  for (const old of ["v7:old:k", "v7:old:k:g"]) {
+  const store = new Map([["R1", { sig: old, poly: "KAKAO", made: Math.floor(Date.now() / 1000) }]]);
   const db = {
     prepare: (sql) => ({
       bind: (...a) => ({
@@ -547,8 +462,9 @@ test("카카오로 만들어 저장한 모양(sig 끝 :k)은 주지 않고 지�
   const poly = (await r.json()).poly;
   assert.notEqual(poly, "KAKAO");
   assert.notEqual(poly, "APP");
-  assert.ok(!asked.some((u) => u.includes("dapi.kakao.com")));
-  assert.ok(!store.get("R1").sig.endsWith(":k"));
+  assert.ok(!asked.some((u) => u.toLowerCase().includes("kakao")));
+  assert.ok(!store.get("R1").sig.includes(":k"));
+  }
 });
 
 test("OSRM_OFF=1 이면 OSRM 공개 서버에 묻지 않음 (다른 주소는 그대로)", async () => {

@@ -59,6 +59,37 @@ class WalkRouterTest {
         assertEquals(1, net(cut.copyOf(cut.size - 3)).size)
     }
 
+    /** 출발점 바로 옆에 바깥과 이어지지 않은 짧은 길(광장·주차장 안)이 있어도 이어진 길에 붙음 */
+    @Test fun route_skipsIslandsNextToTheStart() {
+        val g = net(
+            tile(
+                0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y0 to x[1], y0 to x[2]),
+                0 to listOf(y0 + 0.0004 to x[0], y0 + 0.0004 to x[0] + 0.0002),
+            ),
+        )
+        val r = WalkRouter.route(g, LatLng(y0 + 0.0004, x[0] + 0.0001), LatLng(y0, x[2]), bicycle = false)
+        assertNotNull(r)
+        assertTrue(r!!.meters.toString(), r.meters in 340..420)
+    }
+
+    /** 300m 안에 이어진 길이 없으면 1km 까지 찾음 (섬 선착장) */
+    @Test fun route_snapsFartherWhenNothingIsClose() {
+        val g = net(tile(0 to listOf(y0 to x[0], y0 to x[2])))
+        assertNotNull(WalkRouter.route(g, LatLng(y0 + 0.006, x[0]), LatLng(y0, x[2]), bicycle = false))
+        assertNull(WalkRouter.route(g, LatLng(y0 + 0.012, x[0]), LatLng(y0, x[2]), bicycle = false))
+    }
+
+    /** 표준노드링크에 도로가 없는 섬: 도로중심선 길을 시속 30km 자동차 경로로 */
+    @Test fun plainDrive_keepsTheLineAndSaysSo() {
+        val r = WalkRouter.route(grid(), LatLng(y0, x[0]), LatLng(y1, x[2]), bicycle = true)!!
+        val d = com.eunho.tagohub.data.CarRouter.plainDrive(r)
+        assertTrue(d.plain)
+        assertEquals(r.points, d.points)
+        assertEquals(r.meters * 3.6 / 30, d.durationSeconds.toDouble(), 1.0)
+        assertTrue(d.guides.first().isStart && d.guides.last().isDestination)
+        assertEquals(r.meters, d.guides.sumOf { it.distanceFromPrev })
+    }
+
     @Test fun route_turnsAtCrossings() {
         val a = LatLng(y0 + 0.0001, x[0]); val b = LatLng(y1, x[2] - 0.0001)
         val r = WalkRouter.route(grid(), a, b, bicycle = false)
@@ -105,8 +136,8 @@ class WalkRouterTest {
     }
 
     @Test fun route_nullWhenDisconnectedOrFar() {
-        val links = net(tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 to x[2], y1 to 127.306)))
-        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(y1, 127.305), bicycle = false))
+        val links = net(tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 + 0.02 to x[2], y1 + 0.02 to 127.306)))
+        assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(y1 + 0.02, 127.305), bicycle = false))
         assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(36.6, 127.3), bicycle = false))
     }
 

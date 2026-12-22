@@ -2,7 +2,7 @@ package com.eunho.tagohub
 
 import com.eunho.tagohub.data.BusLocation
 import com.eunho.tagohub.data.BusStop
-import com.eunho.tagohub.data.KakaoTransit
+import com.eunho.tagohub.data.TransitPlan
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.Place
 import com.eunho.tagohub.data.PlaceNames
@@ -51,7 +51,7 @@ class TenItemsTest {
         val noPath = plan(50, leg("9000", "시외", false))
         val withPath = plan(60, leg("9000", "시외", true))
         val other = plan(40, leg("7", "간선", false))
-        val out = KakaoTransit.dedupe(listOf(noPath, other, withPath))
+        val out = TransitPlan.dedupe(listOf(noPath, other, withPath))
         assertEquals(2, out.size)
         assertTrue(out[0].legs.single().path != null)   // 같은 노선이면 경로가 나오는 쪽
         assertEquals("7", out[1].legs.single().routeNo)

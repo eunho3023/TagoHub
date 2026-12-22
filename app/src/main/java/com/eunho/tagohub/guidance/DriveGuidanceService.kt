@@ -23,8 +23,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.eunho.tagohub.MainActivity
 import com.eunho.tagohub.R
-import com.eunho.tagohub.data.KakaoDriveRoute
-import com.eunho.tagohub.data.KakaoExtra
+import com.eunho.tagohub.data.DriveRoute
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.NavEngine
 import com.eunho.tagohub.data.NavRoute
@@ -176,7 +175,7 @@ class DriveGuidanceService : Service() {
         DriveGuidance.active.value = true
     }
 
-    private fun install(route: KakaoDriveRoute) {
+    private fun install(route: DriveRoute) {
         val nav = NavRoute.from(route)
         currentNav = nav
         routeVersion++

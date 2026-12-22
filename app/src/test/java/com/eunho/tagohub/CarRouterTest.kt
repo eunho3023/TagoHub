@@ -78,7 +78,6 @@ class CarRouterTest {
         val r = CarRouter.route(graph(), LatLng(ys[0], 127.3005), LatLng(ys[2], 127.3035))
         assertNotNull(r)
         assertTrue(r!!.distanceMeters.toString(), r.distanceMeters in 600..760)
-        assertTrue(r.publicData)
         assertEquals(DriveGuide.TYPE_START, r.guides.first().type)
         assertEquals(DriveGuide.TYPE_DESTINATION, r.guides.last().type)
         assertTrue(Math.abs(r.guides.sumOf { it.distanceFromPrev } - r.distanceMeters) < 5)
@@ -127,7 +126,7 @@ class CarRouterTest {
             L(1, 4, "국도", 80, 3 or f), L(4, 3, "국도", 80, 3 or f),
         ) + extra))))
     }
-    private fun names(r: com.eunho.tagohub.data.KakaoDriveRoute?) = r!!.roads.map { it.name }.filter { it != "마을" }
+    private fun names(r: com.eunho.tagohub.data.DriveRoute?) = r!!.roads.map { it.name }.filter { it != "마을" }
 
     @Test fun noTollAvoidsTollButNotFreeMotorway() {
         val g = tollNet(true)

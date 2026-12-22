@@ -88,7 +88,7 @@ object SearchPageState {
     val open = MutableStateFlow(false)
 }
 
-/** 검색 화면 위쪽 분류 버튼: 카카오 장소 분류 코드 */
+/** 검색 화면 위쪽 분류 버튼: 장소 분류 코드 */
 private data class Category(val label: String, val code: String, val icon: ImageVector)
 
 private val CATEGORIES = listOf(

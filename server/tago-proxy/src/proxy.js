@@ -98,8 +98,6 @@ export function cacheable(status, body) {
 // 도시교통정보센터 utic.go.kr(등록한 IP 에서만 응답해서 Cloudflare 를 거치면 "허용된 IP가 아닙니다")
 export const HOSTS = [
   "apis.data.go.kr",       // 공공데이터포털: TAGO·지자체 버스·공항·코레일 등
-  "dapi.kakao.com",        // 카카오 로컬·길찾기 (REST 키는 Authorization 헤더)
-  "apis-navi.kakaomobility.com", // 카카오모빌리티 길찾기
   "openapi.kric.go.kr",    // 철도공사 지하철
   "swopenapi.seoul.go.kr", // 서울 실시간 지하철 (키가 경로에)
   "t-data.seoul.go.kr",    // 서울 신호등
@@ -112,7 +110,7 @@ export const HOSTS = [
 // 서버 비밀 값으로 둘 수 있는 키 이름 (자리표시 TAGOHUB_<이름>)
 export const KEY_NAMES = [
   "TAGO_SERVICE_KEY", "KLID_BUS_KEY", "KAC_API_KEY", "KRIC_SUBWAY_KEY",
-  "SEOUL_SIGNAL_KEY", "EX_API_KEY", "SEOUL_SUBWAY_KEY", "KAKAO_REST_KEY",
+  "SEOUL_SIGNAL_KEY", "EX_API_KEY", "SEOUL_SUBWAY_KEY",
   "KMA_HUB_KEY", "KEPCO_API_KEY",
 ];
 export const PLACEHOLDER = /TAGOHUB_([A-Z_]+?_KEY)/g;
@@ -133,13 +131,6 @@ export function fillKeys(text, env, encode) {
     if (!v) throw new Error("missing " + name);
     return encode ? encodeKey(v) : v.trim();
   });
-}
-
-/** 다시 쓸 시간: 공공데이터 규칙에 더해, 카카오 장소·주소 검색은 하루, 길찾기는 1분 */
-export function hostTtl(host, path) {
-  if (host === "dapi.kakao.com") return /search|geo/.test(path) ? 86400 : 60;
-  if (host === "apis-navi.kakaomobility.com") return 60;
-  return ttlFor(path);
 }
 
 // ── 웹 버전 (/w/dg/<기관>/<서비스>/<기능>) ─────────────────────────────────────
@@ -327,53 +318,6 @@ export function seoulPositionUrl(line, key) {
 /** 서울 열린데이터광장 역 도착 (JSON, 앞 60건). 키는 주소 안에 들어감 */
 export function seoulArrivalUrl(name, key) {
   return `http://swopenapi.seoul.go.kr/api/subway/${encodeURIComponent(key.trim())}/json/realtimeStationArrival/0/60/${encodeURIComponent(name)}`;
-}
-
-// ── 웹 버전 카카오 (길찾기만: 장소 찾기·주유소는 2026-12-01부터 공공기관 /w/pub 만) ─────────────────────────────────
-const COORD = /^-?\d{1,3}(\.\d{1,17})?$/; // 웹 화면은 Double 그대로(소수 14자리 안팎) 보냄, 묻기 전에 5자리로 자름
-const round5 = (v) => Number(v).toFixed(5);
-
-/**
- * "/w/kakao/transit?sx=&sy=&ex=&ey=" → 대중교통 길찾기,
- * "/w/kakao/walk|bicycle?sx=&sy=&ex=&ey=" → 도보·자전거 (앱 KakaoExtra.ride 와 같은 주소),
- * "/w/kakao/car?sx=&sy=&ex=&ey=&via=경도,위도|…" → 자동차 (카카오모빌리티, 경유지 5곳까지, 앱 KakaoExtra.drive 와 같은 값).
- * 좌표는 소수 5자리로 맞춰(약 1m) 같은 요청끼리 저장을 같이 씀. 허락하지 않으면 null → { url, cacheKey, ttl }
- */
-export function kakaoWebRequest(pathname, search) {
-  const p = new URLSearchParams(search);
-  if (pathname === "/w/kakao/transit") {
-    const v = ["sx", "sy", "ex", "ey"].map((k) => p.get(k));
-    if (v.some((s) => !s || !COORD.test(s))) return null;
-    const [sx, sy, ex, ey] = v.map(round5);
-    const qs = `start_x=${sx}&start_y=${sy}&end_x=${ex}&end_y=${ey}`;
-    return { url: "https://dapi.kakao.com/v2/routing/publictraffic?" + qs, cacheKey: "transit?" + qs, ttl: 300 };
-  }
-  const ride = { "/w/kakao/walk": "walk", "/w/kakao/bicycle": "bicycle" }[pathname];
-  if (ride) {
-    const v = ["sx", "sy", "ex", "ey"].map((k) => p.get(k));
-    if (v.some((s) => !s || !COORD.test(s))) return null;
-    const [sx, sy, ex, ey] = v.map(round5);
-    const qs = `start_x=${sx}&start_y=${sy}&end_x=${ex}&end_y=${ey}`;
-    return { url: `https://dapi.kakao.com/v2/routing/${ride}?` + qs, cacheKey: ride + "?" + qs, ttl: 3600 };
-  }
-  if (pathname === "/w/kakao/car") {
-    const v = ["sx", "sy", "ex", "ey"].map((k) => p.get(k));
-    if (v.some((s) => !s || !COORD.test(s))) return null;
-    const [sx, sy, ex, ey] = v.map(round5);
-    const via = (p.get("via") || "").split("|").filter(Boolean);
-    if (via.length > 5) return null;
-    const vias = [];
-    for (const one of via) {
-      const xy = one.split(",");
-      if (xy.length !== 2 || !xy.every((s) => COORD.test(s))) return null;
-      vias.push(xy.map(round5).join(","));
-    }
-    const qs = `origin=${sx},${sy}&destination=${ex},${ey}${vias.length ? "&waypoints=" + vias.join("%7C") : ""}` +
-      "&priority=RECOMMEND&car_fuel=GASOLINE&car_hipass=false&alternatives=false&road_details=false";
-    // 자동차는 지금 길 막힘이 반영돼 1분만 저장
-    return { url: "https://apis-navi.kakaomobility.com/v1/directions?" + qs, cacheKey: "car?" + qs, ttl: 60 };
-  }
-  return null;
 }
 
 // ── 웹 버전 한국공항공사 (/w/kac/<기능>) ─────────────────────────────────────────

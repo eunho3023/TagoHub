@@ -8,29 +8,10 @@ import android.graphics.Path
 import android.graphics.RectF
 
 /**
- * 카카오맵 라벨용 그림 (기기 픽셀로 그림 → 라벨에서 setApplyDpScale(false)).
+ * 지도 표시용 그림 (기기 픽셀로 그림).
  * 정류장 표지판·역 사각형·노선 정류장 점·차량 원·내 위치·길찾기 표시점.
  */
-/** [kakao]: 카카오 라벨용(premultiplied 아님). 브이월드 지도(osmdroid)는 안드로이드 Canvas 로 그려서 premultiplied 그대로여야 함 */
-class MarkerBitmaps(private val density: Float, private val kakao: Boolean = true) {
-    /**
-     * 카카오맵 2.13.0 부터 비트맵이 premultiplied 가 아니어야 알파(투명) 영역이 제대로 적용된다 (공식 변경 내역).
-     * Canvas 로는 premultiplied 비트맵에만 그릴 수 있어서, 다 그린 뒤 픽셀(getPixels 는 premultiply 를 푼 값)을
-     * premultiplied=false 비트맵으로 옮긴다.
-     */
-    private fun forKakao(b: Bitmap): Bitmap {
-        if (!kakao) return b
-        val w = b.width
-        val h = b.height
-        val px = IntArray(w * h)
-        b.getPixels(px, 0, w, 0, 0, w, h)
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        out.isPremultiplied = false
-        out.setPixels(px, 0, w, 0, 0, w, h)
-        b.recycle()
-        return out
-    }
-
+class MarkerBitmaps(private val density: Float) {
     private fun px(dp: Float) = dp * density
     private fun bmp(wDp: Float, hDp: Float) =
         Bitmap.createBitmap(maxOf(1, px(wDp).toInt()), maxOf(1, px(hDp).toInt()), Bitmap.Config.ARGB_8888)
@@ -51,7 +32,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.color = if (highlight) Color.WHITE else ring
         stroke.strokeWidth = px(if (highlight) 3f else 2.5f)
         c.drawRect(cx - r, cy - r, cx + r, cy + r, stroke)
-        return forKakao(b)
+        return b
     }
 
     /** 노선 위 정류장 점: 흰 원 + 노선색 테두리 (선택한 정류장은 크게 채움). anchor (0.5, 0.5) */
@@ -65,7 +46,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.color = if (focus) Color.WHITE else color
         stroke.strokeWidth = px(2f)
         c.drawCircle(cx, cx, px(rDp), stroke)
-        return forKakao(b)
+        return b
     }
 
     /** 버스·열차: 색 원 + 흰 테두리 + 가운데 글자(없으면 흰 점). anchor (0.5, 0.5) */
@@ -91,7 +72,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
             }
             c.drawText(glyph, cx, cx - (t.ascent() + t.descent()) / 2, t)
         }
-        return forKakao(b)
+        return b
     }
 
     /**
@@ -169,7 +150,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
             c.drawRoundRect(pill, capH / 2f, capH / 2f, stroke)
             c.drawText(capText, cx, cy + capH / 2f - (cap.ascent() + cap.descent()) / 2f, cap)
         }
-        return forKakao(b)
+        return b
     }
 
     /**
@@ -211,7 +192,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         val ly = bottom - px(h * 0.2f)
         c.drawCircle(left + px(w * 0.3f), ly, px(if (selected) 2.2f else 1.8f), fill)
         c.drawCircle(right - px(w * 0.3f), ly, px(if (selected) 2.2f else 1.8f), fill)
-        return forKakao(b)
+        return b
     }
 
     /** 내 위치: 파란 원 + 흰 테두리 */
@@ -224,7 +205,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.color = Color.WHITE
         stroke.strokeWidth = px(2.5f)
         c.drawCircle(cx, cx, px(8f), stroke)
-        return forKakao(b)
+        return b
     }
 
     /**
@@ -312,7 +293,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
                 c.drawCircle(cx, cy - px(h / 2) + px(21f), px(4.5f), stroke)
             }
         }
-        return forKakao(b)
+        return b
     }
 
     /** 내 위치 방향: 위(북쪽)를 향한 반투명 파란 부채꼴. 아래쪽 가운데가 내 위치 (anchor 0.5, 1). 라벨을 돌리면 방향이 바뀜 */
@@ -331,7 +312,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         )
         c.drawArc(oval, -90f - sweep / 2, sweep, true, fill)
         fill.shader = null
-        return forKakao(b)
+        return b
     }
 
     /** 꾹 누른 곳 핀: 빨간 물방울 + 흰 점. anchor (0.5, 1) */
@@ -352,7 +333,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         c.drawCircle(cx, top + r, r, fill)
         fill.color = Color.WHITE
         c.drawCircle(cx, top + r, r * 0.42f, fill)
-        return forKakao(b)
+        return b
     }
 
     /** 길찾기 표시점 (출발·환승·도착) */
@@ -365,7 +346,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.color = Color.WHITE
         stroke.strokeWidth = px(2.5f)
         c.drawCircle(cx, cx, px(7f), stroke)
-        return forKakao(b)
+        return b
     }
 
     /**
@@ -387,7 +368,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.strokeCap = Paint.Cap.ROUND
         stroke.strokeJoin = Paint.Join.ROUND
         c.drawPath(p, stroke)
-        return forKakao(b)
+        return b
     }
 
     private val ink = Color.rgb(34, 34, 34)
@@ -406,7 +387,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.strokeWidth = px(0.8f)
         c.drawCircle(cx, cx, r, stroke)
         draw(c, cx, cx, r)
-        return forKakao(b)
+        return b
     }
 
     /** CCTV: 흰 원 + 검은 카메라. anchor (0.5, 0.5) */
@@ -452,7 +433,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
             fill.color = Color.WHITE
             c.drawRoundRect(RectF(cx - px(4.2f), top + px(hDp - 7f), cx + px(4.2f), top + px(hDp - 3f)), px(1.2f), px(1.2f), fill)
         }
-        return forKakao(b)
+        return b
     }
 
     /** 돌발·주의: 노란(색) 삼각형 + 검은 느낌표. anchor (0.5, 0.5) */
@@ -479,7 +460,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         fill.color = ink
         c.drawRoundRect(RectF(cx - px(1.1f), cy - s * 0.38f, cx + px(1.1f), cy + s * 0.22f), px(1f), px(1f), fill)
         c.drawCircle(cx, cy + s * 0.5f, px(1.25f), fill)
-        return forKakao(b)
+        return b
     }
 
     /** 그 밖의 정보: 흰 원 + 색 글자. anchor (0.5, 0.5) */
@@ -543,7 +524,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
             lineTo(ax - px(2.5f), ay + px(5f))
         }
         c.drawPath(chev, stroke)
-        return forKakao(b)
+        return b
     }
 
     /** 지도 노선 이름표: 노선 색 알약에 흰 글씨(버스 번호·호선)와 흰 테두리 */
@@ -567,7 +548,7 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         stroke.strokeWidth = px(2f)
         c.drawRoundRect(rect, px(11f), px(11f), stroke)
         c.drawText(shown, rect.left + padH, rect.centerY() - (text.ascent() + text.descent()) / 2, text)
-        return forKakao(b)
+        return b
     }
 
     /** 걷기 점선용 점 (RouteLinePattern) */
@@ -576,6 +557,6 @@ class MarkerBitmaps(private val density: Float, private val kakao: Boolean = tru
         val c = Canvas(b)
         fill.color = color
         c.drawCircle(3f, 3f, 2.6f, fill)
-        return forKakao(b)
+        return b
     }
 }

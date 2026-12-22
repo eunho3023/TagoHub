@@ -26,10 +26,6 @@ SEOUL_SUBWAY_KEY=서울_실시간지하철_인증키
 # 서울 교통빅데이터 플랫폼(T Data) 실시간 교차로 신호 인증키 (v2xSignalPhaseTimingFusionCurrentInfo). 없으면 서울 실시간 신호는 지도에 안 나옴
 SEOUL_SIGNAL_KEY=서울_교차로신호_인증키
 
-# 카카오 개발자 사이트
-KAKAO_NATIVE_KEY=카카오_네이티브_앱_키
-KAKAO_REST_KEY=카카오_REST_API_키
-
 # CCTV 영상 중계 서버 (tools/cctv_proxy.py). 둘 다 비우면 원래 영상 주소로 직접 재생
 CCTV_PROXY_URL=
 CCTV_PROXY_KEY=

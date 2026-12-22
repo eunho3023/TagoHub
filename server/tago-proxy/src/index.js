@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, hostTtl, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kakaoWebRequest, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -199,7 +199,7 @@ async function web(request, url, env, ctx) {
     if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
   }
   // 노선 모양: 정류장 목록(전주 버스·TAGO = 공공데이터포털)은 국내 중계로 (바로 물으면 자주 20초 매달려 처음 여는 노선이 45~60초 걸렸음, 2026-11-24).
-  // 카카오 길찾기 등 다른 곳은 그대로 한 번만
+  // 다른 곳은 그대로 한 번만
   if (url.pathname.startsWith("/w/shape/")) return handleShape(request, url, env, ctx, (u, i) => (/^https:\/\/apis\.data\.go\.kr\//.test(String(u)) ? upstreamFetch(u, i || {}, env) : fetch(u, i)));
   // 정류장 지난 운행 기록 (정류장 시간표, src/log.js)
   if (url.pathname === "/w/log/stop") return handleWebLog(url, env);
@@ -218,7 +218,6 @@ async function web(request, url, env, ctx) {
   // 서울시 교통정보(TOPIS): 실시간 도로 소통·돌발·교통량 (src/seoultraffic.js)
   if (url.pathname.startsWith("/w/topis/")) return handleSeoulTraffic(url, env, ctx);
   if (url.pathname.startsWith("/w/seoul/")) return seoulWeb(request, url, env, ctx);
-  if (url.pathname.startsWith("/w/kakao/")) return kakaoWeb(request, url, env, ctx);
   // AI 장소 검색 (src/aisearch.js): 말을 Cloudflare Workers AI 가 검색어로 바꾸고 공공 장소 검색으로 찾음. 주소마다 분당 제한
   if (url.pathname === "/w/ai/place") {
     const ip = request.headers.get("CF-Connecting-IP") || "unknown";
@@ -379,7 +378,7 @@ async function relay(request, url, env, ctx) {
   // 저장 이름은 자리표시가 든 그대로 (진짜 키가 저장 이름에 들어가지 않게)
   const key = new Request(`https://cache.tagohub/${t.scheme}/${t.host}${t.path}${url.search}`);
   const auth = request.headers.get("Authorization");
-  // 카카오 Authorization 헤더도 자리표시만 들어 있어서 모든 사용자가 같음 → 같은 요청이면 저장한 것을 나눠 줘도 됨
+  // Authorization 헤더도 자리표시만 들어 있어서 모든 사용자가 같음 → 같은 요청이면 저장한 것을 나눠 줘도 됨
   const cache = caches.default;
   const hit = await cache.match(key);
   if (hit) {
@@ -404,7 +403,7 @@ async function relay(request, url, env, ctx) {
   if (env.DB && isQuotaBody(text)) ctx.waitUntil(noteQuota(env, target, text));
   const out = { "Content-Type": upstream.headers.get("Content-Type") || "application/octet-stream", "X-Cache": "MISS", "X-Tries": upstream.headers.get("X-Tries") || "1", "X-Via": upstream.headers.get("X-Via") || "direct", ...(upstream.headers.get("X-Relay-Why") ? { "X-Relay-Why": upstream.headers.get("X-Relay-Why") } : {}) };
   if (upstream.status === 200 && cacheable(200, text)) {
-    const ttl = hostTtl(t.host, t.path);
+    const ttl = ttlFor(t.path);
     const stored = new Response(body, { status: 200, headers: { ...out, "Cache-Control": `public, max-age=${ttl}` } });
     ctx.waitUntil(cache.put(key, stored.clone()));
     ctx.waitUntil(putLast(cache, key.url, body, out, ttl));
@@ -412,7 +411,7 @@ async function relay(request, url, env, ctx) {
     return stored;
   }
   // 기관이 안 됨(중계가 꺼져 바로 묻다 막힘·한도 초과 등): 지난 자료가 있으면 그것
-  const last = await getLast(cache, key.url, hostTtl(t.host, t.path));
+  const last = await getLast(cache, key.url, ttlFor(t.path));
   if (last) return last;
   return new Response(body, { status: upstream.status, headers: out });
 }
@@ -576,15 +575,6 @@ async function seoulWeb(request, url, env, ctx) {
   if (!r) return new Response("not allowed", { status: 404, headers: WEB_HEADERS });
   return cachedJson(request, env, ctx, "https://cache.tagohub/seoul/arrival/" + encodeURIComponent(r.name),
     env.SEOUL_SUBWAY_KEY ? seoulArrivalUrl(r.name, env.SEOUL_SUBWAY_KEY) : null, r.ttl, (b) => /"code"\s*:\s*"INFO-(000|200)"/.test(b));
-}
-
-/** 웹 버전 카카오 장소 찾기·대중교통 길찾기 (proxy.js kakaoWebRequest). REST 키는 Authorization 헤더로 */
-async function kakaoWeb(request, url, env, ctx) {
-  const r = kakaoWebRequest(url.pathname, url.search);
-  if (!r) return new Response("not allowed", { status: 404, headers: WEB_HEADERS });
-  const key = (env.KAKAO_REST_KEY || "").trim();
-  return cachedJson(request, env, ctx, "https://cache.tagohub/kakao/" + r.cacheKey, key ? r.url : null, r.ttl,
-    (b) => /"(documents|routes|status)"\s*:/.test(b), { Authorization: "KakaoAK " + key });
 }
 
 /** 웹 CCTV 재생 직전 새 영상 주소 (proxy.js cctvFreshRequest): 국내 중계로 국가교통정보센터에 물어 {url} 을 5분 저장 */

@@ -9,7 +9,7 @@
 대구 파일에는 노선별로 어느 도로를 지나는지가 없어 인천처럼 잇지 못함. 대신
   1) 표준노드링크 도로 중 대구 버스 도로와 겹치지 않는 것은 3배 멀게 쳐서 버스가 다니는 도로를 먼저 고르고 (골목으로 새지 않게)
   2) 앱 노선 정류장 차례대로 두 정류장 사이를 그 도로망의 가장 짧은 길로 잇되, 직선의 1.4배+80m(못 찾으면 1.8배+150m) 보다 길거나 많이 벗어나면 버림
-  3) 정류장 사이 90% 이상을 도로로 이었고 정류장이 모두 선 가까이 있는 노선만 저장 (나머지는 지금처럼 카카오 모양)
+  3) 정류장 사이 90% 이상을 도로로 이었고 정류장이 모두 선 가까이 있는 노선만 저장 (나머지는 build_fix_shapes 의 선)
 결과: app/src/main/assets/bus_route_shapes_dg.tsv (줄 모양은 인천 파일과 같음, 첫 칸이 앱 id DGB…)
 """
 import argparse
@@ -142,7 +142,7 @@ def main(argv=None):
             continue
         tried += 1
         line, share, gap = route_line(stops, roads)
-        # 직선으로 남은 조각이 길면(공원·단지를 가로지름) 쓰지 않음 → 카카오 모양
+        # 직선으로 남은 조각이 길면(공원·단지를 가로지름) 쓰지 않음
         if share >= MATCHED_SHARE and gap <= ic.MAX_GAP_M and ic.fits(line, stops, 40, 0.95):
             ok[rid] = line
     pathlib.Path(a.out).write_text("".join(ic.tsv_line(rid, pts) + "\n" for rid, pts in sorted(ok.items())), encoding="utf-8")

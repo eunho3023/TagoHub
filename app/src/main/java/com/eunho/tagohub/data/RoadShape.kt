@@ -445,7 +445,7 @@ object Shapes {
 
     /**
      * 곧은 길 펴기 (웹 roadline.js straighten 과 같은 규칙): 곧은 큰길에서 옆으로 잠깐 빠졌다 같은 방향으로 돌아오는 꺾임·떨림을 곧게
-     * (카카오 길이 큰길 옆 정류장·차로 바꾸기 때문에 3~16m 틀어졌다 돌아오는 것, 전주 104 거마평로 등).
+     * (길이 큰길 옆 정류장·차로 바꾸기 때문에 3~16m 틀어졌다 돌아오는 것, 전주 104 거마평로 등).
      * i → j: 들어온 방향(30m 앞)·나가는 방향(30m 뒤)·i→j 방향이 모두 8도 안, 곧은 거리 30~300m, 길을 따라 잰 거리가 1.15배 안, [bumpOnly].
      * 그대로: 굽은 길·교차로, 회전교차로(같은 쪽으로 이어서 100도 넘게), 터미널·차고지·종점·회차 정류장 곁, 노선 처음·끝
      */
@@ -713,7 +713,7 @@ object Shapes {
     }
 
     /**
-     * 노선 모양에서 두 정류장 사이 구간만 잘라내기 (카카오 경로를 못 받은 구간을 지역 공식 모양으로 채울 때).
+     * 노선 모양에서 두 정류장 사이 구간만 잘라내기 (지역 공식 모양이 일부만 맞을 때).
      * 두 정류장이 모양 곁(maxM 안)에 있고 순서가 맞아야 함. 아니면 null.
      */
     fun slice(shape: List<LatLng>, from: LatLng, to: LatLng, maxM: Double = 80.0): List<LatLng>? {
@@ -774,7 +774,7 @@ object Shapes {
         return stops.count { s -> project(path, s).second <= maxM }.toDouble() / stops.size
     }
 
-    /** 이 선이 정류장들 곁(maxM 안)을 모두 지나는지 — 카카오 경로가 이 노선 길이 맞는지 확인 */
+    /** 이 선이 정류장들 곁(maxM 안)을 모두 지나는지 — 받은 경로가 이 노선 길이 맞는지 확인 */
     fun passesStops(path: List<LatLng>, stops: List<LatLng>, maxM: Double): Boolean {
         if (path.size < 2) return false
         return stops.all { s -> project(path, s).second <= maxM }

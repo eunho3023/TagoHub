@@ -1,0 +1,98 @@
+package com.eunho.tagohub.data
+
+/**
+ * 대중교통 길찾기 결과의 꼴 ([TransitRouter] 가 공공 자료로 만든 경로 → 화면의 [TripPlan]).
+ * 단계 종류는 BUS · SUBWAY · WALKING, 거리 m, 시간 초.
+ */
+object TransitPlan {
+    data class Vehicle(val name: String, val type: String?)
+    data class Step(
+        val type: String, val guidance: String?, val distance: Int, val time: Int, val stops: List<String>, val vehicles: List<Vehicle>, val points: List<LatLng>,
+        /** 정류장 TAGO ID 차례, 노선 TAGO ID, 기다림 어림(초) */
+        val stopIds: List<String> = emptyList(), val routeId: String? = null, val waitSec: Int? = null,
+    )
+    data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>)
+
+    /** 앱 길찾기 결과로. 버스·지하철 단계 = 구간, 걷기 단계 = 출발·환승·도착 걷기 (실제 경로 포함) */
+    fun toPlan(r: Route, source: String): TripPlan? {
+        val rides = r.steps.filter { it.type == "BUS" || it.type == "SUBWAY" }
+        if (rides.isEmpty()) return null
+        val legs = rides.map { s ->
+            val sub = s.type == "SUBWAY"
+            val no = s.vehicles.firstOrNull()?.name ?: s.guidance ?: if (sub) "지하철" else "버스"
+            val board = s.stops.firstOrNull() ?: ""
+            val alight = s.stops.lastOrNull() ?: ""
+            TripLeg(
+                routeId = "$ID_PREFIX${if (sub) "SUB" else "BUS"}:$no",
+                routeNo = no,
+                boardStopId = "$ID_PREFIX$board",
+                boardName = board,
+                alightStopId = "$ID_PREFIX$alight",
+                alightName = alight,
+                fromSeq = 0, toSeq = 0,
+                stops = (s.stops.size - 1).coerceAtLeast(0),
+                meters = s.distance.toDouble(),
+                rideSec = s.time,
+                subway = sub,
+                boardLat = s.points.firstOrNull()?.lat, boardLng = s.points.firstOrNull()?.lng,
+                alightLat = s.points.lastOrNull()?.lat, alightLng = s.points.lastOrNull()?.lng,
+                path = s.points.takeIf { it.size >= 2 },
+                vehicleType = s.vehicles.firstOrNull()?.type,
+                alternatives = s.vehicles.drop(1).map { it.name },
+                liveStopId = s.stopIds.firstOrNull(),
+                liveRouteId = s.routeId?.takeIf { it.isNotEmpty() },
+            )
+        }
+        val firstRide = r.steps.indexOfFirst { it.type != "WALKING" }
+        val lastRide = r.steps.indexOfLast { it.type != "WALKING" }
+        val walk = r.steps.withIndex().filter { it.value.type == "WALKING" }
+        val first = legs.first()
+        val last = legs.last()
+        return TripPlan(
+            origin = BusStop("", first.boardStopId, first.boardName, null, first.boardLat, first.boardLng),
+            dest = BusStop("", last.alightStopId, last.alightName, null, last.alightLat, last.alightLng),
+            walkStartM = walk.filter { it.index < firstRide }.sumOf { it.value.distance }.toDouble(),
+            walkEndM = walk.filter { it.index > lastRide }.sumOf { it.value.distance }.toDouble(),
+            legs = legs,
+            transferWalkM = walk.filter { it.index in (firstRide + 1) until lastRide }.sumOf { it.value.distance }.toDouble(),
+            fixedMinutes = (r.totalTime + 59) / 60,
+            source = source,
+            fare = r.fare,
+            walkPaths = walk.map { it.value.points }.filter { it.size >= 2 },
+            estWaitSec = rides.first().waitSec,
+        )
+    }
+
+    /**
+     * 같은 노선(버스 번호·지하철 노선)을 같은 순서로 타는 경로가 여러 개면 하나만 남긴다.
+     * 지도에 경로가 그려지는(모든 구간에 좌표가 있는) 것을 먼저, 그다음 빠른 것. 순서는 처음 나온 자리를 유지.
+     */
+    fun dedupe(plans: List<TripPlan>): List<TripPlan> {
+        fun key(p: TripPlan) = p.legs.joinToString(">") { (if (it.subway) "S:" else "B:") + it.routeNo }
+        val best = plans.groupBy(::key).mapValues { (_, same) ->
+            same.sortedWith(compareBy({ p -> if (p.legs.all { it.path != null }) 0 else 1 }, { it.minutes })).first()
+        }
+        return plans.map(::key).distinct().mapNotNull { best[it] }
+    }
+
+    /** 결과 코드를 사용자 문구로 (경로가 없을 때) */
+    fun message(status: String): String? = when (status) {
+        "EQUAL_POINTS" -> "출발지와 도착지가 같습니다."
+        "STARTNODES_NULL" -> "출발지 근처에 대중교통이 없습니다."
+        "ENDNODES_NULL" -> "도착지 근처에 대중교통이 없습니다."
+        "NO_RESULTS" -> "대중교통 경로를 찾지 못했습니다."
+        "FAR" -> "너무 멀어서 대중교통 경로를 찾지 못했습니다."
+        "NO_DATA", "ERROR" -> "길찾기 자료를 받지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요."
+        else -> null
+    }
+
+    /** 길찾기 구간의 임시 ID 앞말 (TAGO 노선·정류장 ID 와 구분) */
+    const val ID_PREFIX = "PLAN:"
+    fun isPlanned(id: String?) = id?.startsWith(ID_PREFIX) == true
+
+    /** 노선 번호 비교용: 공백·"번" 제거 */
+    fun sameRouteNo(a: String?, b: String?): Boolean {
+        fun n(s: String?) = s.orEmpty().replace(" ", "").removeSuffix("번")
+        return n(a).isNotEmpty() && n(a) == n(b)
+    }
+}

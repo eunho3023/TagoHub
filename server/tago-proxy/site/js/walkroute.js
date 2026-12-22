@@ -7,6 +7,7 @@ export const SPEED = { walk: 4000 / 3600, bicycle: 15000 / 3600 };   // m/초 (�
 export const MAX_M = { walk: 20000, bicycle: 50000 };                  // 직선거리가 이보다 멀면 찾지 않음
 const NARROW_COST = { walk: 1.0, bicycle: 1.3 };
 const SNAP_M = 300;                                                    // 출발·도착에서 이만큼 안의 길에 붙임
+const SNAP_FAR_M = 1000;                                               // 그 안에 이어지는 길이 없으면 여기까지 (섬 선착장·넓은 부지)
 const KX = 88000, KY = 111000;                                         // 위경도 1° ≈ m (한국 위도)
 
 export const dist = (a, b) => Math.hypot((a[0] - b[0]) * KY, (a[1] - b[1]) * KX);
@@ -31,8 +32,8 @@ export function decodeTile(buf, ty, tx) {
 }
 
 /** 출발·도착 사이 띠(양옆 max(1km, 거리 15%)) 에 걸치는 칸 [[ty, tx]…] */
-export function tilesFor(a, b) {
-  const d = dist(a, b), margin = Math.max(1000, d * 0.15);
+export function tilesFor(a, b, wide = 1) {
+  const d = dist(a, b), margin = Math.max(1000, d * 0.15) * wide;
   const half = Math.hypot(0.025 * KY, 0.025 * KX);
   const y0 = Math.floor((Math.min(a[0], b[0]) - margin / KY) * 20), y1 = Math.floor((Math.max(a[0], b[0]) + margin / KY) * 20);
   const x0 = Math.floor((Math.min(a[1], b[1]) - margin / KX) * 20), x1 = Math.floor((Math.max(a[1], b[1]) + margin / KX) * 20);
@@ -54,20 +55,36 @@ function proj(p, a, b) {
 const segDist = (p, a, b) => proj(p, a, b).d;
 const lineLen = (pts) => { let s = 0; for (let i = 1; i < pts.length; i++) s += dist(pts[i - 1], pts[i]); return s; };
 
-function snap(links, p) {
-  let best = null;
+/**
+ * p 에서 maxM 안의 길을 이어진 길 묶음마다 가장 가까운 것 하나씩 → Map(묶음 → { li, i, d, at }).
+ * 가장 가까운 길 하나만 보면, 바깥과 이어지지 않은 광장·주차장 안 짧은 길에 붙어 길을 못 찾았음 (서울시청·원주시청, 2026-12-22)
+ */
+function snaps(links, p, comp, maxM) {
+  const best = new Map(), padY = maxM / KY + 0.0003, padX = maxM / KX + 0.0006;
   for (let li = 0; li < links.length; li++) {
     const pts = links[li].pts;
     for (let i = 0; i + 1 < pts.length; i++) {
-      // 빠른 거르기: 조각 상자가 SNAP_M 밖이면 건너뜀
+      // 빠른 거르기: 조각 상자가 maxM 밖이면 건너뜀
       const a = pts[i], b = pts[i + 1];
-      if (Math.min(a[0], b[0]) - p[0] > 0.003 || p[0] - Math.max(a[0], b[0]) > 0.003 ||
-          Math.min(a[1], b[1]) - p[1] > 0.004 || p[1] - Math.max(a[1], b[1]) > 0.004) continue;
+      if (Math.min(a[0], b[0]) - p[0] > padY || p[0] - Math.max(a[0], b[0]) > padY ||
+          Math.min(a[1], b[1]) - p[1] > padX || p[1] - Math.max(a[1], b[1]) > padX) continue;
       const r = proj(p, a, b);
-      if (r.d <= SNAP_M && (!best || r.d < best.d)) best = { li, i, d: r.d, at: r.at };
+      if (r.d > maxM) continue;
+      const c = comp(li), old = best.get(c);
+      if (!old || r.d < old.d) best.set(c, { li, i, d: r.d, at: r.at });
     }
   }
   return best;
+}
+/** 출발·도착을 서로 이어진 길에 붙임: 두 거리의 합이 가장 짧은 묶음 → [출발, 도착] 또는 null */
+function snapPair(links, a, b, comp) {
+  for (const r of [SNAP_M, SNAP_FAR_M]) {
+    const sa = snaps(links, a, comp, r), sb = snaps(links, b, comp, r);
+    let best = null;
+    for (const [c, x] of sa) { const y = sb.get(c); if (y && (!best || x.d + y.d < best[0].d + best[1].d)) best = [x, y]; }
+    if (best) return best;
+  }
+  return null;
 }
 
 /** 이진 힙 (값이 작은 것부터) */
@@ -100,8 +117,6 @@ export class Heap {
  * 길 끝점이 교차점: 같은 좌표면 같은 점. 출발·도착은 가장 가까운 길 조각에 붙여 그 길 양 끝으로 이음
  */
 export function route(links, a, b, mode = "walk") {
-  const sa = snap(links, a), sb = snap(links, b);
-  if (!sa || !sb) return null;
   const narrow = NARROW_COST[mode] || 1;
   const ids = new Map(), at = [];
   const node = (p) => { const key = Math.round(p[0] * 1e5) * 2e7 + Math.round(p[1] * 1e5); let n = ids.get(key); if (n === undefined) { n = at.length; ids.set(key, n); at.push(p); } return n; };
@@ -111,12 +126,19 @@ export function route(links, a, b, mode = "walk") {
     out[u].push({ from: u, to: v, cost: len * f, len, pts, back });
   };
   const lf = (l) => (l.flag & 1 ? narrow : 1);
-  links.forEach((l) => {
+  // 이어진 길 묶음 (합집합 찾기): 점마다 대표 점
+  const up = [], root = (n) => { while (up[n] !== n) { up[n] = up[up[n]]; n = up[n]; } return n; }, first = new Array(links.length);
+  links.forEach((l, li) => {
     const u = node(l.pts[0]), v = node(l.pts[l.pts.length - 1]);
+    while (up.length < at.length) up.push(up.length);
+    up[root(u)] = root(v); first[li] = u;
     const len = lineLen(l.pts);
     edge(u, v, l.pts, lf(l), false, len);
     edge(v, u, l.pts, lf(l), true, len);
   });
+  const pair = snapPair(links, a, b, (li) => root(first[li]));
+  if (!pair) return null;
+  const [sa, sb] = pair;
   const S = at.length, T = S + 1;
   at.push(sa.at, sb.at);
   while (out.length <= T) out.push([]);
@@ -165,22 +187,29 @@ export function route(links, a, b, mode = "walk") {
   return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]) };
 }
 
+let lost = 0;              // 인터넷이 끊기거나 서버 오류로 못 받은 칸 수 (없는 칸 404 는 아님)
 const tiles = new Map();   // "ty_tx" → Promise<길 목록>
 function loadTile(ty, tx, base) {
   const key = `${ty}_${tx}`;
   if (!tiles.has(key)) {
-    tiles.set(key, fetch(`${base}data/walk/${key}.bin`).then((r) => (r.ok ? r.arrayBuffer() : null))
+    tiles.set(key, fetch(`${base}data/walk/${key}.bin`).then((r) => { if (r.status >= 500) throw new Error("HTTP " + r.status); return r.ok ? r.arrayBuffer() : null; })
       .then((buf) => (buf ? decodeTile(buf, ty, tx) : []))
-      .catch(() => { tiles.delete(key); return []; }));
+      .catch(() => { tiles.delete(key); lost++; return []; }));
     if (tiles.size > 200) tiles.delete(tiles.keys().next().value);
   }
   return tiles.get(key);
 }
 
-/** a, b [위도, 경도], mode "walk"|"bicycle" → { pts, m, sec } 또는 null (멀거나 길을 못 찾음) */
+/** a, b [위도, 경도], mode "walk"|"bicycle" → { pts, m, sec } 또는 null (멀거나 길을 못 찾음). 도로망을 못 받아 못 찾은 것이면 오류 */
 export async function findRide(a, b, mode = "walk", base = "") {
   if (dist(a, b) > MAX_M[mode]) return null;
-  const parts = await Promise.all(tilesFor(a, b).map(([ty, tx]) => loadTile(ty, tx, base)));
-  const links = parts.flat();
-  return links.length ? route(links, a, b, mode) : null;
+  const before = lost;
+  // 띠 안에서 이어지지 않으면(산·강을 멀리 돌아가는 길, 곡성 → 옥과) 띠를 세 배로 넓혀 한 번 더
+  for (const wide of [1, 3]) {
+    const links = (await Promise.all(tilesFor(a, b, wide).map(([ty, tx]) => loadTile(ty, tx, base)))).flat();
+    const r = links.length ? route(links, a, b, mode) : null;
+    if (r) return r;
+  }
+  if (lost > before) throw new Error("도로망을 받지 못함");
+  return null;
 }

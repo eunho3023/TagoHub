@@ -1051,7 +1051,7 @@ export function routeScreen(root, p, ctx) {
     timers.push(() => { traffic?.destroy(); traffic = null; layerCard?.remove(); layerCard = null; });
     drawList(); drawMap();
     // 저장해 둔 모양이 있으면 바로 그리고, 서버에서 다른 모양이 오면 바꿔 그림.
-    // 못 받으면(서버가 카카오 길찾기로 아직 못 만듦 → 정류장을 곧게 이음) 30초·1분 30초·3분 뒤 다시
+    // 못 받으면(서버가 도로 길을 아직 못 만듦 → 정류장을 곧게 이음) 30초·1분 30초·3분 뒤 다시
     const gotShape = (s) => {
       if (!alive) return;
       shapeMissing = !(s && s.length >= 2);

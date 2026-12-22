@@ -84,10 +84,19 @@ test("자전거는 좁은 길을 조금 돌아서라도 피함", () => {
   assert.ok(bike.m > walk.m);
 });
 
-test("이어지지 않은 길이나 300m 넘게 떨어진 곳은 못 찾음", () => {
-  const links = decodeTile(encodeTile([{ pts: [[Y0, X[0]], [Y0, X[1]]] }, { pts: [[Y1, X[2]], [Y1, 127.306]] }], 730, 2546), 730, 2546);
-  assert.equal(route(links, [Y0, X[0]], [Y1, 127.305], "walk"), null);
+test("이어지지 않은 길이나 1km 넘게 떨어진 곳은 못 찾음", () => {
+  const links = decodeTile(encodeTile([{ pts: [[Y0, X[0]], [Y0, X[1]]] }, { pts: [[Y1 + 0.02, X[2]], [Y1 + 0.02, 127.306]] }], 730, 2546), 730, 2546);
+  assert.equal(route(links, [Y0, X[0]], [Y1 + 0.02, 127.305], "walk"), null);
   assert.equal(route(links, [Y0, X[0]], [36.6, 127.3], "walk"), null);
+});
+
+test("가장 가까운 길이 외딴 길이면 이어지는 다른 길에 붙임, 300m 안에 없으면 1km 까지", () => {
+  // 도착점 바로 옆(약 10m)에 아무 데도 안 이어진 짧은 길, 100m 북쪽에 출발과 이어진 길
+  const links = decodeTile(encodeTile([{ pts: [[Y0, X[0]], [Y0, X[1]]] }, { pts: [[Y0 - 0.0010, X[1]], [Y0 - 0.0010, X[1] + 0.0003]] }], 730, 2546), 730, 2546);
+  const near = route(links, [Y0, X[0]], [Y0 - 0.0009, X[1]], "walk");
+  assert.ok(near && Math.abs(near.pts.at(-1)[0] - Y0) < 1e-6);
+  const far = route(links, [Y0, X[0]], [Y0 + 0.006, X[1]], "walk");   // 약 670m
+  assert.ok(far && far.gaps.length);
 });
 
 test("받을 칸: 출발·도착 둘레 띠만", () => {

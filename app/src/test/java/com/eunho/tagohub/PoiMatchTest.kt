@@ -91,7 +91,7 @@ class PoiMatchTest {
         assertEquals(null, index.matchPoi("샘플역", 37.02, 127.0))
     }
 
-    /** 카카오 정류장 아이콘 "삼례터미널": 이름이 똑같은 정류장이 60m 안에 있으면 그 정류장 (터미널 건물 "삼례공용터미널"은 아님) */
+    /** 지도 정류장 아이콘 "삼례터미널": 이름이 똑같은 정류장이 60m 안에 있으면 그 정류장 (터미널 건물 "삼례공용터미널"은 아님) */
     @Test
     fun terminalNamedStopIcon() {
         val stops = listOf("삼례터미널" to (35.909923 to 127.074904), "삼례공용 앞" to (35.9100 to 127.0750))

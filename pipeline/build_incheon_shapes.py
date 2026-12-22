@@ -12,7 +12,7 @@
 교차로 사이를 실제 도로 모양(MOCT_LINK.shp)으로 그림 ([Roads], 번호가 달라 자리로 맞춤). 없으면 교차로·정류소 사이 직선
 결과: app/src/main/assets/bus_route_shapes_ic.tsv
   줄: 앱 노선 id(ICB+노선아이디) \\t 첫 점(위도,경도) \\t 이어지는 점들의 변화량(1e-5도, 위도 경도 쌍) — 앱 RouteShapes.parse 와 같음
-자료는 1년에 몇 번 바뀜: 노선이 바뀌면 앱·웹·서버가 정류장과 맞는지 보고 안 맞으면 쓰지 않음 (카카오 모양으로)
+자료는 1년에 몇 번 바뀜: 노선이 바뀌면 앱·웹·서버가 정류장과 맞는지 보고 안 맞으면 쓰지 않음
 """
 import argparse
 import csv
@@ -371,7 +371,7 @@ def node_coords(rows):
 
 
 # 도로 모양을 못 찾아 직선으로 남은 조각 중 도로 밖(공원·아파트 단지)을 지나는 길이가 이보다 길면 그 노선은 쓰지 않음
-# (2026-12-01: 1번이 가정동 공원·아파트를 300m 넘게 가로질렀음 → 카카오 모양으로 둠). 곧은 도로 위 직선은 괜찮음
+# (2026-12-01: 1번이 가정동 공원·아파트를 300m 넘게 가로질렀음 → 뺌). 곧은 도로 위 직선은 괜찮음
 MAX_GAP_M = 60.0
 
 
@@ -507,7 +507,7 @@ def main(argv=None):
         print(f"도로 모양을 찾은 링크 {got}개 / {len(roads.cache)}개 (나머지는 교차로 사이 직선)")
     ok = {rid: pts for rid, pts in lines.items() if fits(pts, stops.get(rid, [])) and gaps.get(rid, 0.0) <= MAX_GAP_M}
     if roads:
-        print(f"도로 밖을 {MAX_GAP_M:.0f}m 넘게 가로지르는 직선이 있는 노선 {sum(1 for v in gaps.values() if v > MAX_GAP_M)}개는 뺌 (카카오 모양으로)")
+        print(f"도로 밖을 {MAX_GAP_M:.0f}m 넘게 가로지르는 직선이 있는 노선 {sum(1 for v in gaps.values() if v > MAX_GAP_M)}개는 뺌")
     pathlib.Path(a.out).write_text("".join(tsv_line(rid, pts) + "\n" for rid, pts in sorted(ok.items())), encoding="utf-8")
     print(f"인천 노선 길: 노드 {len(coords)}개, 앱 인천 노선 {len(routes)}개 중 링크 있음 {len(lines)}개, "
           f"정류장과 맞음 {len(ok)}개 → {a.out}")

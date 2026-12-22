@@ -2,7 +2,7 @@
 // - 장소 이름 검색: 브이월드(국토교통부) 검색. 띄어 쓴 검색어를 못 찾으면 붙여서·나눠서 브이월드에 다시 (2026-12-01부터 카카오 예비 없음)
 // - 주소 → 좌표, 좌표 → 주소·법정동: 브이월드 검색·지오코더
 // - 주유소: 오피넷(한국석유공사) 반경 검색 (좌표가 KATEC 이라 바꿔서 주고받음)
-// - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 반경 검색 (2026-11-24부터, 은행은 상가정보에 없어 카카오)
+// - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 반경 검색 (2026-11-24부터, 은행은 상가정보에 없어 브이월드 장소로, 2026-12-22)
 // 결과는 웹·앱이 같이 쓰는 모양으로 정리해 돌려주고 Cloudflare 임시 저장에 둠. 요청한 사람은 함께 저장하지 않음
 
 import { encodeKey } from "./proxy.js";
@@ -545,6 +545,14 @@ export function pubRequest(pathname, search) {
       // store2: 업종이 잘못 적힌 가게를 거르기 전에 저장한 답을 쓰지 않게
       cacheKey: `store3?cat=${p.get("cat")}&lat=${la}&lng=${lo}${max !== STORE_MAX ? "&n=" + max : ""}`, ttl: 86400,
       async run(env, get) {
+        if (cat.bank) {
+          const bbox = boxAround(+la, +lo, 1.5);
+          const got = await Promise.all(BANK_QUERIES.map((query) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "100", page: "1", query, type: "place", bbox }, env.VWORLD_KEY)).catch(() => null)));
+          // 하나라도 못 받았으면(브이월드 점검·중계 끊김) 모자란 목록을 하루 저장하지 않게 짧게
+          const bad = got.filter((b) => !b || vwError(b)).length;
+          if (bad === got.length) throw new Error("vworld");
+          return { places: vworldBanks(got.filter(Boolean), +la, +lo).slice(0, max), ...(bad ? { short: 60 } : {}) };
+        }
         // 가까운 반경부터 넓혀 가며 15곳 넘게 나오면 멈춤 (도심 음식점은 300m 에도 수백 곳이라 한 번에 넓게 물으면 1,000개 안에 가까운 곳이 빠짐)
         let stores = [];
         for (const r of STORE_RADII) {
@@ -723,7 +731,7 @@ export function sdscBuilding(body) {
 }
 
 /**
- * 앱 분류 단추(카카오 분류 코드) → 상가정보 업종 (2023 상권업종분류). 은행(BK9)·지하철역(SW8)은 상가정보에 없음
+ * 앱 분류 단추 코드 → 상가정보 업종 (2023 상권업종분류). 은행(BK9)은 상가정보에 없어 브이월드 장소([vworldBanks]), 지하철역(SW8)은 앱 역 자료
  * keep: 받은 것 중 남길 소분류 코드 (병원: 병원·의원만, 산후조리원 같은 기타 보건 빼고)
  */
 // 상가정보에 업종이 잘못 적힌 가게 (2026-11-24: 미용실 "철수파마"가 카페로 나옴): 이름이 다른 업종이면 뺌
@@ -735,7 +743,51 @@ export const STORE_CATS = {
   FD6: { q: { indsLclsCd: "I2" }, keep: /^I2(?!12|1101|1102)/, bad: NOT_SHOP },
   PM9: { q: { indsSclsCd: "G21501" }, need: /약국|약방/ },       // 약국 (이름에 약국·약방이 있는 것만)
   HP8: { q: { indsLclsCd: "Q1" }, keep: /^Q10[12]/ },  // 병원·의원
+  BK9: { bank: true },                                  // 은행
 };
+
+// ── 은행 (브이월드 장소, 2026-12-22 카카오 대신) ──
+/** 브이월드에 물을 말: 이름·분류에 이 말이 든 곳이 나옴. 지역 농·축협과 새마을금고·신협은 "은행"으로 안 나와서 따로 */
+export const BANK_QUERIES = ["은행", "농협", "새마을금고", "신협", "iM뱅크"];
+const BANK_CAT = /(은행|뱅크|새마을금고|신협|신용협동조합)$/;
+const BANK_NAME = /(은행|뱅크|농협|축협|수협|새마을금고|신협|신용협동조합)/;
+const BRANCH = /(지점|본점|지소|출장소|영업부|금융센터|신협|새마을금고|\(출\))$/;
+const NOT_BANK = /(입구|출구|주차장|자판기|ATM|365|박물관|전시관|어린이집|하나로|마트|주유소|대리점|생명|보험|손해|공제|창고|자재|농기계|경제사업|장례|요양|한국은행|수출입은행|혈액은행|현금)/i;
+const BANK_BRANDS = [["국민은행", "KB국민은행"], ["신한은행", "신한은행"], ["우리은행", "우리은행"], ["하나은행", "하나은행"], ["외환은행", "하나은행"], ["농협은행", "NH농협은행"],
+  ["기업은행", "IBK기업은행"], ["산업은행", "KDB산업은행"], ["제일은행", "SC제일은행"], ["스탠다드차타드", "SC제일은행"], ["씨티은행", "한국씨티은행"], ["수협은행", "Sh수협은행"],
+  ["전북은행", "전북은행"], ["광주은행", "광주은행"], ["부산은행", "BNK부산은행"], ["경남은행", "BNK경남은행"], ["제주은행", "제주은행"], ["대구은행", "iM뱅크"], ["아이엠뱅크", "iM뱅크"], ["iM뱅크", "iM뱅크"],
+  ["새마을금고", "새마을금고"], ["신협", "신협"], ["신용협동조합", "신협"], ["축협", "축협"], ["농협", "농협"], ["수협", "수협"]];
+const brandOf = (t) => (BANK_BRANDS.find(([k]) => t.toLowerCase().includes(k.toLowerCase())) || [])[1] || null;
+
+/**
+ * 브이월드 장소 답들 → 가까운 순 은행 [{name, address, lat, lng, category, dist}].
+ * 같은 지점이 "전주지점"·"KB국민은행 전주종합금융센터"·"○○빌딩/KB국민은행…지점" 처럼 여러 줄이라, 같은 은행이 80m 안이면 이름이 가장 온전한 하나만
+ */
+export function vworldBanks(bodies, lat, lng, maxM = 1500) {
+  const all = [];
+  for (const it of bodies.flatMap(vwItems)) {
+    const la = num(it.point && it.point.y), lo = num(it.point && it.point.x);
+    const title = String(it.title || "").split("/").pop().trim();
+    if (la == null || lo == null || !title || NOT_BANK.test(title)) continue;
+    const cat = String(it.category || "").split(">").map((s) => s.trim()).filter(Boolean).pop() || "";
+    if (cat === "한국은행") continue;
+    const isBank = BANK_CAT.test(cat);
+    // 분류가 은행이거나, 건물·기관 자료인데 이름이 "○○농협 ○○지점" 꼴인 것
+    const gov = cat === "공공기관" && /^(중소기업은행|한국산업은행)/.test(title);
+    if (!isBank && !gov && !(/근린생활시설|업무시설|금융/.test(String(it.category || "")) && BANK_NAME.test(title) && BRANCH.test(title))) continue;
+    const brand = brandOf(title) || brandOf(cat) || (isBank ? cat : null);
+    if (!brand) continue;
+    let name = title.replace(/^중소기업은행\s*/, "IBK기업은행 ").replace(/^한국산업은행\s*/, "KDB산업은행 ").trim();
+    if (!brandOf(name) && !(brand === "은행" && name.includes("은행"))) name = `${brand} ${name}`;
+    const d = meters(lat, lng, la, lo), a = it.address || {};
+    if (d > maxM) continue;
+    all.push({ brand, q: (isBank ? 0 : 2) + (brandOf(title) ? 0 : 1), name, address: a.road || a.parcel || null, lat: la, lng: lo, category: "은행", dist: Math.round(d) });
+  }
+  all.sort((x, y) => x.q - y.q || x.dist - y.dist);
+  const out = [];
+  for (const p of all) if (!out.some((o) => o.brand === p.brand && meters(o.lat, o.lng, p.lat, p.lng) < 80)) out.push(p);
+  return out.sort((x, y) => x.dist - y.dist).map(({ brand, q, ...p }) => p);
+}
 const STORE_RADII = [300, 800, 1500], STORE_MAX = 15;
 
 /** 같은 가게인지 볼 이름 (상가정보에 'GS25서귀 광장점'·'지에스25서귀 광장점' 처럼 같은 가게가 두 번 있음) */

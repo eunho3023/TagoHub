@@ -11,13 +11,13 @@ import kotlin.math.cos
 import kotlin.math.hypot
 
 /**
- * 공공기관 위치 자료 (타볼까 서버 /w/pub/..., server/tago-proxy/src/pubgeo.js): 카카오 대신
- * - 장소 이름 검색: 브이월드(국토교통부), 못 찾으면 서버가 카카오로 한 번 더
+ * 공공기관 위치 자료 (타볼까 서버 /w/pub/..., server/tago-proxy/src/pubgeo.js)
+ * - 장소 이름 검색: 브이월드(국토교통부)
  * - 주소 → 좌표, 좌표 → 주소·법정동: 브이월드
  * - 주변 주유소: 오피넷(한국석유공사), 주변 주차장: 앱 주차장 자료(공공데이터)
- * - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 (2026-11-24부터, [STORE_CODES]. 은행은 상가정보에 없어 카카오)
+ * - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 (2026-11-24부터, [STORE_CODES]. 은행은 상가정보에 없어 서버가 브이월드 장소로)
  * 검색어·좌표를 받는 곳이 바뀌어 개인정보 처리방침을 고쳐 [FROM_MS](2026-11-23 0시, 한국 시간)부터 씀 (처음 11-30 에서 앞당김).
- * 서버 주소가 없거나 실패하면 null → 부르는 쪽이 예전처럼 카카오로.
+ * 서버 주소가 없거나 실패하면 null.
  */
 object PublicGeo {
     /** 2026-11-23T00:00:00+09:00 (웹 site/js/core.js PUB_FROM 과 같은 때) */
@@ -171,8 +171,8 @@ object PublicGeo {
         return parseBldgs(root).also { bldgsMemo["$la,$lo"] = it }
     }
 
-    /** 상가정보로 찾는 분류 단추 (카카오 분류 코드): 편의점·카페·음식점·약국·병원 */
-    val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8")
+    /** 상가정보로 찾는 분류 단추 (은행은 서버가 브이월드 장소로): 편의점·카페·음식점·약국·병원·은행 */
+    val STORE_CODES = setOf("CS2", "CE7", "FD6", "PM9", "HP8", "BK9")
 
     /** 주변 상가 1.5km 안 가까운 45곳 (분류 단추 목록, 웹과 같음. null: 서버에 못 물음) */
     suspend fun stores(code: String, lat: Double, lng: Double): List<Place2>? =

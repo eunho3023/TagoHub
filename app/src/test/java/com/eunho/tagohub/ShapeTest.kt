@@ -152,9 +152,9 @@ class ShapeTest {
         assertEquals("종로3가", p2?.norm)
     }
 
-    /** 지도 종류 = 카카오맵의 기본·위성 (브이월드 백지도·야간지도는 없앰) */
+    /** 지도 종류 = 기본·위성 (브이월드 백지도·야간지도는 없앰) */
     @Test
-    fun baseMaps_kakaoOnly() {
+    fun baseMaps_normalAndSatellite() {
         assertEquals(listOf("기본지도", "위성지도"), BaseMap.entries.map { it.label })
     }
 

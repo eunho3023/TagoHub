@@ -32,13 +32,9 @@ def test_replace_keeps_other_kinds_and_drops_old_bumps():
 def test_geocode_pick_keeps_only_results_in_the_right_district():
     import geocode_bumps as gb
 
-    docs = [
-        {"y": "35.1", "x": "129.0", "address_name": "부산 서구 강남초등6길 2"},
-        {"y": "37.5", "x": "126.95", "road_address": {"address_name": "서울 동작구 강남초등6길 2"}},
-    ]
-    assert gb.pick(docs, "서울특별시 동작구") == (37.5, 126.95)
-    assert gb.pick(docs[:1], "서울특별시 동작구") is None
-    assert gb.pick([], "서울특별시 동작구") is None
+    assert gb.pick((37.5, 126.95, "서울특별시 동작구 강남초등6길 2 (상도동)"), "서울특별시 동작구") == (37.5, 126.95)
+    assert gb.pick((35.1, 129.0, "부산광역시 서구 강남초등6길 2"), "서울특별시 동작구") is None
+    assert gb.pick(None, "서울특별시 동작구") is None
 
 
 if __name__ == "__main__":

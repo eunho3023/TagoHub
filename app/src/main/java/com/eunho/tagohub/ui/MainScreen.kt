@@ -84,7 +84,7 @@ fun MainScreen() {
     var showHistory by rememberSaveable { mutableStateOf(false) }
     var askExit by rememberSaveable { mutableStateOf(false) }
     val mapVm = viewModel<MapViewModel>(key = "transitMap")
-    // 지도 화면(카카오맵 시작·타일·GPS)은 홈이 곧 지도라 바로 만들고, 그 뒤로는 계속 유지(상태·위치 보존).
+    // 지도 화면(지도 시작·타일·GPS)은 홈이 곧 지도라 바로 만들고, 그 뒤로는 계속 유지(상태·위치 보존).
     val guiding by com.eunho.tagohub.guidance.DriveGuidance.active.collectAsStateWithLifecycle()
     val freeDriving by com.eunho.tagohub.guidance.FreeDriveSession.active.collectAsStateWithLifecycle()
     var mapStarted by rememberSaveable { mutableStateOf(false) }

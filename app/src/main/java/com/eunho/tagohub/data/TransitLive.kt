@@ -19,7 +19,7 @@ object TransitLive {
     /** 도착 한 줄이 이 구간 노선인지: 노선 ID 가 같거나 번호가 같음 */
     fun matches(a: BusArrival, leg: TripLeg): Boolean =
         (leg.liveRouteId != null && a.routeId.isNotEmpty() && bare(a.routeId) == bare(leg.liveRouteId)) ||
-            KakaoTransit.sameRouteNo(a.routeNo, leg.routeNo)
+            TransitPlan.sameRouteNo(a.routeNo, leg.routeNo)
 
     /** 실시간으로 고칠 수 있는 경로인지 (공공 자료, 첫 구간이 버스, 아직 안 고침) */
     fun eligible(p: TripPlan): Boolean {
