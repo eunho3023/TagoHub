@@ -559,7 +559,7 @@ export function trafficLayer(onChange) {
     if (!L("exflow") || !townKeys.length || MapView.zoom() < TOWNFLOW_ZOOM) return [];
     const fresh = (k) => { const p = townParent(k), v = townNow.get(p); return v && flowFresh(v.t, townGot.get(p)) ? v : null; };
     const side = flowSide(MapView.zoom(), 2);
-    const key = townKeys.map((k) => k + ":" + ((fresh(k) || {}).t || "") + ":" + ((townShapes.get(k) || []).length)).join(",") + "|" + side;
+    const key = townKeys.map((k) => k + ":" + ((fresh(k) || {}).t || (fresh(k) ? 1 : "")) + ":" + ((townShapes.get(k) || []).length)).join(",") + "|" + side;
     if (key !== townKey) {
       townKey = key;
       const all = { s: -90, n: 90, w: -180, e: 180 };
