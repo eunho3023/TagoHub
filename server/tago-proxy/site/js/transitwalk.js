@@ -30,28 +30,86 @@ export function addWalks(steps, from, to) {
   if (prevType !== "WALKING" && out.length && meters(at, end) >= 30) out.push(walkStep(at, end, `${atName}에서 내려 ${to.name || "도착지"}까지`));
   return out;
 }
+/** 정류장이 선에서 이보다 멀면 (m) 그 자리를 지나지 않는 것으로 봄 */
+const CUT_M = 150;
+/** 가운데 정류장이 선에서 벗어나도 되는 비율 (정류장만 옮겼거나 모양이 조금 옛것) */
+const CUT_MISS = 0.15;
 /**
- * 노선 전체 선(line)에서 탄 정류장~내린 정류장 부분만 (stops = 탄 구간 정류장 좌표 차례). 정류장이 선에서 150m 넘게 떨어지면 null.
- * 내린 정류장은 탄 자리 뒤에서 찾음 (돌아오는 노선이 같은 길을 지나도 방향이 맞게)
+ * 노선 전체 선(line)에서 탄 정류장~내린 정류장 부분만 (stops = 탄 구간 정류장 좌표 차례). 두 끝이 선에서 150m 넘게 떨어지면 null.
+ * 꺾이는 점이 아니라 선 자체와의 거리로 봄: 곧은 길은 점이 수백 m 마다 하나라, 점하고만 재면 바로 옆 정류장도 멀다고 버려
+ * 정류장끼리 직선으로 이어졌음 (2026-12-22 전주 버스). 같은 길을 두 번 지나는 노선은 정류장마다 가까운 자리를 모두 두고,
+ * 차례가 맞으면서 선을 따라간 길이가 정류장 사이 거리와 비슷한 쪽을 고름
  */
 export function cutAlong(line, stops) {
   if (!line || line.length < 2 || !stops || stops.length < 2) return null;
-  const near = (p, from) => {
-    let bi = -1, bd = Infinity;
-    for (let i = from; i < line.length; i++) { const d = meters(p, line[i]); if (d < bd) { bd = d; bi = i; } }
-    return [bi, bd];
+  const at = [0];
+  for (let i = 1; i < line.length; i++) at.push(at[i - 1] + meters(line[i - 1], line[i]));
+  // 정류장마다 선 위 가까운 자리들 [선을 따라 잰 거리, 정류장에서 거리]: 150m 안에 들어왔다 나갈 때마다 가장 가까운 곳 하나
+  const spots = (p) => {
+    const out = [];
+    let best = null;
+    const ky = 111000, kx = ky * Math.cos((p[0] * Math.PI) / 180);
+    for (let i = 0; i + 1 < line.length; i++) {
+      const ax = (line[i][1] - p[1]) * kx, ay = (line[i][0] - p[0]) * ky;
+      const dx = (line[i + 1][1] - line[i][1]) * kx, dy = (line[i + 1][0] - line[i][0]) * ky, l = dx * dx + dy * dy;
+      const t = l ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy), m = at[i] + (at[i + 1] - at[i]) * t;
+      if (d > CUT_M) { if (best) out.push(best); best = null; continue; }
+      // 되돌아 나오는 길: 150m 안에 있는 채로 100m 넘게 더 가서 다시 가까워지면 다른 자리
+      if (best && m - best[0] > 100 && d < CUT_M / 3) { out.push(best); best = [m, d]; }
+      else if (!best || d < best[1]) best = [m, d];
+    }
+    if (best) out.push(best);
+    return out;
   };
-  const [i, di] = near(stops[0], 0);
-  if (i < 0 || di > 150) return null;
-  // 가운데 정류장들을 차례로 따라가며 내린 정류장 자리를 찾음 (같은 길을 두 번 지나는 노선)
-  let at = i;
-  for (const p of stops.slice(1)) {
-    const [j, dj] = near(p, at);
-    if (j < 0 || dj > 150) return null;
-    at = j;
+  const all = stops.map(spots), last = stops.length - 1;
+  if (!all[0].length || !all[last].length) return null;
+  const use = stops.map((p, i) => i).filter((i) => all[i].length);
+  if (stops.length - use.length > Math.max(0, Math.floor((stops.length - 2) * CUT_MISS))) return null;
+  // 앞 정류장 자리에서 이어 온 값이 가장 작은 것 (정류장에서 떨어진 거리 + 돌아간 만큼)
+  let row = all[0].map(([m, d]) => ({ m, c: d, from: m }));
+  for (let k = 1; k < use.length; k++) {
+    const gap = meters(stops[use[k - 1]], stops[use[k]]);
+    row = all[use[k]].map(([m, d]) => {
+      let b = null;
+      for (const r of row) {
+        if (m <= r.m) continue;
+        const c = r.c + d + Math.abs(m - r.m - gap) * 0.3;
+        if (!b || c < b.c) b = { m, c, from: r.from };
+      }
+      return b;
+    }).filter(Boolean);
+    if (!row.length) return null;
   }
-  if (at <= i) return null;
-  return [stops[0], ...line.slice(i, at + 1), stops[stops.length - 1]];
+  const end = row.reduce((a, b) => (b.c < a.c ? b : a));
+  const point = (m) => {
+    let i = 1;
+    while (i < line.length - 1 && at[i] < m) i++;
+    const t = at[i] > at[i - 1] ? (m - at[i - 1]) / (at[i] - at[i - 1]) : 0;
+    return [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t];
+  };
+  return [stops[0], point(end.from), ...line.filter((_, i) => at[i] > end.from && at[i] < end.m), point(end.m), stops[last]];
+}
+
+/**
+ * 길찾기 화면에 그릴 버스 구간: 통째로 잘리면 그대로, 노선 모양이 실제 노선보다 짧거나 일부가 다르면
+ * 맞는 부분만 모양을 따라가고 나머지는 정류장끼리 이음. 모양 곁 정류장이 절반이 안 되면 다른 길로 보고 null
+ */
+export function rideLine(line, stops) {
+  const whole = cutAlong(line, stops);
+  if (whole || !line || line.length < 2 || !stops || stops.length < 3) return whole;
+  const out = [stops[0]];
+  let i = 0, good = 0;
+  while (i < stops.length - 1) {
+    // i 에서 시작해 잘리는 가장 긴 부분 (두 배씩 늘려 보고 안 되면 줄임)
+    let best = null, n = 0;
+    for (let step = stops.length - 1 - i; step >= 1; step = Math.floor(step / 2)) {
+      const c = cutAlong(line, stops.slice(i, i + n + step + 1));
+      if (c) { best = c; n += step; if (i + n >= stops.length - 1) break; }
+    }
+    if (best) { out.push(...best.slice(1)); good += n; i += n; } else { out.push(stops[++i]); }
+  }
+  return good * 2 >= stops.length - 1 ? out : null;
 }
 
 /** 고른 경로의 걷기 단계를 실제 길(공공 도로중심선)로 (못 찾으면 직선 그대로) */

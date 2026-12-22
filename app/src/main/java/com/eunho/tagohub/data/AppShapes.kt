@@ -32,6 +32,25 @@ object AppShapes {
         }
     }
 
+    /**
+     * 길찾기 버스 구간에 쓰는 노선 전체 선 (웹 busdata.js shape 와 같은 차례): 손으로 고친 것 → 폰에 저장된 것 → 서버 자료 조각 → 서버 /w/shape.
+     * 못 받으면 null
+     */
+    suspend fun ride(routeId: String, no: String): List<LatLng>? {
+        MapEdits.busShape(routeId)?.let { return it }
+        withContext(Dispatchers.IO) { StaticCache.shape(routeId) }?.takeIf { it.size >= 2 }?.let { return it }
+        publicShape(routeId)?.let { return it }
+        val base = DataProxy.current?.url?.trimEnd('/') ?: return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val u = "$base/w/shape/${TagoIds.legacy(routeId)}?v=12&no=${java.net.URLEncoder.encode(no, "UTF-8")}"
+                client.newCall(Request.Builder().url(u).build()).execute().use { r ->
+                    if (!r.isSuccessful) null else JSONObject(r.body.string()).optString("poly").takeIf { it.isNotEmpty() }?.let { Polyline.decode(it, 5) }
+                }
+            }.getOrNull()?.takeIf { it.size >= 2 }
+        }
+    }
+
     /** 이 폰이 만든 모양을 서버에 올림 (이미 있으면 서버가 그대로 둠). 실패해도 그만 */
     suspend fun upload(routeId: String, pts: List<LatLng>) {
         if (pts.size < 2) return

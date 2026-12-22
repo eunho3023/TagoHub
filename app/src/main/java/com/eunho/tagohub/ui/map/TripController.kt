@@ -630,7 +630,8 @@ class TripController(
 
     /** 목록에서 경로를 미리 봄: 지도에 그리기만 하고 상세·실시간 도착은 열지 않음 */
     fun preview(p: TripPlan) {
-        scope.launch { draw(p) }
+        drawJob?.cancel()
+        drawJob = scope.launch { draw(p) }
     }
 
     fun select(p: TripPlan?) {
@@ -642,7 +643,8 @@ class TripController(
             canvas()?.setTrip(emptyList(), emptyList())
             return
         }
-        scope.launch { draw(p) }
+        drawJob?.cancel()
+        drawJob = scope.launch { draw(p) }
         // 첫 버스·환승 버스 실시간 도착 (패널이 열려 있는 동안 20초마다)
         liveJob = scope.launch {
             while (true) {
@@ -706,6 +708,8 @@ class TripController(
         return same.ifEmpty { listOfNotNull(all.firstOrNull()?.first) }
     }
 
+    private var drawJob: kotlinx.coroutines.Job? = null
+
     private suspend fun draw(p: TripPlan) {
         val c = canvas() ?: return
         val db = StopDb.peek()
@@ -718,9 +722,18 @@ class TripController(
         val ds = LatLng(p.dest.lat ?: 0.0, p.dest.lng ?: 0.0)
         p.walkPaths?.let { walks ->
             // 카카오 길찾기: 걷는 길도 실제 경로, 구간 선도 그대로
-            walks.forEach { w -> segs += TripSegment(w, WALK, true); all += w }
+            // 공공 자료 길찾기는 버스는 정류장끼리, 걷기는 두 점만 이은 선 → 먼저 그대로 보여 주고, 도로를 따라가는 선을 받아 바꿈 (웹 busShapes·walkSteps)
+            val pub = p.source?.startsWith(com.eunho.tagohub.data.TransitRouter.SOURCE) == true
+            if (pub) {
+                c.setTrip(walks.map { TripSegment(it, WALK, true) } + p.legs.mapIndexedNotNull { i, l -> l.path?.let { TripSegment(it, LEG_COLORS[i % LEG_COLORS.size], false) } }, emptyList())
+                c.fitTo(walks.flatten() + p.legs.flatMap { it.path.orEmpty() })
+            }
+            walks.forEach { w ->
+                val line = if (pub && w.size == 2) walkLine(w[0], w[1]) else w
+                segs += TripSegment(line, WALK, true); all += line
+            }
             p.legs.forEachIndexed { i, leg ->
-                val path = legPath(leg, db)
+                val path = (if (pub) busRoad(leg) else null) ?: legPath(leg, db)
                 segs += TripSegment(path, LEG_COLORS[i % LEG_COLORS.size], false)
                 all += path
                 nameTag(leg, path, i)?.let { marks += it }
@@ -777,6 +790,14 @@ class TripController(
         com.eunho.tagohub.data.WalkRouter.find(a, b, bicycle = false)?.let { return it.full }
         if (!com.eunho.tagohub.data.KakaoExtra.available) return listOf(a, b)
         return com.eunho.tagohub.data.KakaoExtra.walk(a, b) ?: listOf(a, b)
+    }
+
+    /** 공공 자료 길찾기의 버스 구간을 노선 도로 모양에서 잘라 (못 받거나 정류장과 안 맞으면 null) */
+    private suspend fun busRoad(leg: TripLeg): List<LatLng>? {
+        val id = leg.liveRouteId ?: return null
+        val stops = leg.path?.takeIf { !leg.subway && it.size >= 2 } ?: return null
+        val line = kotlinx.coroutines.withTimeoutOrNull(8000) { com.eunho.tagohub.data.AppShapes.ride(id, leg.routeNo) } ?: return null
+        return withContext(Dispatchers.Default) { Shapes.rideLine(line, stops) }
     }
 
     /** 버스 구간 선: 전주시 노선 모양을 탄 정류장~내린 정류장 사이만 잘라서. 실패하면 정류장끼리 직선 */
