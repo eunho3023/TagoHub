@@ -162,6 +162,8 @@ data class TripLeg(
     /** 공공 자료 길찾기(TransitRouter): 타는 정류장·노선의 TAGO ID (실시간 도착을 바로 찾음) */
     val liveStopId: String? = null,
     val liveRouteId: String? = null,
+    /** 경로검색이 준 타고 가는 시간(초). 모르면 0 → 거리로 어림 */
+    val rideSec: Int = 0,
 ) {
     /** 시외·고속버스 구간 (카카오 노선 종류에 '시외'·'고속'). 아니면 시내버스 */
     val intercity: Boolean get() = !subway && vehicleType?.let { "시외" in it || "고속" in it } == true
@@ -213,7 +215,7 @@ object TripPlanner {
     const val MAX_LEG_STOPS = 70
 
     fun rideMinutes(l: TripLeg): Double =
-        if (l.meters > 0) l.meters / BUS_M_PER_MIN + l.stops * DWELL_MIN_PER_STOP else l.stops * MIN_PER_STOP
+        if (l.rideSec > 0) l.rideSec / 60.0 else if (l.meters > 0) l.meters / BUS_M_PER_MIN + l.stops * DWELL_MIN_PER_STOP else l.stops * MIN_PER_STOP
 
     /** 노선에서 순번 fromOrd → toOrd 사이 예상 소요(분). 좌표가 없으면 정류장당 평균 */
     fun minutesBetween(line: Line?, fromOrd: Int, toOrd: Int): Double {

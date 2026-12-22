@@ -2523,7 +2523,7 @@ private fun PlannerPanel(vm: MapViewModel) {
     PanelSurface {
         PanelHeader(
             title = if (selected != null) "경로 상세" else "길찾기",
-            subtitle = note ?: "카카오 대중교통 길찾기",
+            subtitle = note ?: "대중교통·자동차·도보·자전거",
             color = ModeColor.Bus,
             onClose = vm::closePanel,
             switchLabel = if (selected != null) "목록" else null,

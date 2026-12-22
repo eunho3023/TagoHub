@@ -640,6 +640,7 @@ class TripController(
         boardStops.clear()
         live.value = null
         if (p == null) {
+            drawJob?.cancel()
             canvas()?.setTrip(emptyList(), emptyList())
             return
         }
