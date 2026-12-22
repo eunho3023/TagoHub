@@ -62,14 +62,17 @@ object SavedPlaceCodec {
 
 /** 휴대폰 안에 저장 (로그인 없이). 즐겨찾기와 같은 설정 파일을 씀 */
 class HomeWorkStore(private val prefs: SharedPreferences) {
-    private val _state = MutableStateFlow(
-        HomeWork(
-            SavedPlaceCodec.decode(prefs.getString(KEY_HOME, null)),
-            SavedPlaceCodec.decode(prefs.getString(KEY_WORK, null)),
-            SavedPlaceCodec.decode(prefs.getString(KEY_SCHOOL, null)),
-        ),
+    private fun read() = HomeWork(
+        SavedPlaceCodec.decode(prefs.getString(KEY_HOME, null)),
+        SavedPlaceCodec.decode(prefs.getString(KEY_WORK, null)),
+        SavedPlaceCodec.decode(prefs.getString(KEY_SCHOOL, null)),
     )
+
+    private val _state = MutableStateFlow(read())
     val state: StateFlow<HomeWork> = _state
+
+    /** 저장값을 다시 읽음 (다른 기기에서 바꾼 것을 받았을 때, [CloudSync.applied]) */
+    fun reload() { _state.value = read() }
 
     fun set(kind: SavedKind, place: SavedPlace?) {
         _state.value = _state.value.with(kind, place)

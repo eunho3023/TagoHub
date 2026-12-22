@@ -486,6 +486,7 @@ textarea:focus { border-color: var(--primary); }
 #panel.homemap .rebtn { top: calc(124px + var(--newsh, 0px)); }
 /* 길찾기: 첫 버스 실시간 도착 (transitlive.js) */
 small.live { color: #1E9E5A; font-weight: 600; }
+.warnline { display: block; color: var(--soon); line-height: 1.45; }
 
 /* 지난 자료 알림 (core.js noteStale): 기관이 안 될 때 서버가 준 지난 자료 */
 .stalebar { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2100; max-width: min(92vw, 420px); padding: 10px 14px; border-radius: 10px; background: var(--text); color: var(--surface); font-size: 14px; line-height: 1.4; box-shadow: var(--shadow); pointer-events: none; }

@@ -10,15 +10,21 @@
 // POST /w/auth/forget   {idToken}                   → {ok, had}                    「내 데이터 삭제」: 이 계정의 아이디·이메일·전화번호 해시를 지움
 //
 // 웹(브라우저)은 Firebase 를 직접 못 부르므로(키가 안드로이드 전용) 이 서버가 대신:
-// POST /w/auth/login     {username, password, web:true} → 위 + {username, dev, idToken, refreshToken}
-// POST /w/auth/signup    {username, password, email, phone} → {username, dev, email, idToken, refreshToken}  (전화번호는 문자 인증 없이)
-// POST /w/auth/refresh   {refreshToken}              → {idToken, refreshToken}      한 시간마다 토큰 새로
+// (로그인은 HttpOnly 쿠키 세션, src/session.js. Firebase 토큰은 브라우저로 보내지 않음. 우리 화면에서 온 요청만)
+// POST /w/auth/login     {username, password, web:true, remember} → 위 + {username, dev} + 쿠키
+// POST /w/auth/signup    {username, password, email, phone, remember} → {username, dev, email} + 쿠키  (전화번호는 문자 인증 없이)
+// POST /w/auth/adopt     {refreshToken, remember}    → {username, dev, email} + 쿠키   예전에 브라우저에 저장한 토큰을 쿠키로 바꿈
+// POST /w/auth/session   {}                          → {username, dev, email, sessions}  이 브라우저의 로그인 상태
+// POST /w/auth/logout    {others:true}?              → {ok}                         이 브라우저(또는 다른 브라우저 모두) 로그아웃
+// POST /w/auth/sync      {} | {fields, rev, at}      → {fields, at, rev} | {ok}     즐겨찾기 연동 (src/usersync.js)
 // POST /w/auth/resetmail {username, email}           → {ok}                         아이디·이메일이 맞으면 비밀번호 바꾸는 메일
 //
 // 개발자: 비밀 값 DEV_IDS(쉼표로 아이디들)에 든 아이디. 개발자는 앱에서 내비·지도 고치기를 쓸 수 있음(src/edits.js 도 이 토큰을 받음).
 // 전화번호는 해시만 저장. 로그인 실패는 (아이디, 주소)마다 15분에 10번, 주소 하나 30번, 아이디 하나(여러 주소 합) 100번까지.
 
 import { androidHeaders } from "./report.js";
+import { createSession, readSession, endSession, endAll, countSessions, setCookie, sameOrigin, CLEAR_COOKIE } from "./session.js";
+import { syncGet, syncPut, cleanFields } from "./usersync.js";
 
 const HEAD = { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Cache-Control": "no-store" };
 const USERNAME_RE = /^[a-z0-9_]{4,20}$/;
@@ -34,7 +40,7 @@ const USER_FAIL_MAX = 100;
 const CHECK_MAX = 120;
 const JWKS_URL = "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
 
-const json = (v, status = 200) => new Response(JSON.stringify(v), { status, headers: HEAD });
+const json = (v, status = 200, cookie = null) => new Response(JSON.stringify(v), { status, headers: cookie ? { ...HEAD, "Set-Cookie": cookie } : HEAD });
 
 /** 아이디: 영어 소문자·숫자·밑줄 4~20자 (대문자는 소문자로) */
 export function normUsername(s) {
@@ -73,14 +79,14 @@ export function devIds(env) {
 
 const made = new WeakSet();
 async function ensure(db) {
-  if (made.has(db)) return;
+  if (made.has(db.__raw || db)) return;
   await db.batch([
     db.prepare("CREATE TABLE IF NOT EXISTS accounts (username TEXT PRIMARY KEY, uid TEXT NOT NULL UNIQUE, email TEXT NOT NULL, phone TEXT, phone_ok INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL) WITHOUT ROWID"),
     db.prepare("CREATE INDEX IF NOT EXISTS accounts_email ON accounts (email)"),
     db.prepare("CREATE INDEX IF NOT EXISTS accounts_phone ON accounts (phone)"),
     db.prepare("CREATE TABLE IF NOT EXISTS auth_fail (key TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL) WITHOUT ROWID"),
   ]);
-  made.add(db);
+  made.add(db.__raw || db);
 }
 
 // ── Firebase ID 토큰 확인 (RS256, 구글 공개키) ──
@@ -126,11 +132,11 @@ export async function verifyIdToken(token, env, fetcher = fetch, now = Date.now(
   }
 }
 
-/** 요청의 "Authorization: Bearer <Firebase 토큰>" 이 개발자 계정인지 (src/edits.js) */
+/** 개발자 계정의 요청인지: 앱은 "Authorization: Bearer <Firebase 토큰>", 웹은 로그인 쿠키 (src/edits.js) */
 export async function isDevRequest(request, env, fetcher = fetch) {
+  if (!env.DB) return false;
   const m = /^Bearer\s+(\S+)$/.exec(request.headers.get("Authorization") || "");
-  if (!m || !env.DB) return false;
-  const who = await verifyIdToken(m[1], env, fetcher);
+  const who = m ? await verifyIdToken(m[1], env, fetcher) : await readSession(request, env.DB, (rt) => refreshTokens(rt, env, fetcher));
   if (!who) return false;
   await ensure(env.DB);
   const row = await env.DB.prepare("SELECT username FROM accounts WHERE uid = ?").bind(who.uid).first();
@@ -156,6 +162,20 @@ async function firebase(path, payload, env, fetcher) {
   let j = {};
   try { j = JSON.parse(t); } catch { /* 글자 응답 */ }
   return { ok: r.ok, status: r.status, j, t };
+}
+
+/** 새 토큰 받기 → {idToken, refreshToken}, Firebase 가 거절하면 null(비밀번호를 바꿈·계정을 지움), 답이 없으면 예외 */
+async function refreshTokens(refreshToken, env, fetcher) {
+  const r = await fetcher("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(fbKey(env)), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded", ...androidHeaders(env) },
+    body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(refreshToken),
+  });
+  const t = await r.text();
+  if (r.ok) { const j = JSON.parse(t); return { idToken: j.id_token, refreshToken: j.refresh_token }; }
+  // 우리 설정 문제(키 제한·한도)로 거절된 것을 로그아웃으로 보지 않게, 토큰이 끝났다는 답만
+  if (/TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND|INVALID_REFRESH_TOKEN|MISSING_REFRESH_TOKEN|INVALID_GRANT/i.test(t)) return null;
+  throw new Error("firebase token " + r.status);
 }
 
 /** 비밀번호가 맞으면 Firebase 응답(웹은 토큰을 씀), 틀리면 null */
@@ -195,13 +215,24 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
   let body;
   try {
     const t = await request.text();
-    if (t.length > 8000) return json({ error: "too large" }, 413);
+    if (t.length > (url.pathname.endsWith("/sync") ? 400_000 : 8000)) return json({ error: "too large" }, 413);
     body = JSON.parse(t || "{}");
   } catch { return json({ error: "bad json" }, 400); }
   await ensure(env.DB);
   const db = env.DB;
   const op = url.pathname.slice("/w/auth/".length);
   const now = Math.floor(Date.now() / 1000);
+  // 쿠키를 주고받는 일은 우리 화면에서 온 요청만 (다른 사이트가 몰래 로그인·로그아웃시키지 못하게)
+  const cookieOp = ["signup", "adopt", "session", "logout", "sync"].includes(op) || (op === "login" && !!body.web);
+  if (cookieOp && !sameOrigin(request)) return json({ error: "origin" }, 403);
+  /** 로그인 쿠키를 만들어 답함 */
+  const signedIn = async (row, tokens) => {
+    const keep = body.remember !== false;
+    await endSession(request, db);   // 이 브라우저의 지난 세션은 끝냄
+    const token = await createSession(db, { uid: row.uid, refreshToken: tokens.refreshToken, idToken: tokens.idToken, keep }, now);
+    return json({ email: row.email, username: row.username, dev: devIds(env).has(row.username) }, 200, setCookie(token, keep));
+  };
+  const session = () => readSession(request, db, (rt) => refreshTokens(rt, env, fetcher), now);
 
   if (op === "check") {
     // 아이디 목록을 자동으로 훑지 못하게 주소마다 15분에 CHECK_MAX 번
@@ -241,7 +272,7 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
     if (await failed(db, mine, now) || await failed(db, "loginip:" + ip, now, IP_FAIL_MAX) || await failed(db, "login:" + u, now, USER_FAIL_MAX)) {
       return json({ error: "too many" }, 429);
     }
-    const row = await db.prepare("SELECT email FROM accounts WHERE username = ?").bind(u).first();
+    const row = await db.prepare("SELECT email, uid, username FROM accounts WHERE username = ?").bind(u).first();
     let ok = null;
     if (row) {
       try { ok = await passwordOk(row.email, pw, env, fetcher); } catch { return json({ error: "server" }, 502); }
@@ -254,23 +285,53 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
     }
     await db.prepare("DELETE FROM auth_fail WHERE key = ?").bind(mine).run();
     if (!body.web) return json({ email: row.email });
-    return json({ email: row.email, username: u, dev: devIds(env).has(u), idToken: ok.idToken, refreshToken: ok.refreshToken });
+    return signedIn(row, ok);
   }
 
-  if (op === "refresh") {
+  // 예전 판이 브라우저에 저장해 둔 토큰 → 쿠키 (다시 로그인하지 않아도 되게). 로그인 실패와 같은 한도
+  if (op === "adopt") {
     const rt = String(body.refreshToken || "");
-    if (!rt || rt.length > 2000) return json({ error: "bad token" }, 401);
-    let r;
+    if (!rt || rt.length > 4000) return json({ error: "bad token" }, 401);
+    const ip = "loginip:" + (await ipKey(request));
+    if (await failed(db, ip, now, IP_FAIL_MAX)) return json({ error: "too many" }, 429);
+    let got;
+    try { got = await refreshTokens(rt, env, fetcher); } catch { return json({ error: "server" }, 502); }
+    const who = got && await verifyIdToken(got.idToken, env, fetcher);
+    const row = who && await db.prepare("SELECT uid, email, username FROM accounts WHERE uid = ?").bind(who.uid).first();
+    if (!row) { await noteFail(db, ip, now); return json({ error: "bad token" }, 401); }
+    return signedIn(row, got);
+  }
+
+  if (op === "session") {
+    const s = await session();
+    const row = s && await db.prepare("SELECT username, email FROM accounts WHERE uid = ?").bind(s.uid).first();
+    if (!row) return json({ username: null, dev: false }, 200, CLEAR_COOKIE);
+    // 쿠키 수명도 함께 늘림
+    return json({ username: row.username, email: row.email, dev: devIds(env).has(row.username), sessions: await countSessions(db, s.uid, now) }, 200, setCookie(s.token, s.keep));
+  }
+
+  if (op === "logout") {
+    if (body.others) {
+      const s = await session();
+      if (!s) return json({ error: "bad token" }, 401);
+      await endAll(db, s.uid, s.id);
+      return json({ ok: true });
+    }
+    await endSession(request, db);
+    return json({ ok: true }, 200, CLEAR_COOKIE);
+  }
+
+  if (op === "sync") {
+    const s = await session();
+    if (!s) return json({ error: "bad token" }, 401);
     try {
-      r = await fetcher("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(fbKey(env)), {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded", ...androidHeaders(env) },
-        body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(rt),
-      });
+      const idToken = await s.idToken();
+      if (!idToken) return json({ error: "bad token" }, 401);
+      if (body.fields === undefined) return json(await syncGet(env, s.uid, idToken, fetcher));
+      const fields = cleanFields(body.fields);
+      if (!fields) return json({ error: "bad fields" }, 400);
+      return await syncPut(env, s.uid, idToken, { fields, rev: body.rev || null, at: body.at }, fetcher) ? json({ ok: true }) : json({ error: "changed" }, 409);
     } catch { return json({ error: "server" }, 502); }
-    if (!r.ok) return json({ error: "bad token" }, r.status >= 500 ? 502 : 401);
-    const j = await r.json();
-    return json({ idToken: j.id_token, refreshToken: j.refresh_token });
   }
 
   // 아이디 찾기·비밀번호 확인은 주소(IP)마다 15분에 30번까지 (남의 연락처로 아이디를 훑지 못하게)
@@ -338,7 +399,7 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
       await firebase("delete", { idToken: r.j.idToken }, env, fetcher).catch(() => null);
       return json({ error: "taken" }, 409);
     }
-    return json({ username: u, dev: devIds(env).has(u), email, idToken: r.j.idToken, refreshToken: r.j.refreshToken });
+    return signedIn({ uid: r.j.localId, email, username: u }, r.j);
   }
 
   if (op === "me") {
@@ -352,6 +413,7 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
     const who = await verifyIdToken(body.idToken, env, fetcher);
     if (!who) return json({ error: "bad token" }, 401);
     const r = await db.prepare("DELETE FROM accounts WHERE uid = ?").bind(who.uid).run();
+    await endAll(db, who.uid);
     return json({ ok: true, had: (r.meta?.changes || 0) > 0 });
   }
 

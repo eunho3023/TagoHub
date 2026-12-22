@@ -16,6 +16,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         com.eunho.tagohub.core.AppState.foreground.value = true
+        com.eunho.tagohub.data.CloudSync.resume()
     }
 
     override fun onStop() {
@@ -92,6 +93,16 @@ class MainActivity : ComponentActivity() {
         com.eunho.tagohub.data.RouteHistory.load(applicationContext)
         com.eunho.tagohub.data.VisitLog.load(applicationContext)
         com.eunho.tagohub.data.NightSettings.load(applicationContext)
+        // 다른 기기에서 바꾼 최근 기록·화면 모드 등을 받으면 바로 다시 읽음
+        lifecycleScope.launch {
+            com.eunho.tagohub.data.CloudSync.applied.collect { n ->
+                if (n == 0) return@collect
+                com.eunho.tagohub.ui.theme.ThemeSettings.load(applicationContext)
+                com.eunho.tagohub.data.SearchHistory.load(applicationContext)
+                com.eunho.tagohub.data.RecentItems.load(applicationContext)
+                com.eunho.tagohub.data.RouteHistory.load(applicationContext)
+            }
+        }
         com.eunho.tagohub.data.VehicleSettings.load(applicationContext)
         com.eunho.tagohub.data.MapEdits.loadAdmin(applicationContext)
         // 자동 로그인을 꺼 두었으면 앱을 새로 켤 때 로그아웃 (화면 돌리기 같은 다시 만들기는 빼고)

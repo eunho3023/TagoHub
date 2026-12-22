@@ -85,6 +85,20 @@ object TransitLive {
         return "배차 약 ${max(1, Math.round(leg.headSec / 60.0).toInt())}분" + if (leg.headSec >= RARE_S) " · 드물게 다녀요, 시간표를 확인하세요" else ""
     }
 
+    /** 갈아타려고 이만큼(초) 넘게 기다리면 경로에 따로 알림 (웹 LONG_WAIT_S 와 같음) */
+    const val LONG_WAIT_S = 1200
+    /**
+     * 갈아탈 때 오래 기다리는(시간표로 아는 것) 또는 놓치면 오래 기다릴 수 있는(배차가 뜸한 것) 경로 안내. 없으면 null.
+     * 첫 탈것은 시간을 맞춰 나갈 수 있어 보지 않음 (웹 transitlive.js longWait 와 같음, 2026-12-22)
+     */
+    fun longWait(p: TripPlan): String? {
+        val rides = p.legs.drop(1)
+        rides.filter { it.schedSec != null && (it.waitSec ?: 0) >= LONG_WAIT_S }.maxByOrNull { it.waitSec ?: 0 }
+            ?.let { return "${it.routeNo} 갈아탈 때 약 ${Math.round((it.waitSec ?: 0) / 60.0)}분 기다려요" }
+        return rides.filter { it.schedSec == null && it.headSec >= RARE_S }.maxByOrNull { it.headSec }
+            ?.let { "${it.routeNo} 배차가 약 ${Math.round(it.headSec / 60.0)}분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요" }
+    }
+
     /** 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (웹 transitlive.js STALE_SEC 과 같음) */
     const val STALE_S = 120
 

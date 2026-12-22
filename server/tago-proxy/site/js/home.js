@@ -7,6 +7,7 @@ import { go, isWide } from "./nav.js";
 import { rough } from "./rough.js";
 import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import * as B from "./busdata.js";
+import * as Sync from "./sync.js";
 import { remember } from "./bus.js";
 import { startDirections, searchPlaces } from "./places.js";
 import { latestNotice, noticesReady } from "./more.js";
@@ -521,8 +522,12 @@ export function render(root, _p, ctx) {
     draw();
   });
   draw();
+  // 연동으로 다른 기기에서 바꾼 즐겨찾기·집을 받으면 바로 다시 그림 (검색어를 치는 중이면 그대로)
+  let syncAt = Sync.status.at;
+  const offSync = Sync.onChange(() => { if (Sync.status.at === syncAt || Sync.status.busy) return; syncAt = Sync.status.at; if (!st.q) draw(); });
   return () => {
     alive = false;
+    offSync();
     cardObs?.disconnect();
     root.classList.remove("homemap");
     sheet?.destroy();

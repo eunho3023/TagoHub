@@ -18,7 +18,7 @@ import { handleTimefix } from "./timefix.js";
 import { handleNotices } from "./notices.js";
 import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
-import { MEM_LIMIT } from "./memlimit.js";
+import { GLOBAL_LIMIT, cleanHits } from "./globallimit.js";
 import { coverageStep, handleCoverage } from "./coverage.js";
 import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
@@ -40,6 +40,7 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   // 예약 작업의 바깥 요청은 모두 실제 요청처럼 국내 중계를 거침 (공공데이터포털은 Cloudflare 에서 바로 물으면 매달리거나 막힘).
   // upstreamFetch 는 apis.data.go.kr 만 중계로 보내고 나머지는 바로 물음
   const viaRelay = fetcher === fetch ? (u, i) => upstreamFetch(u, i || {}, env) : fetcher;
+  if (env.DB && Math.floor(now / 60000) % 10 === 0) await cleanHits(env.DB, now);
   if (await healthDue(env, now).catch(() => false)) return { health: await healthCron(env, viaRelay).catch(() => null) != null };
   // 뉴스 공지 후보 → 관리자 텔레그램 알림 (src/newsalert.js, 30분에 한 번, 그 번엔 이것만: 바깥 요청 15번 남짓)
   if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: String(e && e.message || e).slice(0, 80) })) };
@@ -68,8 +69,8 @@ export default {
     // D1 읽은 줄 수 세기 (src/d1count.js → /w/health "서버 저장소 오늘 읽기")
     const rawDb = env && env.DB;
     if (rawDb && !rawDb.__counted) env = { ...env, DB: countingDb(rawDb) };
-    // Pages 에는 Rate Limiting 바인딩이 없음 → 메모리 한도로 (src/memlimit.js)
-    if (env && !env.WEB_LIMIT) env = { ...env, WEB_LIMIT: MEM_LIMIT };
+    // Pages 에는 Rate Limiting 바인딩이 없음 → 메모리 + 저장소(D1)로 셈 (src/memlimit.js, globallimit.js)
+    if (env && !env.WEB_LIMIT) env = { ...env, WEB_LIMIT: GLOBAL_LIMIT(env.DB) };
     try {
       return await route(request, env, ctx);
     } catch (e) {

@@ -1,16 +1,23 @@
 // 아이디 회원 (웹): 폰 앱과 같은 아이디로 로그인·회원가입·아이디 찾기·비밀번호 찾기.
 // 브라우저는 Firebase 를 바로 못 불러서(키가 안드로이드 전용) 서버 /w/auth/* (src/auth.js) 가 대신 부름.
-// 로그인하면 Firebase 토큰을 이 브라우저에만 저장. 개발자 아이디(서버 비밀 값 DEV_IDS)면 지도 고치기가 열림 (edits.js).
+// 로그인은 자바스크립트가 읽을 수 없는 쿠키(HttpOnly)로 (src/session.js, 2026-12-22): Firebase 토큰은 서버에만 있고, 이 브라우저에는
+// 화면에 보일 아이디만 저장. 개발자 아이디(서버 비밀 값 DEV_IDS)면 지도 고치기가 열림 (edits.js).
 // 화면은 login.js (이 파일은 화면 없이: edits.js 가 쓰고, 테스트도 불러옴).
 import { BASE } from "./core.js";
 
 const KEY = "tagohub.account";
 export const MIN_PASSWORD = 8;
 
-// 자동 로그인(기본): 브라우저에 남겨 다음에 열어도 로그인. 끄면 sessionStorage 에만 두어 창을 닫으면 로그아웃
+/** 저장해 둔 아이디. 예전 판이 저장한 토큰이 있으면 [old] 로 (아래에서 쿠키로 바꾸고 지움) */
+let old = null;
 function load() {
   for (const st of ["localStorage", "sessionStorage"]) {
-    try { const a = JSON.parse(window[st].getItem(KEY) || "null"); if (a && a.username && a.refreshToken) return a; } catch (e) { /* 못 읽음 */ }
+    try {
+      const a = JSON.parse(window[st].getItem(KEY) || "null");
+      if (!a || !a.username) continue;
+      if (a.refreshToken) { old = { refreshToken: a.refreshToken, remember: a.remember !== false }; }
+      return { username: a.username, dev: !!a.dev, email: a.email || null };
+    } catch (e) { /* 못 읽음 */ }
   }
   return null;
 }
@@ -22,7 +29,7 @@ function save(a) {
   acc = a;
   try {
     localStorage.removeItem(KEY); sessionStorage.removeItem(KEY);
-    if (a) (a.remember === false ? sessionStorage : localStorage).setItem(KEY, JSON.stringify(a));
+    if (a) localStorage.setItem(KEY, JSON.stringify(a));
   } catch (e) { /* 저장 못 함 */ }
   listeners.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 }
@@ -31,7 +38,25 @@ function save(a) {
 export const current = () => acc;
 /** 개발자 아이디로 로그인했는지 */
 export const isDev = () => !!(acc && acc.dev);
-export function logout() { save(null); }
+/** 이 계정으로 로그인한 브라우저 수 (서버에 물어본 뒤에만) */
+let sessions = 0;
+export const sessionCount = () => sessions;
+/** 로그아웃: 서버의 세션도 끝냄. 인터넷이 끊겨 서버에 못 알리면 알림 글 (로그인 상태 그대로), 되면 null */
+export async function logout() {
+  const r = await post("logout", {}).catch(() => null);
+  if (!r || !r.ok) return "로그아웃하지 못했어요. " + NET;
+  old = null; sessions = 0;
+  save(null);
+  return null;
+}
+/** 이 브라우저만 빼고 모두 로그아웃 (폰 앱은 그대로) → 알림 글 또는 null */
+export async function logoutOthers() {
+  const r = await post("logout", { others: true }).catch(() => null);
+  if (!r) return NET;
+  if (!r.ok) { if (r.status === 401) save(null); return "다시 로그인해 주세요"; }
+  sessions = 1;
+  return null;
+}
 
 export async function post(op, body) {
   const r = await fetch(BASE + "w/auth/" + op, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -39,35 +64,28 @@ export async function post(op, body) {
   try { j = await r.json(); } catch (e) { /* 빈 응답 */ }
   return { status: r.status, ok: r.ok, j };
 }
-function expOf(tok) {
-  try { return JSON.parse(atob(String(tok).split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch (e) { return 0; }
-}
 /** 다음 로그인에 쓸 자동 로그인 (로그인 창 체크) */
 let rememberNext = true;
 export function setRemember(on) { rememberNext = !!on; }
-export const remembered = () => !acc || acc.remember !== false;
-function keep(j) {
-  save({ username: j.username, dev: !!j.dev, email: j.email || null, idToken: j.idToken, refreshToken: j.refreshToken, exp: expOf(j.idToken), remember: rememberNext });
-}
+function keep(j) { old = null; sessions = 0; save({ username: j.username, dev: !!j.dev, email: j.email || null }); }
 
-/** 지금 쓸 수 있는 Firebase 토큰 (2분 안에 끝나면 새로 받음). 로그인 안 했거나 못 받으면 null */
-export async function token() {
-  if (!acc) return null;
-  if (acc.exp - Date.now() > 120000) return acc.idToken;
-  const r = await post("refresh", { refreshToken: acc.refreshToken }).catch(() => null);
-  if (!r || !r.ok) { if (r && r.status === 401) save(null); return null; }
-  save({ ...acc, idToken: r.j.idToken, refreshToken: r.j.refreshToken || acc.refreshToken, exp: expOf(r.j.idToken) });
-  return acc.idToken;
-}
-
-/** 서버에 아이디·개발자 여부를 다시 물어봄 (DEV_IDS 가 바뀌었을 수 있음) */
+/** 서버에 로그인 상태를 물어봄: 쿠키가 끝났거나 다른 곳에서 로그아웃시켰으면 로그아웃, 개발자 여부가 바뀌었으면 고침 */
 export async function refreshMe() {
-  const t = await token();
-  if (!t) return;
-  const r = await post("me", { idToken: t }).catch(() => null);
+  if (!acc) return;
+  if (old) {
+    // 예전 판이 저장한 토큰 → 쿠키로 바꾸고 저장소에서 지움. 인터넷이 끊겼으면 다음에
+    const r = await post("adopt", old).catch(() => null);
+    if (!r || (!r.ok && r.status !== 401)) return;
+    if (r.ok) keep(r.j); else { old = null; save(null); return; }
+  }
+  const r = await post("session", {}).catch(() => null);
   if (!r || !r.ok || !acc) return;
   if (!r.j.username) { save(null); return; }
-  if (r.j.dev !== acc.dev || r.j.username !== acc.username) save({ ...acc, username: r.j.username, dev: !!r.j.dev });
+  const had = sessions;
+  sessions = r.j.sessions || 0;
+  // 예전에 이 브라우저에 넣어 둔 관리자 키: 관리자 아이디로 로그인했으면 필요 없으므로 지움
+  if (r.j.dev) try { localStorage.removeItem("tagohub.adminKey"); } catch (e) { /* 못 씀 */ }
+  if (r.j.dev !== acc.dev || r.j.username !== acc.username || had !== sessions) save({ username: r.j.username, dev: !!r.j.dev, email: r.j.email || null });
 }
 
 export const NET = "인터넷 연결을 확인해 주세요";
@@ -94,11 +112,11 @@ export async function usernameFree(username) {
 export async function login(username, password) {
   const u = normUsername(username);
   if (!u || !password) return "아이디나 비밀번호가 맞지 않아요";
-  const r = await post("login", { username: u, password, web: true }).catch(() => null);
+  const r = await post("login", { username: u, password, web: true, remember: rememberNext }).catch(() => null);
   if (!r) return NET;
   if (r.status === 429) return "로그인을 여러 번 틀려서 15분 동안 막혔어요. 잠시 뒤에 해 주세요";
   if (r.status === 401) return "아이디나 비밀번호가 맞지 않아요";
-  if (!r.ok || !r.j.idToken) return "지금은 로그인할 수 없어요. 잠시 뒤에 해 주세요";
+  if (!r.ok || !r.j.username) return "지금은 로그인할 수 없어요. 잠시 뒤에 해 주세요";
   keep(r.j);
   return null;
 }
@@ -117,13 +135,13 @@ export function validateSignUp(f) {
 export async function signUp(f) {
   const bad = validateSignUp(f);
   if (bad) return bad;
-  const r = await post("signup", { username: f.username, password: f.password, email: f.email, phone: f.phone }).catch(() => null);
+  const r = await post("signup", { username: f.username, password: f.password, email: f.email, phone: f.phone, remember: rememberNext }).catch(() => null);
   if (!r) return NET;
-  if (r.ok && r.j.idToken) { keep(r.j); return null; }
+  if (r.ok && r.j.username) { keep(r.j); return null; }
   return ({ taken: "이미 쓰는 아이디예요", email: "이미 가입한 이메일이에요. 아이디 찾기로 아이디를 찾아 로그인해 주세요", weak: `비밀번호는 영어와 숫자를 섞어 ${MIN_PASSWORD}자 이상이에요`,
     "bad email": "이메일을 확인해 주세요", "bad phone": "전화번호를 확인해 주세요", "bad username": "아이디는 영어 소문자·숫자·밑줄(_)로 4~20자예요",
     "too many": "잠시 뒤에 다시 해 주세요" })[r.j.error] || "지금은 가입할 수 없어요. 잠시 뒤에 해 주세요";
 }
 
-// 열 때 한 번: 개발자 여부를 서버에 다시 물어봄
+// 열 때 한 번: 로그인이 살아 있는지 서버에 물어봄
 if (acc) refreshMe();

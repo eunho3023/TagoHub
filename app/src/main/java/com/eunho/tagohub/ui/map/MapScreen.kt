@@ -3269,6 +3269,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             p.source,
         ).filter { it.isNotBlank() }
         Text(parts.joinToString("   "), style = MaterialTheme.typography.bodySmall, color = variant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        com.eunho.tagohub.data.TransitLive.longWait(p)?.let { WarnLine(it, Modifier.padding(top = 4.dp)) }
     }
     }
 }
@@ -3277,11 +3278,18 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
 private fun isPublicFare(p: TripPlan) = p.source?.startsWith("공공") == true
 private fun fareText(p: TripPlan, won: Int) = (if (isPublicFare(p)) "약 " else "") + "%,d".format(won) + "원"
 
+/** 경로에서 미리 알아야 할 것 (오래 기다리는 환승, 직선으로 어림한 길) */
+@Composable
+private fun WarnLine(text: String, modifier: Modifier = Modifier) {
+    Text("⚠ $text", modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+}
+
 @Composable
 private fun PlanDetail(t: TripController, p: TripPlan) {
     val live by t.live.collectAsStateWithLifecycle()
     val origin by t.origin.collectAsStateWithLifecycle()
     val dest by t.dest.collectAsStateWithLifecycle()
+    val straight by t.straightNote.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
         item {
             Text(
@@ -3292,6 +3300,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                 fontWeight = FontWeight.Bold,
             )
         }
+        listOfNotNull(com.eunho.tagohub.data.TransitLive.longWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
         item {
             StepRow(Icons.AutoMirrored.Filled.DirectionsWalk, MaterialTheme.colorScheme.onSurfaceVariant,
                 "${origin?.name ?: "출발지"}에서 걷기", "${p.walkStartM.toInt()}m  ${p.origin.name} 정류장까지")

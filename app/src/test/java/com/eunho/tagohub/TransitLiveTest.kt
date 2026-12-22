@@ -29,6 +29,14 @@ class TransitLiveTest {
         assertNull(TransitLive.apply(p, listOf(arr("SEB100100409", "421", 260))))   // 두 번 고치지 않음
     }
 
+    @Test fun 갈아탈_때_오래_기다리면_알림() {
+        fun two(l: TripLeg) = plan().copy(legs = listOf(leg().copy(headSec = 7200), l))
+        assertNull(TransitLive.longWait(plan(leg().copy(headSec = 7200))))   // 첫 버스는 시간을 맞춰 나갈 수 있음
+        assertNull(TransitLive.longWait(two(leg("10").copy(waitSec = 600, schedSec = 30000, headSec = 7200))))
+        assertEquals("10 갈아탈 때 약 25분 기다려요", TransitLive.longWait(two(leg("10").copy(waitSec = 1500, schedSec = 30000))))
+        assertEquals("10 배차가 약 60분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요", TransitLive.longWait(two(leg("10").copy(waitSec = 1800, headSec = 3600))))
+    }
+
     @Test fun 첫_버스_문구는_지난_만큼_줄고_오래되면_몇_분_전() {
         val at = 1_000_000L
         assertEquals("첫 버스 9분 00초", TransitLive.firstWaitText(540, at, at))

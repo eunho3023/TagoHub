@@ -725,6 +725,9 @@ class TripController(
 
     private var drawJob: kotlinx.coroutines.Job? = null
 
+    /** 그린 경로에서 길을 못 찾아 직선으로 둔 곳이 있으면 안내 글 (경로 상세에 보임, 2026-12-22) */
+    val straightNote = MutableStateFlow<String?>(null)
+
     private suspend fun draw(p: TripPlan) {
         val c = canvas() ?: return
         val db = StopDb.peek()
@@ -733,6 +736,8 @@ class TripController(
         val segs = ArrayList<TripSegment>()
         val marks = ArrayList<TripMark>()
         val all = ArrayList<LatLng>()
+        straightNote.value = null
+        var walkMissed = false; var roadMissed = false
         val os = LatLng(p.origin.lat ?: 0.0, p.origin.lng ?: 0.0)
         val ds = LatLng(p.dest.lat ?: 0.0, p.dest.lng ?: 0.0)
         p.walkPaths?.let { walks ->
@@ -743,11 +748,11 @@ class TripController(
                 c.fitTo(walks.flatten() + p.legs.flatMap { it.path.orEmpty() })
             }
             walks.forEach { w ->
-                val line = if (pub && w.size == 2) walkLine(w[0], w[1]) else w
+                val line = if (pub && w.size == 2) walkLine(w[0], w[1]) { walkMissed = true } else w
                 segs += TripSegment(line, WALK, true); all += line
             }
             p.legs.forEachIndexed { i, leg ->
-                val path = (if (pub) busRoad(leg) ?: coachRoad(leg) else null) ?: legPath(leg, db)
+                val path = (if (pub) busRoad(leg) ?: coachRoad(leg) { roadMissed = true } else null) ?: legPath(leg, db)
                 segs += TripSegment(path, LEG_COLORS[i % LEG_COLORS.size], false)
                 all += path
                 nameTag(leg, path, i)?.let { marks += it }
@@ -761,6 +766,10 @@ class TripController(
             d?.let { marks += TripMark(it.lat, it.lng, "도", MARK_END); all += LatLng(it.lat, it.lng) }
             c.setTrip(segs, marks)
             c.fitTo(all)
+            straightNote.value = listOfNotNull(
+                "걷는 길을 찾지 못한 곳은 직선으로 표시했어요. 거리와 시간이 실제와 다를 수 있어요".takeIf { walkMissed },
+                "버스 도로를 찾지 못한 구간은 직선으로 표시했어요".takeIf { roadMissed },
+            ).joinToString("\n").ifEmpty { null }
             return
         }
         o?.let { segs += TripSegment(walkLine(LatLng(it.lat, it.lng), os), WALK, true); all += LatLng(it.lat, it.lng) }
@@ -799,9 +808,9 @@ class TripController(
     }
 
     /** 걷는 길: 공공 도로중심선(WalkRouter) (30m 안이거나 못 찾으면 직선) */
-    private suspend fun walkLine(a: LatLng, b: LatLng): List<LatLng> {
+    private suspend fun walkLine(a: LatLng, b: LatLng, missed: () -> Unit = {}): List<LatLng> {
         if (com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng) < 30) return listOf(a, b)
-        return com.eunho.tagohub.data.WalkRouter.find(a, b, com.eunho.tagohub.data.WalkRouter.Mode.Walk)?.full ?: listOf(a, b)
+        return com.eunho.tagohub.data.WalkRouter.find(a, b, com.eunho.tagohub.data.WalkRouter.Mode.Walk)?.full ?: listOf(a, b).also { missed() }
     }
 
     /** 공공 자료 길찾기의 버스 구간을 노선 도로 모양에서 잘라 (못 받거나 정류장과 안 맞으면 null) */
@@ -813,7 +822,7 @@ class TripController(
     }
 
     /** 노선 모양이 없는 버스 구간(시외·고속버스 등): 1km 넘는 정류장 사이를 자동차 길찾기로 이음. 못 찾은 사이는 직선 (웹 transitwalk.js coachRoads 와 같음) */
-    private suspend fun coachRoad(leg: TripLeg): List<LatLng>? {
+    private suspend fun coachRoad(leg: TripLeg, missed: () -> Unit = {}): List<LatLng>? {
         val stops = leg.path?.takeIf { !leg.subway && it.size >= 2 } ?: return null
         val rest = { i: Int -> "휴게소" in leg.pathNames.getOrElse(i) { "" } }
         val out = arrayListOf(stops[0])
@@ -822,7 +831,7 @@ class TripController(
             val a = stops[i]; val b = stops[i + 1]
             val far = com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng)
             val road = if (far < 1000) null else kotlinx.coroutines.withTimeoutOrNull(20000) { com.eunho.tagohub.data.CarRouter.coach(a, b, rest(i), rest(i + 1)) }
-            if (road != null && road.distanceMeters <= far * 2.2) { out += road.points; got = true }
+            if (road != null && road.distanceMeters <= far * 2.2) { out += road.points; got = true } else if (far >= 1000) missed()
             out += b
         }
         return out.takeIf { got }

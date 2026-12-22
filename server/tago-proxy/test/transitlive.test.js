@@ -97,3 +97,11 @@ test("갈아타는 버스는 공식 시간표로, 앞 버스가 실시간으로 
   assert.equal(T.waitOf({ head: 7200 }, true), 3600);
   assert.match(L.waitText({ type: "BUS", headway: 7200 }), /드물게/);
 });
+
+test("갈아탈 때 오래 기다리는 경로 안내: 시간표로 아는 것 먼저, 배차가 뜸하면 놓칠 수 있다고", () => {
+  const ride = (no, o) => ({ type: "BUS", vehicles: [no], ...o }), first = ride("1", { headway: 7200, wait: 900 }), walk = { type: "WALKING" };
+  assert.equal(L.longWait({ steps: [walk, first, walk] }), null);
+  assert.equal(L.longWait({ steps: [first, ride("10", { sched: 30000, wait: 600, headway: 7200 })] }), null);
+  assert.equal(L.longWait({ steps: [first, walk, ride("10", { sched: 30000, wait: 1500 })] }), "10 갈아탈 때 약 25분 기다려요");
+  assert.equal(L.longWait({ steps: [first, ride("10", { headway: 3600, wait: 1800 })] }), "10 배차가 약 60분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요");
+});
