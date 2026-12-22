@@ -28,6 +28,26 @@ object ExRestParser {
         return ExGas(r["oilCompany"], r["gasolinePrice"], r["diselPrice"], r["lpgPrice"]?.takeIf { r["lpgYn"] == "Y" }, r["telNo"])
     }
 
+    /**
+     * 지도에서 고른 곳이 휴게소면 그 휴게소 (웹 roadlayers.js restNear 와 같음, 2026-12-22 사용자 "주소 누를 때 휴게소 주소 뜨면 나오게").
+     * 이름에 휴게소·주유소가 있으면 넓은 터 어디를 눌러도 되게 400m, 주소만 나오면 180m 안. 상행·하행이 마주 보면 이름의 방향, 없으면 가까운 쪽
+     */
+    fun near(list: List<ItsRoadFeature>, lat: Double, lng: Double, name: String): ItsRoadFeature? {
+        val cos = kotlin.math.cos(Math.toRadians(lat))
+        val max = if (Regex("휴게소|주유소|충전소").containsMatchIn(name)) 400.0 else 180.0
+        val near = list.map { it to kotlin.math.hypot((it.lat - lat) * 110540, (it.lng - lng) * 111320 * cos) }.filter { it.second <= max }.sortedBy { it.second }.map { it.first }
+        return near.firstOrNull { f -> Regex("\\(([^)]+)\\)").find(f.title)?.let { it.groupValues[1] in name } == true } ?: near.firstOrNull()
+    }
+
+    /** 고른 곳 카드에 쓰는 줄 (이름표, 내용): 주유 가격, 편의시설, 입점 매장, 메뉴 */
+    fun lines(d: ExRestDetail): List<Pair<String, String>> = listOf(
+        "주유" + (d.gas?.company?.let { " $it" } ?: "") to
+            listOfNotNull(d.gas?.gasoline?.let { "휘발유 $it" }, d.gas?.diesel?.let { "경유 $it" }, d.gas?.lpg?.let { "LPG $it" }).joinToString(" · "),
+        "편의시설" to d.facilities.joinToString(" · "),
+        "입점 매장" to d.brands.joinToString(" · "),
+        "메뉴" to d.foods.take(5).joinToString(" · ") { f -> f.name + (f.price?.let { " ${it}원" } ?: "") },
+    ).filter { it.second.isNotBlank() }
+
     fun facilities(rows: List<Map<String, String>>): List<String> = rows.mapNotNull { it["psName"] }.distinct()
 
     fun brands(rows: List<Map<String, String>>): List<String> = rows.mapNotNull { it["brdName"] }.distinct()

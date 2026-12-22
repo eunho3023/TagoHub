@@ -36,6 +36,8 @@ object CarRouter {
     private const val MID_M = 80_000.0
     private val FACTOR = doubleArrayOf(0.5, 0.88, 0.78, 0.72, 0.55, 0.68, 0.68, 0.5)
     private const val RAMP = 0.65
+    /** 무료도로 길찾기에서 유료 링크 하나에 더 치는 값(초): 막지 않고 크게 피함 (영종도처럼 유료 다리뿐인 곳도 길은 나오게). 요금소 링크는 수십 m 라 곱하기로는 모자라서 더함 */
+    private const val TOLL_ADD = 1800.0
     private const val TOP_MPS = 120 * 0.88 / 3.6
     private const val KY = 111_000.0
     private fun kx(lat: Double) = 111_000.0 * cos(lat * PI / 180)
@@ -43,7 +45,9 @@ object CarRouter {
     fun dist(a: LatLng, b: LatLng) = hypot((a.lat - b.lat) * KY, (a.lng - b.lng) * kx((a.lat + b.lat) / 2))
     private fun lineLen(p: List<LatLng>): Double { var s = 0.0; for (i in 1 until p.size) s += dist(p[i - 1], p[i]); return s }
 
-    class Link(val a: Long, val b: Long, val spd: Int, val rank: Int, val ramp: Boolean, val name: String, val pts: List<LatLng>) {
+    class Link(val a: Long, val b: Long, val spd: Int, val rank: Int, val ramp: Boolean, val name: String, val pts: List<LatLng>,
+        /** 통행료를 내는 구간인지. 유료 여부가 없는 옛 조각이면 null */
+        val toll: Boolean? = null) {
         val len = lineLen(pts)
     }
     class Turn(val a: Long, val v: Long, val b: Long, val kind: Int)
@@ -74,7 +78,7 @@ object CarRouter {
                 pts += LatLng(py / 1e5, px / 1e5)
                 repeat(cnt) { py += zz(); px += zz(); pts += LatLng(py / 1e5, px / 1e5) }
                 pts += LatLng(la[c] / 1e5, ln[c] / 1e5)
-                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0) names[nm - 1] else "", pts)
+                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0) names[nm - 1] else "", pts, if (info and 32 != 0) info and 16 != 0 else null)
             }
             val turns = List(u32().toInt()) { val a = uv().toInt(); val v = uv().toInt(); val c = uv().toInt(); Turn(ids[a], ids[v], ids[c], b[o++].toInt()) }
             Tile(nodes, links, turns)
@@ -173,7 +177,11 @@ object CarRouter {
         else -> null
     }
 
-    private class Part(val l: Link, val pts: List<LatLng>, val m: Double, val sec: Double)
+    /** 요금 자리에 쓰는 말 (금액은 공공 자료에 없음) */
+    fun tollText(tollRoad: Boolean?) = when (tollRoad) { true -> "유료도로 지나요"; false -> "통행료 없음"; null -> "통행료 정보 없음" }
+
+    /** over: 유료 구간을 피하려고 더 친 만큼 (걸리는 시간에서 뺌) */
+    private class Part(val l: Link, val pts: List<LatLng>, val m: Double, val sec: Double, val over: Double)
 
     /**
      * a → b 가장 빠른 길 (링크 단위 A*: 들어온 링크에 따라 회전 제한이 다름). 못 찾으면 null.
@@ -183,9 +191,12 @@ object CarRouter {
         val sa = snap(g, a); val sb = snap(g, b)
         if (sa.isEmpty() || sb.isEmpty()) return null
         val shortest = option == DriveOption.Shortest
-        val noMotorway = option == DriveOption.NoMotorway || option == DriveOption.NoToll
+        val noToll = option == DriveOption.NoToll
         val L = g.links; val n = L.size; val goal = n
-        val cost = DoubleArray(n) { linkCost(L[it], L[it].len, shortest) }
+        // 옛 조각(유료 여부 없음)이면 예전처럼 고속국도를 모두 뺌
+        val noMotorway = option == DriveOption.NoMotorway || (noToll && L.any { it.toll == null })
+        fun extra(l: Link) = if (noToll && l.toll == true) TOLL_ADD else 0.0
+        val cost = DoubleArray(n) { linkCost(L[it], L[it].len, shortest) + extra(L[it]) }
         fun usable(l: Link) = !(noMotorway && l.rank == 1)
         val goalAt = sb.associateBy { it.li }
         val gs = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }; val prev = IntArray(n + 1) { -1 }; val done = BooleanArray(n + 1)
@@ -259,13 +270,15 @@ object CarRouter {
         }
         val parts = chain.map { (li, from, to) ->
             val l = L[li]; val m = max(0.0, to - from)
-            Part(l, piece(l, from, to), m, if (shortest) linkCost(l, m, false) else cost[li] * (m / max(1.0, l.len)))
+            val share = m / max(1.0, l.len)
+            Part(l, piece(l, from, to), m, if (shortest) linkCost(l, m, false) else (cost[li] - extra(l)) * share, extra(l) * share)
         }
         val pts = ArrayList<LatLng>()
         for (p in parts) for (q in p.pts) if (pts.lastOrNull() != q) pts += q
         if (pts.size < 2) return null
         val meters = parts.sumOf { it.m } + s0.d + e0.d
-        val sec = if (shortest) parts.sumOf { linkCost(it.l, it.m, false) } else gs[goal]
+        val sec = if (shortest) parts.sumOf { linkCost(it.l, it.m, false) } else gs[goal] - parts.sumOf { it.over }
+        val toll = if (parts.any { it.l.toll == true }) true else if (parts.any { it.l.toll == null }) null else false
         val roads = ArrayList<DriveRoad>()
         for (p in parts) {
             val last = roads.lastOrNull()
@@ -274,7 +287,7 @@ object CarRouter {
                 last.copy(distance = last.distance + p.m.roundToInt(), duration = last.duration + p.sec.roundToInt(), points = last.points + p.pts.drop(1))
             } else DriveRoad(p.l.name, p.m.roundToInt(), p.sec.roundToInt(), 0, p.pts)
         }
-        return KakaoDriveRoute(meters.roundToInt(), sec.roundToInt(), pts, tollWon = null, taxiWon = null, guides = guides(parts, g), roads = roads, publicData = true)
+        return KakaoDriveRoute(meters.roundToInt(), sec.roundToInt(), pts, tollWon = null, taxiWon = null, guides = guides(parts, g), roads = roads, publicData = true, tollRoad = toll)
     }
 
     private fun piece(l: Link, fromOff: Double, toOff: Double): List<LatLng> {
@@ -366,6 +379,7 @@ object CarRouter {
         return KakaoDriveRoute(
             legs.sumOf { it.distanceMeters }, legs.sumOf { it.durationSeconds }, legs.flatMap { it.points },
             guides = guides, roads = legs.flatMap { it.roads }, publicData = true,
+            tollRoad = if (legs.any { it.tollRoad == true }) true else if (legs.any { it.tollRoad == null }) null else false,
         )
     }
 }

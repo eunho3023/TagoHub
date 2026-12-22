@@ -7,7 +7,8 @@ import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
 import { hereStores, shopsHtml } from "./stores.js";
 import { addrLine } from "./addrline.js";
-import { cardPlacesNear, CARD_NAMES } from "./amenity.js";
+import { cardPlacesNear, CARD_NAMES, restNear } from "./amenity.js";
+import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
@@ -532,6 +533,12 @@ MapView.onContext((ll) => {
   // 둘레 전동휠체어 충전기·자동차 정비소 (레이어 대신 카드에, amenity.js CARD_KINDS, 2026-12-20 사용자)
   let near = [];
   const nearby = cardPlacesNear(place.lat, place.lng).then((v) => { near = v; }).catch(() => {});
+  // 휴게소면 주유 가격·편의시설·대표 메뉴 (휴게소 층의 카드와 같은 내용, 2026-12-22 사용자)
+  let rest = null, restHtml = "";
+  const resting = naming.then(restAll).then((all) => {
+    rest = restNear(all, place.lat, place.lng, place.name);
+    if (rest) restHtml = restCard(rest, (h) => { restHtml = h; fill(); });
+  }).catch(() => {});
   const fill = () => {
     if (my !== pickSeq) return;
     // 상가정보 가게 + 상가정보에 없는 그 주소의 기관·시설 (교육청·어린이집·은행 지점, 2026-12-17)
@@ -549,7 +556,7 @@ MapView.onContext((ll) => {
     const desc = (x) => String((x.kind === "repair" ? x.lines[1] : x.lines[0]) || "").split(" · ").filter((s) => s && s !== x.name).join(" · ");
     const nearHtml = near.map((x) => `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}</small>`).join("");
     pickCard.innerHTML = `<div><b>${esc(place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}` +
-      nearHtml + `${shopsHtml(list, title)}</div>` +
+      (rest ? `<div class="restin">${restHtml}</div>` : "") + nearHtml + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;
@@ -566,6 +573,7 @@ MapView.onContext((ll) => {
   naming.then(fill);
   shops.then(fill);
   nearby.then(fill);
+  resting.then(fill);
 });
 // 다른 화면으로 가면 고르기 카드는 닫음
 window.addEventListener("hashchange", () => { pickSeq++; pickCard.style.display = "none"; });

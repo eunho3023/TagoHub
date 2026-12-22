@@ -100,3 +100,50 @@ test("안내 문구", () => {
   assert.equal(turnText(170, false, false), "유턴");
   assert.equal(turnText(5, false, false), null);
 });
+
+// ── 무료도로 (2026-12-22): 정보 바이트 16 = 유료, 32 = 유료 여부를 아는 조각 ──
+// 1 → 2 → 3 은 유료 고속도로, 1 → 4 → 3 은 돌아가는 국도, 1 → 5 → 3 은 무료 고속도로(조금 더 멂)
+const TN = { 1: [36.5, 127.3], 2: [36.5, 127.35], 3: [36.5, 127.4], 4: [36.56, 127.35], 5: [36.52, 127.35], 6: [36.5, 127.45], 7: [36.5, 127.295], 8: [36.5, 127.405] };
+const K = 32, TOLL = 16;
+const tollNet = (known, extra = []) => {
+  const f = known ? K : 0, t = known ? K | TOLL : 0;
+  return buildGraph([decodeTile(encodeTile(TN, [[7, 1, 60, 7 | f, "마을"], [3, 8, 60, 7 | f, "마을"], [1, 2, 100, 1 | t, "유료고속"], [2, 3, 100, 1 | t, "유료고속"], [1, 4, 80, 3 | f, "국도"], [4, 3, 80, 3 | f, "국도"], ...extra]))]);
+};
+const from = TN[7], to = TN[8];
+const names = (r) => r.roads.map((x) => x.name).filter((n) => n !== "마을");
+
+test("무료도로: 유료 구간을 피하고, 걸린 시간은 부풀리지 않음", () => {
+  const g = tollNet(true);
+  const fast = route(g, from, to), free = route(g, from, to, "notoll");
+  assert.deepEqual(names(fast), ["유료고속"]);
+  assert.equal(fast.toll, true);
+  assert.deepEqual(names(free), ["국도"]);
+  assert.equal(free.toll, false);
+  assert.ok(free.sec > fast.sec && free.sec < fast.sec * 4, `${free.sec} ${fast.sec}`);
+});
+
+test("무료도로: 무료 고속도로는 그대로 타고, 고속도로 제외는 그것도 뺌", () => {
+  const g = tollNet(true, [[1, 5, 100, 1 | K, "무료고속"], [5, 3, 100, 1 | K, "무료고속"]]);
+  assert.deepEqual(names(route(g, from, to, "notoll")), ["무료고속"]);
+  assert.deepEqual(names(route(g, from, to, "nomotorway")), ["국도"]);
+});
+
+test("무료도로: 유료 다리뿐이면 길은 나오고 toll 로 알림, 시간은 그대로", () => {
+  const g = tollNet(true, [[3, 6, 80, 3 | K | TOLL, "유료다리"]]);
+  const far = [36.5, 127.45], free = route(g, from, far, "notoll");
+  assert.deepEqual(names(free), ["국도", "유료다리"]);
+  assert.equal(free.toll, true);
+  assert.ok(free.sec < 1800, String(free.sec));
+});
+
+test("유료 여부가 없는 옛 조각이면 모른다고 함", () => {
+  assert.equal(route(tollNet(false), from, to).toll, null);
+});
+
+test("무료도로: 요금소 링크만 유료로 짧게 표시돼 있어도 피함", () => {
+  const N2 = { ...TN, 9: [36.5, 127.3502] };   // 2 → 9 가 약 18m 요금소
+  const g = buildGraph([decodeTile(encodeTile(N2, [[7, 1, 60, 7 | K, "마을"], [3, 8, 60, 7 | K, "마을"], [1, 2, 100, 1 | K, "고속"], [2, 9, 100, 1 | K | TOLL, "고속"], [9, 3, 100, 1 | K, "고속"],
+    [1, 4, 80, 3 | K, "국도"], [4, 3, 80, 3 | K, "국도"]]))]);
+  assert.deepEqual(names(route(g, from, to)), ["고속"]);
+  assert.deepEqual(names(route(g, from, to, "notoll")), ["국도"]);
+});

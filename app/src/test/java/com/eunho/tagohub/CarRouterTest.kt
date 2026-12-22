@@ -2,6 +2,7 @@ package com.eunho.tagohub
 
 import com.eunho.tagohub.data.CarRouter
 import com.eunho.tagohub.data.DriveGuide
+import com.eunho.tagohub.data.DriveOption
 import com.eunho.tagohub.data.LatLng
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -17,7 +18,7 @@ class CarRouterTest {
     private fun zz(v: Long, out: ByteArrayOutputStream) = uv(if (v >= 0) v * 2 else -v * 2 - 1, out)
     private fun u32(v: Int, out: ByteArrayOutputStream) { repeat(4) { out.write((v shr (8 * it)) and 0xff) } }
 
-    private data class L(val a: Long, val b: Long, val name: String = "")
+    private data class L(val a: Long, val b: Long, val name: String = "", val spd: Int = 50, val info: Int = 7)
 
     private fun encode(nodes: Map<Long, LatLng>, links: List<L>, turns: List<LongArray> = emptyList()): ByteArray {
         val ids = nodes.keys.sorted(); val ix = ids.withIndex().associate { it.value to it.index }
@@ -34,7 +35,7 @@ class CarRouterTest {
         }
         u32(links.size, o)
         for (l in links) {
-            uv(ix[l.a]!!.toLong(), o); uv(ix[l.b]!!.toLong(), o); o.write(50); o.write(7)
+            uv(ix[l.a]!!.toLong(), o); uv(ix[l.b]!!.toLong(), o); o.write(l.spd); o.write(l.info)
             uv(if (l.name.isEmpty()) 0 else (names.indexOf(l.name) + 1).toLong(), o); uv(0, o)
         }
         u32(turns.size, o)
@@ -94,5 +95,44 @@ class CarRouterTest {
         assertEquals("우회전", CarRouter.turnText(90.0, false, false))
         assertEquals("고속도로 입구", CarRouter.turnText(0.0, false, true))
         assertEquals("유턴", CarRouter.turnText(170.0, false, false))
+    }
+
+    // ── 무료도로 (2026-12-22, 웹 carroute.test.js 와 같은 길): 정보 바이트 16 = 유료, 32 = 유료 여부를 아는 조각 ──
+    private val tn = mapOf(
+        1L to LatLng(36.5, 127.3), 2L to LatLng(36.5, 127.35), 3L to LatLng(36.5, 127.4), 4L to LatLng(36.56, 127.35),
+        5L to LatLng(36.52, 127.35), 6L to LatLng(36.5, 127.45), 7L to LatLng(36.5, 127.295), 8L to LatLng(36.5, 127.405),
+    )
+    private fun tollNet(known: Boolean, extra: List<L> = emptyList()): CarRouter.Graph {
+        val f = if (known) 32 else 0; val t = if (known) 48 else 0
+        return CarRouter.buildGraph(listOf(CarRouter.decodeTile(encode(tn, listOf(
+            L(7, 1, "마을", 60, 7 or f), L(3, 8, "마을", 60, 7 or f), L(1, 2, "유료고속", 100, 1 or t), L(2, 3, "유료고속", 100, 1 or t),
+            L(1, 4, "국도", 80, 3 or f), L(4, 3, "국도", 80, 3 or f),
+        ) + extra))))
+    }
+    private fun names(r: com.eunho.tagohub.data.KakaoDriveRoute?) = r!!.roads.map { it.name }.filter { it != "마을" }
+
+    @Test fun noTollAvoidsTollButNotFreeMotorway() {
+        val g = tollNet(true)
+        val fast = CarRouter.route(g, tn[7]!!, tn[8]!!)
+        val free = CarRouter.route(g, tn[7]!!, tn[8]!!, DriveOption.NoToll)
+        assertEquals(listOf("유료고속"), names(fast)); assertEquals(true, fast!!.tollRoad)
+        assertEquals(listOf("국도"), names(free)); assertEquals(false, free!!.tollRoad)
+        assertTrue("${free.durationSeconds}", free.durationSeconds in fast.durationSeconds..fast.durationSeconds * 4)
+        val g2 = tollNet(true, listOf(L(1, 5, "무료고속", 100, 33), L(5, 3, "무료고속", 100, 33)))
+        assertEquals(listOf("무료고속"), names(CarRouter.route(g2, tn[7]!!, tn[8]!!, DriveOption.NoToll)))
+        assertEquals(listOf("국도"), names(CarRouter.route(g2, tn[7]!!, tn[8]!!, DriveOption.NoMotorway)))
+    }
+
+    @Test fun noTollStillFindsWayOverTollBridge() {
+        val r = CarRouter.route(tollNet(true, listOf(L(3, 6, "유료다리", 80, 51))), tn[7]!!, tn[6]!!, DriveOption.NoToll)
+        assertEquals(listOf("국도", "유료다리"), names(r))
+        assertEquals(true, r!!.tollRoad)
+        assertTrue("${r.durationSeconds}", r.durationSeconds < 1800)
+    }
+
+    @Test fun oldTilesAvoidAllMotorways() {
+        assertNull(CarRouter.route(tollNet(false), tn[7]!!, tn[8]!!)!!.tollRoad)
+        assertEquals(listOf("국도"), names(CarRouter.route(tollNet(false), tn[7]!!, tn[8]!!, DriveOption.NoToll)))
+        assertEquals(listOf("유료도로 지나요", "통행료 없음", "통행료 정보 없음"), listOf(true, false, null).map { CarRouter.tollText(it) })
     }
 }

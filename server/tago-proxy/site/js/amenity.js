@@ -83,3 +83,13 @@ export async function cardPlacesNear(lat, lng) {
   const lists = await Promise.all(CARD_KINDS.map((k) => placesIn(k, b).catch(() => [])));
   return nearOf(lists.flat(), lat, lng);
 }
+/**
+ * 지도에서 고른 곳이 휴게소면 그 휴게소 (없으면 null). 2026-12-22 사용자 "주소 누를 때 휴게소 주소 뜨면 나오게".
+ * 이름에 휴게소·주유소가 있으면 넓은 터 어디를 눌러도 되게 400m, 주소만 나오면 180m 안. 상행·하행이 마주 보면 이름의 방향, 없으면 가까운 쪽
+ */
+export function restNear(list, lat, lng, name = "") {
+  const cos = Math.cos((lat * Math.PI) / 180), max = /휴게소|주유소|충전소/.test(name) ? 400 : 180;
+  const near = (list || []).map((x) => ({ x, m: Math.hypot((x.lat - lat) * 110540, (x.lng - lng) * 111320 * cos) })).filter((v) => v.m <= max).sort((a, b) => a.m - b.m);
+  const way = near.find((v) => { const d = /\(([^)]+)\)/.exec(v.x.name); return d && name.includes(d[1]); });
+  return (way || near[0])?.x || null;
+}
