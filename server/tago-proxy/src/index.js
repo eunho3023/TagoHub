@@ -24,7 +24,7 @@ import { handleAppShape } from "./appshape.js";
 import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody, isPerSecondBody, PER_SECOND_RETRIES, perSecondWait } from "./health.js";
 import { noteUse, useReport } from "./usage.js";
 import { upstreamFetch, handleRelay, relayUrl } from "./krrelay.js";
-import { countingDb, flushReads } from "./d1count.js";
+import { countingDb, flushReads, roomToWrite } from "./d1count.js";
 
 /** 서버 코드가 받는 길 (나머지는 화면·자료 파일). pages/_routes.json 과 같음 */
 export const API_PREFIXES = ["/health", "/w/", "/log/", "/appshape/", "/h/", "/dg/"];
@@ -69,6 +69,8 @@ export default {
     // D1 읽은 줄 수 세기 (src/d1count.js → /w/health "서버 저장소 오늘 읽기")
     const rawDb = env && env.DB;
     if (rawDb && !rawDb.__counted) env = { ...env, DB: countingDb(rawDb) };
+    // 우리 점검 도구(tools/arrival_check.mjs)가 묻는 버스 위치는 운행 기록에 쌓지 않음: 저장소 하루 쓰기 한도를 다 썼음 (2026-12-22)
+    if (request.headers.get("X-TagoHub-Check")) env = { ...env, NO_LOG: true };
     // Pages 에는 Rate Limiting 바인딩이 없음 → 메모리 + 저장소(D1)로 셈 (src/memlimit.js, globallimit.js)
     if (env && !env.WEB_LIMIT) env = { ...env, WEB_LIMIT: GLOBAL_LIMIT(env.DB) };
     try {
@@ -326,7 +328,8 @@ async function dataGo(path, search, accept, env, ctx, extra, src = "web") {
     // 다시 정상으로 답함 → 오늘 적어 둔 한도 초과는 하루 한도가 아니었음
     if (env.DB) ctx.waitUntil(clearQuota(env, path));
     // 노선별 버스 위치(GPS)는 노선 모양 자료로 모음 (src/gps.js, 차량 번호·시각은 저장하지 않음)
-    if (env.DB && /getRouteAcctoBusLcList/.test(path)) {
+    const log = env.DB && !env.NO_LOG && roomToWrite();
+    if (log && /getRouteAcctoBusLcList/.test(path)) {
       const q = new URLSearchParams(search);
       ctx.waitUntil(recordGps(env.DB, q.get("routeId"), q.get("cityCode"), body).catch(() => 0));
       // 정류장을 옮겨 간 버스 → 지난 운행 기록 (정류장 시간표)
@@ -335,11 +338,11 @@ async function dataGo(path, search, accept, env, ctx, extra, src = "web") {
       ctx.waitUntil(noteInterest(env.DB, q.get("routeId"), q.get("cityCode")).catch(() => null));
     }
     // 부산 위치는 부산 BIMS 로 물음 (웹 busdata.js): TAGO 위치를 묻지 않아도 예약 작업이 모을 노선 후보에는 넣음
-    if (env.DB && /BusanBIMS\/busInfoByRouteId/.test(path)) {
+    if (log && /BusanBIMS\/busInfoByRouteId/.test(path)) {
       ctx.waitUntil(noteInterest(env.DB, "BSB" + new URLSearchParams(search).get("lineid"), "21").catch(() => null));
     }
     // 광주도 같음 (광주 BIS)
-    if (env.DB && /gj_bis\/busLocationInfo/.test(path)) {
+    if (log && /gj_bis\/busLocationInfo/.test(path)) {
       ctx.waitUntil(noteInterest(env.DB, "KJB" + new URLSearchParams(search).get("LINE_ID"), "24").catch(() => null));
     }
     const out = new Response(stored.body, stored);

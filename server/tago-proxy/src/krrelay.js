@@ -87,7 +87,10 @@ async function currentRow(env) {
 }
 
 /** 살아 있는 중계의 줄. D1 이 막혔거나, 읽히지만 적히지 않아 오래된 것만 있으면 임시 저장에 둔 것 */
-const alive = async (env) => (await currentRow(env).catch(() => null)) || spareGet();
+const alive = async (env) => {
+  const [a, b] = await Promise.all([currentRow(env).catch(() => null), spareGet()]);
+  return a && b ? (b.at > a.at ? b : a) : a || b;   // 터널이 바뀌었는데 D1 에 못 적었으면 임시 저장이 더 새로움
+};
 
 /** 지금 쓸 중계 주소 (30초 기억). 없거나 꺼졌으면 null */
 export async function relayUrl(env) {

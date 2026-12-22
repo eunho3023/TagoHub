@@ -10,6 +10,7 @@ import { hitsFromBusLc, prevStore } from "./log.js";
 import { recordGps } from "./gps.js";
 import { bucket } from "./shape.js";
 import { noteUse, pruneUse } from "./usage.js";
+import { roomToWrite } from "./d1count.js";
 
 const PER_DAY = 3000, PER_RUN = 3, ACTIVE = 6, GAP_MS = 2 * 60000, KEEP_MS = 7 * 86400000;
 export const SWEEP_PER_DAY = 2000, SWEEP_GROUP = 6, SWEEP_ROUNDS = 5;
@@ -117,6 +118,7 @@ export async function pollCron(env, fetcher = fetch, nowMs = Date.now()) {
     await pruneUse(db, nowMs).catch(() => null);
   }
   if (hour < 5) return { skip: "night" };
+  if (!roomToWrite(nowMs)) return { skip: "write limit" };   // 저장소 하루 쓰기 한도의 60% (src/d1count.js)
   const limit = +env.POLL_PER_DAY > 0 ? +env.POLL_PER_DAY : PER_DAY;
   const used = (await db.prepare("SELECT v FROM poll_meta WHERE k = ?").bind("day:" + day).first())?.v || 0;
   // 관심 노선 몫을 다 써도 전국 노선 돌기는 따로 셈

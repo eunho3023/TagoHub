@@ -164,6 +164,9 @@ async function loadWeb(base) {
   globalThis.document = { hidden: false, ...noop };
   globalThis.window = { TAGOHUB_SERVER: base, ...noop };
   globalThis.DOMParser = MiniDom;
+  // 서버가 이 점검의 버스 위치를 운행 기록에 쌓지 않게 (저장소 하루 쓰기 한도, src/d1count.js)
+  const ask = globalThis.fetch;
+  globalThis.fetch = (u, o = {}) => ask(u, { ...o, headers: { ...(o.headers || {}), "X-TagoHub-Check": "1" } });
   const real = globalThis.setInterval;
   globalThis.setInterval = (...a) => { const t = real(...a); t.unref?.(); return t; };
   return import("../site/js/busdata.js");
