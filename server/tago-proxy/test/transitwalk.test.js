@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addWalks, walkHint, coachRoads } from "../site/js/transitwalk.js";
+import { addWalks, walkHint, coachRoads, walkSteps } from "../site/js/transitwalk.js";
 
 const bus = (no, stops, points) => ({ type: "BUS", guidance: null, distance: 1000, time: 300, stops, vehicles: [no], points });
 const from = { name: "영생고", lat: 35.8160, lng: 127.0933 }, to = { name: "동암고등학교", lat: 35.8060, lng: 127.1012 };
@@ -52,4 +52,21 @@ test("시외버스 구간은 도로를 따라 잇고, 못 찾거나 너무 돌�
   assert.deepEqual(asked, [[false, true], [true, false]]);   // 1km 안(천안→천안역)은 묻지 않음
   assert.deepEqual(city.points, [A, C]);
   assert.equal(await coachRoads(r, "", drive), false);       // 한 번만
+});
+
+test("길을 못 찾아 직선으로 둔 구간은 표시 (화면이 어림이라고 알림)", async () => {
+  const s = bus("고속", ["가", "나"], [[36, 127], [36.5, 127]]);
+  assert.equal(await coachRoads({ steps: [s] }, "", async () => null), true);
+  assert.equal(s.straight, true);
+  const near = bus("시내", ["가", "나"], [[36, 127], [36.005, 127]]);
+  assert.equal(await coachRoads({ steps: [near] }, "", async () => null), false);
+  assert.equal(near.straight, undefined);
+  // 도로망 조각을 못 받음 → 직선 그대로
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => { throw new TypeError("offline"); };
+  try {
+    const r = { steps: addWalks([bus("1", ["가", "나"], [[35.8150, 127.0940], [35.8070, 127.0990]])], from, to) };
+    assert.equal(await walkSteps(r, "http://localhost/"), true);
+    assert.ok(r.steps.filter((x) => x.type === "WALKING").every((x) => x.straight));
+  } finally { globalThis.fetch = real; }
 });

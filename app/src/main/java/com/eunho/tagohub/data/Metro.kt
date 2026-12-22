@@ -191,6 +191,18 @@ class StationIndex(val rawStations: List<MetroStation>) {
 
     fun group(id: String): StationGroup? = groupById[id]
 
+    /**
+     * 즐겨찾기한 역의 묶음. 묶음 id 는 역 자료가 바뀌면 달라질 수 있고 웹에서 더한 즐겨찾기는 다른 번호를 쓰므로(2026-12-22 웹 연동),
+     * 이름이 맞는지 보고 아니면 같은 이름의 역 가운데 가장 가까운 것(좌표를 모르면 노선이 맞는 것)
+     */
+    fun groupOf(f: Favorite): StationGroup? {
+        val norm = StationName.norm(f.name)
+        groupById[f.id]?.takeIf { it.name == norm }?.let { return it }
+        val same = groups.filter { it.name == norm }
+        if (f.lat != null && f.lng != null) return same.minByOrNull { it.distanceTo(f.lat, f.lng) }
+        return same.firstOrNull { g -> g.displayLines.any { l -> f.sub.orEmpty().split("·").any { StationName.sameLine(l, it) } } } ?: same.firstOrNull()
+    }
+
     /** (표준데이터 노선명, 정규화 역명) → 역 */
     private val byDataLine: Map<Pair<String, String>, MetroStation> = buildMap {
         stations.forEach { s -> putIfAbsent(s.line to s.norm, s) }

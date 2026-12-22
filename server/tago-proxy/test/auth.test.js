@@ -23,9 +23,9 @@ async function firebase() {
   const pair = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
   const kid = "k" + Math.random().toString(36).slice(2);
   const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid, alg: "RS256", use: "sig" };
-  const passwords = new Map();
-  const mails = [];
-  let seq = 0;
+  const passwords = new Map(), uids = new Map();
+  const mails = [], docs = new Map(), revoked = new Set();
+  let seq = 0, down = false;
   const token = async (claims) => {
     const now = Math.floor(Date.now() / 1000);
     const head = enc({ alg: "RS256", kid });
@@ -42,18 +42,42 @@ async function firebase() {
     if (String(url).includes("accounts:signUp")) {
       const { email, password } = JSON.parse(init.body);
       if (passwords.has(email)) return new Response('{"error":{"message":"EMAIL_EXISTS"}}', { status: 400 });
-      passwords.set(email, password);
+      passwords.set(email, password); uids.set(email, "W" + (seq + 1));
       return new Response(JSON.stringify({ localId: "W" + ++seq, idToken: "ID:" + email, refreshToken: "RT:" + email }));
     }
     if (String(url).includes("sendOobCode")) { mails.push(JSON.parse(init.body).email); return new Response("{}"); }
     if (String(url).includes("securetoken.googleapis.com/v1/token")) {
       const rt = new URLSearchParams(init.body).get("refresh_token");
-      return rt.startsWith("RT:") ? new Response(JSON.stringify({ id_token: "ID2", refresh_token: rt })) : new Response("{}", { status: 400 });
+      if (down) return new Response("{}", { status: 503 });
+      if (!rt.startsWith("RT:") || revoked.has(rt)) return new Response('{"error":{"message":"TOKEN_EXPIRED"}}', { status: 400 });
+      return new Response(JSON.stringify({ id_token: await token({ sub: uids.get(rt.slice(3)) || "?", email: rt.slice(3) }), refresh_token: rt }));
+    }
+    if (String(url).includes("firestore.googleapis.com")) {
+      const u = new URL(url), id = u.pathname.split("/").pop();
+      const claims = JSON.parse(Buffer.from(init.headers.Authorization.slice(7).split(".")[1], "base64url"));
+      if (claims.sub !== id) return new Response("{}", { status: 403 });
+      const d = docs.get(id);
+      if (!init.method) return d ? new Response(JSON.stringify(d)) : new Response("{}", { status: 404 });
+      const rev = u.searchParams.get("currentDocument.updateTime");
+      if (rev ? d?.updateTime !== rev : !!d) return new Response('{"error":{"status":"FAILED_PRECONDITION"}}', { status: 400 });
+      docs.set(id, { fields: { ...d?.fields, ...JSON.parse(init.body).fields }, updateTime: "v" + ++seq });
+      return new Response("{}");
     }
     return new Response("?", { status: 404 });
   };
-  return { token, fetcher, passwords, mails };
+  return { token, fetcher, passwords, mails, docs, uids, revoked, setDown: (v) => { down = v; } };
 }
+
+/** 웹 화면에서 온 요청: Origin 과 쿠키를 붙임 → [상태, 답, Set-Cookie] */
+async function web(env, fb, op, body = {}, cookie = null, origin = "https://x") {
+  const url = new URL("https://x/w/auth/" + op);
+  const headers = { "CF-Connecting-IP": "1.2.3.4" };
+  if (origin) headers.Origin = origin;
+  if (cookie) headers.Cookie = "other=1; " + cookie;
+  const r = await handleAuth(new Request(url, { method: "POST", body: JSON.stringify(body), headers }), url, env, {}, fb.fetcher);
+  return [r.status, await r.json(), r.headers.get("Set-Cookie")];
+}
+const jar = (setCookie) => setCookie.split(";")[0];
 
 function call(env, fb, op, body, ip = "1.2.3.4") {
   const url = new URL("https://x/w/auth/" + op);
@@ -145,23 +169,25 @@ test("막는 시간이 지난 로그인 실패 기록은 다음 기록 때 지�
   assert.equal((await env.DB.prepare("SELECT n FROM auth_fail WHERE key LIKE 'loginip:%'").first()).n, 2);
 });
 
-test("웹: 가입 → 로그인(토큰) → 토큰 새로 → 비밀번호 메일", async () => {
+test("웹: 가입 → 로그인(쿠키, 토큰은 안 보냄) → 비밀번호 메일", async () => {
   const fb = await firebase();
   const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k", DEV_IDS: "webdev" };
-  const join = (b) => call(env, fb, "signup", { username: "webdev", password: "abcd1234", email: "w@x.com", phone: "010-2222-3333", ...b });
+  const join = (b) => web(env, fb, "signup", { username: "webdev", password: "abcd1234", email: "w@x.com", phone: "010-2222-3333", ...b });
   assert.equal((await join({ password: "short1" }))[0], 400);
   assert.equal((await join({ password: "onlyletters" }))[0], 400);
   assert.equal((await join({ email: "nope" }))[0], 400);
   assert.equal((await join({ phone: "12" }))[0], 400);
-  assert.deepEqual(await join({}), [200, { username: "webdev", dev: true, email: "w@x.com", idToken: "ID:w@x.com", refreshToken: "RT:w@x.com" }]);
-  assert.deepEqual(await join({}), [409, { error: "taken" }]);
-  assert.deepEqual(await join({ username: "other1" }), [409, { error: "email" }]);   // 이미 쓰는 이메일
+  const [st, body, cookie] = await join({});
+  assert.deepEqual([st, body], [200, { username: "webdev", dev: true, email: "w@x.com" }]);
+  assert.match(cookie, /^__Host-tabolkka=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
+  assert.deepEqual((await join({})).slice(0, 2), [409, { error: "taken" }]);
+  assert.deepEqual((await join({ username: "other1" })).slice(0, 2), [409, { error: "email" }]);   // 이미 쓰는 이메일
 
   assert.deepEqual(await call(env, fb, "login", { username: "webdev", password: "abcd1234" }), [200, { email: "w@x.com" }]);   // 앱은 그대로
-  assert.deepEqual(await call(env, fb, "login", { username: "webdev", password: "abcd1234", web: true }),
-    [200, { email: "w@x.com", username: "webdev", dev: true, idToken: "ID:w@x.com", refreshToken: "RT:w@x.com" }]);
-  assert.deepEqual(await call(env, fb, "refresh", { refreshToken: "RT:w@x.com" }), [200, { idToken: "ID2", refreshToken: "RT:w@x.com" }]);
-  assert.equal((await call(env, fb, "refresh", { refreshToken: "bad" }))[0], 401);
+  const login = await web(env, fb, "login", { username: "webdev", password: "abcd1234", web: true, remember: false });
+  assert.deepEqual(login.slice(0, 2), [200, { email: "w@x.com", username: "webdev", dev: true }]);
+  assert.doesNotMatch(login[2], /Max-Age/);   // 자동 로그인을 끄면 브라우저를 닫을 때 없어지는 쿠키
+  assert.equal((await call(env, fb, "refresh", { refreshToken: "RT:w@x.com" }))[0], 404);   // 토큰을 돌려주던 길은 없앰
 
   // 전화번호는 인증 안 된 것으로: 아이디 찾기는 되고, 문자로 비밀번호 바꾸기는 안 됨
   assert.deepEqual(await call(env, fb, "find", { phone: "01022223333" }), [200, { ids: ["we***v"] }]);
@@ -197,4 +223,88 @@ test("주소 하나에서 여러 아이디로 30번 틀리면 그 주소 로그�
   for (let i = 0; i < 120; i++) assert.equal((await call(env, fb, "check", { username: "name" + i }, "4.4.4.4"))[0], 200);
   assert.equal((await call(env, fb, "check", { username: "name999" }, "4.4.4.4"))[0], 429);
   assert.equal((await call(env, fb, "check", { username: "name999" }, "3.3.3.3"))[0], 200);
+});
+
+async function joined(env, fb, name = "webdev") {
+  const [, , c] = await web(env, fb, "signup", { username: name, password: "abcd1234", email: name + "@x.com", phone: "010-2222-3333" });
+  return jar(c);
+}
+
+test("웹 세션: 저장소에 토큰이 그대로 없음, 로그아웃하면 서버에서도 끝, 다른 브라우저만 로그아웃", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k", DEV_IDS: "webdev" };
+  const a = await joined(env, fb);
+  const row = await env.DB.prepare("SELECT * FROM web_sessions").first();
+  assert.ok(!JSON.stringify(row).includes("RT:") && !JSON.stringify(row).includes(a.split("=")[1]));
+  const b = jar((await web(env, fb, "login", { username: "webdev", password: "abcd1234", web: true }))[2]);
+  assert.deepEqual((await web(env, fb, "session", {}, a)).slice(0, 2), [200, { username: "webdev", email: "webdev@x.com", dev: true, sessions: 2 }]);
+  // 관리자 일: 쿠키로 되고, 다른 사이트에서 온 요청·Origin 없는 쓰기는 안 됨
+  const dev = (h, method = "POST") => isDevRequest(new Request("https://x/w/edits", { method, headers: h }), env, fb.fetcher);
+  assert.equal(await dev({ Cookie: a, Origin: "https://x" }), true);
+  assert.equal(await dev({ Cookie: a, Origin: "https://evil.example" }), false);
+  assert.equal(await dev({ Cookie: a }), false);
+  assert.equal(await dev({ Cookie: a }, "GET"), true);
+  assert.equal(await dev({ Cookie: "__Host-tabolkka=" + "A".repeat(43), Origin: "https://x" }), false);
+  // 다른 브라우저 로그아웃
+  assert.equal((await web(env, fb, "logout", { others: true }))[0], 401);
+  assert.equal((await web(env, fb, "logout", { others: true }, b))[0], 200);
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, null);
+  assert.equal((await web(env, fb, "session", {}, b))[1].sessions, 1);
+  // 이 브라우저 로그아웃: 쿠키를 복사해 둔 사람도 못 씀
+  const out = await web(env, fb, "logout", {}, b);
+  assert.match(out[2], /Max-Age=0/);
+  assert.equal((await web(env, fb, "session", {}, b))[1].username, null);
+});
+
+test("웹 세션: 다른 사이트의 로그인·로그아웃 요청은 거절", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  const a = await joined(env, fb);
+  for (const o of ["https://evil.example", null]) {
+    for (const op of ["session", "logout", "sync", "adopt", "signup"]) assert.equal((await web(env, fb, op, {}, a, o))[0], 403);
+    assert.equal((await web(env, fb, "login", { username: "webdev", password: "abcd1234", web: true }, null, o))[0], 403);
+  }
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, "webdev");
+});
+
+test("웹 세션: 비밀번호를 바꾸면 한 시간 안에 끝나고, Firebase 가 잠깐 안 되면 그대로", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  const a = await joined(env, fb), now = Math.floor(Date.now() / 1000);
+  const old = (s) => env.DB.prepare("UPDATE web_sessions SET checked = ?").bind(now - s).run();
+  await old(4000); fb.setDown(true);
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, "webdev");
+  await old(90000);
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, null);   // 하루 넘게 확인 못 하면 안 믿음
+  fb.setDown(false);
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, "webdev");
+  await old(4000); fb.revoked.add("RT:webdev@x.com");
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, null);
+  assert.equal(await env.DB.prepare("SELECT 1 AS x FROM web_sessions").first(), null);
+});
+
+test("예전에 브라우저에 저장한 토큰을 쿠키로 바꿈", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  await joined(env, fb);
+  const [st, j, c] = await web(env, fb, "adopt", { refreshToken: "RT:webdev@x.com" });
+  assert.deepEqual([st, j.username], [200, "webdev"]);
+  assert.equal((await web(env, fb, "session", {}, jar(c)))[1].username, "webdev");
+  assert.equal((await web(env, fb, "adopt", { refreshToken: "bad" }))[0], 401);
+});
+
+test("즐겨찾기 연동: 본인 문서만, 정한 칸만, 그사이 바뀌었으면 409", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  const a = await joined(env, fb);
+  assert.equal((await web(env, fb, "sync"))[0], 401);
+  assert.deepEqual((await web(env, fb, "sync", {}, a)).slice(0, 2), [200, { fields: {}, at: 0, rev: null }]);
+  assert.equal((await web(env, fb, "sync", { fields: { ui__theme_mode: "Dark" } }, a))[0], 400);
+  assert.equal((await web(env, fb, "sync", { fields: { bus__saved_home: "집|37.5|127" }, rev: null }, a))[0], 200);
+  assert.equal((await web(env, fb, "sync", { fields: { bus__saved_home: "x|1|1" }, rev: null }, a))[0], 409);
+  const got = (await web(env, fb, "sync", {}, a))[1];
+  assert.equal(got.fields.bus__saved_home, "집|37.5|127");
+  assert.ok(got.at > 0 && got.rev);
+  assert.equal((await web(env, fb, "sync", { fields: { bus__favorites: "" }, rev: got.rev, at: got.at }, a))[0], 200);
+  assert.equal(fb.docs.get(fb.uids.get("webdev@x.com")).fields.bus__saved_home.stringValue, "집|37.5|127");
 });

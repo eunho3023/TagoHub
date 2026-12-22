@@ -1,6 +1,14 @@
-// 이 기기에만 남기는 것: 즐겨찾기·최근 본 것·집/회사·화면 모드.
+// 이 기기에 남기는 것: 즐겨찾기·최근 본 것·집/회사·화면 모드. 설정에서 연동을 켜면 앞의 셋은 계정에도 맞춤 (sync.js).
 // 저장 이름과 모양은 Compose 웹 버전(WebStore.kt)과 같아서 바꾼 뒤에도 그대로 이어짐 (칸은 탭, 줄은 줄바꿈).
-import { storeGet, storeSet } from "./core.js";
+import { storeGet, storeSet as put } from "./core.js";
+
+const storedListeners = new Set();
+/** 즐겨찾기·집/회사·최근 본 것이 바뀌면 부름 (연동 sync.js) */
+export function onStored(f) { storedListeners.add(f); return () => storedListeners.delete(f); }
+function storeSet(k, v) {
+  put(k, v);
+  if (/^(fav|recent|home$|work$|school$)/.test(k)) storedListeners.forEach((f) => { try { f(k); } catch (e) { console.error(e); } });
+}
 
 const clean = (s) => String(s ?? "").replace(/[\t\n]/g, " ");
 const lines = (k) => (storeGet(k) || "").split("\n").filter((l) => l.trim());
@@ -39,6 +47,8 @@ function list(key, dec, enc, max, front) {
     },
     remove(same) { items = items.filter((y) => !same(y)); save(); },
     clear() { items = []; save(); },
+    /** 통째로 바꾸기 (연동) */
+    replace(list) { items = list; save(); },
   };
 }
 
@@ -70,6 +80,7 @@ export const HomeWork = {
   saveHome(p) { storeSet("home", encPlace(p)); },
   saveWork(p) { storeSet("work", encPlace(p)); },
   saveSchool(p) { storeSet("school", encPlace(p)); },
+  save(kind, p) { storeSet(kind, p ? encPlace(p) : ""); },
 };
 
 /** 화면 모드: auto(기기 설정) · light · dark */

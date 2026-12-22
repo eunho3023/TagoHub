@@ -128,26 +128,28 @@ export async function coachRoads(r, base, drive = findDrive) {
     if (s.type !== "BUS" || s.onRoad || s.points.length < 2) continue;
     s.onRoad = true;
     const out = [s.points[0]];
-    let got = false;
+    let got = false, missed = false;
     for (let i = 0; i + 1 < s.points.length; i++) {
       const a = s.points[i], b = s.points[i + 1], far = meters(a, b);
       const d = far < ROAD_MIN_M ? null : await drive(a, b, "recommend", base, [REST.test(s.stops[i] || ""), REST.test(s.stops[i + 1] || "")]).catch(() => null);
       if (d && d.m <= far * ROAD_MAX_X) { out.push(...d.pts); got = true; }
+      else if (far >= ROAD_MIN_M) missed = true;
       out.push(b);
     }
     if (got) { s.points = out; changed = true; }
+    if (missed) { s.straight = true; changed = true; }
   }
   return changed;
 }
 
-/** 고른 경로의 걷기 단계를 실제 길(공공 도로중심선)로 (못 찾으면 직선 그대로) */
+/** 고른 경로의 걷기 단계를 실제 길(공공 도로중심선)로. 못 찾으면 직선 그대로 두고 straight 로 표시 (화면이 어림이라고 알림, 2026-12-22) */
 export async function walkSteps(r, base) {
   if (r.walked) return false;
   r.walked = true;
   let changed = false;
   await Promise.all(r.steps.filter((s) => s.rough).map(async (s) => {
     const w = await findRide(s.from, s.to, "walk", base).catch(() => null);
-    if (!w) return;
+    if (!w) { s.straight = true; changed = true; return; }
     Object.assign(s, { points: w.pts, gaps: w.gaps, distance: w.m, time: w.sec, rough: false });
     changed = true;
   }));

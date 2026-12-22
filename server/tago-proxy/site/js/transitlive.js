@@ -97,6 +97,21 @@ export async function refineWaits(routes, deps, lookup = null, nowSec = null) {
   return changed;
 }
 
+/** 갈아타려고 이만큼(초) 넘게 기다리면 경로에 따로 알림 */
+export const LONG_WAIT_S = 1200;
+/**
+ * 갈아탈 때 오래 기다리는(시간표로 아는 것) 또는 놓치면 오래 기다릴 수 있는(배차가 뜸한 것) 경로 안내. 없으면 null.
+ * 첫 탈것은 집에서 시간을 맞춰 나갈 수 있어 보지 않음. 앱 TransitLive.longWait 와 같음
+ */
+export function longWait(r) {
+  const rides = r.steps.filter((s) => s.type === "BUS" || s.type === "SUBWAY").slice(1);
+  const name = (s) => (s.vehicles?.[0] || (s.type === "BUS" ? "버스" : "지하철"));
+  const known = rides.filter((s) => (s.sched != null || s.live) && s.wait >= LONG_WAIT_S).sort((a, b) => b.wait - a.wait)[0];
+  if (known) return `${name(known)} 갈아탈 때 약 ${Math.round(known.wait / 60)}분 기다려요`;
+  const rare = rides.filter((s) => s.sched == null && !s.live && s.headway >= RARE_S).sort((a, b) => b.headway - a.headway)[0];
+  return rare ? `${name(rare)} 배차가 약 ${Math.round(rare.headway / 60)}분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요` : null;
+}
+
 /** 경로 아래 안내: 시간을 무엇으로 맞췄는지 */
 export function timeNote(r) {
   const live = r.steps.some((s) => s.live), sched = r.steps.some((s) => s.type === "SUBWAY" && s.sched != null), bus = r.steps.some((s) => s.type === "BUS" && s.sched != null);

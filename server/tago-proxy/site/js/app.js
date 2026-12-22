@@ -28,6 +28,7 @@ import { fixStopsScreen } from "./fixstops.js";
 import { loginScreen } from "./login.js";
 import { trainStation, trainTrip } from "./traintimes.js";
 import * as Edits from "./edits.js";
+import * as Sync from "./sync.js";
 import "./modes.js";
 import { installBadges } from "./databadge.js";
 import { installMarquee } from "./marquee.js";
@@ -583,6 +584,7 @@ window.addEventListener("hashchange", show);
 wideQ.addEventListener("change", show);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 applyTheme();
+Sync.start();
 show();
 document.getElementById("splash")?.remove();
 // 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)

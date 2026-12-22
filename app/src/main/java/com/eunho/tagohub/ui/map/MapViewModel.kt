@@ -203,6 +203,30 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         applyToggleFavorite(f)
     }
 
+    /** 다른 기기(웹·다른 폰)에서 바꾼 것을 받으면 바로 다시 읽음 ([com.eunho.tagohub.data.CloudSync]) */
+    init {
+        viewModelScope.launch {
+            com.eunho.tagohub.data.CloudSync.applied.collect { n ->
+                if (n == 0) return@collect
+                favorites.value = com.eunho.tagohub.data.FavoriteCodec.decode(prefs.getString("favorites", null))
+                trip.homeWork.reload()
+                fixStationFavorites()
+            }
+        }
+    }
+
+    /** 웹에서 더한 역 즐겨찾기를 앱의 역 묶음으로 (역 화면의 ☆ 가 맞게 켜지도록) */
+    private fun fixStationFavorites() {
+        val ix = index ?: return
+        val next = favorites.value.map { f ->
+            if (f.kind != com.eunho.tagohub.data.Favorite.Kind.Station) f
+            else ix.groupOf(f)?.takeIf { it.id != f.id }?.let { com.eunho.tagohub.data.Favorite.of(it) } ?: f
+        }.distinctBy { it.kind to it.id }
+        if (next == favorites.value) return
+        favorites.value = next
+        prefs.edit().putString("favorites", com.eunho.tagohub.data.FavoriteCodec.encode(next)).apply()
+    }
+
     /** 즐겨찾기 하나 지우기 (관리 화면) */
     fun removeFavorite(f: com.eunho.tagohub.data.Favorite) {
         favorites.value = favorites.value.filterNot { it.kind == f.kind && it.id == f.id }
@@ -1481,7 +1505,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     fun openFavorite(f: com.eunho.tagohub.data.Favorite) = when (f.kind) {
         com.eunho.tagohub.data.Favorite.Kind.Stop -> pickStop(f.toStop())
         com.eunho.tagohub.data.Favorite.Kind.Route -> pickRoute(f.toRoute())
-        com.eunho.tagohub.data.Favorite.Kind.Station -> { index?.group(f.id)?.let { focusStation(it) }; Unit }
+        com.eunho.tagohub.data.Favorite.Kind.Station -> { index?.groupOf(f)?.let { focusStation(it) }; Unit }
     }
     val busCity = MutableStateFlow(
         prefs.getString("cityCode", null)?.let { City(it, prefs.getString("cityName", null).orEmpty()) }
@@ -1662,6 +1686,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 }.getOrNull()
             }
             if (index == null) banner.value = "지하철역 데이터를 읽지 못했어요."
+            fixStationFavorites()
             pushStations()
             // 지도가 역 데이터보다 먼저 준비돼 화면 범위를 이미 알려줬으면, 지금 실시간 열차를 시작
             updateTrainLines()

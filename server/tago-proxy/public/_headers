@@ -1,3 +1,13 @@
+# 보안 정책 (2026-12-22). 화면에 나쁜 코드가 끼어들어도 돌지 못하게(script-src), 정보를 다른 곳으로 못 보내게(connect-src),
+# 다른 사이트가 타볼까를 자기 화면에 끼워 속이지 못하게(frame-ancestors). HTML 안의 <script>코드</script>·onclick="" 은 막히므로 쓰지 않음.
+# 밖의 것: hls.js(CCTV 재생)·ktict.co.kr(CCTV 영상, 8082 포트로 넘어감)·dapi.kakao.com·t1.daumcdn.net(관리자 지도 고치기의 카카오 지도)·깃허브(공지 예비)
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com/ajax/libs/hls.js/ https://dapi.kakao.com https://t1.daumcdn.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://*.ktict.co.kr:* https://raw.githubusercontent.com; media-src 'self' blob: https:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: camera=(), microphone=(), payment=(), usb=()
+
 # 정류장·노선 자료 조각 (pipeline/build_web_data.py 가 만듦): 웹·PC 버전이 어디서든 받게.
 # 늘 새로 확인 (바뀌지 않았으면 304). 예전 1시간 저장: 배포 뒤 한 시간 동안 예전 파일(고치기 전 역 좌표)이 나갔고,
 # 웹은 받은 자료를 이 브라우저에 다음 판까지 저장하므로(site/js/core.js) 예전 것이 오래 남았음
@@ -15,6 +25,8 @@
 /js/*
   Cache-Control: no-cache
 /config.js
+  Cache-Control: no-cache
+/boot.js
   Cache-Control: no-cache
 /legal/*
   Cache-Control: no-cache

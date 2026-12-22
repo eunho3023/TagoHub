@@ -7,6 +7,7 @@ import { Theme } from "./store.js";
 import { busSearch } from "./bus.js";
 import * as Edits from "./edits.js";
 import * as Account from "./account.js";
+import * as Sync from "./sync.js";
 import { trainsNow } from "./trips.js";
 import { directionsScreen } from "./places.js";
 
@@ -78,10 +79,16 @@ export function settings(root) {
   };
   // 관리자 키: 맞는 키를 넣은 브라우저에서만 노선 모양·정류장 위치 고치기 단추가 보임 (키는 배포한 컴퓨터의 local.properties EDIT_ADMIN_KEY)
   // 아이디 계정: 폰 앱과 같은 아이디. 개발자 아이디면 지도 고치기
+  let accMsg = "";
+  const syncText = () => !Sync.enabled() ? "켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해, 폰 앱과 같게 맞춰요"
+    : Sync.status.error ? Sync.status.error : Sync.status.busy && !Sync.status.at ? "맞추는 중..." : Sync.status.at ? `폰 앱과 맞췄어요 · ${ago(Sync.status.at)}` : "폰 앱과 같게 맞춰요";
   const accountHtml = () => {
     const a = Account.current();
     return sectionHead("계정") + (a
-      ? `<div class="list"><div class="row"><span class="grow"><b>아이디: ${esc(a.username)}${a.dev ? " · 관리자" : ""}</b><small>폰 앱과 같은 아이디로 로그인했어요</small></span><button class="link" ${act(() => { Account.logout(); Edits.setEditing(false); draw(); })}>로그아웃</button></div></div>`
+      ? `<div class="list"><div class="row"><span class="grow"><b>아이디: ${esc(a.username)}${a.dev ? " · 관리자" : ""}</b><small>폰 앱과 같은 아이디로 로그인했어요</small></span><button class="link" ${act(async () => { accMsg = (await Account.logout()) || ""; if (!accMsg) Edits.setEditing(false); draw(); })}>로그아웃</button></div>` +
+        `<div class="row"><span class="grow"><b>즐겨찾기 연동 ${Sync.enabled() ? "켜짐" : "꺼짐"}</b><small>${esc(syncText())}</small></span><button class="${Sync.enabled() ? "link" : "btn"}" ${act(() => { if (Sync.enabled()) Sync.disable(); else Sync.enable(); })}>${Sync.enabled() ? "끄기" : "켜기"}</button></div>` +
+        (Account.sessionCount() > 1 ? `<div class="row"><span class="grow"><b>다른 브라우저 ${Account.sessionCount() - 1}곳에서도 로그인 중</b><small>폰 앱은 여기에 세지 않고, 로그아웃되지도 않아요</small></span><button class="link" ${act(async () => { accMsg = (await Account.logoutOthers()) || "다른 브라우저를 모두 로그아웃했어요"; draw(); })}>모두 로그아웃</button></div>` : "") +
+        `</div>` + (accMsg ? note(accMsg) : "")
       : `<div class="list"><button class="row" ${act(() => go("login"))}><span class="grow"><b>아이디로 로그인·회원가입</b><small>폰 앱과 같은 아이디를 써요</small></span></button></div>`);
   };
   // 관리자 칸: 관리자로 로그인했을 때만 (관리자 아이디 로그인이면 키 없이 고칠 수 있음. 예전에 넣은 관리자 키가 있으면 끄기)
@@ -108,10 +115,12 @@ export function settings(root) {
       sectionHead("약관 및 정책") +
       `<div class="list">${[["legal/terms.html", "이용약관"], ["legal/privacy.html", "개인정보 처리방침"], ["legal/sources.html", "정보 제공처", "교통 자료·지도를 제공하는 기관"], ["legal/licenses.html", "오픈소스 라이선스"]]
         .map(([h, t, s]) => `<a class="row" href="${h}"><span class="grow"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></a>`).join("")}</div>` +
-      note("웹 버전 · 폰 앱과 같은 공공 자료를 씁니다. 즐겨찾기·집·회사·최근 기록은 이 기기(브라우저)에만 저장돼요. 교통 정보는 제공처 사정으로 늦거나 실제와 다를 수 있어요.");
+      note("웹 버전 · 폰 앱과 같은 공공 자료를 씁니다. 즐겨찾기·집·회사·최근 기록은 이 기기(브라우저)에만 저장되고, 즐겨찾기 연동을 켰을 때만 계정에도 저장돼요. 교통 정보는 제공처 사정으로 늦거나 실제와 다를 수 있어요.");
   };
   draw();
-  return Account.onChange(draw);
+  Account.refreshMe();
+  const offs = [Account.onChange(draw), Sync.onChange(draw)];
+  return () => offs.forEach((f) => f());
 }
 
 // ── 앱 제보: 폰 앱과 같은 곳(Firebase, 서버 /w/report)으로. 못 보내면 깃허브 이슈로 ──

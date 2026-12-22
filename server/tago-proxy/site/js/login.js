@@ -71,25 +71,25 @@ export function loginScreen(root, p) {
 
   function body() {
     // 관리자 로그인: 관리자 아이디(서버 비밀 값 DEV_IDS 에 든 아이디)와 비밀번호. 관리자 아이디가 아니면 로그인하지 않음.
-    // 관리자인지는 서버가 정함 (지도 고치기 저장도 서버가 이 로그인 토큰을 확인, src/edits.js·auth.js)
+    // 관리자인지는 서버가 정함 (지도 고치기 저장도 서버가 이 로그인 쿠키를 확인, src/edits.js·auth.js)
     if (page === "admin") {
       if (adminOn()) return `<p class="authhint">${current()?.dev ? esc(current().username) + " 관리자 아이디로 로그인했어요" : "관리자 모드가 켜져 있어요"}. 노선·정류장·역 점에서 지도 고치기를 할 수 있어요.</p>` +
         `<button class="btn authbtn" ${act(() => go("settings"))}>설정에서 지도 고치기</button>` +
-        `<button class="link authlink" ${act(async () => { if (Edits.hasAdminKey()) await Edits.setAdminKey(""); if (current()?.dev) logout(); Edits.setEditing(false); info = "관리자 모드를 껐어요"; draw(); })}>관리자 로그아웃</button>`;
+        `<button class="link authlink" ${act(async () => { if (Edits.hasAdminKey()) await Edits.setAdminKey(""); const m = current()?.dev ? await logout() : null; if (m) { error = m; draw(); return; } Edits.setEditing(false); info = "관리자 모드를 껐어요"; draw(); })}>관리자 로그아웃</button>`;
       return input("username", "관리자 아이디", "text", 'autocomplete="username" autocapitalize="none"') +
         input("password", "비밀번호", "password", 'autocomplete="current-password"') +
         `<p class="authhint">관리자 아이디로 로그인하면 지도 고치기(노선 모양·정류장·역·자전거·주차장·편의시설 위치)를 할 수 있어요.</p>` +
         submit("관리자로 로그인", () => doing(async () => {
           const m = await login(form.username, form.password);
           if (m) { error = m; return; }
-          if (!current()?.dev) { logout(); error = "관리자 아이디가 아니에요"; return; }
+          if (!current()?.dev) { await logout(); error = "관리자 아이디가 아니에요"; return; }
           done("관리자로 로그인했어요");
         }));
     }
     if (current() && page === "login") {
       return `<p class="authhint">${esc(current().username)} 아이디로 로그인했어요${current().dev ? " · 개발자" : ""}.</p>` +
         `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>` +
-        `<button class="link authlink" ${act(() => { logout(); draw(); })}>로그아웃</button>` +
+        `<button class="link authlink" ${act(() => doing(async () => { const m = await logout(); if (m) error = m; }))}>로그아웃</button>` +
         adminLink();
     }
     if (page === "login") {
@@ -155,11 +155,13 @@ export function loginScreen(root, p) {
 
   function draw() {
     root.innerHTML = header(TITLES[page], null, { back: true }) +
-      `<form class="authform" autocomplete="on" onsubmit="return false"><h2 ${page === "login" ? act(tapTitle) : ""}>${TITLES[page]}</h2>` +
+      `<form class="authform" autocomplete="on"><h2 ${page === "login" ? act(tapTitle) : ""}>${TITLES[page]}</h2>` +
       (page === "login" && !current() ? `<p class="authsub">타볼까 아이디로 로그인해요. 폰 앱과 같은 아이디예요.</p>` : "") +
       body() +
       (info ? `<p class="authinfo">${esc(info)}</p>` : "") + (error ? `<p class="autherr">${esc(error)}</p>` : "") + `</form>`;
     const f = root.querySelector(".authform");
+    // 보안 정책(CSP)이 HTML 안의 onsubmit 을 막으므로 여기서 (안 막으면 비밀번호가 주소에 붙어 페이지가 다시 열림)
+    f.addEventListener("submit", (e) => e.preventDefault());
     f.addEventListener("input", (e) => {
       const n = e.target.name;
       if (!(n in form) || e.target.type === "checkbox") return;
