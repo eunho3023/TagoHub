@@ -29,6 +29,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -72,6 +73,7 @@ class BoardService : Service() {
         scope.launch {
             while (true) {
                 val next = runCatching { nextBus(t) }.getOrNull()
+                ensureActive()   // 받는 도중에 껐으면 여기서 끝냄 (runCatching 이 취소까지 삼켜서, 끈 뒤에 "기다리는 중" 알림이 다시 떠 남았음, 2026-12-22)
                 if (t.rule.reached(next)) {
                     val text = "${t.routeNo}번 버스가 ${BoardRule.phrase(next!!)}이에요. ${t.stopName}에서 타세요."
                     alert(title, text)
@@ -172,6 +174,16 @@ class BoardService : Service() {
                 enableVibration(false)
             })
         }
+    }
+
+    /**
+     * 안드로이드 15부터 dataSync 서비스는 하루(24시간)에 모두 합쳐 6시간까지만 돎. 다 쓰면 불리고, 몇 초 안에 끝내지 않으면 앱이 꺼짐.
+     * 조용히 끝나면 버스를 놓치므로 알려 주고 끝냄 (앱을 화면에 띄우면 시간이 다시 채워짐)
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "하루 실행 시간을 다 써서 끝냄")
+        BoardAlert.target.value?.let { alert("${it.routeNo}번 승차 알림이 꺼졌어요", "휴대폰의 하루 실행 시간을 다 썼어요. 앱을 열어 다시 켜 주세요.") }
+        stopSelf()
     }
 
     override fun onDestroy() {
