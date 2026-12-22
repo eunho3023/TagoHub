@@ -1,6 +1,6 @@
 // 지도 하나 (화면 전체에서 같은 지도를 옮겨 씀). 그리는 도구는 Leaflet(타볼까가 직접 줌, site/vendor),
 // 지도 그림은 브이월드(국토교통부), 브이월드 키가 없거나 그림이 안 오면 OpenStreetMap.
-// 확대 단계는 웹 지도 기준 z.
+// 관리자가 "지도 고치기" 중일 때만 카카오 지도 (kakaoImpl). 확대 단계는 웹 지도 기준 z (카카오 레벨 = 20 - z).
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
@@ -215,6 +215,64 @@ function meEl() {
   return d;
 }
 
+// 카카오 지도: 11월 22일까지 모두가 쓰던 것. 지금은 관리자가 "지도 고치기" 중일 때만 (브이월드 그림에는 버스 정류장 표시가 없어
+// 정류장 자리를 맞춰 볼 수 없음). 관리자 자신의 브라우저에서만 카카오로 지도 화면을 받음
+async function kakaoImpl() {
+  const key = window.TAGOHUB_KAKAO_JS_KEY || "";
+  if (!key) throw new Error("키 없음");
+  await Promise.race([
+    loadScript("https://dapi.kakao.com/v2/maps/sdk.js?autoload=false&appkey=" + encodeURIComponent(key)).then(() => new Promise((r) => kakao.maps.load(r))),
+    new Promise((_, rej) => setTimeout(() => rej(new Error("시간 초과")), 10000)),
+  ]);
+  const K = kakao.maps;
+  const map = new K.Map(el, { center: new K.LatLng(START[0], START[1]), level: 4 });
+  // 도메인이 등록되지 않으면 지도 그림이 안 나옴: 타일이 하나라도 그려지는지 잠깐 봄
+  await new Promise((res, rej) => {
+    let ok = false;
+    K.event.addListener(map, "tilesloaded", () => { ok = true; res(); });
+    setTimeout(() => (ok ? res() : rej(new Error("지도 그림 없음"))), 6000);
+  });
+  map.addControl(new K.ZoomControl(), K.ControlPosition.RIGHT);
+  K.event.addListener(map, "idle", () => idleCbs.forEach((f) => f()));
+  K.event.addListener(map, "click", (e) => tapCb && tapCb(e && e.latLng ? [e.latLng.getLat(), e.latLng.getLng()] : null));
+  K.event.addListener(map, "rightclick", (e) => fireCtx(e && e.latLng ? [e.latLng.getLat(), e.latLng.getLng()] : null));
+  let lineObjs = new Map(), dotObjs = new Map(), meObj = null, meRing = null;
+  const lv = (z) => Math.min(14, Math.max(1, 20 - z));
+  return {
+    view(lat, lng, z) { map.setLevel(lv(z)); map.setCenter(new K.LatLng(lat, lng)); },
+    fit(pts) { if (!pts.length) return; const b = new K.LatLngBounds(); pts.forEach((p) => b.extend(new K.LatLng(p[0], p[1]))); map.setBounds(b, 40, 40, 40, 40); },
+    lines(ls) {
+      lineObjs = reconcile(lineObjs, ls, lineKey, (l) => {
+        const path = l.pts.map((p) => new K.LatLng(p[0], p[1]));
+        // 흰 테두리는 l.casing === false 면 빼고 하나만 (서울 소통 선 수백 개: 그리는 수를 반으로)
+        return [...(l.casing === false ? [] : [new K.Polyline({ map, path, strokeWeight: l.width + 4, strokeColor: "#ffffff", strokeOpacity: 0.9 })]),
+          new K.Polyline({ map, path, strokeWeight: l.width, strokeColor: l.color, strokeOpacity: 1, strokeStyle: l.dash ? "shortdash" : "solid" })];
+      }, (o) => o.forEach((x) => x.setMap(null)));
+    },
+    dots(ds) {
+      dotObjs = reconcile(dotObjs, ds, dotKeys(),
+        (d) => new K.CustomOverlay({ map, position: new K.LatLng(d.lat, d.lng), content: dotEl(d), xAnchor: 0.5, yAnchor: 0.5, zIndex: d.chevron != null ? 1 : d.label ? 3 : 2, clickable: d.chevron == null }),
+        (o) => o.setMap(null),
+        (o, d) => { const p = o.getPosition(); if (p.getLat() !== d.lat || p.getLng() !== d.lng) o.setPosition(new K.LatLng(d.lat, d.lng)); turnDot(o.getContent(), d); });
+    },
+    bounds() { const b = map.getBounds(), sw = b.getSouthWest(), ne = b.getNorthEast(); return { s: sw.getLat(), w: sw.getLng(), n: ne.getLat(), e: ne.getLng() }; },
+    zoom() { return 20 - map.getLevel(); },
+    center() { const c = map.getCenter(); return [c.getLat(), c.getLng()]; },
+    relayout() { map.relayout(); },
+    /** 지도 종류: normal 일반 · sky 위성(도로명·지명 함께) */
+    setType(t) { map.setMapTypeId(t === "sky" ? K.MapTypeId.HYBRID : K.MapTypeId.ROADMAP); },
+    /** 내 위치 점 (null 이면 지움) + 정확도 원 */
+    me(p) {
+      if (!p) { meObj?.setMap(null); meRing?.setMap(null); meObj = meRing = null; return; }
+      const at = new K.LatLng(p[0], p[1]);
+      if (!meObj) {
+        meObj = new K.CustomOverlay({ map, position: at, content: meEl(), xAnchor: 0.5, yAnchor: 0.5, zIndex: 5 });
+        meRing = new K.Circle({ map, center: at, radius: p[2] || 0, strokeWeight: 1, strokeColor: "#2563eb", strokeOpacity: 0.4, fillColor: "#2563eb", fillOpacity: 0.12 });
+      } else { meObj.setPosition(at); meRing.setPosition(at); meRing.setRadius(p[2] || 0); }
+    },
+  };
+}
+
 const LEAFLET = "vendor/leaflet-1.9.4/";
 const dark = () => document.documentElement.dataset.theme === "dark";
 
@@ -369,10 +427,18 @@ const MAPTYPE = "tagohub.mapType";
 let mapType = "normal";
 try { mapType = localStorage.getItem(MAPTYPE) === "sky" ? "sky" : "normal"; } catch (e) { /* 못 읽음 */ }
 
+/** 지도 고치기 중인지 (edits.js editing 과 같은 저장 칸, 관리자만 켤 수 있음). 켜고 끌 때 edits.js 가 페이지를 다시 읽어 지도를 바꿈 */
+const editingMap = () => { try { return sessionStorage.getItem("tagohub.editing") === "1"; } catch (e) { return false; } };
+/** 지도 고치기 때 쓸 지도 (kakao 카카오: 정류장 표시가 있음 · vworld 브이월드: 평소 화면과 같음). 이 브라우저에 기억 (2026-12-21 사용자 요청) */
+const EDIT_MAP = "tagohub.editMap";
+const editMapPref = () => { try { return localStorage.getItem(EDIT_MAP) === "vworld" ? "vworld" : "kakao"; } catch (e) { return "kakao"; } };
+let engine = "leaflet";   // 지금 그리는 지도: leaflet(브이월드·OSM) · kakao
+
 const ready = (async () => {
   // 크기가 생긴 뒤에 지도를 만듦
   while (!el.isConnected || el.clientWidth === 0) await new Promise((r) => setTimeout(r, 100));
-  impl = await leafletImpl();
+  if (!editingMap() || editMapPref() === "vworld") impl = await leafletImpl();
+  else try { impl = await kakaoImpl(); engine = "kakao"; } catch (e) { el.innerHTML = ""; impl = await leafletImpl(); }
   new ResizeObserver(() => impl.relayout()).observe(el);
   el.appendChild(locBtn);
   if (mapType !== "normal") impl.setType(mapType);
@@ -450,6 +516,16 @@ export const MapView = {
   dots(ds, onDot) { dotCb = onDot || null; pendDots = ds; paintSoon(); },
   clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; paintSoon(); },
   onTap(f) { tapCb = f; },
+  /** 지금 그리는 지도 (kakao · leaflet) */
+  engine() { return engine; },
+  /** 지도 고치기 때 쓸 지도 고르기 (kakao · vworld): 지도를 새로 만들려고 페이지를 다시 읽음 (지금 보던 자리는 back 주소로) */
+  setEditMap(v, back, reload = true) {
+    try { localStorage.setItem(EDIT_MAP, v === "vworld" ? "vworld" : "kakao"); } catch (e) { /* 못 씀 */ }
+    if (!reload) return;
+    if (back) location.hash = back;
+    setTimeout(() => location.reload(), 0);
+  },
+  editMap: editMapPref,
   /** 오른쪽 클릭·꾹 누르기 [위도, 경도] (앱 전체에서 하나, clear 로 지워지지 않음) */
   onContext(f) { ctxCb = f; },
   /** 지도를 옮기거나 확대할 때마다 (돌려준 함수로 그만 받기) */

@@ -67,7 +67,7 @@ npm test
 - 고속도로(한국도로공사)는 `/w/ex/<기능>?pageNo=N`: 돌발 문자정보·정체 구간(2분 저장)·주유 가격(6시간 저장)만,
   키(`EX_API_KEY`)는 서버가 붙임 (`src/proxy.js` `exWebRequest`).
 - 서울 지하철 실시간 도착 `/w/seoul/arrival/<역 이름>` (10초, `SEOUL_SUBWAY_KEY`, `seoulWebRequest`).
-- 장소·주소·주유소·가게·은행 `/w/pub/...` (`src/pubgeo.js`): 브이월드·오피넷·상가정보. 길찾기는 브라우저·앱이 공공 도로망·노선망 조각으로 직접 함 (카카오는 2026-12-22 부터 아무 데도 쓰지 않음).
+- 장소·주소·주유소·가게·은행 `/w/pub/...` (`src/pubgeo.js`): 브이월드·오피넷·상가정보. 길찾기는 브라우저·앱이 공공 도로망·노선망 조각으로 직접 함 (카카오는 2026-12-22 부터 관리자가 "지도 고치기" 중에 보는 지도 그림에만 씀: `local.properties` 의 `KAKAO_JS_KEY`, 카카오 개발자 사이트의 JavaScript SDK 도메인에 `https://tabolkka.pages.dev` 등록).
 - 한국공항공사 `/w/kac/<기능>`: 혼잡도·소요시간·주차장(2분), 공항별 하루 실시간 운항 `?air=&date=&pageNo=`(1분), `KAC_API_KEY` (`kacWebRequest`).
 - 실시간 신호등 `/w/signal/seoul/<교차로 ID>` (3초, `SEOUL_SIGNAL_KEY`), `/w/signal/ulsan/map|now` (하루·3초, `KLID_BUS_KEY`) (`signalWebRequest`).
 - 서울·경기 버스 `/w/bus/seoul/arrival/<정류장 번호 5자리>`·`/w/bus/seoul/pos/<노선 ID>` (ws.bus.go.kr), `/w/bus/gg/arrival|pos/<9자리 ID>` (경기 GBIS v2), 10초, 공공데이터포털 키 (`busWebRequest`).

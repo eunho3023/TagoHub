@@ -163,6 +163,11 @@ test("예약 작업: 노선 묶음을 줄에 넣고, 1분마다 하나씩 만들
   assert.equal(r3.bucket, 0);
   assert.equal(meta.get("ver"), "14");
   assert.ok(queue.has("R1"));
+  // 저장된 모양이 없어도 자료 조각에 공공 자료 길이 있는 노선은 줄에 넣지 않음 (2026-12-22 카카오 모양을 지운 뒤)
+  queue.clear(); shapes.clear(); meta.set("bucket", "0");
+  const filed = { ...env, ASSETS: { fetch: async (req) => ({ ok: true, json: async () => (req.url.includes("/shapes/") ? { R1: "x" } : { R1: route }) }) } };
+  assert.equal((await shapeCron(filed, osrm)).bucket, 0);
+  assert.ok(!queue.has("R1"));
 });
 
 test("예약 작업: 정류장이 바뀐 노선(줄 prio 2)은 버스 자리 작업보다 먼저", async () => {
