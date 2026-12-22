@@ -48,6 +48,21 @@ def test_bridges_skip_city_and_uturn():
     assert br.bridges(cand, {"L1", "R"}, hops=5) == set()
 
 
+def test_town_tiles_and_ids():
+    import json, os, tempfile
+    links = {"3050000001": link("1", "2", rank="107"), "3050000002": link("2", "3", rank="107"),
+             "1210000001": link("5", "6", rank="107"), "3050000003": link("3", "4", rank="103")}
+    links = {k: (*v[:6], [200000.0, 200100.0], [500000.0, 500100.0]) for k, v in links.items()}
+    t = br.build_town(links, {"3050000001", "1210000001", "3050000003"})   # 자료 없는 것·서울·국도는 뺌
+    assert [r[0] for v in t.values() for r in v] == ["3050000001"] and next(iter(t.values()))[0][4] == 1
+    slow = {"3050000001": (*links["3050000001"][:2], 30, *links["3050000001"][3:])}
+    assert next(iter(br.build_town(slow, {"3050000001"}).values()))[0][4] == 2   # 제한 30 이하인 좁은 길
+    with tempfile.TemporaryDirectory() as d:
+        br.write_town({"1271_358": [["A", "1", "2", "", 1]], "1274_359": [["B", "2", "3", "", 1]], "1275_358": [["C", "3", "4", "", 1]]}, d)
+        assert open(os.path.join(d, "ids.tsv"), encoding="utf-8").read() == "254_71\tA,B\n255_71\tC\n"
+        assert json.load(open(os.path.join(d, "index.json"), encoding="utf-8")) == {"T": 0.1, "tiles": ["1271_358", "1274_359", "1275_358"]}
+
+
 def test_nearest_sido_and_counts():
     near = br.NearestSido([(36.35, 127.38, "대전"), (36.60, 127.00, "충남")])
     assert near(36.36, 127.40) == "대전" and near(36.58, 127.02) == "충남"

@@ -540,7 +540,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val now = android.os.SystemClock.elapsedRealtime()
         // 1분에 한 번은 이미 받은 범위 안에서 새 값만 받을 때. 받지 않은 곳으로 옮기면 바로 받음
         // (예전엔 옮겨도 1분을 기다려 휴게소·주차장 등이 늦게 떴음, 사용자 제보 2026-12-08: 웹은 바로 뜨는데 앱은 기다려야 뜸)
-        val covered = itsRoadCoverage[id]?.coversBounds(box) == true && itsRoadItems.containsKey(id)
+        // 국도·지방도 소통: 넓게 받은 범위에는 시내 도로가 없으므로, 시내 도로가 나올 만큼 확대하면 다시 받음 (2026-12-22)
+        val town = id == com.eunho.tagohub.data.RoadFlow.LAYER && box.padded(0.25).let { com.eunho.tagohub.data.RoadFlow.wantsTown(it[0], it[1], it[2], it[3]) } &&
+            itsRoadCoverage[id]?.let { !com.eunho.tagohub.data.RoadFlow.wantsTown(it[0], it[1], it[2], it[3]) } == true
+        val covered = !town && itsRoadCoverage[id]?.coversBounds(box) == true && itsRoadItems.containsKey(id)
         if (covered && now - (itsRoadRequestedAt[id] ?: 0L) < ITS_ROAD_REFRESH_INTERVAL_MS) return
         if (itsRoadJobs[id]?.isActive == true) { itsRoadPending += id; return }
         val wide = box.padded(0.25)

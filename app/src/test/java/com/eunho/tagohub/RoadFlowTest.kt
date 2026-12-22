@@ -19,6 +19,13 @@ class RoadFlowTest {
         assertEquals(listOf("254_71", "253_71", "254_72", "253_72"), RoadFlow.tilesIn(35.7, 126.9, 36.1, 127.3))
         assertEquals(listOf("253_72"), RoadFlow.tilesIn(35.7, 126.9, 36.1, 127.3, setOf("253_72", "999_99")))
         assertEquals(9, RoadFlow.tilesIn(34.0, 126.0, 38.0, 130.0).size)
+        // 시내 도로: 0.1도 칸, 속도는 0.5도 칸, 많이 확대했을 때만
+        assertEquals(setOf("1271_358", "1272_358"), RoadFlow.tilesIn(35.81, 127.11, 35.89, 127.22, null, 12, RoadFlow.TOWN_TILE).toSet())
+        assertEquals(listOf(1, 2, 3), listOf(20, 19, 9).map { RoadFlow.grade(it, slow = true) })
+        assertEquals("254_71", RoadFlow.townParent("1271_358"))
+        assertEquals("255_72", RoadFlow.townParent("1275_360"))
+        assertEquals(true, RoadFlow.wantsTown(35.80, 127.10, 35.95, 127.20))
+        assertEquals(false, RoadFlow.wantsTown(35.70, 127.10, 35.95, 127.20))
     }
 
     @Test
