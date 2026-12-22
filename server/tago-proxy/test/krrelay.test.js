@@ -339,6 +339,11 @@ test("중계 /itsflow?tile=: 국도·지방도 링크 목록에 든 링크만 �
   assert.deepEqual(JSON.parse((await handle(req("&tile=255_72"), KEY, fetcher)).body).s, {});
   assert.deepEqual(JSON.parse((await handle(req(""), KEY, fetcher)).body), { t: "202612211100", s: { 1220012300: 87 } });   // 칸 없으면 예전처럼 고속도로만 (r 은 안 보냄)
   assert.equal((await handle(req("&tile=../x"), KEY, fetcher)).status, 400);
+  // 시내 도로(시군도)는 따로 물을 때만
+  _resetFlow();
+  _setRoadIds(parseRoadIds("254_71\t4000000001\n", "c", parseRoadIds("254_71\t2000000001\n")));
+  assert.deepEqual(JSON.parse((await handle(req("&tile=254_71"), KEY, fetcher)).body).s, { 2000000001: 53 });
+  assert.deepEqual(JSON.parse((await handle(req("&tile=254_71&city=1"), KEY, fetcher)).body), { t: "202612211100", s: { 4000000001: 30 } });
   _resetFlow();
 });
 

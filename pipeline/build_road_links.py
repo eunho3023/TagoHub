@@ -12,6 +12,11 @@
   index.json      {"T": 0.5, "tiles": ["253_70", …]}
   ids.tsv         칸마다 한 줄 "<칸>\t<링크>,<링크>,…" (자료 있는 링크만. 국내 중계 relay.mjs 가 받아 소통 76MB 에서 이 링크만 칸별로 골라 줌)
 
+시내 도로(--city-out, 2026-12-22 사용자 "원래 교통상황이 전체 다 안 나오는게 맞아?"): 시군도(107) 중 자료 있는 링크 19만 개.
+위 파일에 합치면 세 배로 무거워져서 0.1도 칸으로 따로 나누고, 웹·앱은 많이 확대했을 때만 받음. 다섯째 값 1 = 시내 기준(30·15km/h),
+2 = 제한속도 30km/h 이하인 좁은 길(20·10km/h: 막히지 않아도 27%가 15km/h 아래라 온통 정체로 보였음).
+  <tx>_<ty>.json · index.json 은 0.1도 칸, ids.tsv 는 중계가 받는 0.5도 칸마다 한 줄
+
   python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --its <trafficInfo.json> --out pipeline/cache/road_links
 """
 import argparse
@@ -28,6 +33,9 @@ from lane_side import LaneSide, read_lanes  # noqa: E402
 
 RANKS = {"103", "104", "105", "106"}
 CITY = "104"
+TOWN = "107"
+TOWN_TILE = 0.1
+TOWN_IN_TILE = 5   # 0.5도 칸 한 변에 드는 0.1도 칸 수
 # 서울 시내 도로는 서울시 교통정보(TOPIS) 층이 따로 칠함 (웹 topis.js SEOUL 과 같은 범위) → 광역시도(104)는 이 안을 뺌
 SEOUL = (37.41, 37.72, 126.76, 127.19)
 BRIDGE_HOPS = 5
@@ -142,6 +150,40 @@ def build(links, keep_ids=None, where=None, sido=None, lanes=None):
     return tiles, data
 
 
+def in_seoul(lid):
+    """링크 번호 앞 세 자리(관할)가 서울인지: 서울 시내는 TOPIS 층이 칠함"""
+    return 100 <= int(lid[:3]) <= 124
+
+
+def build_town(links, keep_ids, lanes=None):
+    """시군도 중 자료 있는 링크 → {0.1도 칸: [[링크, 시작, 끝, 폴리라인, 1], …]}"""
+    use = {k for k, v in links.items() if v[3] == TOWN and not v[4] and k in keep_ids and not in_seoul(k)}
+    side = LaneSide(links, use, lanes or {})
+    tiles = {}
+    for lid in use:
+        pts = poly(side, lid)
+        lat, lng = pts[len(pts) // 2]
+        k = f"{math.floor(lng / TOWN_TILE)}_{math.floor(lat / TOWN_TILE)}"
+        tiles.setdefault(k, []).append([lid, links[lid][0], links[lid][1], encode_polyline(pts, 5), 2 if links[lid][2] <= 30 else 1])
+    for v in tiles.values():
+        v.sort()
+    return tiles
+
+
+def write_town(tiles, out):
+    size = write(tiles, out)
+    big = {}
+    for k in sorted(tiles):
+        x, y = map(int, k.split("_"))
+        big.setdefault(f"{x // TOWN_IN_TILE}_{y // TOWN_IN_TILE}", []).extend(l[0] for l in tiles[k])
+    with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
+        json.dump({"T": TOWN_TILE, "tiles": sorted(tiles)}, f, separators=(",", ":"))
+    with open(os.path.join(out, "ids.tsv"), "w", encoding="utf-8", newline="\n") as f:
+        for k in sorted(big):
+            f.write(k + "\t" + ",".join(big[k]) + "\n")
+    return size
+
+
 def its_ids(path):
     with open(path, encoding="utf-8") as f:
         j = json.load(f)
@@ -189,12 +231,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodelink", required=True)
     ap.add_argument("--its", help="국가교통정보센터 소통 전국 응답 (속도 있는 링크만 남김)")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out", help="국도·지방도·광역시도")
+    ap.add_argument("--city-out", help="시내 도로(시군도), --its 필요")
     ap.add_argument("--stops", help="버스 정류장 DB (주면 index.json 에 칸·시도별 링크 수, 시도별 점검용)")
     ap.add_argument("--reshape", action="store_true", help="--out 의 링크 목록은 그대로, 선 모양만 다시")
     a = ap.parse_args()
+    if not a.out and not (a.city_out and a.its):
+        ap.error("--out 이나, --its 와 함께 --city-out 이 필요함")
     links, _ = read_links(a.nodelink)
     lanes = read_lanes(a.nodelink)
+    if a.city_out:
+        town = build_town(links, its_ids(a.its), lanes)
+        size = write_town(town, a.city_out)
+        print(f"시내 도로 링크 {sum(len(v) for v in town.values()):,}개, 칸 {len(town)}개 → {a.city_out} ({size / 1e6:.1f}MB)")
+        if not a.out:
+            return
     if a.reshape:
         n, size = reshape(links, lanes, a.out)
         print(f"선 모양만 다시: 링크 {n:,}개 → {a.out} ({size / 1e6:.1f}MB)")

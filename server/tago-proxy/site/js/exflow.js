@@ -175,7 +175,7 @@ export function decodeLinks(json) {
     if (pts.length < 2) continue;
     let s = 90, n = -90, w = 180, e = -180;
     for (const [la, ln] of pts) { if (la < s) s = la; if (la > n) n = la; if (ln < w) w = ln; if (ln > e) e = ln; }
-    out.push({ id, fn, tn, pts, c: x === 1 ? 1 : 0, vds: typeof x === "string" && x ? x : null, s, n, w, e });
+    out.push({ id, fn, tn, pts, c: x === 1 || x === 2 ? x : 0, vds: typeof x === "string" && x ? x : null, s, n, w, e });
   }
   return out;
 }
@@ -249,8 +249,9 @@ export const ROADFLOW_TILES_MAX = 9;
  * 국도·지방도 시속 → 등급: 신호·마을 구간이 섞여 고속도로보다 느린 게 보통이라 기준을 낮춤
  * (40 이상 원활 · 20 이상 서행 · 그 밑 정체, 서울시 교통정보 일반도로 30/15 와 고속도로 70/40 사이).
  * 광역시 시내 큰길(링크 c=1)은 서울시 교통정보 일반도로와 같게 30 · 15
+, 제한속도 30 이하인 좁은 길(c=2)은 20 · 10
  */
-export const roadGrade = (v, l) => (!(v > 0) ? 0 : l && l.c ? (v >= 30 ? 1 : v >= 15 ? 2 : 3) : v >= 40 ? 1 : v >= 20 ? 2 : 3);
+export const roadGrade = (v, l) => (!(v > 0) ? 0 : l && l.c === 2 ? (v >= 20 ? 1 : v >= 10 ? 2 : 3) : l && l.c ? (v >= 30 ? 1 : v >= 15 ? 2 : 3) : v >= 40 ? 1 : v >= 20 ? 2 : 3);
 /** 국도·지방도 빈 링크를 앞뒤 몇 링크까지 보고 이을지 (pipeline/build_road_links.py BRIDGE_HOPS 와 같게) */
 export const ROAD_BRIDGE = 5;
 export const roadTileKey = (lat, lng, T = 0.5) => `${Math.floor(lng / T)}_${Math.floor(lat / T)}`;
@@ -281,6 +282,25 @@ export function roadTileLinks(key) {
 }
 /** 칸 하나의 지금 속도 {t, s} */
 export const roadTileNow = (key) => getJson("w/its/roadflow", { tile: key });
+
+// ── 시내 도로(시군도) 소통 (2026-12-22 사용자 "원래 교통상황이 전체 다 안 나오는게 맞아?") ──
+// 링크가 19만 개라 0.1도 칸으로 따로 (data/files/road_links_city), 많이 확대했을 때만. 속도는 0.5도 칸 /w/its/roadflow?tile=&city=1
+export const TOWNFLOW_ZOOM = 13;
+export const TOWN_T = 0.1;
+export const TOWN_TILES_MAX = 16;
+/** 0.1도 칸 → 속도를 묻는 0.5도 칸 */
+export const townParent = (key) => key.split("_").map((v) => Math.floor(v / 5)).join("_");
+let townIndexP = null;
+const townShapeP = new Map();
+export function townTileIndex() {
+  if (!townIndexP) townIndexP = cachedText("data/files/road_links_city/index.json").then((t) => new Set(JSON.parse(t).tiles || [])).catch(() => { townIndexP = null; return new Set(); });
+  return townIndexP;
+}
+export function townTileLinks(key) {
+  if (!townShapeP.has(key)) townShapeP.set(key, cachedText(`data/files/road_links_city/${key}.json`).then((t) => decodeLinks(JSON.parse(t))).catch(() => { townShapeP.delete(key); return []; }));
+  return townShapeP.get(key);
+}
+export const townTileNow = (key) => getJson("w/its/roadflow", { tile: key, city: 1 });
 
 let linksP = null;
 /** 고속도로 링크 모양 (한 번만) */

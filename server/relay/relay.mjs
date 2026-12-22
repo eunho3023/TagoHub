@@ -177,16 +177,17 @@ export function _resetFlow() { flowTiles.clear(); roadIds = null; }
  * 어느 링크가 국도·지방도인지는 이름으로 못 가려서, 타볼까가 올려 둔 링크 목록(pipeline/build_road_links.py → ids.tsv, 0.5도 칸마다)을
  * 하루에 한 번 받아 그 링크만 칸별로 모아 둠. /itsflow?tile=칸 은 {t, s: 그 칸 국도·지방도, h: 그 칸 고속도로}
  */
-export const ROAD_IDS = { url: SERVER + "/data/files/road_links/ids.tsv", keepMs: 24 * 3600 * 1000, retryMs: 10 * 60 * 1000 };
+export const ROAD_IDS = { url: SERVER + "/data/files/road_links/ids.tsv", townUrl: SERVER + "/data/files/road_links_city/ids.tsv", keepMs: 24 * 3600 * 1000, retryMs: 10 * 60 * 1000 };
 export const TILE_RE = /^\d{3}_\d{2}$/;
 let roadIds = null;   // { at, map: Map(링크 → 칸), pending }
-/** ids.tsv ("칸\t링크,링크,…" 줄들) → Map(링크 → 칸) */
-export function parseRoadIds(text) {
-  const map = new Map();
+/** 시내 도로(시군도) 링크는 칸 앞에 이것을 붙여 따로 모음 (/itsflow?tile=칸&city=1, 2026-12-22) */
+export const TOWN = "c";
+/** ids.tsv ("칸\t링크,링크,…" 줄들) → Map(링크 → [pre]칸). [map] 을 주면 거기에 더함 */
+export function parseRoadIds(text, pre = "", map = new Map()) {
   for (const line of String(text).split("\n")) {
     const [tile, ids] = line.trim().split("\t");
     if (!TILE_RE.test(tile || "") || !ids) continue;
-    for (const id of ids.split(",")) if (id) map.set(id, tile);
+    for (const id of ids.split(",")) if (id) map.set(id, pre + tile);
   }
   return map;
 }
@@ -211,7 +212,11 @@ async function loadRoadIds(fetcher = fetch) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       const map = parseRoadIds(await r.text());
       if (!map.size) throw new Error("empty");
-      roadIds = { at: Date.now(), map };
+      // 시내 도로 목록: 못 받아도 국도·지방도는 그대로, 10분 뒤 다시
+      const town = await fetcher(ROAD_IDS.townUrl, { signal: AbortSignal.timeout(90000) }).then((q) => (q.ok ? q.text() : "")).catch(() => "");
+      const before = map.size;
+      parseRoadIds(town, TOWN, map);
+      roadIds = { at: map.size > before ? Date.now() : Date.now() - ROAD_IDS.keepMs + ROAD_IDS.retryMs, map };
       log(`국도·지방도 링크 목록 ${map.size}개`);
       return map;
     } catch (e) {
@@ -276,7 +281,7 @@ function refreshFlow(target, tile, fetcher) {
     if (!/"items"/.test(text)) throw new Error("bad body");
     const ids = roadIds && roadIds.map;
     const all = compactItsFlow(text, ids);
-    memo.out = { t: all.t, s: (all.r && all.r[tile]) || {}, h: all.s, roads: !!ids };
+    memo.out = { t: all.t, s: (all.r && all.r[tile]) || {}, c: (all.r && all.r[TOWN + tile]) || {}, h: all.s, roads: !!ids };
     memo.at = Date.now();
     log(`도로 소통 받음 ${tile} ${Math.round(text.length / 1024)}KB ${memo.at - t0}ms`);
     return memo.out;
@@ -337,7 +342,7 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
       if (ids && !flowKeys(ids).has(tile)) return { status: 200, headers, body: JSON.stringify({ t: null, s: {}, h: {} }) };
       const out = await itsFlow(target, tile, fetcher);
       log(`국도·지방도 소통 ${tile} ${Object.keys(out.s).length}개 ${Date.now() - t0}ms`);
-      return { status: 200, headers: { ...headers, ...(out.roads ? {} : { "X-Relay-Pending": "1" }) }, body: JSON.stringify({ t: out.t, s: out.s, h: out.h }) };
+      return { status: 200, headers: { ...headers, ...(out.roads ? {} : { "X-Relay-Pending": "1" }) }, body: JSON.stringify(url.searchParams.get("city") === "1" ? { t: out.t, s: out.c || {} } : { t: out.t, s: out.s, h: out.h }) };
     } catch (e) {
       log(`도로 소통 실패 ${tile} ${e.name} ${Date.now() - t0}ms`);
       return { status: 502, headers: { "X-Relay-Upstream": "0" }, body: "relay upstream failed" };

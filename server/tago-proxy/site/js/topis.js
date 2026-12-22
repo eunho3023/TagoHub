@@ -9,7 +9,7 @@ import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { decodePolyline } from "./busdata.js";
 import { offsetRight, flowSide } from "./sideline.js";
-import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow } from "./exflow.js";
+import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { dataBadge, liveKind } from "./databadge.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
@@ -210,6 +210,9 @@ export function trafficLayer(onChange) {
   // 국도·지방도 소통: 칸마다 모양(한 번)·속도(2분마다), 그린 선은 칸·시각·비킴이 같으면 그대로
   const roadShapes = new Map(), roadNow = new Map(), roadAt = new Map(), roadGot = new Map(), roadFail = new Set();
   let roadKeys = [], roadKey = "", roadLines = [];
+  // 시내 도로(시군도): 모양은 0.1도 칸, 속도는 0.5도 칸
+  const townShapes = new Map(), townNow = new Map(), townAt = new Map(), townGot = new Map();
+  let townKeys = [], townKey = "", townLines = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
   const speeds = new Map(); // 링크 id → [km/h, 초]
   const groupAt = new Map(); // 묶음 번호 → 받은 때 (받는 중이면 -1)
@@ -421,6 +424,29 @@ export function trafficLayer(onChange) {
         onChange();
       });
     } else roadKeys = [];
+    // 시내 도로 소통: 많이 확대했을 때만 (링크가 많아 0.1도 칸으로 따로)
+    if (L("exflow") && b && MapView.zoom() >= TOWNFLOW_ZOOM) {
+      townTileIndex().then((have) => {
+        if (!alive) return;
+        townKeys = roadTilesIn(b, have, TOWN_TILES_MAX, TOWN_T);
+        for (const k of townKeys) if (!townShapes.has(k)) {
+          townShapes.set(k, null);
+          townTileLinks(k).then((ls) => { if (ls.length) townShapes.set(k, ls); else townShapes.delete(k); if (alive) onChange(); });
+        }
+        for (const k of new Set(townKeys.map(townParent))) {
+          const at = townAt.get(k);
+          if (at === -1 || (at && Date.now() - at < 120000)) continue;
+          townAt.set(k, -1);
+          townTileNow(k).then((v) => {
+            const got = v && v.s && Object.keys(v.s).length;
+            if (got) { townNow.set(k, v); townGot.set(k, Date.now()); }
+            townAt.set(k, got ? Date.now() : Date.now() - 90000);
+            if (alive) onChange();
+          }).catch(() => { townAt.set(k, Date.now() - 90000); });
+        }
+        onChange();
+      });
+    } else townKeys = [];
     if (!L("traffic") || !inSeoul(b)) { visible = []; onChange(); return; }
     if (now - accAt > 120000) {
       accAt = now;
@@ -527,6 +553,22 @@ export function trafficLayer(onChange) {
       }).map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 3, casing: false }));
     }
     return roadLines;
+  }
+  /** 시내 도로 소통 선 (국도·지방도보다 가늘게) */
+  function townflowLines() {
+    if (!L("exflow") || !townKeys.length || MapView.zoom() < TOWNFLOW_ZOOM) return [];
+    const fresh = (k) => { const p = townParent(k), v = townNow.get(p); return v && flowFresh(v.t, townGot.get(p)) ? v : null; };
+    const side = flowSide(MapView.zoom(), 2);
+    const key = townKeys.map((k) => k + ":" + ((fresh(k) || {}).t || (fresh(k) ? 1 : "")) + ":" + ((townShapes.get(k) || []).length)).join(",") + "|" + side;
+    if (key !== townKey) {
+      townKey = key;
+      const all = { s: -90, n: 90, w: -180, e: 180 };
+      townLines = townKeys.flatMap((k) => {
+        const ls = townShapes.get(k), v = fresh(k);
+        return ls && v ? linkSegments(ls.filter((l) => v.s[l.id]), v.s, all, roadGrade) : [];
+      }).map((x) => ({ pts: offsetRight(x.pts, side), color: EXFLOW_COLORS[x.grade], width: 2.5, casing: false }));
+    }
+    return townLines;
   }
   let retries = 0;
   const timer = setInterval(refresh, 120000);
@@ -661,7 +703,7 @@ export function trafficLayer(onChange) {
     /** 그릴 소통 선 [{pts, color, width}] (한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히) */
     lines() {
       lateBar.hidden = !flowLate();
-      const ex = exflowLines().concat(roadflowLines());
+      const ex = townflowLines().concat(exflowLines(), roadflowLines());
       if (!L("traffic") || !visible.length) return ex;
       // 비키는 거리는 확대 단계로만 정함 (flowSide): 예전엔 화면의 1px 당 m 로 계산해 지도를 옮기기만 해도 값이 바뀌어
       // 수천 개 선을 모두 지우고 새로 그렸음 (map.js 는 꼭짓점이 같은 선만 그대로 둠)

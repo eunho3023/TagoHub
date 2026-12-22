@@ -537,14 +537,15 @@ async function roadFlowWeb(url, env, ctx) {
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   const tile = url.searchParams.get("tile") || "";
   if (!/^\d{3}_\d{2}$/.test(tile)) return new Response("bad tile", { status: 400, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/its/roadflow/" + tile);
+  const city = url.searchParams.get("city") === "1";   // 시내 도로(시군도)만: 많이 확대했을 때 (2026-12-22)
+  const cache = caches.default, key = new Request("https://cache.tagohub/its/roadflow/" + tile + (city ? "/city" : ""));
   const hit = await cache.match(key);
   if (hit) { const out = new Response(hit.body, hit); out.headers.set("X-Cache", "HIT"); return out; }
   const u = itsFlowUrl(env.ITS_API_KEY);
   const base = u && env.RELAY_KEY ? await relayUrl(env).catch(() => null) : null;
   if (!base) return new Response("{\"code\":\"ERROR\",\"message\":\"relay unavailable\"}", { status: 502, headers });
   try {
-    const r = await fetch(base + "/itsflow?tile=" + tile + "&u=" + encodeURIComponent(u), { headers: { "X-Relay-Key": env.RELAY_KEY }, signal: AbortSignal.timeout(60000) });
+    const r = await fetch(base + "/itsflow?tile=" + tile + (city ? "&city=1" : "") + "&u=" + encodeURIComponent(u), { headers: { "X-Relay-Key": env.RELAY_KEY }, signal: AbortSignal.timeout(60000) });
     if (!r.ok) throw new Error("HTTP " + r.status);
     const body = await r.text();
     const pending = r.headers.get("X-Relay-Pending") === "1";
