@@ -38,22 +38,25 @@ class WalkRouterTest {
     private val y0 = 36.5
     private val y1 = 36.502
     private val x = listOf(127.3, 127.302, 127.304)
-    private fun grid() = WalkRouter.decodeTile(
+    private fun net(b: ByteArray, y: Int = ty, x: Int = tx) = WalkRouter.buildNet(listOf(WalkRouter.Tile(b, y, x)))
+    private fun grid() = net(
         tile(
             0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y0 to x[1], y0 to x[2]),
             0 to listOf(y1 to x[0], y1 to x[1]), 0 to listOf(y1 to x[1], y1 to x[2]),
             0 to listOf(y0 to x[0], y1 to x[0]), 0 to listOf(y0 to x[1], y1 to x[1]), 0 to listOf(y0 to x[2], y1 to x[2]),
         ),
-        ty, tx,
     )
 
     @Test fun decodeTile_keepsCoordinatesAndFlag() {
-        val links = WalkRouter.decodeTile(tile(1 to listOf(36.50001 to 127.30002, 36.49999 to 127.31)), ty, tx)
+        val links = net(tile(1 to listOf(36.50001 to 127.30002, 36.49999 to 127.31)))
         assertEquals(1, links.size)
-        assertEquals(1, links[0].flag)
-        assertEquals(36.50001, links[0].lat[0], 1e-9)
-        assertEquals(127.31, links[0].lng[1], 1e-9)
-        assertTrue(WalkRouter.decodeTile("<html>".toByteArray(), 0, 0).isEmpty())
+        assertEquals(1, links.flag(0))
+        assertEquals(36.50001, links.lat(0, 0), 1e-9)
+        assertEquals(127.31, links.lng(0, 1), 1e-9)
+        assertEquals(0, net("<html>".toByteArray(), 0, 0).size)
+        // 중간에 잘린 칸은 온전한 길까지만
+        val cut = tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 to x[0], y1 to x[1]))
+        assertEquals(1, net(cut.copyOf(cut.size - 3)).size)
     }
 
     @Test fun route_turnsAtCrossings() {
@@ -87,12 +90,11 @@ class WalkRouterTest {
 
     @Test fun bicycle_avoidsNarrowRoad() {
         val w = x[1] + 0.0002
-        val links = WalkRouter.decodeTile(
+        val links = net(
             tile(
                 0 to listOf(y0 to x[1], y0 to w), 0 to listOf(y1 to x[1], y1 to w),
                 1 to listOf(y0 to x[1], y1 to x[1]), 0 to listOf(y0 to w, y1 to w),
             ),
-            ty, tx,
         )
         val a = LatLng(y0, x[1]); val b = LatLng(y1, x[1])
         val walk = WalkRouter.route(links, a, b, bicycle = false)!!
@@ -103,7 +105,7 @@ class WalkRouterTest {
     }
 
     @Test fun route_nullWhenDisconnectedOrFar() {
-        val links = WalkRouter.decodeTile(tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 to x[2], y1 to 127.306)), ty, tx)
+        val links = net(tile(0 to listOf(y0 to x[0], y0 to x[1]), 0 to listOf(y1 to x[2], y1 to 127.306)))
         assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(y1, 127.305), bicycle = false))
         assertNull(WalkRouter.route(links, LatLng(y0, x[0]), LatLng(36.6, 127.3), bicycle = false))
     }
