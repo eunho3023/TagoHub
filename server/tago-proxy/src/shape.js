@@ -269,7 +269,7 @@ async function buildRaw(stops, fetcher, st = {}) {
 const SUBREQ_BUDGET = 45;
 /**
  * 예전에 카카오 길찾기로 만들어 저장한 모양 (sig 에 ":k", 버스 자리로 다듬은 ":k:g" 도 바탕이 카카오 길). 하나도 쓰지 않음:
- * 만드는 코드는 2026-12-22 에 모두 지웠고, 남아 있는 행은 없는 것으로 봄
+ * 만드는 코드도 저장된 행도 2026-12-22 에 모두 지웠음. 혹시 백업에서 되살아나도 쓰지 않게 남겨 둔 확인
  */
 export const oldKakao = (row) => !!row && String(row.sig || "").includes(":k");
 
@@ -814,10 +814,10 @@ export async function shapeCron(env, fetcher = fetch, now = Date.now()) {
         await enqueue(env.DB, rid, /^\d+$/.test(rt.city || "") ? rt.city : null, cleanNo(rt.no), 0, false);
         continue;
       }
-      // 아직 없거나, 예전 방식이거나
-      // 예전에 카카오로 만든 모양: 조각 길이 없는 노선만 다시
-      const kakaoOld = oldKakao(has) && !fileIds.has(rid);
-      if (!has || kakaoOld || !String(has.sig).startsWith("v7:")) await enqueue(env.DB, rid, /^\d+$/.test(rt.city || "") ? rt.city : null, cleanNo(rt.no), 0, false);
+      // 저장된 모양이 없으면 조각 길이 없는 노선만 (2026-12-22 카카오로 만든 5,534개를 지운 뒤, 조각 길이 있는 노선까지 다시 만들지 않게),
+      // 있으면 예전 방식(v7 이 아님)인 것만 다시
+      const kept = has && !oldKakao(has) ? has : null;
+      if (kept ? !String(kept.sig).startsWith("v7:") : !fileIds.has(rid)) await enqueue(env.DB, rid, /^\d+$/.test(rt.city || "") ? rt.city : null, cleanNo(rt.no), 0, false);
     }
     await env.DB.prepare("INSERT OR REPLACE INTO shape_meta (k, v) VALUES ('bucket', ?)").bind(String(cur + 1)).run();
     return { bucket: cur };

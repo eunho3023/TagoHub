@@ -127,6 +127,8 @@ Get-ChildItem $pub -Directory | Where-Object { $_.Name -ne 'data' } | Remove-Ite
 # 브이월드(국토교통부) 지도 키 (local.properties 의 VWORLD_KEY). 웹 지도 그림을 브라우저가 바로 받으려고 웹 페이지에도 넣음
 # (공개되는 종류, 브이월드에 등록한 서비스 주소용). 키가 없으면 빈 값 → 웹 지도는 OpenStreetMap
 $vwKey = (Prop 'VWORLD_KEY') -replace '[^A-Za-z0-9-]', ''
+# 카카오 지도 JavaScript 키 (KAKAO_JS_KEY, 웹 페이지에 들어가도 되는 키): 관리자가 "지도 고치기" 중일 때만 쓰는 카카오 지도 (site/js/map.js kakaoImpl)
+$jsKey = (Prop 'KAKAO_JS_KEY') -replace '[^A-Za-z0-9]', ''
 
 # 타볼까 (Cloudflare Pages): 화면·자료·서버 코드 모두 (pages/functions 가 같은 src/index.js 를 돌림)
 # API 토큰에 "Cloudflare Pages: Edit" 권한이 있어야 함
@@ -335,7 +337,7 @@ if ($py) {
     if ($LASTEXITCODE -ne 0) { Write-Host '  화면 파일 이름 바꾸기에 실패해 배포를 멈췄어요. 아무것도 올리지 않았어요.' -ForegroundColor Red; exit 1 }
 } else { Write-Host '  파이썬이 없어 화면 파일을 해시 이름으로 바꾸지 못했어요 (예전처럼 js/ 를 늘 새로 확인)' -ForegroundColor Yellow }
 Copy-Item (Join-Path $pagesRoot '_routes.json') -Destination $dist -Force
-[IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`n", (New-Object Text.UTF8Encoding $false))
+[IO.File]::WriteAllText((Join-Path $dist 'config.js'), "window.TAGOHUB_VWORLD_KEY = `"$vwKey`";`nwindow.TAGOHUB_KAKAO_JS_KEY = `"$jsKey`";`n", (New-Object Text.UTF8Encoding $false))
 # Pages 설정 (데이터베이스 번호가 들어가 저장소에는 안 올림: .gitignore)
 $ptoml = "name = `"$pagesProject`"`npages_build_output_dir = `"./dist`"`ncompatibility_date = `"2025-10-01`"`n"
 # OSRM 공개 시험 서버(router.project-osrm.org)에 노선 모양을 묻지 않음: 이용 정책상 서비스용이 아님 (src/shape.js noOsrm, 2026-12-09)
