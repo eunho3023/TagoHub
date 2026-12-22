@@ -165,6 +165,47 @@ internal fun StopRouteItem(
     val variant = cs.onSurfaceVariant
     // 실시간 값은 빨강(오류색), 위치·배차로 어림한 값은 회색
     val live = cs.error
+    // 큰 글씨면 오른쪽 칸을 없애고 번호 아래로 쌓음 (번호가 "1-1…"로 잘렸음 2026-12-22)
+    val big = com.eunho.tagohub.ui.common.isBigText()
+    val arrivals: @Composable (Modifier, Alignment.Horizontal) -> Unit = { mod, side ->
+        // 오른쪽: 첫 차·다음 차를 한 줄씩 "4분 17초 (6개 전)". 너비를 묶어 긴 글("내일 09:10 · 하루 1번 · …")은 두 줄로 (왼쪽 번호 자리를 밀어내지 않게)
+        Column(mod, horizontalAlignment = side) {
+            val first = row.arrivals.getOrNull(0)
+            val second = row.arrivals.getOrNull(1)
+            // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
+            val noLive = if (first == null) com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, java.time.LocalTime.now().let { it.hour * 60 + it.minute }) else null
+            if (first == null) {
+                Text(noLive?.main ?: if (row.ended) "운행 종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
+                noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = if (big) 4 else 2, textAlign = if (big) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End) }
+            } else {
+                // 오는 차가 첫차·막차면 시각 앞에 표시 (사용자 요청 2026-12-17)
+                val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+                val tags = listOf(0, 1).map { com.eunho.tagohub.data.NoLiveText.tripTag(row.firstTime, row.lastTime, row.interval, nowMin, it, row.arrivals.size) }
+                for ((i, a) in listOf(first, second).withIndex()) {
+                    if (a == null) {
+                        // 다음 차: 막차가 오는 중이면 그 뒤로는 운행 종료, 아니면 막차 시각을 알면 그것, 모르면 정보없음
+                        if (i == 1 && tags[0] == "막차") Text("이후 운행 종료", style = MaterialTheme.typography.bodyMedium, color = variant)
+                        else if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else "막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
+                        continue
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        tags[i]?.let { t ->
+                            com.eunho.tagohub.ui.common.Pill(t, if (t == "막차") cs.error else cs.primary)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        // 남은 시간은 바뀐 숫자만 굴러 올라오고, 괄호 속 "(6개 전 · 저상)"은 그대로 (Motion.kt RollingText)
+                        val v = compactArrival(arrivalLine(a, elapsedSec))
+                        val cut = v.indexOf(" (").takeIf { it > 0 } ?: v.length
+                        val st = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum)
+                        val col = if (a.estimated || a.scheduled || a.departing) variant else live
+                        val fw = if (i == 0) FontWeight.Bold else FontWeight.Medium
+                        com.eunho.tagohub.ui.common.RollingText(v.substring(0, cut), st, col, fontWeight = fw)
+                        if (cut < v.length) Text(v.substring(cut), style = st, color = col, fontWeight = fw, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
     // 노선 한 칸: 흰 바탕에 [종류 배지][번호 (기점-종점)] / 방향 줄, 오른쪽에 도착 두 줄과 동그란 종 버튼. 칸 사이는 가는 줄
     Row(
         Modifier
@@ -199,45 +240,12 @@ internal fun StopRouteItem(
             // 방향(지역 API, 없으면 순환 노선의 방향) · 다른 시군 · 현재 정류장(지역 API)
             val dir = a0?.towards?.let { "$it 방향" } ?: if (roundTrip) dirLabel?.let { "$it 방향" } else null
             val sub = listOfNotNull(row.region, dir, a0?.atStop?.let { "현재 $it" }).joinToString(" · ").ifEmpty { null }
-            if (sub != null) Text(sub, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = if (big) 3 else 1, overflow = TextOverflow.Ellipsis)
+            if (big) arrivals(Modifier.padding(top = 6.dp), Alignment.Start)
         }
-        Spacer(Modifier.width(10.dp))
-        // 오른쪽: 첫 차·다음 차를 한 줄씩 "4분 17초 (6개 전)". 너비를 묶어 긴 글("내일 09:10 · 하루 1번 · …")은 두 줄로 (왼쪽 번호 자리를 밀어내지 않게)
-        Column(Modifier.widthIn(max = 168.dp), horizontalAlignment = Alignment.End) {
-            val first = row.arrivals.getOrNull(0)
-            val second = row.arrivals.getOrNull(1)
-            // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
-            val noLive = if (first == null) com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, java.time.LocalTime.now().let { it.hour * 60 + it.minute }) else null
-            if (first == null) {
-                Text(noLive?.main ?: if (row.ended) "운행 종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
-                noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.End) }
-            } else {
-                // 오는 차가 첫차·막차면 시각 앞에 표시 (사용자 요청 2026-12-17)
-                val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
-                val tags = listOf(0, 1).map { com.eunho.tagohub.data.NoLiveText.tripTag(row.firstTime, row.lastTime, row.interval, nowMin, it, row.arrivals.size) }
-                for ((i, a) in listOf(first, second).withIndex()) {
-                    if (a == null) {
-                        // 다음 차: 막차가 오는 중이면 그 뒤로는 운행 종료, 아니면 막차 시각을 알면 그것, 모르면 정보없음
-                        if (i == 1 && tags[0] == "막차") Text("이후 운행 종료", style = MaterialTheme.typography.bodyMedium, color = variant)
-                        else if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else "막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
-                        continue
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        tags[i]?.let { t ->
-                            com.eunho.tagohub.ui.common.Pill(t, if (t == "막차") cs.error else cs.primary)
-                            Spacer(Modifier.width(4.dp))
-                        }
-                        // 남은 시간은 바뀐 숫자만 굴러 올라오고, 괄호 속 "(6개 전 · 저상)"은 그대로 (Motion.kt RollingText)
-                        val v = compactArrival(arrivalLine(a, elapsedSec))
-                        val cut = v.indexOf(" (").takeIf { it > 0 } ?: v.length
-                        val st = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum)
-                        val col = if (a.estimated || a.scheduled || a.departing) variant else live
-                        val fw = if (i == 0) FontWeight.Bold else FontWeight.Medium
-                        com.eunho.tagohub.ui.common.RollingText(v.substring(0, cut), st, col, fontWeight = fw)
-                        if (cut < v.length) Text(v.substring(cut), style = st, color = col, fontWeight = fw, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+        if (!big) {
+            Spacer(Modifier.width(10.dp))
+            arrivals(Modifier.widthIn(max = 168.dp), Alignment.End)
         }
         if (onBell != null) {
             Spacer(Modifier.width(10.dp))

@@ -93,7 +93,7 @@ let sideFocused = false;
 
 function drawNav() {
   // 이미 그 탭이면 해시가 그대로라 아무 일도 없었음: 홈에서 검색 결과를 보다가 「홈」을 눌러도 홈으로 안 돌아감 (2026-12-17) → 직접 다시 그림
-  nav.innerHTML = TABS.map((t) => `<button class="nav-b ${t.id === lastTab ? "on" : ""}" ${act(() => {
+  nav.innerHTML = TABS.map((t) => `<button class="nav-b ${t.id === lastTab ? "on" : ""}" ${t.id === lastTab ? 'aria-current="page"' : ""} ${act(() => {
     if (t.id === "") home.reset();
     const want = "#/" + t.id;
     if (location.hash === want || (t.id === "" && !location.hash)) show(); else location.hash = want;
@@ -126,6 +126,10 @@ function show() {
   try { cleanup = fn(panel, { id, ...params }, ctx) || null; } catch (e) { console.error(e); panel.innerHTML = `<p class="note">화면을 그리지 못했어요</p>`; }
   // 다른 화면으로 옮겼을 때만: 제목이 먼저, 내용이 뒤따라 떠오름 (사용법 안내 쪽 넘김처럼). 같은 화면을 다시 그릴 때는 그대로
   if (name !== lastScreen) {
+    // 키보드·화면 읽기: 새 화면의 처음부터 읽게 (첫 화면과, 화면이 스스로 입력칸을 고른 때는 그대로)
+    const title = panel.querySelector(".bar-title b")?.textContent;
+    if (title) panel.setAttribute("aria-label", title); else panel.removeAttribute("aria-label");
+    if (lastScreen !== null && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     lastScreen = name;
     if (!panel.classList.contains("homemap") && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
       panel.classList.remove("scr-in"); void panel.offsetWidth; panel.classList.add("scr-in");

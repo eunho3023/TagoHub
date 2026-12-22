@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -220,6 +222,7 @@ private fun CategoryRow(selected: String?, onPick: (String) -> Unit) {
             val on = c.code == selected
             Surface(
                 onClick = { onPick(c.code) },
+                modifier = Modifier.semantics { this.selected = on },
                 shape = RoundedCornerShape(50),
                 color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),

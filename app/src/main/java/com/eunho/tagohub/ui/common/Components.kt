@@ -222,7 +222,9 @@ fun LineBadge(label: String, color: Color, size: Dp = 32.dp, ring: Boolean = fal
             label,
             color = Color.White,
             fontWeight = FontWeight.Black,
-            fontSize = if (label.length > 1) (size.value * 0.34f).sp else (size.value * 0.5f).sp,
+            // 동그라미 크기는 그대로라 글자도 휴대폰 글자 크기를 따라 커지지 않게 (숫자가 잘렸음 2026-12-22)
+            fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { (size * (if (label.length > 1) 0.34f else 0.5f)).toSp() },
+            lineHeight = with(androidx.compose.ui.platform.LocalDensity.current) { (size * 0.7f).toSp() },
             maxLines = 1,
         )
     }

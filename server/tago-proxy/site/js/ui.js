@@ -63,6 +63,20 @@ new MutationObserver(() => {
   }
 }).observe(document.documentElement, { childList: true, subtree: true });
 
+// ── 화면 읽기: 고른 단추는 색으로만 보였음 → "선택됨"도 읽어 주게 (on 표시를 그대로 옮김, 2026-12-22) ──
+const PICKS = ".seg button, .segs button, .chip, .pbox, .mtab, .stab, .pillbtn, .linepills button";
+export const markPicked = (b) => { const v = String(b.classList.contains("on")); if (b.getAttribute("aria-pressed") !== v) b.setAttribute("aria-pressed", v); };
+new MutationObserver((ms) => {
+  for (const m of ms) {
+    if (m.type === "attributes") { if (m.target.matches?.(PICKS)) markPicked(m.target); continue; }
+    for (const n of m.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.matches(PICKS)) markPicked(n);
+      n.querySelectorAll(PICKS).forEach(markPicked);
+    }
+  }
+}).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+
 export { esc };
 
 const ICONS = {
@@ -85,7 +99,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
 };
 export function icon(name, size = 22) {
-  return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
+  return `<svg class="ic" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ""}</svg>`;
 }
 
 // 즐겨찾기를 막 켠 별: 다음에 그릴 때 한 번 튀며 켜짐 (사용법 안내 4쪽처럼)

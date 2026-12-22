@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.home
 
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -111,19 +112,20 @@ fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier 
         Column {
             // 광고: 메뉴와 같은 너비, 높이는 메뉴 높이(70dp)까지. 메뉴를 가리지 않고 그 위 칸에 (메뉴는 그대로 눌림)
             com.eunho.tagohub.ui.common.AdBanner(maxHeightDp = NAV_HEIGHT_DP)
+            val big = com.eunho.tagohub.ui.common.isBigText()
             Row(Modifier.fillMaxWidth().height(NAV_HEIGHT_DP.dp)) {
                 AppTab.entries.forEach { tab ->
                     val on = tab == active
                     val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     Column(
-                        Modifier.weight(1f).fillMaxSize().clickable(role = Role.Tab) { onSelect(tab) },
+                        Modifier.weight(1f).fillMaxSize().selectable(selected = on, role = Role.Tab) { onSelect(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
                         // 고른 탭은 아이콘 뒤에 옅은 파란 알약
                         Box(
                             Modifier
-                                .size(width = 54.dp, height = 30.dp)
+                                .size(width = 54.dp, height = if (big) 24.dp else 30.dp)
                                 .background(Color.Transparent, RoundedCornerShape(8.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -134,7 +136,7 @@ fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier 
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        Spacer(Modifier.height(3.dp))
+                        if (!big) Spacer(Modifier.height(3.dp))
                         // 글자 크기 설정이 커져도 탭 이름이 잘리지 않게 최대 두 줄로 표시
                         Text(
                             tab.label,

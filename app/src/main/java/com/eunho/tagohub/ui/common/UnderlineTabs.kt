@@ -1,7 +1,7 @@
 package com.eunho.tagohub.ui.common
 
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +43,7 @@ fun UnderlineTabs(
             labels.forEachIndexed { i, label ->
                 val selected = i == selectedIndex
                 Column(
-                    Modifier.clickable { onSelect(i) }.padding(horizontal = 12.dp),
+                    Modifier.selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab) { onSelect(i) }.padding(horizontal = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(

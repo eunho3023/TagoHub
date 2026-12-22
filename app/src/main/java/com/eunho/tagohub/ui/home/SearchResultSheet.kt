@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.home
 
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -103,7 +104,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                     Triple(2, "정류장", if (busDone) stops.size else null),
                 ).forEach { (i, label, n) ->
                     val on = tab == i
-                    Column(Modifier.weight(1f).clickable { vm.pickSearchTab(i) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab) { vm.pickSearchTab(i) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             label + (n?.let { " $it" } ?: ""),
                             Modifier.padding(vertical = 10.dp),
