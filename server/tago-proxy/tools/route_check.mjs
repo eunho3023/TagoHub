@@ -64,6 +64,10 @@ export const LIMITS = {
   walkM: 600,         // 갈아타며 걷는 한 구간이 600m 넘으면 WARN
 };
 
+/** 주의(WARN)도 이 비율을 넘으면 실패로 봐서 메일이 오게 (평소 170구간에 2개, 2026-12-22) */
+export const WARN_MAX_PCT = 6;
+export const tooManyWarns = (warns, all) => warns * 100 > all * WARN_MAX_PCT;
+
 /** 경로 결과 하나 → {level: OK|WARN|FAIL, notes, …요약} */
 export function judge(from, to, res, L = LIMITS) {
   const km = meters(from[0], from[1], to[0], to[1]) / 1000;
@@ -134,6 +138,7 @@ export async function main() {
   }
   const json = arg("--json", null);
   if (json) (await import("node:fs")).writeFileSync(json, JSON.stringify({ at: nowMs, results: out }, null, 1));
+  if (tooManyWarns(warns.length, out.length)) { console.log(`\n주의가 ${warns.length}개로 너무 많음 (한도 ${WARN_MAX_PCT}%) → 실패로 알림`); return 1; }
   return fails.length ? 1 : 0;
 }
 

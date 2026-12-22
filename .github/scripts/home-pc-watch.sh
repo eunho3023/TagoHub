@@ -45,6 +45,30 @@ fi
 open=$(gh issue list -R "$REPO" --label "$LABEL" --state open --limit 1 --json number -q '.[0].number' 2>/dev/null || echo "")
 now_kst=$(TZ=Asia/Seoul date "+%Y-%m-%d %H:%M")
 
+# 지도 자료 한 항목만 계속 실패하는 것 (2026-12-22: 경찰청 안전정보가 3주 동안 실패했는데 나머지가 성공해서 아무도 몰랐음).
+# 저장본 묶음을 마지막으로 만든 때보다 [한도] 넘게 뒤처진 항목이 있으면 따로 이슈를 엶. 노트북이 꺼져 묶음 전체가 멈춘 것은 위에서 봄
+DATA_LABEL="자료-알림"
+META="${META:-https://github.com/$REPO/releases/download/data-latest/ov_meta.json}"
+if meta=$(curl -sfL -m 30 "$META") && old=$(echo "$meta" | jq -r '.generated as $g | .updated | to_entries[]
+    | (if .key == "ov_utic_safety.json" or .key == "ov_safety_zones.json" then 48 else 12 end) as $max
+    | (($g - .value) / 3600 | floor) as $h | select($h > $max) | "- \(.key): \($h)시간째 새로 못 만듦"'); then
+  data_open=$(gh issue list -R "$REPO" --label "$DATA_LABEL" --state open --limit 1 --json number -q '.[0].number' 2>/dev/null || echo "")
+  echo "뒤처진 자료: ${old:-없음}"
+  if [ "${DRY_RUN:-0}" = "1" ]; then :
+  elif [ -n "$old" ] && [ -z "$data_open" ]; then
+    gh label create "$DATA_LABEL" -R "$REPO" --color FBCA04 --description "지도 자료 한 항목이 계속 실패할 때 자동으로 열림" 2>/dev/null || true
+    gh issue create -R "$REPO" --title "지도 자료 확인 필요: 새로 만들지 못하는 항목이 있어요" --label "$DATA_LABEL" --body "$now_kst (한국 시간) 확인
+
+$old
+
+제공처의 자료 모양이나 인증키가 바뀌었을 수 있어요. overlays 작업 기록에서 FAIL 줄을 보세요. 다시 만들어지면 이 이슈는 자동으로 닫혀요."
+  elif [ -z "$old" ] && [ -n "$data_open" ]; then
+    gh issue close "$data_open" -R "$REPO" --comment "$now_kst (한국 시간) 모든 항목이 다시 만들어지고 있어요."
+  fi
+else
+  echo "저장본 시각(ov_meta.json)을 확인하지 못해 건너뜀"
+fi
+
 if [ ${#problems[@]} -gt 0 ]; then
   body="$now_kst (한국 시간) 확인 결과 집 노트북이 멈춘 것 같아요.
 

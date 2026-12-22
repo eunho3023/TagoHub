@@ -125,6 +125,23 @@ def previous_meta() -> dict:
         return {}
 
 
+def col_index(name: str) -> int:
+    """엑셀 칸 이름 → 차례 (A 0, Z 25, AA 26)"""
+    n = 0
+    for ch in name:
+        n = n * 26 + ord(ch) - 64
+    return n - 1
+
+
+def col_name(i: int) -> str:
+    s = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
 def build_safety(utic_key: str) -> bytes:
     """tsdmsOpenData.do (엑셀 여러 개가 든 zip) → 앱이 쓰는 점 목록 JSON.
     열 규칙은 앱의 UticSafetyRowParser 와 같음: B=Y 만, M 경도, N 위도, A id, O/P 설명, G/D 주소. 첫 줄은 제목."""
@@ -150,13 +167,19 @@ def build_safety(utic_key: str) -> bytes:
                         if el.tag == _NS + "si":
                             shared.append("".join(t.text or "" for t in el.iter(_NS + "t")))
                             el.clear()
+                line = 0
                 for _, el in ET.iterparse(wb.open("xl/worksheets/sheet1.xml")):
                     if el.tag != _NS + "row":
                         continue
-                    if int(el.get("r") or 0) > 1:
+                    # 2026-12 초부터 줄·칸 번호(r)가 빠진 엑셀이 옴 → 없으면 차례로 셈 (빈 칸도 <c/> 로 들어 있음)
+                    line = int(el.get("r") or line + 1)
+                    if line > 1:
                         row = {}
+                        at = -1
                         for c in el.findall(_NS + "c"):
-                            col = re.match(r"[A-Z]+", c.get("r")).group(0)
+                            ref = re.match(r"[A-Z]+", c.get("r") or "")
+                            at = col_index(ref.group(0)) if ref else at + 1
+                            col = col_name(at)
                             v = c.find(_NS + "v")
                             if c.get("t") == "s":
                                 val = shared[int(v.text)] if v is not None and v.text else ""

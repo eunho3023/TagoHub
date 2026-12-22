@@ -184,7 +184,7 @@ object RoadFlow {
     @Volatile var late = false
         private set
 
-    private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
+    internal suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return@withContext null
         val url = "$base/$path".toHttpUrlOrNull() ?: return@withContext null
         runCatching {
@@ -247,6 +247,9 @@ object RoadFlow {
         val fresh = best?.takeIf { !FlowAge.isOld(it.at, now) }
         return fresh to (fresh == null && (best != null || text == null))
     }
+
+    /** 칸의 지금 속도 (오래됐거나 못 받으면 null, [CarLive]) */
+    internal suspend fun speedsNow(tile: String, city: Boolean): Map<String, Int>? = tileSpeeds(tile, city).first?.map
 
     /** 지도 층: 화면 (남, 서, 북, 동) 에 걸친 칸의 소통 선. 너무 넓게 보면 빈 목록 */
     suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {

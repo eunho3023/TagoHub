@@ -293,7 +293,11 @@ class DriveGuidanceService : Service() {
         val (_, fresh) = com.eunho.tagohub.data.Drive.route(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing)
         fresh ?: return
         val div = withContext(Dispatchers.Default) { RouteCompare.divergence(nav, fresh.points) }
-        val saved = RouteCompare.savedSeconds(nav.remainingSeconds(st.progressMeters), fresh.durationSeconds, div) ?: return
+        // 지금 길도 지금 속도로 다시 셈 (출발할 때 시간과 견주면 그사이 막힌 것을 모르고, 한쪽만 지금 속도면 엉뚱한 길을 권함)
+        val cur = DriveGuidance.route.value?.let { com.eunho.tagohub.data.CarLive.refresh(it) }
+        if (currentNav !== nav || cur == null || (cur.livePercent > 0) != (fresh.livePercent > 0)) return
+        val remaining = NavRoute.from(cur).remainingSeconds(st.progressMeters)
+        val saved = RouteCompare.savedSeconds(remaining, fresh.durationSeconds, div) ?: return
         lastSuggestAt = now
         DriveGuidance.suggestion.value = DriveGuidance.Suggestion(fresh, saved)
         voice?.speak("더 빠른 경로가 있습니다. 약 ${(saved + 59) / 60}분 단축됩니다. 화면에서 선택하세요.")
