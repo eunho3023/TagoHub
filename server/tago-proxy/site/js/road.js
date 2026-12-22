@@ -1,12 +1,7 @@
-// 도로: 한국도로공사 돌발·정체·휴게소 주유 가격(서버 /w/ex/), 실시간 신호등(서울·울산, /w/signal/).
-import { getText, esc, onReturn, cachedText, tryLater } from "./core.js";
-import { act, header, note, bindInput } from "./ui.js";
-import { MapView } from "./map.js";
-import { trafficLayer } from "./topis.js";
-import { isWide } from "./nav.js";
+// 도로 자료: 한국도로공사 돌발·정체·휴게소 주유 가격(서버 /w/ex/), 실시간 신호등(서울·울산, /w/signal/). 지도 층(topis.js)과 휴게소 카드(roadlayers.js)가 씀
+import { getText, esc, cachedText } from "./core.js";
 
-const JAM = "#F08C00", RED = "#D7262E";
-const won = (n) => n.toLocaleString("ko-KR") + "원";
+const RED = "#D7262E";
 const dist = (m) => (m >= 1000 ? `${Math.floor(m / 1000)}.${Math.floor((m % 1000) / 100)}km` : m + "m");
 
 // ── 자료 ──
@@ -24,7 +19,7 @@ async function allRows(path) {
   return first.concat(...rest);
 }
 const inKr = (la, lo) => la >= 30 && la <= 40 && lo >= 123 && lo <= 133;
-async function incidents() {
+export async function incidents() {
   const seen = new Set();
   return (await allRows("burstInfo/realTimeSms")).filter((r) => r.accType !== "이벤트/홍보").map((r) => {
     const text = (r.smsText || "").replace(/\*/g, "").trim(), la = parseFloat(r.latitude), lo = parseFloat(r.altitude);
@@ -35,7 +30,7 @@ async function incidents() {
   }).filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => (b.time || "").localeCompare(a.time || ""));
 }
 let vdsP = null;
-async function jams() {
+export async function jams() {
   if (!vdsP) vdsP = cachedText("data/files/ex_vds.json").then(JSON.parse).catch(() => ({}));
   const [rows, vds] = await Promise.all([allRows("odtraffic/trafficAmountByCongest"), vdsP]);
   const groups = new Map();
@@ -70,7 +65,7 @@ function sortSig(states, remains) {
 }
 function ulsanItems(j) { const b = j.body || j.response?.body; const it = b?.items?.item ?? b?.items; return Array.isArray(it) ? it : it ? [it] : []; }
 let spotsP = null;
-function spots() {
+export function spots() {
   if (!spotsP) spotsP = Promise.all([
     cachedText("data/files/seoul_signals.tsv").then((t) => t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 4 && f[0].trim() && Number.isFinite(+f[2]))
       .map((f) => ({ id: "seoul:" + f[0].trim(), name: f[1].trim() || "교차로", lat: +f[2], lng: +f[3] }))).catch(() => []),
@@ -104,145 +99,41 @@ async function signalNow(spot) {
   return sortSig(states, remains);
 }
 
-// ── 화면 (대중교통 → 도로) ──
-const road = { tab: 0, picked: null, q: "", incidents: null, jams: null, gas: null, failed: new Set(), sig: null, fitted: false };
-// 도로 화면 지도 레이어: 지도 탭과 따로 저장하고, 고른 적이 없으면 교통·CCTV·휴게소를 켬 (사용자 요청 2026-12-07: 도로에서 레이어가 안 나옴)
-const ROAD_LAYERS = { store: "tagohub.layers.road", defaults: ["traffic", "cctv", "rest"] };
-const LAYER_ID = /^(acc|ev|rk|sg|dam|rv|fy|wr|bike|park|pl|cctv|rest|gas|st|bd|tr):/;
-export function roadScreen(root, chipsHtml, ctx) {
-  let alive = true, offIdle = null, sigTimer = null, tickTimer = null;
-  // 레이어 점(CCTV·휴게소·돌발 등)은 지도 아래 카드로 (bus.js 노선 화면과 같음). 레이어가 바뀌면 지금 탭의 지도만 다시
-  let repaint = () => {}, layerCard = null, cardSeq = 0;
-  const traffic = trafficLayer(() => { if (alive) repaint(); }, ROAD_LAYERS);
-  const hideCard = () => { cardSeq++; if (layerCard) layerCard.style.display = "none"; };
-  const layerTap = (d) => {
-    if (!LAYER_ID.test(d.id) || !layerCard) return false;
-    // 열차는 대중교통 › 기차 탭에서 크게 (사용자 요청 2026-12-08)
-    if (d.id.startsWith("tr:") && traffic.openTrain(d.id)) return true;
-    const asked = ++cardSeq;
-    const show = (h) => {
-      if (!h || asked !== cardSeq || !layerCard) return;
-      layerCard.innerHTML = h + `<button class="link">닫기</button>`;
-      layerCard.style.display = "flex";
-      layerCard.querySelector("button.link:last-child").onclick = hideCard;
-    };
-    show(traffic.card(d.id, show));
-    return true;
-  };
-  /** 지도 자리를 쓰고 레이어 카드를 붙임 */
-  const useMap = () => {
-    const slot = root.querySelector(".map-slot");
-    ctx.useMap(slot);
-    layerCard?.remove();
-    layerCard = document.createElement("div");
-    layerCard.className = "side-card";
-    layerCard.style.display = "none";
-    // 넓은 화면은 지도가 오른쪽(#side)에 있어 카드도 그쪽에 (지도 자리는 숨겨짐)
-    (isWide() ? document.getElementById("side") : slot)?.appendChild(layerCard);
-  };
-  const load = (i) => {
-    const [fn, key] = [[incidents, "incidents"], [jams, "jams"], [gasPrices, "gas"]][i];
-    road.failed.delete(i);
-    fn().then((x) => { road[key] = x; }).catch(() => { road.failed.add(i); road[key] = []; }).finally(() => { if (alive && road.tab === i) draw(); });
-  };
-  const tabs = ["돌발", "정체", "주유 가격", "신호등"];
-  function stopSig() { clearInterval(sigTimer); clearInterval(tickTimer); sigTimer = tickTimer = null; }
-  function draw() {
-    if (!alive) return;
-    stopSig();
-    offIdle?.(); offIdle = null;
-    const h = header("타볼까", "고속도로 돌발·정체·주유 가격·신호등", { action: { label: "새로", run: () => { road.incidents = road.jams = road.gas = null; spotsP = null; [0, 1, 2].forEach(load); draw(); } } }) + chipsHtml +
-      `<div class="segs">${tabs.map((l, i) => `<button class="${road.tab === i ? "on" : ""}" ${act(() => { road.tab = i; road.picked = null; draw(); })}>${l}</button>`).join("")}</div>`;
-    repaint = () => {};
-    if (road.tab === 2) {
-      // 주유 가격 탭도 지도에 레이어(휴게소·주유소 등)
-      const mapHtml = `<div class="map-slot"></div>`;
-      const layersOnly = () => {
-        MapView.lines(traffic.lines());
-        MapView.dots(traffic.dots(), (d) => { if (!layerTap(d)) hideCard(); });
-      };
-      const list = road.gas;
-      const withMap = (body) => { root.innerHTML = h + mapHtml + body; useMap(); MapView.onTap(hideCard); repaint = layersOnly; layersOnly(); };
-      if (!road.fitted) { MapView.view(36.4, 127.8, 7); road.fitted = true; }
-      if (road.failed.has(2)) { withMap(note("주유 가격을 받지 못했어요. " + tryLater())); return; }
-      if (!list) { withMap(note("주유 가격을 불러오는 중...")); return; }
-      withMap(`<div class="searchbox"><input id="gq" type="search" placeholder="휴게소·노선 이름" value="${esc(road.q)}" autocomplete="off"></div><div id="gl"></div>`);
-      const drawGas = () => {
-        const q = road.q.replace(/ /g, ""), shown = list.filter((g) => !q || g.name.replace(/ /g, "").includes(q) || (g.route || "").includes(q));
-        const cheap = Math.min(...shown.map((g) => g.gasoline || 1e9));
-        root.querySelector("#gl").innerHTML = shown.length ? `<div class="list">${shown.map((g) => `<div class="row"><span class="grow"><b>${esc(g.name)}</b><small>${esc([g.route, g.dir, g.company].filter(Boolean).join("  ·  "))}</small></span>
-          <span class="right">${g.gasoline ? `<b class="sm ${g.gasoline === cheap ? "blue" : ""}">휘발유 ${won(g.gasoline)}</b>` : ""}<small>${[g.diesel && "경유 " + won(g.diesel), g.lpg && "LPG " + won(g.lpg)].filter(Boolean).join("  ")}</small></span></div>`).join("")}</div>` : note("주유 가격 정보가 없어요");
-      };
-      bindInput(root, "#gq", (v) => { road.q = v; drawGas(); }, 200);
-      drawGas();
-      return;
-    }
-    root.innerHTML = h + `<div class="map-slot"></div><div id="rl"></div>`;
-    useMap();
-    const list = root.querySelector("#rl");
-    if (road.tab === 3) return drawSignals(list);
-    const items = road.tab === 0 ? road.incidents : road.jams, color = road.tab === 0 ? RED : JAM;
-    const pts = (items || []).filter((x) => x.lat != null);
-    repaint = () => {
-      MapView.lines(traffic.lines());
-      const mine = [...pts.filter((x) => x.id !== road.picked), ...pts.filter((x) => x.id === road.picked)].map((x) => ({ id: x.id, lat: x.lat, lng: x.lng, color, ring: "#fff", r: x.id === road.picked ? 9 : 6 }));
-      MapView.dots([...traffic.dots(), ...mine],
-        (d) => { if (layerTap(d)) return; hideCard(); road.picked = d.id; draw(); });
-    };
-    repaint();
-    MapView.onTap(() => { hideCard(); road.picked = null; draw(); });
-    if (!road.fitted) { MapView.view(36.4, 127.8, 7); road.fitted = true; }
-    const pick = (x) => { road.picked = x.id; if (x.lat != null) MapView.view(x.lat, x.lng, 13); draw(); };
-    if (road.failed.has(road.tab)) { list.innerHTML = note(road.tab === 0 ? "돌발 정보를 받지 못했어요. " + tryLater() : "정체 정보를 받지 못했어요. " + tryLater()); return; }
-    if (!items) { list.innerHTML = note(road.tab === 0 ? "돌발 정보를 불러오는 중..." : "정체 구간을 불러오는 중..."); return; }
-    if (!items.length) { list.innerHTML = note(road.tab === 0 ? "지금 고속도로 돌발 정보가 없어요" : "지금 고속도로 정체 구간이 없어요"); return; }
-    const sorted = [...items].sort((a, b) => (a.id === road.picked ? -1 : b.id === road.picked ? 1 : 0));
-    list.innerHTML = `<div class="list">${sorted.map((x) => road.tab === 0 ?
-      `<button class="row col ${x.id === road.picked ? "picked" : ""}" ${act(() => pick(x))}><span class="flexrow"><b class="red sm">${esc(x.kind)}</b><b class="grow sm">${esc([x.road, x.dir].filter(Boolean).join(" · "))}</b><small>${esc(x.time || "")}</small></span>
-        ${x.text ? `<span>${esc(x.text)}</span>` : ""}<small>${esc([x.place, x.jam && "정체 " + dist(x.jam), x.status].filter(Boolean).join("  ·  "))}</small></button>` :
-      `<button class="row ${x.id === road.picked ? "picked" : ""}" ${act(() => pick(x))}><span class="grow"><b class="sm">${esc([x.route, x.zone].filter(Boolean).join(" "))}</b><small>${esc([x.dir, x.time && x.time + " 기준"].filter(Boolean).join("  ·  "))}</small></span>${x.speed != null ? `<b style="color:${JAM}">${x.speed}km/h</b>` : ""}</button>`).join("")}</div>`;
-  }
-  function drawSignals(list) {
-    let all = null;
-    const primary = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
-    if (!road.sig) { road.sig = true; MapView.view(37.5665, 126.978, 15); }
-    const paint = () => {
-      const b = MapView.bounds(), z = MapView.zoom();
-      const shown = !all || !b || z < 14 ? [] : all.filter((s) => s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e).slice(0, 400);
-      const p = road.picked && typeof road.picked === "object" ? road.picked : null;
-      MapView.lines(traffic.lines());
-      MapView.dots([...traffic.dots(), ...[...shown.filter((s) => !p || s.id !== p.id), ...(p ? [p] : [])].map((s) => ({ id: s.id, lat: s.lat, lng: s.lng, color: p && s.id === p.id ? RED : primary, ring: "#fff", r: p && s.id === p.id ? 8 : 5 }))],
-        (d) => { if (layerTap(d)) return; hideCard(); road.picked = shown.find((s) => s.id === d.id) || p; showSpot(); paint(); });
-      if (!p) list.innerHTML = note(!all ? "교차로 목록을 불러오는 중..." : z < 14 ? "지도를 확대하면 교차로가 보여요 (서울·울산)" : !shown.length ? "이 근처에는 실시간 신호 교차로가 없어요 (서울·울산만 있어요)" : `교차로 ${shown.length}곳 · 점을 누르면 지금 신호가 보여요`);
-    };
-    MapView.onTap(() => { hideCard(); road.picked = null; stopSig(); paint(); });
-    offIdle = MapView.onIdle(paint);
-    repaint = paint;
-    function showSpot() {
-      stopSig();
-      const p = road.picked;
-      if (!p || typeof p !== "object") return;
-      let now = null, got = 0;
-      const render = () => {
-        if (!alive || road.picked !== p) return;
-        const passed = Date.now() - got;
-        list.innerHTML = `<div class="status"><b>${esc(p.name)}</b></div>` + (now == null ? note("지금 신호를 불러오는 중...") : !now.length ? note("이 교차로는 지금 신호 정보가 없어요") :
-          `<div class="list">${now.map((s) => `<div class="row"><span class="lamp" style="background:${lampColor(s.color)}"></span><span class="grow">${esc((DIRS[s.dir] || s.dir) + " " + (KINDS[s.kind] || s.kind))}<small>${lampLabel(s.color)}</small></span>
-            ${s.remainMs != null ? `<b class="eta-m" style="color:${lampColor(s.color)}">${Math.max(0, Math.floor((s.remainMs - passed) / 1000))}초</b>` : ""}</div>`).join("")}</div>` + note("신호 정보는 몇 초 늦을 수 있어요. 실제 신호를 꼭 확인하세요."));
-      };
-      const fetchNow = async () => { try { now = await signalNow(p); } catch (e) { now = now || []; } got = Date.now(); render(); };
-      fetchNow(); render();
-      sigTimer = setInterval(fetchNow, 2000);
-      tickTimer = setInterval(render, 250);
-    }
-    spots().then((s) => { all = s; if (alive && road.tab === 3) { paint(); showSpot(); } });
-    paint();
-  }
-  if (!road.incidents) load(0);
-  if (!road.jams) load(1);
-  if (!road.gas) load(2);
-  draw();
-  // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
-  const offReturn = onReturn(() => { if (alive && road.failed.size) { [...road.failed].forEach(load); draw(); } });
-  return () => { alive = false; stopSig(); offIdle?.(); offReturn(); traffic.destroy(); layerCard?.remove(); MapView.lines([]); };
+// ── 지도 층의 카드 (2026-12-22 사용자: 대중교통 탭 "도로" 화면을 없애고 모두 레이어로). 켜기·그리기는 topis.js ──
+/** 고속도로 돌발·정체 점은 이 확대부터 (전국을 볼 때부터) */
+export const EXROAD_ZOOM = 7;
+/** 고속도로 돌발 카드 줄: [제목, 줄…] */
+export function burstLines(x) {
+  return [[x.kind, x.road, x.dir].filter(Boolean).join(" · "), x.text, [x.place, x.jam && "정체 " + dist(x.jam), x.status].filter(Boolean).join(" · "),
+    [x.time, "한국도로공사"].filter(Boolean).join(" · ")].filter(Boolean);
+}
+/** 고속도로 정체 구간 카드 줄: [제목, 줄…] */
+export function jamLines(x) {
+  return [[x.route, x.zone].filter(Boolean).join(" ") || "정체 구간", [x.speed != null && `지금 ${x.speed}km/h`, x.dir].filter(Boolean).join(" · "),
+    [x.time && x.time + " 기준", "한국도로공사"].filter(Boolean).join(" · ")].filter(Boolean);
+}
+/** 실시간 신호 카드 내용. passed: 받은 뒤 지난 ms */
+export function signalHtml(name, now, passed) {
+  const body = now == null ? "<small>지금 신호를 불러오는 중...</small>" : !now.length ? "<small>이 교차로는 지금 신호 정보가 없어요</small>" :
+    now.map((s) => `<small class="sigrow"><span class="lamp" style="background:${lampColor(s.color)}"></span>${esc((DIRS[s.dir] || s.dir) + " " + (KINDS[s.kind] || s.kind))} · ${lampLabel(s.color)}${s.remainMs != null ? ` <b style="color:${lampColor(s.color)}">${Math.max(0, Math.floor((s.remainMs - passed) / 1000))}초</b>` : ""}</small>`).join("");
+  return `<b>${esc(name)}</b>${body}<small>실시간 신호 · 몇 초 늦을 수 있어요. 실제 신호를 꼭 확인하세요</small>`;
+}
+let stopLive = null;
+/** 실시간 신호 카드: 카드가 보이는 동안 2초마다 받고 남은 초를 셈. 카드가 닫히거나 다른 점을 누르면 멈춤 */
+export function signalCard(spot) {
+  stopLive?.();
+  let now = null, got = 0, busy = false, missed = 0, asked = 0;
+  const box = () => [...document.querySelectorAll("[data-sig]")].find((e) => e.dataset.sig === spot.id && e.getClientRects().length);
+  const timer = setInterval(() => {
+    const el = box();
+    if (!el) { if (++missed > 8) stop(); return; }
+    missed = 0;
+    el.innerHTML = signalHtml(spot.name, now, Date.now() - got);
+    if (busy || document.hidden || Date.now() - asked < 2000) return;
+    busy = true; asked = Date.now();
+    signalNow(spot).then((v) => { now = v; got = Date.now(); }).catch(() => { now = now || []; }).finally(() => { busy = false; });
+  }, 250);
+  const stop = () => { clearInterval(timer); if (stopLive === stop) stopLive = null; };
+  stopLive = stop;
+  return `<div data-sig="${esc(spot.id)}">${signalHtml(spot.name, null, 0)}</div>`;
 }

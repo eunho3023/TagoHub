@@ -18,6 +18,7 @@ import { CHIP_KEYS, chipsHtml, chipZoom, chipName, ChipResults, CHIP_LIST_MAX, C
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
 import { intersections as sigAll, loadPlan, planLines, SIGNAL_REGIONS } from "./sigplan.js";
+import { EXROAD_ZOOM, incidents, jams, spots, burstLines, jamLines, signalCard } from "./road.js";
 import { CCTV_ZOOM, cctvAll, cctvDots, cctvCard, REST_ZOOM, restAll, restDots, restCard, GAS_ZOOM, gasIn, gasDots, gasCard } from "./roadlayers.js";
 
 const SEOUL = { s: 37.41, n: 37.72, w: 126.76, e: 127.19 };
@@ -26,8 +27,10 @@ const LAYERS = "tagohub.layers";   // 지금: 레이어마다 {traffic, bike, pa
 /** 레이어 고르기 목록 [열쇠, 이름, 설명] */
 export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통·돌발"],
   ["event", "공사·사고·통제", "전국 도로 (국가교통정보센터) + 시내 도로 (경찰청·지자체 UTIC) · 주황 공사 · 빨강 사고·통제·재난"],
+  ["burst", "고속도로 돌발", "한국도로공사 문자 정보 (사고·작업·통제, 2분마다) · 빨강 점을 누르면 내용"],
+  ["jam", "고속도로 정체 구간", "지금 막히는 구간과 속도 (한국도로공사, 2분마다) · 주황 점"],
   ["risk", "도로 위험 예보", "비·눈이 올 때 급커브·급경사·결빙·침수 등 조심할 구간 (도시교통정보센터 UTIC, 매시) · 노랑 경미 · 주황 주의 · 빨강 위험"],
-  ["signal", "신호 계획", "인천·대구 교차로의 오늘 신호 주기·현시 시간 (경찰청 UTIC 운영계획, 하루 한 번) · 실시간 신호는 아님"],
+  ["signal", "신호등", "서울·울산은 지금 신호와 남은 시간 · 인천·대구는 오늘 신호 계획 (경찰청 UTIC, 실시간 아님)"],
   ["dam", "댐 방류", "전국 댐 (한강홍수통제소, 10분마다) · 진한 파랑 많이 · 파랑 방류 중 · 회색 멈춤"],
   ["warn", "기상특보", "시·도·바다 구역마다 (기상청, 5분마다) · 빨강 경보 · 주황 주의보 · 회색 예비특보"],
   ["ferry", "여객선 통제", "오늘 출항편이 있는 항구 (한국해양교통안전공단) · 빨강 통제(기상 등) · 주황 운항 안 함(검사·정비 등)만 · 초록 정상"],
@@ -43,15 +46,11 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   // 전동휠체어 충전기·정비소는 레이어에서 빼고 지도에서 고른 곳 카드에 (amenity.js CARD_KINDS, 2026-12-20 사용자)
   ...Object.keys(PLACE_KINDS).filter((k) => !CARD_KINDS.includes(k)).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
 const CARD_ONLY = new Set(CARD_KINDS.map((k) => "pl:" + k));
-/**
- * 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬).
- * [store]: 화면마다 따로 저장하는 열쇠 (도로 화면은 지도 탭과 따로). 저장한 적이 없으면 [defaults] 만 켬
- */
-export function loadLayers(store = LAYERS, defaults = null) {
+/** 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬) */
+export function loadLayers() {
   let o = null;
-  try { o = JSON.parse(localStorage.getItem(store) || "null"); } catch (e) { /* 못 읽음 */ }
+  try { o = JSON.parse(localStorage.getItem(LAYERS) || "null"); } catch (e) { /* 못 읽음 */ }
   if (o && typeof o === "object") return o;
-  if (defaults) return Object.fromEntries(LAYER_LIST.map(([k]) => [k, defaults.includes(k)]));
   let all = false;
   try { all = localStorage.getItem(SAVE) === "1"; } catch (e) { /* 못 읽음 */ }
   return Object.fromEntries(LAYER_LIST.map(([k]) => [k, all]));
@@ -63,9 +62,9 @@ export const EVENT_ZOOM = 9;
 export const eventColor = (kind) => (kind === "공사" ? AMBER : RED);
 /** 도로 위험 예보 점은 이 확대부터 (전국 1,000곳 남짓) */
 export const RISK_ZOOM = 10;
-/** 신호 계획 교차로를 보이는 확대 (인천·대구 4,873곳이라 많이 확대했을 때만) */
+/** 신호등(서울·울산 실시간, 인천·대구 계획) 교차로를 보이는 확대 (인천·대구 4,873곳이라 많이 확대했을 때만) */
 export const SIG_ZOOM = 15;
-const SIG_COLOR = "#0f766e";
+const SIG_COLOR = "#0f766e", LIVE_SIG_COLOR = "#2563eb";
 /** 도로 위험 예보 색: 단계 1 경미 노랑, 2 주의 주황, 3 위험 빨강 (UTIC 2025 등급 기준, 서버 proxy.js RISK_GRADE) */
 export const riskColor = (level) => (level >= 3 ? RED : level === 2 ? AMBER : "#eab308");
 const RISK_LEVEL = ["", "경미", "주의", "위험"];
@@ -191,13 +190,12 @@ function seoulLinks() {
  * 서울 실시간 교통 층. 지도에 켜기 버튼을 달고, 켜져 있으면 확대한 화면 안 링크의 속도를 받아 색을 칠함.
  * [onChange] 는 다시 그려야 할 때 부름 (선·점은 부르는 쪽이 lines()·dots() 로 받아 그림)
  */
-export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {}) {
+export function trafficLayer(onChange) {
   // 레이어마다 켜고 끄기 (지도 오른쪽 위 레이어 단추 → 고르기 창). 하나라도 켜져 있으면 on
-  const layers = loadLayers(store, defaults);
+  const layers = loadLayers();
   // 지도 탭에서는 주유소·주차장·공중화장실·휴게소를 레이어에서 빼고 지도 위 분류 단추로 (2026-12-17 사용자, chips.js).
-  // 단추는 하나만 켜지고(chip), 다시 누르면 끔. 도로 화면(고속도로·국도 보기)은 휴게소·주유소가 길 정보라 레이어 그대로
-  const chipsOn = store === LAYERS;
-  const moved = chipsOn ? CHIP_KEYS : new Set();
+  // 단추는 하나만 켜지고(chip), 다시 누르면 끔.
+  const moved = CHIP_KEYS;
   const list = LAYER_LIST.filter(([k]) => !moved.has(k));
   let chip = null, chipOpen = false;
   // "bd"(건물 가게)는 뺀 레이어, 단추 분류는 예전에 켜 둔 저장값이 있어도 그리지 않고 단추로만
@@ -206,7 +204,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   const anyOn = () => !!chip || list.some(([k]) => L(k));
   let on = anyOn();
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, bikeGot = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], liveSigs = [], bursts = [], burstAt = 0, jamList = [], jamAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exGot = 0, exFail = false, exKey = "", exLines = [];
   // 국도·지방도 소통: 칸마다 모양(한 번)·속도(2분마다), 그린 선은 칸·시각·비킴이 같으면 그대로
@@ -226,7 +224,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   menu.className = "layermenu";
   menu.style.display = "none";
   // 켜 놓았는데 지도가 너무 멀면 점이 안 그려짐: 고장이 아니라는 안내 (2026-12-20)
-  const ZMIN = { event: EVENT_ZOOM, risk: RISK_ZOOM, signal: SIG_ZOOM, dam: DAM_ZOOM, ferry: FERRY_ZOOM, river: RIVER_ZOOM, exflow: EXFLOW_ZOOM, traffic: TRAFFIC_ZOOM, cctv: CCTV_ZOOM, rest: REST_ZOOM };
+  const ZMIN = { event: EVENT_ZOOM, burst: EXROAD_ZOOM, jam: EXROAD_ZOOM, risk: RISK_ZOOM, signal: SIG_ZOOM, dam: DAM_ZOOM, ferry: FERRY_ZOOM, river: RIVER_ZOOM, exflow: EXFLOW_ZOOM, traffic: TRAFFIC_ZOOM, cctv: CCTV_ZOOM, rest: REST_ZOOM };
   const farHint = (k) => (L(k) && ZMIN[k] && MapView.zoom() < ZMIN[k] ? `<small class="zhint">지금은 너무 멀리 봐서 안 보여요 · 지도를 확대해 보세요</small>` : "");
   const drawMenu = () => {
     const type = MapView.mapType();
@@ -250,7 +248,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     const k = e.target.dataset && e.target.dataset.layer;
     if (!k) return;
     layers[k] = e.target.checked;
-    try { localStorage.setItem(store, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
+    try { localStorage.setItem(LAYERS, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
     on = anyOn();
     btn.classList.toggle("on", on);
     refresh();
@@ -282,7 +280,7 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
     emitChip();
   });
   // 목록의 「닫기」(home.js): 단추를 끔
-  if (chipsOn) ChipResults.close = () => { if (!chip) return; chip = null; drawChips(); on = anyOn(); btn.classList.toggle("on", on); refresh(); onChange(); emitChip(); };
+  ChipResults.close = () => { if (!chip) return; chip = null; drawChips(); on = anyOn(); btn.classList.toggle("on", on); refresh(); onChange(); emitChip(); };
   /** 켠 단추의 지금 화면 안 결과 (지도 가운데에서 가까운 순) */
   function chipItems() {
     const b = MapView.bounds(), c = MapView.center();
@@ -298,7 +296,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   }
   let chipSig = "";
   function emitChip() {
-    if (!chipsOn) return;
     const items = chip ? chipItems() : [], far = !!chip && MapView.zoom() < chipZoom(chip);
     const sig = chip ? chip + "|" + far + "|" + items.map((x) => x.id).join(",") : "";
     if (sig === chipSig) return;
@@ -307,8 +304,8 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
   }
   const closeChips = () => { if (chipOpen) { chipOpen = false; drawChips(); } };
   document.addEventListener("pointerdown", closeChips);
-  if (chipsOn) drawChips();
-  MapView.ready.then(() => { if (alive) { MapView.el.appendChild(btn); MapView.el.appendChild(menu); MapView.el.appendChild(lateBar); if (chipsOn) MapView.el.appendChild(chipBar); } });
+  drawChips();
+  MapView.ready.then(() => { if (alive) { MapView.el.appendChild(btn); MapView.el.appendChild(menu); MapView.el.appendChild(lateBar); MapView.el.appendChild(chipBar); } });
 
   const inSeoul = (b) => b && b.n > SEOUL.s && b.s < SEOUL.n && b.e > SEOUL.w && b.w < SEOUL.e;
   async function refresh() {
@@ -359,6 +356,17 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       getJson("w/utic/risk").then((v) => { risks = Array.isArray(v && v.items) ? v.items : []; if (!risks.length) riskAt = now - 1680000; if (alive) onChange(); })
         .catch(() => { riskAt = now - 1680000; });
     }
+    // 고속도로 돌발·정체 구간(한국도로공사): 전국을 한 번에, 2분마다. 못 받으면 1분 뒤 다시 (받아 둔 것은 비움: 지난 돌발을 지금 것처럼 보이지 않게)
+    if (L("burst") && MapView.zoom() >= EXROAD_ZOOM && now - burstAt > 120000) {
+      burstAt = now;
+      incidents().then((v) => { bursts = v.filter((x) => x.lat != null); }).catch(() => { bursts = []; burstAt = now - 60000; }).finally(() => { if (alive) onChange(); });
+    }
+    if (L("jam") && MapView.zoom() >= EXROAD_ZOOM && now - jamAt > 120000) {
+      jamAt = now;
+      jams().then((v) => { jamList = v.filter((x) => x.lat != null); }).catch(() => { jamList = []; jamAt = now - 60000; }).finally(() => { if (alive) onChange(); });
+    }
+    // 실시간 신호 교차로 (서울·울산): 한 번만
+    if (L("signal") && MapView.zoom() >= SIG_ZOOM && !liveSigs.length) spots().then((v) => { if (v.length && v !== liveSigs) { liveSigs = v; if (alive) onChange(); } });
     // 신호 계획 교차로 표(자료 파일, 이 브라우저에 저장): 한 번만
     if (L("signal") && MapView.zoom() >= SIG_ZOOM && !sigs.length) sigAll().then((v) => { if (v.length && v !== sigs) { sigs = v; if (alive) onChange(); } });
     // 댐 방류(한강홍수통제소, 서버 10분 저장): 전국을 한 번에. 못 받으면 1분 뒤 다시
@@ -698,6 +706,15 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       if (L("risk") && MapView.zoom() >= RISK_ZOOM) for (const x of risks) {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "rk:" + x.id, lat: x.lat, lng: x.lng, color: riskColor(x.level), ring: "#fff", r: x.level >= 3 ? 9 : x.level === 2 ? 7 : 6 });
       }
+      if (L("jam") && MapView.zoom() >= EXROAD_ZOOM) for (const x of jamList) {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "jm:" + x.id, lat: x.lat, lng: x.lng, color: "#F08C00", ring: "#fff", r: 6 });
+      }
+      if (L("burst") && MapView.zoom() >= EXROAD_ZOOM) for (const x of bursts) {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "bu:" + x.id, lat: x.lat, lng: x.lng, color: RED, ring: "#fff", r: 7 });
+      }
+      if (L("signal") && MapView.zoom() >= SIG_ZOOM) for (const x of liveSigs) {
+        if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "sl:" + x.id, lat: x.lat, lng: x.lng, color: LIVE_SIG_COLOR, ring: "#fff", r: 6 });
+      }
       if (L("signal") && MapView.zoom() >= SIG_ZOOM) for (const x of sigs) {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "sg:" + x.id, lat: x.lat, lng: x.lng, color: SIG_COLOR, ring: "#fff", r: 5 });
       }
@@ -776,6 +793,13 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
         loadPlan(x).then((p) => fill(head + planLines(p).map((l) => `<small>${esc(l)}</small>`).join("") + foot));
         return head + "<small>신호 계획을 불러오는 중...</small>" + foot;
       }
+      if (id.startsWith("sl:")) { const x = liveSigs.find((v) => "sl:" + v.id === id); return x ? signalCard(x) : null; }
+      if (id.startsWith("bu:") || id.startsWith("jm:")) {
+        const bu = id.startsWith("bu:"), x = (bu ? bursts : jamList).find((v) => id.slice(3) === v.id);
+        if (!x) return null;
+        const [title, ...rest] = bu ? burstLines(x) : jamLines(x);
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+      }
       if (id.startsWith("ev:")) {
         const x = events[+id.slice(3)];
         if (!x) return null;
@@ -818,6 +842,6 @@ export function trafficLayer(onChange, { store = LAYERS, defaults = null } = {})
       }
       return null;
     },
-    destroy() { if (chipsOn && chip) ChipResults.set(null); alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); lateBar.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { if (chip) ChipResults.set(null); alive = false; clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); lateBar.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
   };
 }
