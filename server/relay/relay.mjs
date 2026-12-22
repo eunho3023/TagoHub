@@ -383,7 +383,8 @@ async function register(tunnel, key) {
       body: JSON.stringify({ url: tunnel }),
       signal: AbortSignal.timeout(20000),
     });
-    log(`타볼까에 알림: ${r.status}`);
+    const o = await r.json().catch(() => ({}));
+    log(`타볼까에 알림: ${r.status}${o.saved === false ? " · 서버가 주소를 적지 못함: " + o.why : ""}`);
     return r.ok;
   } catch (e) {
     log(`타볼까에 알리지 못함: ${e.name}`);

@@ -394,3 +394,20 @@ test("중계 고속도로 모음: 받은 지 10분 넘은 칸은 섞지 않음 (
   assert.deepEqual(got, { t: "202612220925", s: { 2: 80, 3: 90 } });
   assert.deepEqual(flowHighways(now, new Map([["a", tile(11, "x", { 1: 50 })]])), { t: null, s: {} });
 });
+
+test("D1 에 적히지 않으면 이유를 답하고, 오래된 줄만 있어도 임시 저장의 주소를 씀", async () => {
+  const db = fakeDb(); db.set({ url: "https://old.trycloudflare.com", at: Date.now() - 9 * 3600 * 1000 });
+  const prepare = db.prepare.bind(db);
+  db.prepare = (sql) => { const st = prepare(sql); if (/^INSERT/.test(sql)) st.run = async () => { throw new Error("D1_ERROR: full"); }; return st; };
+  const box = new Map(), before = globalThis.caches;
+  globalThis.caches = { default: { match: async (r) => box.get(r.url)?.clone(), put: async (r, v) => { box.set(r.url, v); } } };
+  try {
+    const env = { DB: db, RELAY_KEY: KEY }, url = new URL("https://t/w/relay/register");
+    const r = await handleRelay(new Request(url, { method: "POST", headers: { "X-Relay-Key": KEY }, body: '{"url":"https://new.trycloudflare.com"}' }), url, env);
+    assert.deepEqual(await r.json(), { ok: true, saved: false, why: "D1_ERROR: full" });
+    _reset();   // 다른 서버 실행 단위
+    assert.equal(await relayUrl(env), "https://new.trycloudflare.com");
+    const s = new URL("https://t/w/relay/status");
+    assert.equal((await (await handleRelay(new Request(s), s, env)).json()).on, true);
+  } finally { globalThis.caches = before; }
+});
