@@ -2954,7 +2954,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                             com.eunho.tagohub.ui.common.PillChip("${sort.label}순", false, { sortOpen = true }, dropdown = true)
                         }
                         if (sortOpen) PlanSortSheet(sort, onPick = { t.sort.value = it }, onDismiss = { sortOpen = false })
-                        if (cards) PlanCardPager(shown, sort.label + "순", t)
+                        if (cards) PlanCardPager(shown, sort.label + "순", t, Modifier.weight(1f).verticalScroll(rememberScrollState()))   // 짧은 화면에서 「경로 자세히」가 잘리면 밀어서 봄
                         else LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)) {
                             itemsIndexed(shown) { i, p ->
                                 PlanCard(p, tag = if (i == 0) sort.label else null, index = i) { t.select(p) }
@@ -3060,6 +3060,10 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
     var pv by remember(shown) { mutableStateOf(0) }
     LaunchedEffect(shown, pv) { shown.getOrNull(pv)?.let { t.preview(it) } }
     Column(modifier.fillMaxWidth()) {
+        // 고른 경로에서 미리 알아야 할 것 (지도에 그린 그 경로. 짧은 화면에서도 보이게 카드 위에)
+        val straight by t.straightNote.collectAsStateWithLifecycle()
+        listOfNotNull(shown.getOrNull(pv)?.let { com.eunho.tagohub.data.TransitLive.longWait(it) }, straight)
+            .forEach { WarnLine(it, Modifier.padding(horizontal = 18.dp, vertical = 2.dp)) }
         androidx.compose.foundation.lazy.LazyRow(
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -3073,10 +3077,6 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
                 MiniPlanCard(p, tag, on = i == pv, index = i) { pv = i }
             }
         }
-        // 고른 경로에서 미리 알아야 할 것 (지도에 그린 그 경로)
-        val straight by t.straightNote.collectAsStateWithLifecycle()
-        listOfNotNull(shown.getOrNull(pv)?.let { com.eunho.tagohub.data.TransitLive.longWait(it) }, straight)
-            .forEach { WarnLine(it, Modifier.padding(horizontal = 18.dp, vertical = 2.dp)) }
         Button(
             onClick = { shown.getOrNull(pv)?.let { t.select(it) } },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 52.dp),
