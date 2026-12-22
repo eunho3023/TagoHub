@@ -431,6 +431,31 @@ test("초정밀 버스: TAGO 가 빈 노선은 지역 자료에서 이 노선 �
   assert.deepEqual(klidRegionsFor({ id: "CCB250000900", city: "32010" }).map((g) => g.name), ["춘천"]);
 });
 
+test("초정밀 버스: 오가는 길이 같은 노선은 진행 방향과 조금 전 자리로 가는 쪽 정류장을 고름 (목포 3번, 2026-12-22)", async () => {
+  const { klidRouteBuses, placeOnStops, busAtStops } = await import("../site/js/busdata.js");
+  const now = Date.parse("2026-12-22T20:40:00+09:00");
+  // 동쪽으로 10정류장 갔다가 길 건너편으로 되돌아옴
+  const stops = [];
+  for (let i = 0; i < 10; i++) stops.push({ id: "MPB" + i, seq: i + 1, lat: 34.8, lng: 126.4 + i * 0.004 });
+  for (let i = 9; i >= 0; i--) stops.push({ id: "MPB" + (20 + i), seq: stops.length + 1, lat: 34.8002, lng: 126.4 + i * 0.004 });
+  // 좌표는 오는 길(서쪽) 정류장에 더 가까움
+  const bus = (vhclNo, oprDrct) => ({ rteId: "324000223", vhclNo, lat: "34.80018", lot: "126.4161", oprDrct, gthrDt: "2026-12-22 20:39:50" });
+  const ords = klidRouteBuses([bus("324031023", "90"), bus("324031271", "270")], "324000223", stops, now).map((b) => b.ord);
+  assert.deepEqual(ords, [5, 16]);
+  // 서 있어 방향을 모르면(-1): 조금 전에 있던 자리에 이어지는 쪽 (위에서 5번째로 기억함)
+  assert.equal(klidRouteBuses([bus("324031023", "-1")], "324000223", stops, now + 60000)[0].ord, 5);
+  // 처음 보는 멈춘 버스는 가장 가까운 정류장, 확실하지 않음
+  const p = placeOnStops(stops, 34.80018, 126.4161);
+  assert.deepEqual([p.stop.seq, p.sure], [16, false]);
+  // 오래된 기억은 쓰지 않음
+  assert.equal(placeOnStops(stops, 34.80018, 126.4161, null, { ord: 5, at: now - 11 * 60000 }, now).stop.seq, 16);
+  assert.equal(placeOnStops(stops, 35.5, 126.4161).stop, null);
+  // 같은 정류장을 두 번 지나는 노선: 순번까지 맞는 자리
+  const twice = [{ id: "A", seq: 1 }, { id: "B", seq: 2 }, { id: "C", seq: 3 }, { id: "B", seq: 4 }];
+  assert.deepEqual([...busAtStops(twice, [{ nodeId: "B", ord: 4 }]).keys()], [3]);
+  assert.deepEqual([...busAtStops(twice, [{ nodeId: "B", ord: null }]).keys()], [1]);
+});
+
 test("교통안전공단 버스정보시스템(tsbis): 최근 위치만, 지금 정류장 없으면 가까운 정류장, 저상 여부 (홍천·봉화, 2026-12-08)", async () => {
   const { tsbisBuses, tsbisTime } = await import("../site/js/busdata.js");
   const now = Date.parse("2026-12-08T18:35:00+09:00");

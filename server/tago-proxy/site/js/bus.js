@@ -700,7 +700,7 @@ export function routeScreen(root, p, ctx) {
   const heading = B.headingTracker();   // 지도 버스 진행 방향 화살표
   const JUMP_M = 1500, MOVE_M = 8, BACK_CONFIRM = 3;
   const meters = Ahead.meters;
-  const stopIdx = (b) => { let i = b.nodeId ? r.stops.findIndex((s) => s.id === b.nodeId) : -1; if (i < 0 && b.ord != null) i = r.stops.findIndex((s) => s.seq === b.ord); return i; };
+  const stopIdx = (b) => { let i = b.nodeId && b.ord != null ? r.stops.findIndex((s) => s.seq === b.ord && s.id === b.nodeId) : -1; if (i < 0) i = b.nodeId ? r.stops.findIndex((s) => s.id === b.nodeId) : -1; if (i < 0 && b.ord != null) i = r.stops.findIndex((s) => s.seq === b.ord); return i; };
   /** 새 버스 위치를 받으면 */
   const learn = () => {
     if (!r || !pos) return;
