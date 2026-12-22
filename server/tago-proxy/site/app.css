@@ -771,3 +771,6 @@ small.live { color: #1E9E5A; font-weight: 600; }
 .marq { text-overflow: clip !important; animation: marq var(--marq-s, 8s) ease-in-out 1.2s infinite; }
 @keyframes marq { 0%, 15% { text-indent: 0; } 50%, 65% { text-indent: var(--marq); } 100% { text-indent: 0; } }
 @media (prefers-reduced-motion: reduce) { .marq { animation: none; text-overflow: ellipsis !important; } }
+/* 실시간 신호 카드 (road.js signalHtml) */
+.sigrow { display: flex; align-items: center; gap: 6px; }
+.sigrow .lamp { flex: 0 0 auto; width: 12px; height: 12px; }

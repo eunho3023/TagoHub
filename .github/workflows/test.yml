@@ -88,6 +88,9 @@ jobs:
       - name: 소통 선을 차로 자리로 옮기기 시험 (파이썬)
         run: python3 pipeline/test_lane_side.py
 
+      - name: 유료 구간 판정 시험
+        run: python3 pipeline/test_car_tolls.py
+
       - name: 고속·시외 평일 시간표 만드는 프로그램 시험 (파이썬)
         run: python3 pipeline/test_build_coach_weekday.py
 
