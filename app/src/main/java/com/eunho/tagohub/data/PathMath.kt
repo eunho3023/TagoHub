@@ -26,6 +26,17 @@ object PathMath {
         return List(points.size) { LatLng(lat0 - oy[it] / ky, lng0 + ox[it] / kx) }
     }
 
+    /** 선 [pts] 이 네모(남, 서, 북, 동)에 걸치는지 (선을 둘러싼 네모로 넉넉히: 꼭짓점이 모두 화면 밖이어도 지나가면 참) */
+    fun touches(pts: List<LatLng>, s: Double, w: Double, n: Double, e: Double): Boolean =
+        pts.isNotEmpty() && pts.minOf { it.lat } <= n && pts.maxOf { it.lat } >= s && pts.minOf { it.lng } <= e && pts.maxOf { it.lng } >= w
+
+    /**
+     * 도로 소통 선을 옆으로 비킬 m: 상·하행이 겹치지 않게 길 가운데에서 2dp 자리가 되도록, 선이 이미 가운데에서 [haveM] 떨어진 만큼 뺌.
+     * 확대하면 0 (선 자료가 이미 제 차로). 예전엔 이미 벌어진 선을 늘 5~6m 더 밀어 도로 밖에 그렸음
+     * (2026-12-22 사용자 "휴대폰 앱도 선 안 벗어나게 고쳐줘"). 웹 sideline.js flowSide 와 같음. [metersPerDp]: 1dp 가 몇 m 인지
+     */
+    fun flowSide(metersPerDp: Double, haveM: Double): Double = kotlin.math.round(metersPerDp * 2 - haveM).coerceAtLeast(0.0)
+
     /**
      * 오른쪽으로 비키는 실제 거리 한도 (m). 화면 굵기만큼 띄우면 확대했을 때 몇~십몇 m 가 되어
      * 좁은 골목을 도는 노선이 지도 도로 밖으로 나갔음 (2026-11-21). 웹 sideline.js 와 같음

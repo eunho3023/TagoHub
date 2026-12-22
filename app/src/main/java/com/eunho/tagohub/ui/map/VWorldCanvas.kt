@@ -616,6 +616,7 @@ class VWorldCanvas(
         }
         // 도로 정보: 선(고속도로 소통)은 소통 등급 색 선, 나머지는 점·배지
         val (lines, points) = itsRoadFeatures.partition { it.path != null && it.path.size >= 2 }
+        val mPerDp = metersPerPx() * density
         lines.forEach { f ->
             val color = when (f.id.split(':').getOrNull(1)) {
                 "3" -> 0xFFD32F2F.toInt()
@@ -624,7 +625,11 @@ class VWorldCanvas(
                 "0" -> if (f.layer == "ex_flow") 0xFF9E9E9E.toInt() else 0xFF2E9E4F.toInt()
                 else -> 0xFF2E9E4F.toInt()
             }
-            line(f.path!!, color, 5f).forEach(itsLineLayer::add)
+            // 한 방향 소통 선: 확대하면 자료 그대로(제 차로), 멀리서는 상·하행이 겹치지 않을 만큼만 오른쪽으로. 굵기는 웹과 같고 흰 테두리 없이
+            val have = f.sideHave
+            (if (have == null) line(f.path!!, color, 5f)
+            else line(PathMath.offsetMeters(f.path!!, PathMath.flowSide(mPerDp, have)), color, if (f.layer == com.eunho.tagohub.data.RoadFlow.LAYER) 3f else 4f, casing = null))
+                .forEach(itsLineLayer::add)
         }
         points.forEach { f ->
             val grade = when {

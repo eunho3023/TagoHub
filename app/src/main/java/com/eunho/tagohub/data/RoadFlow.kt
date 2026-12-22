@@ -16,7 +16,7 @@ import kotlin.math.hypot
  * 국도·지방도 소통 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?" → "앱에도 넣어줘"). 웹 site/js/exflow.js 와 같은 자료·기준.
  *  - 링크 모양: 서버 data/files/road_links/<칸>.json (pipeline/build_road_links.py, 0.5도 칸, 일반국도·국가지원지방도·지방도)
  *  - 실시간 속도: 서버 /w/its/roadflow?tile=칸 (국가교통정보센터 소통을 국내 중계가 칸별로 골라 줌, 2분 저장)
- * 같은 등급으로 이어진 링크는 한 선으로 합쳐 그림 수를 줄이고, 한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행을 나란히.
+ * 같은 등급으로 이어진 링크는 한 선으로 합쳐 그림 수를 줄이고, 상·하행이 겹치지 않게 비키는 것은 그릴 때 확대에 맞춰 (PathMath.flowSide).
  */
 object RoadFlow {
     const val LAYER = "road_flow"
@@ -26,7 +26,8 @@ object RoadFlow {
     /** 한 번에 받는 칸 수 (가운데에서 가까운 순) */
     const val TILES_MAX = 9
     private const val SPEED_KEEP_MS = 2 * 60_000L
-    private const val SIDE_M = 5.0
+    /** 선 자료가 길 가운데에서 이미 벌어진 m (pipeline/lane_side.py, 웹 flowSide(z, 2)) */
+    private const val SIDE_HAVE_M = 2.0
 
     /** 빈 링크를 앞뒤 몇 링크까지 보고 이을지 (pipeline/build_road_links.py BRIDGE_HOPS, 웹 ROAD_BRIDGE 와 같게) */
     const val BRIDGE = 5
@@ -185,7 +186,8 @@ object RoadFlow {
                         "$LAYER:$g:${l.id}", LAYER, if (l.city) "시내 큰길 소통" else "국도·지방도 소통",
                         listOfNotNull(kmh?.let { "$it km/h" }, when (g) { 1 -> "원활"; 2 -> "서행"; else -> "정체" }, "국가교통정보센터").joinToString(" · "),
                         mid.lat, mid.lng,
-                        path = PathMath.offsetMeters(pts, SIDE_M),
+                        path = pts,
+                        sideHave = SIDE_HAVE_M,
                     )
                 }
             }
