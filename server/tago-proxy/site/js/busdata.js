@@ -190,6 +190,33 @@ export function choFile(q) {
   return a < 0 || b < 0 ? null : `data/names/cho/${a}_${b}.json`;
 }
 
+/**
+ * "대전시청" → 대전의 "시청": 검색어 앞이 지역 이름이면 [{code, rest}] (names = 도시코드 → "경기도 광주시").
+ * 정류장 이름에는 지역이 안 붙어 있어 대전시청·울산시청·포항시청이 0건이었음 (2026-12-23). 앱 core/CityPrefix 와 같은 규칙
+ */
+export function cityPrefix(key, names) {
+  const out = [];
+  for (const [code, full] of Object.entries(names || {})) {
+    const short = String(full).split(" ").pop().replace(/(특별자치시|특별자치도|특별시|광역시|시|군)$/, "");
+    if (short.length < 2 || !key.startsWith(short)) continue;
+    const rest = key.slice(short.length).replace(/^(특별자치|광역|특별)(?=[시도])/, "");
+    if (rest.length >= 2) out.push({ code, rest });
+  }
+  return out;
+}
+/** 그 지역 안에서 지역 이름을 뺀 나머지로 찾기 (이름 그대로는 하나도 없을 때만) */
+async function stopsInCity(key, limit) {
+  const parts = cityPrefix(key, (await cities()).names), rows = [];
+  for (const { code, rest } of parts) {
+    const all = parseStops(await cached(`data/names/${rest.codePointAt(0).toString(16)}.json`).catch(() => []));
+    for (const s of all) if (String(s.city) === code && s.name.replace(/ /g, "").includes(rest)) rows.push(s);
+  }
+  const first = (s) => (parts.some((p) => s.name.replace(/ /g, "").startsWith(p.rest)) ? 0 : 1);
+  return oneBySpot(mergeSameSpot(rows))
+    .sort((a, b) => first(a) - first(b) || a.name.length - b.name.length || (a.name < b.name ? -1 : 1))
+    .slice(0, limit);
+}
+
 /** 이름에 검색어가 든 정류장 (이름이 검색어로 시작하는 것 먼저). 초성("ㄱㄴㅇ")도 */
 export async function searchStops(query, limit = 60) {
   const q = query.trim();
@@ -206,7 +233,9 @@ export async function searchStops(query, limit = 60) {
       .slice(0, limit);
   }
   const rows = parseStops(await cached(`data/names/${q.codePointAt(0).toString(16)}.json`).catch(() => []));
-  return oneBySpot(mergeSameSpot(rows.filter((s) => s.name.replace(/ /g, "").includes(key))))
+  const hit = rows.filter((s) => s.name.replace(/ /g, "").includes(key));
+  if (!hit.length) return stopsInCity(key, limit);
+  return oneBySpot(mergeSameSpot(hit))
     .sort((a, b) => (a.name.startsWith(q) ? 0 : 1) - (b.name.startsWith(q) ? 0 : 1) || a.name.length - b.name.length || (a.name < b.name ? -1 : 1))
     .slice(0, limit);
 }
