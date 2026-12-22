@@ -116,7 +116,8 @@ export function longWait(r) {
 export function timeNote(r) {
   const live = r.steps.some((s) => s.live), sched = r.steps.some((s) => s.type === "SUBWAY" && s.sched != null), bus = r.steps.some((s) => s.type === "BUS" && s.sched != null);
   const guess = r.steps.some((s) => (s.type === "BUS" && !s.live && s.sched == null) || (s.type === "SUBWAY" && s.sched == null));
+  const ro = live && !bus && !sched ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
   const done = [live ? "첫 버스는 실시간 도착" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
   return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
-    (done ? (guess ? `${done}로 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}로 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요");
+    (done ? (guess ? `${done}${ro} 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}${ro} 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요");
 }

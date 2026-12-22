@@ -16,6 +16,8 @@ import { shape as routeShape, stopAt, arrivals, officialTimes, searchStops } fro
 import { refineWaits, waitText, timeNote, longWait } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
+import { basisOf, rangeOf, walkSec, orderOf, bestTags, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
+import { toKorean } from "./suggest.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
@@ -24,7 +26,7 @@ export const MY_PLACE = "내 위치";
 /** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */
 const slowLines = (o) => (o.live?.m ? o.roads : []).filter((x) => (x.state === 1 || x.state === 3) && x.pts.length > 1).map((x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.state === 1 ? 3 : 2], width: 5 }));
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
-export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {}, carOpt: "recommend" };
+export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {}, carOpt: "recommend", sort: "best" };
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
 const CAR_OPTS = [["recommend", "추천"], ["notoll", "무료도로"], ["nomotorway", "고속도로 제외"], ["shortest", "최단거리"]];
 /** 경유지 최대 (앱과 같음) */
@@ -146,6 +148,12 @@ async function car() {
 
 const MESSAGES = { EQUAL_POINTS: "출발지와 도착지가 같아요", STARTNODES_NULL: "출발지 근처에 대중교통이 없어요", ENDNODES_NULL: "도착지 근처에 대중교통이 없어요", NO_RESULTS: "대중교통 경로를 찾지 못했어요", FAR: "너무 멀어서 대중교통 경로를 찾지 못했어요" };
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
+/** 무엇으로 맞춘 시간인지 표시 */
+const basisTag = (r) => { const b = basisOf(r); return `<span class="tbadge ${b}" title="${esc(BASIS_HELP[b])}">${BASIS[b]}</span>`; };
+/** "약 " (기다림을 어림한 경로만): 어림한 시간을 정해진 시간처럼 보이지 않게 */
+const about = (r) => (/^(live|sched)$/.test(basisOf(r)) ? "" : "약 ");
+const rangeText = (r) => { const g = rangeOf(r); return g ? `기다림에 따라 ${duration(g[0])}~${duration(g[1])}` : ""; };
+const walkText = (r) => `도보 ${duration(Math.ceil(walkSec(r) / 60))}`;
 const won = (n) => n.toLocaleString("ko-KR") + "원";
 /** 출발·도착 점과 가장 가까운 길 사이(길이 없는 곳): 옅고 가는 점선 */
 const GAP_LINE = (pts) => ({ pts, color: "#9CA3AF", width: 2, dash: true });
@@ -223,7 +231,11 @@ export function directionsScreen(root, p, ctx) {
       // 첫 버스 기다림을 실시간 도착으로 (경유 없는 공공 자료 경로만, transitlive.js). 목록을 보고 있으면 빠른 순으로 다시 늘어놓음
       if (!dir.vias.length && r.routes.length) {
         const list = r.routes;
-        refineWaits(list, { stopAt, arrivals, timesAt: officialTimes }, r.lookup, kstDaySec()).then((ch) => {
+        // 걷는 시간을 실제 길로 먼저 고쳐야 어느 버스를 탈 수 있는지 맞음
+        Promise.all(list.map((x) => walkSteps(x, BASE))).then(async (w) => {
+          const ch = await refineWaits(list, { stopAt, arrivals, timesAt: officialTimes }, r.lookup, kstDaySec());
+          return ch || w.some(Boolean);
+        }).then((ch) => {
           if (!ch || my !== seq || dir.routes !== list) return;
           // 시간표로 맞춰 보니 막차가 지난 경로는 뺌 (다른 경로가 있을 때, 고르기 전에만)
           if (dir.picked == null && list.some((x) => !x.missed)) for (let i = list.length - 1; i >= 0; i--) if (list[i].missed) list.splice(i, 1);
@@ -270,12 +282,13 @@ export function directionsScreen(root, p, ctx) {
     const r = dir.routes[dir.picked];
     if (r) {
       html += `<button class="link pad" ${act(() => { dir.picked = null; draw(); })}>← 다른 경로</button><div class="map-slot"></div>
-        <div class="list tl"><div class="sum">${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번${r.fare != null ? " · 요금 약 " + won(r.fare) + " (교통카드 성인)" : ""}</div>
+        <div class="list tl"><div class="sum">${about(r)}${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번 · ${walkText(r)}${r.fare != null ? " · 요금 약 " + won(r.fare) + " (교통카드 성인)" : ""}</div>
+        <div class="basis">${basisTag(r)}<small>${esc([BASIS_HELP[basisOf(r)], rangeText(r) && rangeText(r) + " 걸릴 수 있어요."].filter(Boolean).join(" "))} 길이 막히면 더 걸려요.</small></div>
         ${longWait(r) ? `<div class="step"><small class="warnline">⚠ ${esc(longWait(r))}</small></div>` : ""}
         <div class="step start"><span class="sico" style="--c:#2E9E5B">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.from.name)}</b><small>출발</small></span></div>
         ${r.steps.map((s, si) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
-          s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}${s.straight ? `<small class="warnline">걷는 길을 찾지 못해 직선으로 표시했어요. 거리와 시간이 실제와 다를 수 있어요</small>` : ""}` :
+          s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}${s.straight ? `<small class="warnline">걷는 길을 찾지 못해 직선으로 표시했어요. 거리와 시간이 실제와 다를 수 있어요</small>` : s.passage ? `<small class="warnline">역 출구·통로 자료가 없어 직선거리로 어림했어요</small>` : s.detour ? `<small class="warnline">역·건물 안 통로는 자료에 없어 바깥 길로 계산했어요. 실제로는 더 가까울 수 있어요</small>` : ""}` :
           `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}"${s.live ? ` data-w="${dir.picked}:${si}"` : ""}>${esc(waitText(s))}</small>` : ""}${s.straight ? `<small class="warnline">도로를 찾지 못한 구간은 직선으로 표시했어요</small>` : ""}`}</span></div>`).join("")}
         <div class="step end"><span class="sico" style="--c:#D7262E">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.to.name)}</b><small>도착</small></span></div>
         ${note(timeNote(r))}</div>`;
@@ -299,10 +312,15 @@ export function directionsScreen(root, p, ctx) {
       if (movedMap !== r) MapView.fit([...r.steps.flatMap((s) => s.points), ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
       return;
     }
-    root.innerHTML = html + walkRow + `<div class="list">${dir.routes.map((x, i) => {
+    // 견주기: 줄 세우기 + 가장 나은 점. 단추 번호(i)는 받은 차례 그대로
+    const best = bestTags(dir.routes);
+    const sorts = dir.routes.length > 1 ? `<div class="chips" role="group" aria-label="경로 순서">${SORTS.map(([k, l]) => `<button class="chip ${dir.sort === k ? "on" : ""}" ${act(() => { dir.sort = k; draw(); })}>${l}</button>`).join("")}</div>` : "";
+    root.innerHTML = html + walkRow + sorts + `<div class="list routes">${orderOf(dir.routes, dir.sort).map((i) => {
+      const x = dir.routes[i];
       const total = Math.max(1, x.steps.reduce((a, s) => a + s.time, 0));
       return `<button class="row col" ${act(() => { dir.picked = i; draw(); })}>
-        <span><b class="dur">${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번${x.fare != null ? " · " + "약 " + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
+        ${best[i].length ? `<span class="besttags">${best[i].map((t) => `<i>${t}</i>`).join("")}</span>` : ""}<span><b class="dur">${about(x)}${duration(Math.ceil(x.totalTime / 60))}</b> <small class="inl">환승 ${x.transfers}번 · <b class="wk">${walkText(x)}</b>${x.fare != null ? " · " + "약 " + won(x.fare) : ""} · ${distText(x.totalDistance)}</small></span>
+        <span class="basisrow">${basisTag(x)}<small class="inl">${esc(rangeText(x))}</small></span>
         <span class="bar8">${x.steps.map((s) => { const mn = Math.ceil(s.time / 60), f = Math.max(1, s.time) / total; return `<i${s.type === "WALKING" ? ' class="w"' : ""} style="flex:${f};background:${stepColor(s.type)}">${f > 0.12 && mn > 0 ? `<em>${mn}분</em>` : ""}</i>`; }).join("")}</span>
         <small>${esc(x.steps.filter((s) => s.type !== "WALKING").map((s) => label(s) + (s.stops[0] ? ` (${s.stops[0]})` : "")).join("  →  "))}</small>${(() => { const f = x.steps.find((s) => s.type === "BUS" || s.type === "SUBWAY"); return f && (f.live || f.sched != null) ? `<small class="live"${f.live ? ` data-w="${i}:${x.steps.indexOf(f)}"` : ""}>${esc(waitText(f))}</small>` : ""; })()}${longWait(x) ? `<small class="warnline">⚠ ${esc(longWait(x))}</small>` : ""}</button>`;
     }).join("")}</div>`;
@@ -375,7 +393,7 @@ export function directionsScreen(root, p, ctx) {
     if (!q) {
       const hw = [["집", HomeWork.home], ["회사", HomeWork.work], ["학교", HomeWork.school]];
       out.innerHTML = sectionHead("자주 가는 곳") + `<div class="list">${hw.map(([l, pl]) => `<button class="row" ${pl ? act(() => use(pl)) : ""}><b class="w3">${l}</b><span class="grow ${pl ? "" : "muted"}">${esc(pl?.name || `장소를 찾아 결과 줄의 ${l} 단추로 정해요`)}</span></button>`).join("")}</div>` +
-        (Recent.places.items.length ? sectionHead("최근 목적지") + `<div class="list">${Recent.places.items.map((pl) => `<button class="row" ${act(() => use(pl))}><span class="grow"><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></span></button>`).join("")}</div>` : "");
+        (Recent.places.items.length ? sectionHead("최근 목적지") + `<div class="list">${Recent.places.items.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button><button class="mini" aria-label="${esc(pl.name)} 최근 목적지에서 지우기" ${act(() => { Recent.removePlace(pl); places(); })}>✕</button></div>`).join("")}</div>` : "");
       return;
     }
     if (q.length < 2) { out.innerHTML = note("두 글자 이상 입력해 주세요"); return; }
@@ -388,6 +406,9 @@ export function directionsScreen(root, p, ctx) {
     if (my !== seq || !alive) return;
     out.innerHTML = !r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
       ${pl.category ? `<small class="cat">${esc(pl.category)}</small>` : ""}<button class="mini" ${act((e, t) => { HomeWork.saveHome(pl); t.textContent = "집 ✓"; })}>집</button><button class="mini" ${act((e, t) => { HomeWork.saveWork(pl); t.textContent = "회사 ✓"; })}>회사</button><button class="mini" ${act((e, t) => { HomeWork.saveSchool(pl); t.textContent = "학교 ✓"; })}>학교</button></div>`).join("")}</div>` : note("찾는 장소가 없어요");
+    // 영어 자판으로 친 한글이면 그 말로 찾게
+    const ko = toKorean(q);
+    if (ko) out.insertAdjacentHTML("afterbegin", `<div class="didyou">혹시 <button class="pillbtn" ${act(() => { dir.q = ko; draw(); })}>${esc(ko)}</button></div>`);
   }
   draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)

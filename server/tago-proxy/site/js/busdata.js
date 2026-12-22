@@ -211,6 +211,13 @@ export async function searchStops(query, limit = 60) {
     .slice(0, limit);
 }
 
+/** 검색어와 첫 글자가 같은 정류장 이름들 (비슷한 이름 추천용, 이름 목록 파일 하나만) */
+export async function stopNamesNear(query) {
+  const q = query.trim();
+  if (!/^[가-힣]/.test(q)) return [];
+  return [...new Set(parseStops(await cached(`data/names/${q.codePointAt(0).toString(16)}.json`).catch(() => [])).map((s) => s.name))];
+}
+
 /** 정류장 번호(세 자리 이상 숫자)로: 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것 (data/nos/{앞 세 자리}.json, 사용자 요청 2026-12-07) */
 export async function searchStopsByNo(query, limit = 20) {
   const q = String(query || "").replace(/[\s-]/g, "");

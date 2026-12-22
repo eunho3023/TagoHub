@@ -1,19 +1,22 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { bottomSheet } from "./sheet.js";
 import { dataBadge, liveKind } from "./databadge.js";
-import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
+import { esc, busColor, subwayColor, meters, distText, livePoll, getText, cachedText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { rough } from "./rough.js";
-import { Favorites, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
+import { Favorites, FavOrder, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
+import { toKorean, similar } from "./suggest.js";
+import { syncState } from "./favs.js";
 import * as B from "./busdata.js";
 import * as Sync from "./sync.js";
 import { remember } from "./bus.js";
-import { startDirections, searchPlaces } from "./places.js";
+import { startDirections, searchPlaces, pickPlace } from "./places.js";
 import { latestNotice, noticesReady } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
+import { parseStations } from "./stations.js";
 import { MapView } from "./map.js";
 import { ChipResults, SearchPins } from "./chips.js";
 import { tbnNear, tbnAppUrl, tbnWebUrl, fmText } from "./radio.js";
@@ -32,12 +35,17 @@ const st = {
   live: { state: "idle", rows: null, at: 0, note: null },
 };
 
+let stNamesP = null;
+/** 전국 지하철·기차역 이름들 (비슷한 이름 추천용) */
+const stationNameList = () => (stNamesP ||= cachedText("data/files/subway_stations.tsv").then((t) => [...new Set(parseStations(t).map((g) => g.name + "역"))]).catch((e) => { stNamesP = null; return []; }));
+
 /** 홈 정류장: 즐겨찾기 + 최근 본 정류장 중 이 시간대에 자주 연 것(3번 넘게, 2곳까지)을 지금 시간대에 자주 연 순서로 */
 function homeStops(now = Date.now()) {
   const u = Usage.load(), fav = Favorites.stops.items, ids = new Set(fav.map((s) => s.id));
   const extra = Recent.stops.items.filter((s) => !ids.has(s.id) && timeScore(u[s.id], now) >= 3)
     .sort((a, b) => timeScore(u[b.id], now) - timeScore(u[a.id], now)).slice(0, 2).map((s) => ({ ...s, often: true }));
-  return byTime([...fav, ...extra], u, now);
+  // 순서를 직접 정했으면 그대로 (자주 본 정류장은 뒤에)
+  return FavOrder.on ? [...fav, ...extra] : byTime([...fav, ...extra], u, now);
 }
 
 /** 아래 「홈」을 누름: 검색어를 지우고 처음 홈으로 (사용자 요청 2026-12-17 "홈 버튼 누르면 홈으로") */
@@ -128,10 +136,12 @@ export function render(root, _p, ctx) {
   let found = null, fitKey = "", rebtn = null;
   const PIN = "#E5483F";
   const km = (f, p) => (f.at && p && Number.isFinite(p.lat) ? distText(f.dist(p)) : null);
-  const placeRow = (f, pl, i) => `<button class="row" data-pi="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(pl.name)}</b><small>${esc([km(f, pl), pl.category, pl.address].filter(Boolean).join(" · "))}</small></span></button>`;
-  const stopRow = (f, s, i) => { remember(s); return `<button class="row" data-si="${i}">${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small data-sinfo="${i}">${esc([km(f, s), s.no ? "정류장 번호 " + s.no : null].filter(Boolean).join(" · "))}</small></span></button>`; };
-  const lineRow = (L, i) => `<button class="row" data-li="${i}"><span class="badge" style="background:${L.color}">${esc(L.name.slice(0, 8))}</span><b class="grow">${esc(L.name)}</b></button>`;
-  const routeRow = (x, i) => `<button class="row" data-ri="${i}"><span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`;
+  // 줄 오른쪽 「출발」·「도착」: 화면을 옮겨 다시 찾지 않고 바로 길찾기로
+  const ends = (k, i, name) => `<button class="mini" data-end="from:${k}:${i}" aria-label="${esc(name)} 출발로">출발</button><button class="mini" data-end="to:${k}:${i}" aria-label="${esc(name)} 도착으로">도착</button>`;
+  const placeRow = (f, pl, i) => `<div class="row srow"><button class="grow plain" data-pi="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(pl.name)}</b><small>${esc([km(f, pl), pl.category, pl.address].filter(Boolean).join(" · "))}</small></span></button>${ends("p", i, pl.name)}</div>`;
+  const stopRow = (f, s, i) => { remember(s); return `<div class="row srow"><button class="grow plain" data-si="${i}">${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small data-sinfo="${i}">${esc([km(f, s), s.no ? "정류장 번호 " + s.no : null].filter(Boolean).join(" · "))}</small></span></button>${ends("s", i, s.name)}</div>`; };
+  const lineRow = (L, i) => `<button class="row" data-li="${i}">${icon("subway", 20)}<span class="badge" style="background:${L.color}">${esc(L.name.slice(0, 8))}</span><b class="grow">${esc(L.name)}</b></button>`;
+  const routeRow = (x, i) => `<button class="row" data-ri="${i}">${icon("bus", 20)}<span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`;
   const leave = () => { st.q = ""; st.done = false; st.tab = null; SearchPins.set([]); };
   const openPlace = (pl) => { leave(); startDirections(pl); };
   const openStop = (s) => { leave(); go("stop", s.id, { lat: s.lat, lng: s.lng }); };
@@ -141,6 +151,18 @@ export function render(root, _p, ctx) {
     body.querySelectorAll("button[data-si]").forEach((b) => b.addEventListener("click", () => openStop(stops[+b.dataset.si])));
     body.querySelectorAll("button[data-li]").forEach((b) => b.addEventListener("click", () => { const L = f.lines[+b.dataset.li]; leave(); go("subwayline", L.id, { line: L.name }); }));
     body.querySelectorAll("button[data-ri]").forEach((b) => b.addEventListener("click", () => { const x = f.routes[+b.dataset.ri]; leave(); go("route", x.id, { city: x.city, no: x.no, type: x.type }); }));
+    body.querySelectorAll("button[data-end]").forEach((b) => b.addEventListener("click", () => {
+      const [end, k, i] = b.dataset.end.split(":"), x = (k === "p" ? places : stops)[+i];
+      if (!x) return;
+      leave();
+      pickPlace(end, { name: x.name, lat: x.lat, lng: x.lng, address: x.address || null });
+    }));
+    body.querySelectorAll("button[data-say]").forEach((b) => b.addEventListener("click", () => {
+      st.q = b.dataset.say; st.done = false; st.tab = null;
+      const inp = root.querySelector("#q");
+      if (inp) inp.value = st.q;
+      draw();
+    }));
     const info = stops.map(() => ({ n: null, t: null }));
     const fill = (i) => {
       const el = body.querySelector(`[data-sinfo="${i}"]`);
@@ -152,6 +174,18 @@ export function render(root, _p, ctx) {
       B.towardOf(s, s.routes.slice(0, 4).map((id) => ({ id, city: s.city }))).then((t) => { if (t) { info[i].t = t; fill(i); } }).catch(() => {});
     });
   };
+  /** 비슷한 이름 단추 줄 (f.say: 추천 말들). 처음 부르면 찾기 시작하고, 찾으면 다시 그림 */
+  const sayRow = (f) => {
+    const none = f.places != null && !f.places.length && !f.stops.length && !f.lines.length && !f.routes.length;
+    if (f.say === undefined && (none || f.ko)) {
+      f.say = f.ko ? [f.ko] : [];
+      if (none) Promise.all([stationNameList(), B.stopNamesNear(f.q).catch(() => [])]).then(([a, b]) => {
+        f.say = [...new Set([...f.say, ...similar(f.ko || f.q, [...a, ...b])])].slice(0, 5);
+        if (f.say.length && found === f && alive && st.q.trim() === f.q) draw();
+      }).catch(() => {});
+    }
+    return f.say?.length ? `<div class="didyou">혹시 ${f.say.map((w) => `<button class="pillbtn" data-say="${esc(w)}">${esc(w)}</button>`).join("")} 을(를) 찾으세요?</div>` : "";
+  };
   const dropRebtn = () => { rebtn?.remove(); rebtn = null; };
   let enterKey = null;
   function paintSearch(f) {
@@ -160,7 +194,7 @@ export function render(root, _p, ctx) {
       // 치는 중: 미리 보기
       SearchPins.set([]); dropRebtn();
       const ps = places.slice(0, 4), ss = f.stops.slice(0, 6), ls = f.lines.slice(0, 2), rs = f.routes.slice(0, 4);
-      body.innerHTML = `<div class="list"><button class="row" id="seeall">${icon("search", 20)}<b class="grow">「${esc(q)}」 검색 결과 보기</b></button></div>` +
+      body.innerHTML = `<div class="list"><button class="row" id="seeall">${icon("search", 20)}<b class="grow">「${esc(q)}」 검색 결과 보기</b></button></div>` + sayRow(f) +
         (f.places == null ? note("장소 찾는 중...") : ps.length ? sectionHead("장소") + `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : "") +
         (ss.length ? sectionHead("정류장") + `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : "") +
         (ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "") +
@@ -191,7 +225,7 @@ export function render(root, _p, ctx) {
       list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` : note("찾은 노선이 없어요");
     }
     body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장", f.stops.length)}</div>` +
-      (f.at && st.tab !== "route" ? `<p class="muted chipnote">지도 가운데에서 가까운 순</p>` : "") + list;
+      (f.at && st.tab !== "route" ? `<p class="muted chipnote">지도 가운데에서 가까운 순</p>` : "") + sayRow(f) + list;
     body.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; draw(); }));
     body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
     // 결과가 처음 나올 때(검색어·탭이 바뀔 때)만 줄이 차례로 떠오름 (사용법 안내 2쪽처럼). 장소가 늦게 와서 다시 그릴 때는 그대로
@@ -261,7 +295,7 @@ export function render(root, _p, ctx) {
         // 정류장은 지도 가운데에서 가까운 순 (카카오·네이버처럼: 전주에서 "교육청"이면 전주 정류장 먼저, 2026-12-17 사용자). 번호로 찾은 것은 맨 앞
         const dist = (p) => (at ? meters(at.lat, at.lng, p.lat, p.lng) : 0);
         const stops = [...byNo, ...(named || []).filter((s) => !seen.has(s.id)).sort((a, b) => dist(a) - dist(b))];
-        found = { q: st.q.trim(), at, stops, routes, lines, places: null, dist };
+        found = { q: st.q.trim(), at, stops, routes, lines, places: null, dist, ko: toKorean(st.q) };
         // 장소 (공공 장소 검색 /w/pub/place): 받는 대로 채움. 버스 정류장·승강장은 「정류장」에 있으니 뺌
         const f0 = found;
         searchPlaces(st.q, at).catch(() => { const e = []; e.failed = true; return e; }).then((ps) => {
@@ -284,18 +318,21 @@ export function render(root, _p, ctx) {
         ${tile("즐겨찾기", "star", () => body.querySelector("#fav")?.scrollIntoView({ behavior: "smooth" }))}
         ${tile("최근", "clock", () => body.querySelector("#rec")?.scrollIntoView({ behavior: "smooth" }))}
       </div>
-      <section id="rec" class="sec"><h3>최근 검색</h3>${rec.length ? `<div class="pills">${rec.slice(0, 6).map((p) => `<button class="pillbtn" ${act(() => startDirections(p))}>${esc(p.name)}</button>`).join("")}</div>` : `<p class="muted">길찾기한 곳이 여기에 남아요.</p>`}</section>
-      <section id="fav" class="sec"><h3>즐겨찾기</h3>${favStops.length || favSt.length ? `<div class="card">${[
+      <section id="rec" class="sec"><h3 class="flex"><span class="grow">최근 목적지</span>${rec.length ? `<button class="link" ${act(() => { st.recEdit = !st.recEdit; draw(); })}>${st.recEdit ? "끝내기" : "지우기"}</button>` : ""}</h3>${rec.length ? `<div class="pills">${rec.slice(0, st.recEdit ? 10 : 6).map((p) => st.recEdit
+        ? `<button class="pillbtn" aria-label="${esc(p.name)} 지우기" ${act(() => { Recent.removePlace(p); if (!Recent.places.items.length) st.recEdit = false; draw(); })}>${esc(p.name)} ✕</button>`
+        : `<button class="pillbtn" ${act(() => startDirections(p))}>${esc(p.name)}</button>`).join("")}</div>` : `<p class="muted">길찾기한 곳이 여기에 남아요.</p>`}</section>
+      <section id="fav" class="sec"><h3 class="flex"><span class="grow">즐겨찾기${favStops.length || favSt.length ? favSync() : ""}</span>${favStops.length || favSt.length ? `<button class="link" ${act(() => go("favs"))}>관리</button>` : ""}</h3>${favStops.length || favSt.length ? `<div class="card">${[
         ...favStops.map((s) => {
           remember(s);
           const got = st.first.get(s.id), a = got?.a;
-          const right = !got ? "..." : !a ? "도착 정보 없음" : B.arrivalParts(a, Math.floor((Date.now() - got.at) / 1000))[0];
+          // 못 받은 것·실시간이 없는 곳을 "오는 버스 없음"과 다르게
+          const right = !got ? "..." : got.no === "failed" ? "받지 못했어요" : got.no === "unsupported" ? "실시간 없음" : !a ? "오는 버스 없음" : B.arrivalParts(a, Math.floor((Date.now() - got.at) / 1000))[0];
           return `<button class="crow" ${act(() => go("stop", s.id, { lat: s.lat, lng: s.lng }))}>
             <span class="badge" style="background:${a ? busColor(a.routeType) : "#2563EB"}">${a ? esc(a.routeNo) : icon("bus", 16)}</span>
             <b class="grow">${esc(s.name)}${s.often ? ` <small class="muted">이 시간 자주</small>` : ""}</b><span class="eta-s ${a && (a.arrSeconds ?? 999) <= 180 ? "soon" : ""}">${esc(right)}</span></button>`;
         }),
         ...favSt.map((s) => `<button class="crow" ${act(() => go("subway", s.id, { name: s.name, line: s.line }))}>
-            <span class="badge" style="background:${subwayColor(s.line)}">${icon("bus", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${esc(s.line)}</span></button>`),
+            <span class="badge" style="background:${subwayColor(s.line)}">${icon("subway", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${esc(s.line)}</span></button>`),
       ].join("")}</div>` : `<p class="muted">정류장이나 역 화면의 ☆ 를 누르면 여기에 모여요.</p>`}</section>
       <section class="sec"><h3 class="flex"><span class="grow">내 주변 정류장</span>${"geolocation" in navigator ? `<button class="link" ${act(findNear)}>${st.near ? "다시 찾기" : "찾기"}</button>` : ""}</h3>
         ${st.nearNote ? `<p class="muted">${esc(st.nearNote)}</p>` : !st.near ? `<p class="muted">"찾기"를 누르면 지금 있는 곳 근처 정류장이 보여요.</p>` : ""}
@@ -304,6 +341,12 @@ export function render(root, _p, ctx) {
       </section>
       <div id="radio">${radioSection()}</div>`;
   };
+
+  /** 즐겨찾기 제목 옆 연동 상태: 켜 둔 사람에게만 짧게 */
+  function favSync() {
+    const s = syncState();
+    return s.on ? ` <small class="muted${s.bad ? " warnline" : ""}">${esc(s.bad ? s.title : s.text)}</small>` : "";
+  }
 
   /** 교통방송 TBN: 지금 위치(모르면 지도 가운데)에서 잡히는 주파수 + TBN 앱·누리집 (2026-12-18 사용자) */
   function radioSection() {
@@ -498,7 +541,9 @@ export function render(root, _p, ctx) {
     const got = await Promise.all(homeStops().map(async (s) => {
       const a = await B.arrivals(s, { quickMs: QUICK_LOCAL_MS });
       if (received(a)) st.first.set(s.id, { a: a.list[0] || null, at: a.at });
-      else if (a.state === "unsupported") st.first.set(s.id, { a: null, at: a.at });
+      else if (a.state === "unsupported") st.first.set(s.id, { a: null, at: a.at, no: "unsupported" });
+      // 처음부터 못 받았거나 받은 지 2분이 넘었으면 못 받았다고 (그 안이면 전에 받은 것을 그대로)
+      else if (!st.first.has(s.id) || Date.now() - st.first.get(s.id).at > 120000) st.first.set(s.id, { a: null, at: 0, no: "failed" });
       a.later?.then((b) => { if (alive && received(b)) { st.first.set(s.id, { a: b.list[0] || null, at: b.at }); if (!st.q.trim()) draw(); } });
       if (alive && !st.q.trim()) draw();
       return received(a) || a.state === "unsupported";

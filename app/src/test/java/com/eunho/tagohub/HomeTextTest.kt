@@ -39,4 +39,23 @@ class HomeTextTest {
         assertEquals("2분", HomeText.shortEta(61))
         assertEquals("12분", HomeText.shortEta(700))
     }
+
+    @Test
+    fun 안_오는_것과_못_받은_것은_다르게() {
+        assertEquals("지금 오는 버스 없음" to false, HomeText.favoriteNote(0, false))
+        assertEquals("도착 정보를 받지 못했어요" to true, HomeText.favoriteNote(null, true))
+        assertEquals("새로 받지 못해 조금 전 정보예요" to true, HomeText.favoriteNote(3, true))
+        assertEquals("확인하는 중" to false, HomeText.favoriteNote(null, false))
+        assertNull(HomeText.favoriteNote(3, false))
+    }
+
+    @Test
+    fun 연동_상태_한_줄() {
+        val now = 100L * 60_000
+        fun s(busy: Boolean = false, at: Long = now - 5 * 60_000, failed: Boolean = false) = com.eunho.tagohub.data.CloudSync.State(busy, at, failed)
+        assertEquals("연동 안 함", HomeText.syncLine(false, s(), now).first)
+        assertEquals("연동 켜짐" to "마지막 연동 5분 전", HomeText.syncLine(true, s(), now))
+        assertEquals("연동하지 못했어요", HomeText.syncLine(true, s(failed = true), now).first)
+        assertEquals("연동 중" to "아직 맞춘 적이 없어요", HomeText.syncLine(true, s(busy = true, at = 0), now))
+    }
 }

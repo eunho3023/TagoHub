@@ -25,6 +25,7 @@ import { Alight } from "./alight.js";
 import * as subway from "./subway.js";
 import * as air from "./air.js";
 import { fixStopsScreen } from "./fixstops.js";
+import { favsScreen } from "./favs.js";
 import { loginScreen } from "./login.js";
 import { trainStation, trainTrip } from "./traintimes.js";
 import * as Edits from "./edits.js";
@@ -63,6 +64,7 @@ const SCREENS = {
   fix: (root, p, ctx) => fixStopsScreen(root, p.kind === "stop" ? p : { ...p, route: p.id, id: undefined }, ctx),
   fixstops: fixStopsScreen,
   login: loginScreen,
+  favs: favsScreen,
   trainstation: trainStation,
   traintrip: trainTrip,
   timefixes: more.timefixScreen,

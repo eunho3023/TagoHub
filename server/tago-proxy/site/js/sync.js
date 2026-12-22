@@ -20,6 +20,8 @@ const notify = () => listeners.forEach((f) => { try { f(); } catch (e) { console
 /** 켜져 있는지 (켠 아이디로 로그인해 있을 때만) */
 export const enabled = () => { const s = read(), a = Account.current(); return !!(s && a && s.user === a.username); };
 export const status = { busy: false, at: 0, error: "" };
+/** 마지막으로 맞춘 때 (화면을 닫았다 열어도 남음, 모르면 0) */
+export const lastAt = () => status.at || (enabled() && read()?.at) || 0;
 
 const snapshot = () => ({
   favStops: Favorites.stops.items, favStations: Favorites.stations.items, home: HomeWork.home, work: HomeWork.work, school: HomeWork.school,
@@ -49,6 +51,34 @@ async function findStations(cloud, st, local) {
       if (row) found.set(k, { id: row.id, name: row.name, line: row.line });
     } catch (e) { /* 다음에 */ }
   }));
+}
+
+// ── 파일로 내보내기·가져오기 (앱 data/FavoriteFile.kt 와 같은 파일: 계정 문서와 같은 칸) ──
+const FILE = "tabolkka-favorites", HOME_FIELDS = ["bus__saved_home", "bus__saved_work", "bus__saved_school"];
+const noRecent = { recStops: [], recStations: [], recPlaces: [] };
+/** 즐겨찾기·집·회사·학교를 파일 글로 (최근 기록은 넣지 않음) */
+export async function exportText() {
+  const { put } = merge({ ...snapshot(), ...noRecent }, {}, null, { st: await keyer() });
+  return JSON.stringify({ format: FILE, version: 1, fields: put }, null, 1);
+}
+/** 파일의 즐겨찾기를 더함 (있던 것은 그대로, 집·회사·학교는 비어 있을 때만) → {added, skipped}. 우리 파일이 아니면 오류 "bad" */
+export async function importText(text) {
+  let j = null;
+  try { j = JSON.parse(text); } catch (e) { /* 아래에서 */ }
+  if (j?.format !== FILE || !j.fields || typeof j.fields !== "object") throw new Error("bad");
+  const local = snapshot(), fields = {};
+  if (typeof j.fields[FAV] === "string") fields[FAV] = j.fields[FAV];
+  HOME_FIELDS.forEach((f, i) => { if (typeof j.fields[f] === "string" && !local[["home", "work", "school"][i]]) fields[f] = j.fields[f]; });
+  const st = await keyer();
+  await findStations(fields, st, local);
+  const now = snapshot(), m = merge({ ...now, ...noRecent }, fields, null, { st, webStation: (x) => found.get(st.key(x)) || null }).local;
+  const count = (v) => v.favStops.length + v.favStations.length;
+  const stopsHave = new Set(now.favStops.map((s) => s.id)), stHave = new Set(now.favStations.map(st.key));
+  const want = decodeFavs(fields[FAV]).filter((f) => f.kind === "Stop" ? !stopsHave.has(f.id) : f.kind === "Station" ? !stHave.has(st.key({ ...f, line: f.sub })) : true).length;
+  const favAdded = count(m) - count(now), homes = ["home", "work", "school"].filter((k) => !now[k] && m[k]);
+  if (favAdded) { Favorites.stops.replace(m.favStops); Favorites.stations.replace(m.favStations); }
+  homes.forEach((k) => HomeWork.save(k, m[k]));
+  return { added: favAdded + homes.length, skipped: Math.max(0, want - favAdded) };
 }
 
 let running = null, again = false;
@@ -82,8 +112,8 @@ async function work() {
       // 맞추는 사이 이 브라우저에서 바뀌었으면 덮어쓰지 않고 한 번 더 (base 를 그대로 둬서 바뀐 것이 남음)
       if (JSON.stringify(snapshot()) !== before) { again = true; return; }
       apply(m.local);
-      write({ user, base: m.base });
       status.at = Date.now();
+      write({ user, base: m.base, at: status.at });
       return;
     }
   } catch (e) {

@@ -81,7 +81,7 @@ export function settings(root) {
   // 아이디 계정: 폰 앱과 같은 아이디. 개발자 아이디면 지도 고치기
   let accMsg = "";
   const syncText = () => !Sync.enabled() ? "켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해, 폰 앱과 같게 맞춰요"
-    : Sync.status.error ? Sync.status.error : Sync.status.busy && !Sync.status.at ? "맞추는 중..." : Sync.status.at ? `폰 앱과 맞췄어요 · ${ago(Sync.status.at)}` : "폰 앱과 같게 맞춰요";
+    : Sync.status.error ? Sync.status.error + (Sync.lastAt() ? ` · 마지막 연동 ${ago(Sync.lastAt())}` : "") : Sync.status.busy && !Sync.status.at ? "맞추는 중..." : Sync.lastAt() ? `폰 앱과 맞췄어요 · 마지막 연동 ${ago(Sync.lastAt())}` : "폰 앱과 같게 맞춰요";
   const accountHtml = () => {
     const a = Account.current();
     return sectionHead("계정") + (a
@@ -107,6 +107,8 @@ export function settings(root) {
       `<div class="seg">${[["auto", "기기 설정"], ["light", "밝게"], ["dark", "어둡게"]].map(([m, l]) => `<button class="${Theme.mode === m ? "on" : ""}" ${act(() => { Theme.set(m); draw(); })}>${l}</button>`).join("")}</div>` +
       sectionHead("글자 크기") +
       `<div class="seg">${[["normal", "보통"], ["big", "크게"], ["huge", "아주 크게"]].map(([m, l]) => `<button class="${TextSize.mode === m ? "on" : ""}" ${act(() => { TextSize.set(m); draw(); })}>${l}</button>`).join("")}</div>` +
+      sectionHead("즐겨찾기") +
+      `<div class="list"><button class="row" ${act(() => go("favs"))}><span class="grow"><b>즐겨찾기 관리</b><small>순서 바꾸기, 여러 개 지우기, 파일로 내보내기·가져오기</small></span></button></div>` +
       sectionHead("정보") +
       `<div class="list"><button class="row" ${act(() => showOnboarding())}><span class="grow"><b>사용법 보기</b><small>처음 열었을 때 나온 안내를 다시 봐요</small></span></button>
        <button class="row" ${act(() => go("notices"))}><b class="grow">뉴스</b></button>
@@ -129,7 +131,9 @@ export function settings(root) {
 // ── 앱 제보: 폰 앱과 같은 곳(Firebase, 서버 /w/report)으로. 못 보내면 깃허브 이슈로 ──
 const KINDS = ["오류", "추가 요청", "삭제 요청"];
 const report = { kind: "오류", text: "" };
-export function reportScreen(root) {
+export function reportScreen(root, p) {
+  // 정류장·노선 화면에서 오면 무엇에 대한 것인지 먼저 적어 둠 (쓰던 글이 있으면 그대로)
+  if (p?.about && !report.text.trim()) report.text = `[${String(p.about).slice(0, 120)}]\n`;
   let sending = false, result = null;
   const draw = () => {
     root.innerHTML = header("앱 제보", "불편한 점이나 틀린 정보를 알려 주세요", { back: true }) +

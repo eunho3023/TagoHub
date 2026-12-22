@@ -8,10 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -52,7 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.eunho.tagohub.data.Favorite
 import com.eunho.tagohub.data.RouteHistory
 import com.eunho.tagohub.data.RouteRecord
 import com.eunho.tagohub.data.SearchHistory
@@ -71,8 +68,8 @@ import java.util.Locale
  * 경로·검색 기록은 "기록 저장" 스위치로 새로 쌓을지 정함. 기록은 로그인하면 계정에 함께 저장돼 다른 기기에서도 이어짐.
  */
 @Composable
-fun HistoryManageDialog(vm: MapViewModel, onDismiss: () -> Unit, onGoRoute: (RouteRecord) -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+fun HistoryManageDialog(vm: MapViewModel, onDismiss: () -> Unit, onGoRoute: (RouteRecord) -> Unit, startTab: Int = 0) {
+    var tab by rememberSaveable { mutableIntStateOf(startTab) }
     val titles = listOf("경로 기록", "검색 기록", "즐겨찾기", "방문 장소")
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -97,7 +94,7 @@ fun HistoryManageDialog(vm: MapViewModel, onDismiss: () -> Unit, onGoRoute: (Rou
 
 /** 위쪽 줄: (켜고 끄는 스위치) + 모두 지우기. 모두 지우기는 한 번 더 물어봄 */
 @Composable
-private fun ManageHeader(count: Int, noun: String, enabled: Boolean?, onEnabled: (Boolean) -> Unit, onClear: () -> Unit) {
+internal fun ManageHeader(count: Int, noun: String, enabled: Boolean?, onEnabled: (Boolean) -> Unit, onClear: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (enabled != null) {
@@ -118,7 +115,7 @@ private fun ManageHeader(count: Int, noun: String, enabled: Boolean?, onEnabled:
 }
 
 @Composable
-private fun EmptyText(text: String) {
+internal fun EmptyText(text: String) {
     Text(text, Modifier.padding(24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
@@ -164,20 +161,6 @@ private fun SearchTab() {
     LazyColumn(Modifier.fillMaxSize()) {
         items(items) { q -> RowWithDelete(q, null, "$q 지우기", null) { SearchHistory.remove(q) } }
     }
-}
-
-@Composable
-private fun FavoriteTab(vm: MapViewModel) {
-    val items by vm.favorites.collectAsStateWithLifecycle()
-    ManageHeader(items.size, "즐겨찾기", null, {}, vm::clearFavorites)
-    if (items.isEmpty()) EmptyText("정류장·노선·역의 ★ 를 누르면 여기에 모여요.")
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(items) { f ->
-            val kind = when (f.kind) { Favorite.Kind.Stop -> "정류장"; Favorite.Kind.Route -> "노선"; Favorite.Kind.Station -> "역" }
-            RowWithDelete(f.name, listOfNotNull(kind, f.sub).joinToString(" · "), "${f.name} 즐겨찾기 지우기", null) { vm.removeFavorite(f) }
-        }
-    }
-    Spacer(Modifier.height(8.dp))
 }
 
 @Composable

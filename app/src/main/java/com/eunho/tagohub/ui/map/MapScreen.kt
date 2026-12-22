@@ -2965,13 +2965,8 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                     var kindName by rememberSaveable { mutableStateOf(PlanKind.All.name) }
                     val kind = PlanKind.entries.firstOrNull { it.name == kindName }?.takeIf { it in kinds } ?: PlanKind.All
                     val list = remember(allPlans, kind) { allPlans.filter { kind.matches(it) } }
-                    val shown = remember(list, sort) {
-                        when (sort) {
-                            PlanSort.Fast -> list.sortedBy { it.minutes }
-                            PlanSort.LessWalk -> list.sortedWith(compareBy({ it.walkStartM + it.walkEndM + it.transferWalkM }, { it.minutes }))
-                            PlanSort.LessTransfer -> list.sortedWith(compareBy({ it.legs.size }, { it.minutes }))
-                        }
-                    }
+                    val shown = remember(list, sort) { com.eunho.tagohub.data.TransitPick.sorted(list, sort) }
+                    val best = remember(shown) { com.eunho.tagohub.data.TransitPick.bestTags(shown) }
                     Column(Modifier.fillMaxSize()) {
                         if (kinds.size > 2) androidx.compose.foundation.lazy.LazyRow(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
@@ -2990,7 +2985,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                         if (cards) PlanCardPager(shown, sort.label + "순", t, Modifier.weight(1f).verticalScroll(rememberScrollState()))   // 짧은 화면에서 「경로 자세히」가 잘리면 밀어서 봄
                         else LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 12.dp)) {
                             itemsIndexed(shown) { i, p ->
-                                PlanCard(p, tag = if (i == 0) sort.label else null, index = i) { t.select(p) }
+                                PlanCard(p, tag = (listOfNotNull(if (i == 0) sort.label + "순" else null) + best[i]).joinToString(" · ").ifEmpty { null }, index = i) { t.select(p) }
                             }
                         }
                         if (onShowMap != null && shown.isNotEmpty()) {
@@ -3091,6 +3086,7 @@ internal fun savedKindIcon(kind: com.eunho.tagohub.data.SavedKind, filled: Boole
 @Composable
 private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripController, modifier: Modifier = Modifier) {
     var pv by remember(shown) { mutableStateOf(0) }
+    val best = remember(shown) { com.eunho.tagohub.data.TransitPick.bestTags(shown) }
     LaunchedEffect(shown, pv) { shown.getOrNull(pv)?.let { t.preview(it) } }
     Column(modifier.fillMaxWidth()) {
         // 고른 경로에서 미리 알아야 할 것 (지도에 그린 그 경로. 짧은 화면에서도 보이게 카드 위에)
@@ -3104,6 +3100,7 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
             itemsIndexed(shown) { i, p ->
                 val tag = when {
                     i == 0 -> sortLabel
+                    best[i].isNotEmpty() -> best[i].joinToString(" · ")
                     p.legs.size == 1 -> "직통"
                     else -> "환승 ${p.legs.size - 1}회"
                 }
@@ -3158,21 +3155,22 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, index: Int = 0, 
                     Modifier.padding(bottom = 5.dp), color = variant, maxSizeSp = 12f, minSizeSp = 9f,
                 )
             }
+            BasisRow(p, "도보 ${p.walkMinutes}분", Modifier.padding(top = 2.dp))
             Spacer(Modifier.height(8.dp))
             val walkStart = (p.walkStartM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
             val walkEnd = (p.walkEndM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
             Row(Modifier.fillMaxWidth().height(22.dp).barFill(index).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
                 Box(Modifier.weight(walkStart.toFloat()).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Text("${walkStart.toInt().coerceAtLeast(1)}분", fontSize = 10.sp, color = variant, maxLines = 1)
+                    Text("${kotlin.math.ceil(walkStart).toInt()}분", fontSize = 10.sp, color = variant, maxLines = 1)
                 }
                 p.legs.forEachIndexed { i, leg ->
                     val ride = com.eunho.tagohub.data.TripPlanner.rideMinutes(leg).coerceAtLeast(2.0)
                     Box(Modifier.weight(ride.toFloat() * 1.6f).fillMaxHeight().clip(CircleShape).background(legColor(leg, i)), contentAlignment = Alignment.Center) {
-                        Text("${ride.toInt()}분", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
+                        Text("${kotlin.math.ceil(ride).toInt()}분", fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
                     }
                 }
                 Box(Modifier.weight(walkEnd.toFloat()).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Text("${walkEnd.toInt().coerceAtLeast(1)}분", fontSize = 10.sp, color = variant, maxLines = 1)
+                    Text("${kotlin.math.ceil(walkEnd).toInt()}분", fontSize = 10.sp, color = variant, maxLines = 1)
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -3206,15 +3204,10 @@ private fun PlanSortSheet(current: PlanSort, onPick: (PlanSort) -> Unit, onDismi
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             PlanSort.entries.forEach { s ->
                 val on = s == current
-                val desc = when (s) {
-                    PlanSort.Fast -> "가장 빨리 도착하는 순서"
-                    PlanSort.LessWalk -> "걷는 거리가 짧은 순서"
-                    PlanSort.LessTransfer -> "갈아타는 횟수가 적은 순서"
-                }
                 Row(Modifier.fillMaxWidth().clickable { onPick(s) }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(s.label + "순", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                        Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(s.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (on) Icon(Icons.Filled.Check, contentDescription = "선택됨", tint = MaterialTheme.colorScheme.primary)
                 }
@@ -3255,26 +3248,28 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             }
             Column(horizontalAlignment = Alignment.End) {
                 val now = java.time.LocalTime.now()
-                Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}", style = MaterialTheme.typography.bodySmall, color = variant)
+                val about = if (com.eunho.tagohub.data.TransitPick.rangeOf(p) != null) "쯤" else ""
+                Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}$about", style = MaterialTheme.typography.bodySmall, color = variant)
                 Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
             }
         }
+        BasisRow(p, "도보 ${p.walkMinutes}분", Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(10.dp))
         // 걷기(회색) · 탑승(노선 색) 시간 막대
         val walkStart = (p.walkStartM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
         val walkEnd = (p.walkEndM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
         Row(Modifier.fillMaxWidth().height(24.dp).barFill(index).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
             Box(Modifier.weight(walkStart.toFloat()).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                Text("${walkStart.toInt().coerceAtLeast(1)}분", fontSize = 11.sp, color = variant, maxLines = 1)
+                Text("${kotlin.math.ceil(walkStart).toInt()}분", fontSize = 11.sp, color = variant, maxLines = 1)
             }
             p.legs.forEachIndexed { i, leg ->
                 val ride = com.eunho.tagohub.data.TripPlanner.rideMinutes(leg).coerceAtLeast(2.0)
                 Box(Modifier.weight(ride.toFloat() * 1.6f).fillMaxHeight().clip(CircleShape).background(legColor(leg, i)), contentAlignment = Alignment.Center) {
-                    Text("${ride.toInt()}분", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
+                    Text("${kotlin.math.ceil(ride).toInt()}분", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1)
                 }
             }
             Box(Modifier.weight(walkEnd.toFloat()).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                Text("${walkEnd.toInt().coerceAtLeast(1)}분", fontSize = 11.sp, color = variant, maxLines = 1)
+                Text("${kotlin.math.ceil(walkEnd).toInt()}분", fontSize = 11.sp, color = variant, maxLines = 1)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -3299,7 +3294,6 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             "${p.origin.name} 승차",
             p.legs.drop(1).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.boardName }?.let { "$it 환승" },
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
-            "걷기 ${p.walkMinutes}분",
             p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now) }
                 ?: p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { (if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
             p.fare?.let { "요금 " + fareText(p, it) },
@@ -3314,6 +3308,25 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
 /** 공공 자료 길찾기 요금은 어림 (TransitFare, 교통카드 성인) */
 private fun isPublicFare(p: TripPlan) = p.source?.startsWith("공공") == true
 private fun fareText(p: TripPlan, won: Int) = (if (isPublicFare(p)) "약 " else "") + "%,d".format(won) + "원"
+
+/** 무엇으로 맞춘 시간인지 (실시간·시간표·어림) + 어림이면 시간 범위 (웹 길찾기의 basisrow 와 같음) */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BasisRow(p: TripPlan, extra: String?, modifier: Modifier = Modifier) {
+    val basis = com.eunho.tagohub.data.TransitPick.basisOf(p)
+    val dark = com.eunho.tagohub.ui.theme.LocalDarkTheme.current
+    val color = when (basis) {
+        com.eunho.tagohub.data.TransitPick.Basis.Live -> if (dark) Color(0xFF7DD3A0) else Color(0xFF1B7A43)
+        com.eunho.tagohub.data.TransitPick.Basis.Sched -> if (dark) Color(0xFFA9C4FF) else Color(0xFF2F4F8F)
+        else -> if (dark) Color(0xFFF2C46D) else Color(0xFF8A5300)
+    }
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(basis.label, Modifier.background(color.copy(alpha = 0.14f), CircleShape).padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = color)
+        listOfNotNull(extra, com.eunho.tagohub.data.TransitPick.rangeText(p)?.let { "$it 걸릴 수 있어요" }).forEach {
+            Text(it, Modifier.padding(vertical = 2.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
 
 /** 경로에서 미리 알아야 할 것 (오래 기다리는 환승, 직선으로 어림한 길) */
 @Composable
@@ -3330,12 +3343,19 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
         item {
             Text(
-                "약 ${p.minutes}분   " + (if (p.stops > 0) "${p.stops}정류장   " else "") + "걷기 ${p.walkMinutes}분" +
+                "약 ${p.minutes}분   " + (if (p.stops > 0) "${p.stops}정류장   " else "") + "도보 ${p.walkMinutes}분" +
                     (p.fare?.let { "   요금 " + fareText(p, it) + if (isPublicFare(p)) " (교통카드 성인)" else "" } ?: ""),
                 Modifier.padding(16.dp),
                 style = MaterialTheme.typography.titleMedium.merge(Tnum),
                 fontWeight = FontWeight.Bold,
             )
+        }
+        item {
+            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                BasisRow(p, null)
+                Text(com.eunho.tagohub.data.TransitPick.basisOf(p).help + " 길이 막히면 더 걸려요.", Modifier.padding(top = 2.dp),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         listOfNotNull(com.eunho.tagohub.data.TransitLive.longWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
         item {

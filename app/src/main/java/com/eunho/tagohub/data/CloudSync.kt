@@ -85,6 +85,7 @@ object CloudSync {
     private const val TAG = "TagoSync"
     private const val META = "cloud_sync"
     private const val KEY_LAST = "last_sync_ms"
+    private const val KEY_OK = "last_ok_ms"
     /** 지난번 맞춘 모습 (항목마다 "b_" + 이름, 있던 항목 이름들은 [KEY_BASE]) */
     private const val KEY_BASE = "base_names"
     private const val FIELD_UPDATED = "updatedAt"
@@ -103,12 +104,17 @@ object CloudSync {
     /** 다른 기기에서 바꾼 것을 이 기기 저장값에 반영할 때마다 1씩 늘어남 */
     val applied = kotlinx.coroutines.flow.MutableStateFlow(0)
 
+    /** 맞추는 중인지, 마지막으로 맞춘 때(밀리초, 없으면 0), 마지막에 실패했는지 (즐겨찾기 관리 화면에 보임) */
+    data class State(val busy: Boolean = false, val at: Long = 0L, val failed: Boolean = false)
+    val state = kotlinx.coroutines.flow.MutableStateFlow(State())
+
     fun start(context: Context) {
         if (started) return
         started = true
         val c = context.applicationContext
         app = c
         val my = turn
+        state.value = State(at = c.getSharedPreferences(META, Context.MODE_PRIVATE).getLong(KEY_OK, 0L))
         runCatching {
             val auth = FirebaseAuth.getInstance()
             val user = auth.currentUser
@@ -172,6 +178,7 @@ object CloudSync {
         val id = uid ?: return
         if (busy) { again = true; return }
         busy = true
+        state.value = state.value.copy(busy = true)
         val my = turn
         val mine = snapshot(c)
         val base = loadBase(c)
@@ -201,11 +208,13 @@ object CloudSync {
             // 맞추는 사이 이 기기에서 바뀌었으면 덮어쓰지 않고 한 번 더 (지난번 모습을 그대로 둬서 바뀐 것이 남음)
             if (snapshot(c) != mine) { again = false; sync(); return@addOnSuccessListener }
             saveBase(c, r.merged, r.cloudAt)
+            state.value = State(at = lastAt)
             if (r.merged != mine) { applyToLocal(c, r.merged); applied.value++ }
             if (again) { again = false; sync() }
         }.addOnFailureListener {
             if (my != turn) return@addOnFailureListener
             busy = false; again = false
+            state.value = state.value.copy(busy = false, failed = true)
             Log.w(TAG, "클라우드 맞추기 실패", it)
         }
     }
@@ -224,7 +233,7 @@ object CloudSync {
     }
 
     private fun saveBase(c: Context, v: Map<String, Any>, at: Long) {
-        val ed = c.getSharedPreferences(META, Context.MODE_PRIVATE).edit().clear().putLong(KEY_LAST, at).putStringSet(KEY_BASE, v.keys.toSet())
+        val ed = c.getSharedPreferences(META, Context.MODE_PRIVATE).edit().clear().putLong(KEY_LAST, at).putLong(KEY_OK, System.currentTimeMillis()).putStringSet(KEY_BASE, v.keys.toSet())
         for ((k, x) in v) if (x is String) ed.putString("b_$k", x) else if (x is List<*>) ed.putStringSet("b_$k", x.filterIsInstance<String>().toSet())
         ed.apply()
     }

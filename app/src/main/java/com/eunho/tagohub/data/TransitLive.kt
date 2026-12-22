@@ -44,6 +44,52 @@ object TransitLive {
         return p.copy(fixedMinutes = max(1, ceil(rest / 60.0).toInt()), firstWaitSec = arr, firstWaitAt = nowMs, estWaitSec = null)
     }
 
+    /** 실제 길로 찾은 걷기 하나 */
+    class Walked(val points: List<LatLng>, val meters: Int, val seconds: Int)
+
+    /** 바깥 길이 직선의 이 배를 넘고 이만큼(m) 넘게 돌면, 역·건물 안 통로가 자료에 없어서일 수 있다고 알림 (웹 transitwalk.js 와 같음) */
+    private const val DETOUR_X = 3
+    private const val DETOUR_M = 400
+    /** 이 안(m)의 지하철역이 멀리 돌아야 하는 것으로 나오면 출구·지하 통로가 없는 자료로 보고 어림한 걷기를 그대로 씀 */
+    private const val PASSAGE_M = 500
+    fun isDetour(meters: Int, far: Double) = meters > far * DETOUR_X && meters - far > DETOUR_M
+
+    /** 걷는 선([TripPlan.walkPaths])마다 어느 탈것 앞인지 (탈것 번호, 마지막에 내려 걷는 것은 탈것 수). 선과 수가 안 맞으면 null */
+    fun walkSlots(p: TripPlan): List<Int>? {
+        val slots = p.legs.indices.filter { p.legs[it].walkBeforeSec > 0 } + if (p.walkEndM > 0) listOf(p.legs.size) else emptyList()
+        return slots.takeIf { it.size == p.walkPaths?.size }
+    }
+
+    /** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음 */
+    fun inStation(p: TripPlan, slot: Int) = p.legs.getOrNull(slot - 1)?.subway == true && p.legs.getOrNull(slot)?.subway == true
+
+    /** 이 걷기는 어림을 그대로 둘지: 가까운 지하철역인데 바깥 길로는 멀리 돌아야 함 */
+    fun isPassage(p: TripPlan, slot: Int, meters: Int, far: Double) =
+        far <= PASSAGE_M && isDetour(meters, far) && (p.legs.getOrNull(slot - 1)?.subway == true || p.legs.getOrNull(slot)?.subway == true)
+
+    /**
+     * 걷기를 실제 길([walks], 걷는 선 차례, 못 찾은 것은 null)로 바꾸고 달라진 만큼 총 시간도 고침 (웹 transitwalk.js walkSteps 와 같음, 2026-12-22:
+     * 목록은 걷기 4분인데 열면 21분 거리였음). 실시간·시간표를 맞추기 전에 부름
+     */
+    fun withWalks(p: TripPlan, walks: List<Walked?>): TripPlan {
+        val fixed = p.fixedMinutes ?: return p
+        val slots = walkSlots(p) ?: return p
+        if (walks.size != slots.size || walks.all { it == null } || p.firstWaitSec != null) return p
+        var delta = 0; var start = p.walkStartM; var transfer = p.transferWalkM; var end = p.walkEndM
+        val legs = p.legs.toMutableList()
+        slots.forEachIndexed { k, slot ->
+            val w = walks[k] ?: return@forEachIndexed
+            if (slot == legs.size) { delta += w.seconds - (end / WALK_MPS).toInt(); end = w.meters.toDouble(); return@forEachIndexed }
+            val old = legs[slot].walkBeforeSec
+            delta += w.seconds - old
+            if (slot == 0) start = w.meters.toDouble() else transfer += w.meters - old * WALK_MPS
+            legs[slot] = legs[slot].copy(walkBeforeSec = w.seconds)
+        }
+        return p.copy(legs = legs, walkStartM = start, transferWalkM = max(0.0, transfer), walkEndM = end,
+            walkPaths = p.walkPaths!!.mapIndexed { k, old -> walks[k]?.points?.takeIf { it.size >= 2 } ?: old },
+            fixedMinutes = max(1, ceil((fixed * 60 + delta) / 60.0).toInt()))
+    }
+
     /**
      * 앞에서부터 따라가며 탈것마다 기다림을 시간표로 다시 맞춤 (웹 transitroute.js retime 과 같음, 2026-12-22).
      * [times] (구간 → 그 정류장 공식 시간표 시각, 하루 중 분; 없으면 null) 가 있는 버스는 그 뒤 첫 차, 지하철은 [trains] 역 시간표.

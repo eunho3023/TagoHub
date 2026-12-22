@@ -81,4 +81,14 @@ object FavoriteCodec {
     /** 있으면 빼고 없으면 맨 앞에 넣기 */
     fun toggle(list: List<Favorite>, f: Favorite): List<Favorite> =
         if (list.any { it.kind == f.kind && it.id == f.id }) list.filterNot { it.kind == f.kind && it.id == f.id } else listOf(f) + list
+
+    /** 한 칸 위(-1)·아래(+1)로. [kind] 만 보고 있으면 그 종류끼리 (사이에 낀 다른 종류는 건너뜀). 못 옮기면 그대로 */
+    fun move(list: List<Favorite>, f: Favorite, by: Int, kind: Favorite.Kind? = null): List<Favorite> {
+        val seen = list.filter { kind == null || it.kind == kind }
+        val at = seen.indexOf(f)
+        val to = seen.getOrNull(at + by)
+        if (at < 0 || to == null || by == 0) return list
+        val target = list.indexOf(to)
+        return list.toMutableList().apply { remove(f); add(target, f) }
+    }
 }
