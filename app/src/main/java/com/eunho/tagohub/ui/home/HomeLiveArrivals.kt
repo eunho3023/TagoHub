@@ -165,9 +165,11 @@ internal fun LiveArrivalsCard(
     // 「새로고침」을 누르면 이 값이 바뀌어 produceState 가 처음부터 다시 받는다.
     var retry by remember { mutableStateOf(0) }
     val state by produceState<LiveState>(LiveMemory.get(context) ?: LiveState.Checking, retry) {
-        if (!hasLocationPermission(context)) {
+        // 권한을 허용하고 돌아오면 저절로 이어서 받음 (예전엔 "위치를 허용하면"에 머물렀음)
+        while (!hasLocationPermission(context)) {
             value = LiveState.NoPermission
-            return@produceState
+            delay(1_000L)
+            AppState.awaitForeground()
         }
         var fails = 0
         // 처음 한 번은 지자체 도착이 3초 넘게 걸리는 정류장은 TAGO 도착을 먼저 (정류장 화면을 처음 열 때와 같음). 다음 갱신부터 지자체 도착
@@ -198,7 +200,9 @@ internal fun LiveArrivalsCard(
             }
             // 정류장마다 동시에 받고(앱은 공공 API 동시 요청을 4개로 제한), 한 곳이 늦어도 나머지는 바로 보여 준다.
             // 못 받은 정류장은 지난번 것을 그대로 (예전엔 빈 목록으로 바뀌어 "오는 버스 없음"처럼 보였음)
-            val before = (value as? LiveState.Ready)?.stops.orEmpty().associate { it.stop.nodeId to it.routes }
+            val old = value as? LiveState.Ready
+            val before = old?.stops.orEmpty().associate { it.stop.nodeId to it.routes }
+            var ok = 0
             val got = LinkedHashMap<String, List<RouteEta>>()
             var failed = false
             // 이미 보여 준 도착이 있으면(새로고침·저장본) 지역 도착을 끝까지 기다림 — 늦을 때마다 TAGO 로 바뀌어 정보가 달라 보이지 않게
@@ -206,6 +210,11 @@ internal fun LiveArrivalsCard(
             first = false
             // 받은 정류장부터 바로 그림 (예전엔 두 곳을 다 받을 때까지 회색 막대만 보였음). 아직 못 받은 곳은 지난번 것
             fun show() {
+                // 한 곳도 못 받았으면(인터넷 끊김) 지난번 것을 그 시각 그대로, 지난번 것도 없으면 못 받았다고 알림
+                if (ok == 0) {
+                    if (before.values.all { it.isEmpty() }) value = LiveState.Problem("도착 정보를 받지 못했어요. 인터넷 연결을 확인해 주세요")
+                    return
+                }
                 val s = LiveState.Ready(
                     near.map { (s, meters) -> LiveStopRow(s, meters.toInt(), got[s.nodeId] ?: before[s.nodeId].orEmpty(), towards[s.nodeId]) },
                     clockNow(),
@@ -217,7 +226,7 @@ internal fun LiveArrivalsCard(
                 near.forEach { (s, _) ->
                     launch {
                         got[s.nodeId] = when (val r = runCatching { arrivalsFor(Graph.repo, s, quickMs = quick) }.getOrNull()) {
-                            is TagoResult.Success -> HomeText.routeEtas(r.data)
+                            is TagoResult.Success -> { ok++; HomeText.routeEtas(r.data) }
                             else -> { failed = true; before[s.nodeId].orEmpty() }
                         }
                         // 도착이 하나라도 생기면 그림. 둘 다 비면 다 받은 뒤 한 번 ("도착 정보 없음"이 잠깐 깜박이지 않게)

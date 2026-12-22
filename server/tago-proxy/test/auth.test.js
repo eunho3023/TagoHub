@@ -25,7 +25,7 @@ async function firebase() {
   const jwk = { ...(await crypto.subtle.exportKey("jwk", pair.publicKey)), kid, alg: "RS256", use: "sig" };
   const passwords = new Map(), uids = new Map();
   const mails = [], docs = new Map(), revoked = new Set();
-  let seq = 0, down = false;
+  let seq = 0, down = false, delDown = false;
   const token = async (claims) => {
     const now = Math.floor(Date.now() / 1000);
     const head = enc({ alg: "RS256", kid });
@@ -37,13 +37,19 @@ async function firebase() {
     if (String(url).includes("jwk")) return new Response(JSON.stringify({ keys: [jwk] }));
     if (String(url).includes("signInWithPassword")) {
       const { email, password } = JSON.parse(init.body);
-      return passwords.get(email) === password ? new Response(JSON.stringify({ idToken: "ID:" + email, refreshToken: "RT:" + email })) : new Response('{"error":{"message":"INVALID_LOGIN_CREDENTIALS"}}', { status: 400 });
+      return passwords.get(email) === password ? new Response(JSON.stringify({ localId: uids.get(email), idToken: await token({ sub: uids.get(email) || "?", email }), refreshToken: "RT:" + email })) : new Response('{"error":{"message":"INVALID_LOGIN_CREDENTIALS"}}', { status: 400 });
     }
     if (String(url).includes("accounts:signUp")) {
       const { email, password } = JSON.parse(init.body);
       if (passwords.has(email)) return new Response('{"error":{"message":"EMAIL_EXISTS"}}', { status: 400 });
       passwords.set(email, password); uids.set(email, "W" + (seq + 1));
       return new Response(JSON.stringify({ localId: "W" + ++seq, idToken: "ID:" + email, refreshToken: "RT:" + email }));
+    }
+    if (String(url).includes("accounts:delete")) {
+      if (delDown) return new Response("{}", { status: 503 });
+      const { email } = JSON.parse(Buffer.from(JSON.parse(init.body).idToken.split(".")[1], "base64url"));
+      passwords.delete(email); revoked.add("RT:" + email);
+      return new Response("{}");
     }
     if (String(url).includes("sendOobCode")) { mails.push(JSON.parse(init.body).email); return new Response("{}"); }
     if (String(url).includes("securetoken.googleapis.com/v1/token")) {
@@ -58,6 +64,7 @@ async function firebase() {
       if (claims.sub !== id) return new Response("{}", { status: 403 });
       const d = docs.get(id);
       if (!init.method) return d ? new Response(JSON.stringify(d)) : new Response("{}", { status: 404 });
+      if (init.method === "DELETE") { docs.delete(id); return new Response("{}"); }
       const rev = u.searchParams.get("currentDocument.updateTime");
       if (rev ? d?.updateTime !== rev : !!d) return new Response('{"error":{"status":"FAILED_PRECONDITION"}}', { status: 400 });
       docs.set(id, { fields: { ...d?.fields, ...JSON.parse(init.body).fields }, updateTime: "v" + ++seq });
@@ -65,7 +72,7 @@ async function firebase() {
     }
     return new Response("?", { status: 404 });
   };
-  return { token, fetcher, passwords, mails, docs, uids, revoked, setDown: (v) => { down = v; } };
+  return { token, fetcher, passwords, mails, docs, uids, revoked, setDown: (v) => { down = v; }, setDelDown: (v) => { delDown = v; } };
 }
 
 /** 웹 화면에서 온 요청: Origin 과 쿠키를 붙임 → [상태, 답, Set-Cookie] */
@@ -307,4 +314,31 @@ test("즐겨찾기 연동: 본인 문서만, 정한 칸만, 그사이 바뀌었�
   assert.ok(got.at > 0 && got.rev);
   assert.equal((await web(env, fb, "sync", { fields: { bus__favorites: "" }, rev: got.rev, at: got.at }, a))[0], 200);
   assert.equal(fb.docs.get(fb.uids.get("webdev@x.com")).fields.bus__saved_home.stringValue, "집|37.5|127");
+});
+
+test("웹 내 데이터 삭제: 비밀번호 확인 뒤 문서·계정·기록·모든 세션을 지움, 남의 것은 그대로", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  const a = await joined(env, fb), uid = fb.uids.get("webdev@x.com");
+  const other = await web(env, fb, "signup", { username: "other1", password: "abcd1234", email: "o@x.com", phone: "010-9999-8888" });
+  const pw = [...fb.passwords].find(([e]) => e === "webdev@x.com")[1];
+  await web(env, fb, "sync", { fields: { bus__saved_home: "집|37.5|127" }, rev: null }, a);
+  assert.ok(fb.docs.has(uid));
+  assert.equal((await web(env, fb, "delete", { password: pw }))[0], 401);                       // 쿠키 없음
+  assert.equal((await web(env, fb, "delete", { password: pw }, a, "https://evil"))[0], 403);    // 다른 사이트
+  assert.deepEqual((await web(env, fb, "delete", { password: "nope1234" }, a)).slice(0, 2), [403, { error: "wrong" }]);
+  assert.ok(fb.docs.has(uid));
+  fb.setDelDown(true);   // 계정을 못 지우면 로그인·아이디 기록은 남아 다시 할 수 있음
+  assert.equal((await web(env, fb, "delete", { password: pw }, a))[0], 502);
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, "webdev");
+  fb.setDelDown(false);
+  const [st, j, c] = await web(env, fb, "delete", { password: pw }, a);
+  assert.deepEqual([st, j], [200, { ok: true }]);
+  assert.match(c, /Max-Age=0/);
+  assert.equal(fb.docs.has(uid), false);
+  assert.equal(fb.passwords.has("webdev@x.com"), false);
+  assert.equal((await env.DB.prepare("SELECT COUNT(*) AS n FROM web_sessions WHERE uid = ?").bind(uid).first()).n, 0);
+  assert.equal((await web(env, fb, "session", {}, a))[1].username, null);
+  assert.deepEqual(await call(env, fb, "check", { username: "webdev" }), [200, { free: true }]);
+  assert.equal((await web(env, fb, "session", {}, jar(other[2])))[1].username, "other1");
 });

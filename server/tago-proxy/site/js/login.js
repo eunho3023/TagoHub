@@ -4,11 +4,12 @@ import { esc } from "./core.js";
 import { act, header } from "./ui.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
-import { MIN_PASSWORD, NET, post, phoneOk, emailOk, current, logout, login, signUp, onChange, EMAIL_DOMAINS, joinEmail, usernameFree, normUsername, setRemember } from "./account.js";
+import * as Sync from "./sync.js";
+import { MIN_PASSWORD, NET, post, phoneOk, emailOk, current, logout, removeAccount, login, signUp, onChange, EMAIL_DOMAINS, joinEmail, usernameFree, normUsername, setRemember } from "./account.js";
 
 // ── 화면 ──
 
-const TITLES = { login: "로그인", signup: "회원가입", findid: "아이디 찾기", reset: "비밀번호 찾기", admin: "관리자로 로그인" };
+const TITLES = { login: "로그인", signup: "회원가입", findid: "아이디 찾기", reset: "비밀번호 찾기", admin: "관리자로 로그인", leave: "내 데이터 삭제" };
 // 입력값은 화면을 오가도 남김 (비밀번호는 화면을 바꾸면 지움)
 // 회원가입 이메일은 앞자리(emailId)와 뒷자리(emailDomain, 고르기·직접 넣기 emailCustom)로 나눠 받음
 const form = { autoLogin: true, emailId: "", emailDomain: "naver.com", emailCustom: "", username: "", password: "", confirm: "", email: "", phone: "", byPhone: true };
@@ -84,6 +85,20 @@ export function loginScreen(root, p) {
           if (m) { error = m; return; }
           if (!current()?.dev) { await logout(); error = "관리자 아이디가 아니에요"; return; }
           done("관리자로 로그인했어요");
+        }));
+    }
+    if (page === "leave") {
+      if (!current()) return info ? `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>`
+        : `<p class="authhint">로그인한 뒤에 할 수 있어요.</p><button class="btn authbtn" ${act(() => go("login"))}>로그인하러 가기</button>`;
+      return `<p class="authhint"><b>${esc(current().username)}</b> 계정과 계정에 저장한 즐겨찾기·집·회사·학교·최근 기록을 지워요. 폰 앱에서도 이 아이디를 못 쓰게 되고, 되돌릴 수 없어요.</p>` +
+        `<p class="authhint">이 브라우저와 폰에 저장된 즐겨찾기는 남아요. 폰 앱에도 로그인해 있다면 먼저 폰 앱에서 로그아웃해 주세요. 보낸 제보는 메일로 요청하면 지워요.</p>` +
+        input("password", "비밀번호 확인", "password", 'autocomplete="current-password"') +
+        submit("계정과 데이터 삭제", () => doing(async () => {
+          const m = await removeAccount(form.password);
+          form.password = "";
+          if (m) { error = m; return; }
+          Sync.disable(); Edits.setEditing(false);
+          info = "계정과 저장한 데이터를 모두 지웠어요";
         }));
     }
     if (current() && page === "login") {

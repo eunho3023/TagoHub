@@ -29,6 +29,12 @@ export function cleanFields(x) {
   return Object.keys(out).length ? out : null;
 }
 
+/** 내 문서를 통째로 지움 (웹 「내 데이터 삭제」). 없던 문서여도 됨 */
+export async function syncDelete(env, uid, idToken, fetcher) {
+  const r = await fetcher(docUrl(env, uid), { method: "DELETE", headers: { Authorization: "Bearer " + idToken, ...androidHeaders(env) } });
+  if (!r.ok && r.status !== 404) throw new Error("firestore " + r.status);
+}
+
 /** 읽은 뒤([rev]) 아무도 안 고쳤을 때만 씀 → true, 그사이 바뀌었으면 false */
 export async function syncPut(env, uid, idToken, { fields, rev, at }, fetcher, now = Date.now()) {
   const q = new URLSearchParams();
