@@ -667,14 +667,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 서울 도로 소통을 켰으면 같은 도로(경부·경인고속도로 서울 구간)의 고속도로 소통 선은 빼서 겹치지 않게
                 val hideUnderSeoul = id == "ex_flow" && com.eunho.tagohub.data.SeoulTopis.FLOW in overlays.value
                 val features = itsRoadItems[id].orEmpty().filter {
-                    it.lat in (box[0] - latMargin)..(box[2] + latMargin) &&
-                        it.lng in (box[1] - lngMargin)..(box[3] + lngMargin) &&
+                    // 소통 선은 화면에 걸치기만 해도 (선 가운데가 화면 밖이면 긴 선이 통째로 안 보였음, 2026-12-22)
+                    (it.path?.let { p -> com.eunho.tagohub.data.PathMath.touches(p, box[0] - latMargin, box[1] - lngMargin, box[2] + latMargin, box[3] + lngMargin) }
+                        ?: (it.lat in (box[0] - latMargin)..(box[2] + latMargin) && it.lng in (box[1] - lngMargin)..(box[3] + lngMargin))) &&
                         !(hideUnderSeoul && com.eunho.tagohub.data.SeoulTopis.covers(getApplication<android.app.Application>(), it.lat, it.lng))
                 }.take(if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.RoadFlow.LAYER) ITS_ROAD_MAX_FLOW_LINES else ITS_ROAD_MAX_PER_LAYER)
                 counts[id] = features.size
                 features
             }.take(ITS_ROAD_MAX_MARKERS)
-            .map { ItsRoadFeaturePin(it.id, it.layer, it.title, it.lat, it.lng, it.path) }
+            .map { ItsRoadFeaturePin(it.id, it.layer, it.title, it.lat, it.lng, it.path, it.sideHave) }
         itsRoadCounts.value = counts
         canvas?.setItsRoadFeatures(visible)
     }

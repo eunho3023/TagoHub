@@ -18,7 +18,8 @@ object HighwayFlow {
     private const val FREE = 70
     private const val SLOW = 40
     private const val KEEP_MS = 2 * 60_000L
-    private const val SIDE_M = 6.0
+    /** 선 자료가 길 가운데에서 이미 벌어진 m (pipeline/lane_side.py, 웹 flowSide(z, 3)) */
+    private const val SIDE_HAVE_M = 3.0
 
     /** 시속 → 등급 (웹 speedGrade 와 같음). 0 자료 없음 */
     fun speedGrade(kmh: Int?): Int = when {
@@ -84,7 +85,7 @@ object HighwayFlow {
         if (ls.isEmpty()) return emptyList()
         val nw = current() ?: return emptyList()
         return withContext(Dispatchers.Default) {
-            val inBox = ls.filter { l -> l.pts.any { it.lat in s..n && it.lng in w..e } }
+            val inBox = ls.filter { l -> PathMath.touches(l.pts, s, w, n, e) }
             RoadFlow.segmentsBy(inBox, { l -> gradeOf(l, nw.speeds, nw.ex) }, 0).map { (g, pts, l) ->
                 val mid = pts[pts.size / 2]
                 val its = nw.speeds[l.id]
@@ -94,8 +95,8 @@ object HighwayFlow {
                     listOfNotNull(kmh?.let { "$it km/h" }, when (g) { 1 -> "원활"; 2 -> "서행"; else -> "정체" },
                         if (its != null) "국가교통정보센터" else "한국도로공사").joinToString(" · "),
                     mid.lat, mid.lng,
-                    // 한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히
-                    path = PathMath.offsetMeters(pts, SIDE_M),
+                    path = pts,
+                    sideHave = SIDE_HAVE_M,
                 )
             }
         }

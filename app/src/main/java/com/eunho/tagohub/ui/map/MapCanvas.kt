@@ -23,7 +23,7 @@ data class LiveSignalPin(val id: String, val name: String, val lat: Double, val 
 /** 분류 단추(음식점·카페 …) 결과 점. [label] 이면 이름표도 (가까운 15곳) */
 data class PlaceMark(val key: String, val name: String, val glyph: String, val lat: Double, val lng: Double, val label: Boolean, val color: Int = 0xFFE5483F.toInt())
 
-data class ItsRoadFeaturePin(val id: String, val layer: String, val title: String, val lat: Double, val lng: Double, val path: List<LatLng>? = null)
+data class ItsRoadFeaturePin(val id: String, val layer: String, val title: String, val lat: Double, val lng: Double, val path: List<LatLng>? = null, val sideHave: Double? = null)
 /**
  * 움직이는 차량. path 위에서 startFrac(지금) → endFrac 까지 durationMs 동안 이동한다.
  * 정지 차량은 path 가 점 하나.

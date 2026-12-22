@@ -20,6 +20,8 @@ data class ItsRoadFeature(
     val lng: Double,
     /** 점이 아니라 선으로 그릴 때(고속도로 소통): 도로를 따라가는 좌표들. [lat]·[lng] 는 그 가운데 */
     val path: List<LatLng>? = null,
+    /** 한 방향 도로 소통 선: 자료가 이미 길 가운데에서 벌어진 m (그릴 때 PathMath.flowSide 로 비킴). null 이면 비키지 않음 */
+    val sideHave: Double? = null,
 )
 
 data class ItsTrafficRow(

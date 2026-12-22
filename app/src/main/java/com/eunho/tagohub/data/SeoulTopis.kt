@@ -176,8 +176,8 @@ object SeoulTopis {
                     ItsRoadFeature(
                         "$FLOW:${grade(l.div, kmh)}:${l.id}", FLOW, l.road.ifBlank { "서울 도로" },
                         "$kmh km/h · ${l.from} → ${l.to}", mid.lat, mid.lng,
-                        // 한 방향 링크라 진행 방향 오른쪽으로 비켜 상·하행이 나란히
-                        path = PathMath.offsetMeters(l.pts, SIDE_M),
+                        path = l.pts,
+                        sideHave = SIDE_HAVE_M,
                     )
                 }
             }
@@ -266,7 +266,8 @@ object SeoulTopis {
     }
 
     private const val MAX_FLOW = 180
-    private const val SIDE_M = 5.0
+    /** 서울 링크는 상·하행이 12m 남짓 벌어져 있음 = 가운데에서 6m (웹 flowSide(z, 6)) */
+    private const val SIDE_HAVE_M = 6.0
     private const val COVER_M = 60.0
     private const val PAD = 0.003
     private const val ON_ROUTE_M = 25.0
