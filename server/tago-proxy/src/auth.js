@@ -7,6 +7,7 @@
 // POST /w/auth/find     {phone} | {email}           → {ids: ["ab***9"]}            아이디 찾기 (가운데를 가림)
 // POST /w/auth/reset    {username, phone|email}     → {ok, phoneOk}                비밀번호 바꾸기 전에 아이디와 연락처가 맞는지
 // POST /w/auth/me       {idToken}                   → {username, dev}              로그인한 계정의 아이디·개발자인지
+// POST /w/auth/forget   {idToken}                   → {ok, had}                    「내 데이터 삭제」: 이 계정의 아이디·이메일·전화번호 해시를 지움
 //
 // 웹(브라우저)은 Firebase 를 직접 못 부르므로(키가 안드로이드 전용) 이 서버가 대신:
 // POST /w/auth/login     {username, password, web:true} → 위 + {username, dev, idToken, refreshToken}
@@ -181,6 +182,8 @@ async function ipKey(request) {
 }
 
 async function noteFail(db, key, now) {
+  // 막는 시간(15분)이 지난 기록은 지움 (아이디·주소 해시가 계속 쌓이지 않게, 2026-12-22)
+  await db.prepare("DELETE FROM auth_fail WHERE until < ?").bind(now).run();
   await db.prepare("INSERT INTO auth_fail (key, n, until) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET n = CASE WHEN until > ? THEN n + 1 ELSE 1 END, until = CASE WHEN until > ? THEN until ELSE ? END")
     .bind(key, now + FAIL_WINDOW, now, now, now + FAIL_WINDOW).run();
 }
@@ -343,6 +346,13 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
     if (!who) return json({ error: "bad token" }, 401);
     const row = await db.prepare("SELECT username FROM accounts WHERE uid = ?").bind(who.uid).first();
     return json({ username: row ? row.username : null, dev: !!row && devIds(env).has(row.username) });
+  }
+
+  if (op === "forget") {
+    const who = await verifyIdToken(body.idToken, env, fetcher);
+    if (!who) return json({ error: "bad token" }, 401);
+    const r = await db.prepare("DELETE FROM accounts WHERE uid = ?").bind(who.uid).run();
+    return json({ ok: true, had: (r.meta?.changes || 0) > 0 });
   }
 
   return json({ error: "not found" }, 404);

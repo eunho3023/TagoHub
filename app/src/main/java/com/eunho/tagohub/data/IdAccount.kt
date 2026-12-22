@@ -98,6 +98,21 @@ object IdAccount {
         update()
     }
 
+    /** 서버에 닿고 토큰이 맞으면 그 계정의 토큰, 아니면 null (「내 데이터 삭제」 전에 확인) */
+    suspend fun reachableToken(user: com.google.firebase.auth.FirebaseUser): String? {
+        val t = runCatching { user.getIdToken(true).await().token }.getOrNull() ?: return null
+        return t.takeIf { post("me", JSONObject().put("idToken", t)).first == 200 }
+    }
+
+    /** 서버에 있는 이 계정의 아이디·이메일·전화번호 기록을 지움. 계정을 지운 뒤에도 받아 둔 토큰으로 됨(1시간). 세 번까지 해 보고 지웠으면 true */
+    suspend fun forget(token: String): Boolean {
+        repeat(3) { i ->
+            if (post("forget", JSONObject().put("idToken", token)).first == 200) return true
+            if (i < 2) kotlinx.coroutines.delay(1000L * (i + 1))
+        }
+        return false
+    }
+
     private fun update() {
         val dev = _me.value.dev
         MapEdits.setDeveloper(dev)
