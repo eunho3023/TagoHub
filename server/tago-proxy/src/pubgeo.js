@@ -385,10 +385,12 @@ export function pubRequest(pathname, search) {
   if (pathname === "/w/pub/place") {
     const q = (p.get("q") || "").trim();
     if (!q || q.length > 40 || /[<>{}\\]/.test(q)) return null;
-    const at = near();
+    let at = near();
     // r(km, 0.5~20): 그 둘레 안에서만 찾음 (브이월드 bbox, AI 장소 검색 src/aisearch.js). 범위 검색은 버스·지하철 정류장을 뺌
     const r = +p.get("r");
     const box = at && r >= 0.5 && r <= 20 ? boxAround(at[0], at[1], r) : null;
+    // 범위 검색이 아니면 옛 앱이 정확한 자리를 보내도 약 1km 로 뭉뚱그려 씀 (저장 이름·브이월드 모두, 2026-12-22)
+    if (at && !box) at = at.map((v) => +v.toFixed(2));
     return {
       cacheKey: "place3?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get, ctx) {
@@ -540,10 +542,11 @@ export function pubRequest(pathname, search) {
     // 약 50m 칸으로 맞춤. 상가정보는 석 달마다 새로 나와서 하루 저장
     const la = (Math.round(+lat * 2000) / 2000).toFixed(4), lo = (Math.round(+lng * 2000) / 2000).toFixed(4);
     // n=45: 지도 위 분류 단추 검색 목록 (카카오·네이버 지도처럼 목록으로, 2026-12-17). 그 밖엔 15곳
-    const max = p.get("n") === "45" ? 45 : STORE_MAX;
+    // n=all: 300m 안을 모두 (도심에서 1km 칸을 아홉으로 나눠 묻는 웹·앱용. 45곳씩이면 붐비는 곳에서 바로 앞 가게가 빠졌음, 2026-12-22)
+    const all = p.get("n") === "all" && !cat.bank, max = all ? 1000 : p.get("n") === "45" ? 45 : STORE_MAX;
     return {
       // store2: 업종이 잘못 적힌 가게를 거르기 전에 저장한 답을 쓰지 않게
-      cacheKey: `store3?cat=${p.get("cat")}&lat=${la}&lng=${lo}${max !== STORE_MAX ? "&n=" + max : ""}`, ttl: 86400,
+      cacheKey: `store3?cat=${p.get("cat")}&lat=${la}&lng=${lo}${all ? "&n=all" : max !== STORE_MAX ? "&n=" + max : ""}`, ttl: 86400,
       async run(env, get) {
         if (cat.bank) {
           const bbox = boxAround(+la, +lo, 1.5);
@@ -555,7 +558,7 @@ export function pubRequest(pathname, search) {
         }
         // 가까운 반경부터 넓혀 가며 15곳 넘게 나오면 멈춤 (도심 음식점은 300m 에도 수백 곳이라 한 번에 넓게 물으면 1,000개 안에 가까운 곳이 빠짐)
         let stores = [];
-        for (const r of STORE_RADII) {
+        for (const r of all ? STORE_RADII.slice(0, 1) : STORE_RADII) {
           const qs = new URLSearchParams({ radius: String(r), cx: lo, cy: la, type: "json", numOfRows: "1000", pageNo: "1", ...cat.q });
           stores = sdscStores(await get(`${SDSC}?serviceKey=${encodeKey(env.DATA_GO_KR_KEY)}&${qs}`), +la, +lo, cat.keep, cat.bad, cat.need);
           if (stores.length >= max) break;

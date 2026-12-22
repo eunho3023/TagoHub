@@ -1,7 +1,8 @@
 // 상가정보(소상공인시장진흥공단): 누른 자리 건물 안 장소(가게·학원·병원 등)와, 지도 위 분류 단추(음식점·카페·편의점·약국·병원)의 점.
-// 분류는 레이어가 아니라 지도 위 단추로 하나씩 켬 (2026-12-17 사용자, chips.js). 서버 /w/pub/store 는 지도 가운데에서 가까운 15곳
+// 분류는 레이어가 아니라 지도 위 단추로 하나씩 켬 (2026-12-17 사용자, chips.js). 서버 /w/pub/store 는 지도 가운데에서 가까운 곳
 import { getJson, esc, distText } from "./core.js";
 import { shopsHtml } from "./shops.js";
+import { rough, cellStores, meters, CELL_FULL } from "./rough.js";
 export { floorGroups, shopsHtml } from "./shops.js";
 
 /** 서버 분류 열쇠(앱 분류 단추와 같은 코드) → 이름·글자·색 */
@@ -15,21 +16,27 @@ export const STORE_KINDS = {
 };
 export const STORE_ZOOM = 16;
 const memo = new Map();
-const cell = (v) => (Math.round(v * 2000) / 2000).toFixed(4);
+const SHOW = 150;
+const ask = (kind, p, all) => getJson("w/pub/store", { cat: kind, lat: p.lat.toFixed(4), lng: p.lng.toFixed(4), n: all ? "all" : CELL_FULL }).then((r) => r.places || []);
 
 /** 화면 가운데 근처 [kind] 가게 [{id, name, address, lat, lng, category, dist}] */
 export function storesAt(kind, b) {
   if (!STORE_KINDS[kind] || !b) return Promise.resolve([]);
-  const lat = cell((b.s + b.n) / 2), lng = cell((b.w + b.e) / 2), k = kind + "|" + lat + "|" + lng;
+  const at = { lat: (b.s + b.n) / 2, lng: (b.w + b.e) / 2 }, c = rough(at), k = kind + "|" + c.lat + "|" + c.lng;
   if (!memo.has(k)) {
     if (memo.size > 300) memo.clear();
-    // 45곳: 지도 위 분류 단추 목록 (카카오·네이버 지도처럼, 2026-12-17)
-    memo.set(k, getJson("w/pub/store", { cat: kind, lat, lng, n: 45 })
-      .then((r) => (r.places || []).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng))
-        .map((x) => ({ ...x, kind, id: kind + ":" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) })))
+    memo.set(k, cellStores(kind, c, ask)
+      .then(({ list, whole }) => {
+        if (!whole) memo.delete(k);
+        const seen = new Set();
+        return list.filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng))
+          .map((x) => ({ ...x, kind, id: kind + ":" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) }))
+          .filter((x) => !seen.has(x.id + x.name) && seen.add(x.id + x.name));
+      })
       .catch(() => { memo.delete(k); return []; }));
   }
-  return memo.get(k);
+  // 거리는 받은 뒤 기기 안에서: 지도 가운데에서 가까운 150곳
+  return memo.get(k).then((l) => l.map((x) => ({ ...x, dist: Math.round(meters(at.lat, at.lng, x.lat, x.lng)) })).sort((x, y) => x.dist - y.dist).slice(0, SHOW));
 }
 export function storeDots(list) {
   return (list || []).map((x) => ({ id: "st:" + x.id, lat: x.lat, lng: x.lng, color: STORE_KINDS[x.kind].color, ring: "#fff", r: 8, label: STORE_KINDS[x.kind].label }));

@@ -133,11 +133,12 @@ export async function handleAiPlace(url, env, ctx, searchPlace, { now = Date.now
   const reply = (obj, status = 200, maxAge = 0) => new Response(JSON.stringify(obj), { status, headers: { ...headers, "Cache-Control": maxAge ? `public, max-age=${maxAge}` : "no-store" } });
   const q = (url.searchParams.get("q") || "").trim().slice(0, MAX_Q);
   if (!q) return reply({ error: "no_query" }, 400);
-  const num = (k) => { const v = parseFloat(url.searchParams.get(k)); return Number.isFinite(v) ? v : null; };
+  // 옛 앱이 정확한 자리를 보내도 약 1km 로 뭉뚱그려 씀 (2026-12-22)
+  const num = (k) => { const v = parseFloat(url.searchParams.get(k)); return Number.isFinite(v) ? +v.toFixed(2) : null; };
   const x = num("x"), y = num("y");
   // 같은 말·같은 동네(약 1km)면 하루 저장한 것을 씀 (AI 로 찾은 것만 저장)
   const cell = x != null && y != null ? `${x.toFixed(2)},${y.toFixed(2)}` : "-";
-  const cacheKey = new Request(`https://cache.tagohub/ai/place/v3?q=${encodeURIComponent(q.toLowerCase())}&c=${cell}`);
+  const cacheKey = new Request(`https://cache.tagohub/ai/place/v4?q=${encodeURIComponent(q.toLowerCase())}&c=${cell}`);
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const hit = cache && (await cache.match(cacheKey));
   if (hit) return new Response(hit.body, { headers: { ...headers, "Cache-Control": "public, max-age=3600" } });
@@ -153,7 +154,7 @@ export async function handleAiPlace(url, env, ctx, searchPlace, { now = Date.now
   if (!ai) plan = { queries: ruleQueries(q), near: true, explain: "" };
   const here = x != null && y != null ? { lat: y, lng: x } : null;
   const lists = await Promise.all(plan.queries.map((s) => findOne(s, plan.near, here, searchPlace).catch(() => [])));
-  const out = { places: mergePlaces(lists, plan.near, here), queries: plan.queries, explain: plan.explain, ai };
+  const out = { places: mergePlaces(lists, plan.near, here), queries: plan.queries, explain: plan.explain, ai, near: !!plan.near };
   const res = reply(out, 200, ai ? 3600 : 0);
   if (cache && ai && out.places.length) ctx?.waitUntil?.(cache.put(cacheKey, new Response(JSON.stringify(out), { headers: { ...headers, "Cache-Control": "public, max-age=86400" } })));
   return res;

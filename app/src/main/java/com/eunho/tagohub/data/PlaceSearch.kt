@@ -57,7 +57,19 @@ object GeoLookup {
 
     /** 좌표의 법정동 코드 10자리 (브이월드) */
     suspend fun legalCode(lat: Double, lng: Double): String? =
-        if (PublicGeo.on()) PublicGeo.where(lat, lng)?.legal else null
+        if (PublicGeo.on()) areaWhere(lat, lng)?.legal else null
+
+    /**
+     * 어느 시·군·구인지만 알면 되는 물음: 약 1km 로 뭉뚱그려 묻고, 그 자리가 바다 등이라 답이 없을 때만 약 100m 로 다시.
+     * 지도가 내 위치를 따라갈 때 지도 가운데가 곧 GPS 라서 (2026-12-22)
+     */
+    private suspend fun areaWhere(lat: Double, lng: Double): PublicGeo.Where? {
+        val c = RoughSpot.km(lat, lng)
+        val w = PublicGeo.where(c.lat, c.lng) ?: return null
+        if (w.legal != null) return w
+        val b = RoughSpot.block(lat, lng)
+        return PublicGeo.where(b.lat, b.lng)
+    }
 
     /**
      * 법정동 코드와, 못 받았을 때는 그 이유(화면에 그대로 보여줄 문장). 이유를 구분해 두면
@@ -65,7 +77,7 @@ object GeoLookup {
      */
     suspend fun legalCodeOrReason(lat: Double, lng: Double): Pair<String?, String?> {
         if (!PublicGeo.on()) return null to com.eunho.tagohub.core.DevMode.msg("공공기관 위치 서버 주소가 설정되지 않았습니다.")
-        val w = PublicGeo.where(lat, lng) ?: return null to "공공기관 위치 서버에 연결하지 못했습니다."
+        val w = areaWhere(lat, lng) ?: return null to "공공기관 위치 서버에 연결하지 못했습니다."
         return w.legal?.let { it to null }
             ?: (null to "이 위치(%.4f, %.4f)의 법정동 코드를 찾지 못했습니다. (바다·국외이거나 응답이 비어 있음)".format(lat, lng))
     }
@@ -77,11 +89,12 @@ object GeoLookup {
     /**
      * 분류로 장소 찾기 (주변 1.5km, 가까운 순). 주유소(OL7)는 오피넷, 주차장(PK6)은 앱 주차장 자료(공공데이터),
      * 편의점·카페·음식점·약국·병원은 소상공인시장진흥공단 상가정보, 은행(BK9)은 브이월드 장소 (지하철역은 MapViewModel 이 앱 역 자료로)
+     * [rough]: 내 위치나 지도 가운데 둘레면 정확한 자리 대신 약 1km 칸으로 물음 (고른 장소 둘레면 그 장소 자리로)
      */
-    suspend fun category(code: String, lat: Double, lng: Double): List<Place2> = when (code) {
-        "OL7" -> (if (AdTerms.GAS_STATIONS && PublicGeo.on()) PublicGeo.gas(lat, lng) else null).orEmpty()
+    suspend fun category(code: String, lat: Double, lng: Double, rough: Boolean): List<Place2> = when (code) {
+        "OL7" -> (if (AdTerms.GAS_STATIONS && PublicGeo.on()) (if (rough) PublicGeo.gasRough(lat, lng) else PublicGeo.gas(lat, lng)) else null).orEmpty()
         "PK6" -> if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
-        in PublicGeo.STORE_CODES -> (if (PublicGeo.on()) PublicGeo.stores(code, lat, lng) else null).orEmpty()
+        in PublicGeo.STORE_CODES -> (if (PublicGeo.on()) (if (rough) PublicGeo.storesRough(code, lat, lng) else PublicGeo.stores(code, lat, lng)) else null).orEmpty()
         else -> emptyList()
     }
 

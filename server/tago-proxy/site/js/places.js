@@ -8,6 +8,7 @@ import { findDrive } from "./carroute.js";
 import { addWalks, walkSteps, rideLine, walkHint } from "./transitwalk.js";
 import { findTransit } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
+import { rough, roughRange, sortPlaces } from "./rough.js";
 import { parseStations } from "./stations.js";
 import { shape as routeShape, stopAt, arrivals, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote } from "./transitlive.js";
@@ -44,8 +45,11 @@ async function fallbackPlaces(q, near) {
 
 export async function searchPlaces(q, near, r = null) {
   // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)
-  const body = await getText("w/pub/place", { q: q.trim(), x: near?.lng, y: near?.lat, ...(r ? { r } : {}) }).then(JSON.parse).catch(() => ({ vwerr: "fetch" }));
-  const places = (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  // 자리는 뭉뚱그려 보내고(rough.js), 거리로 거르고 줄 세우는 것은 여기서 정확한 자리로
+  const at = r && near ? roughRange(near, r) : rough(near);
+  const body = await getText("w/pub/place", { q: q.trim(), x: at?.lng, y: at?.lat, ...(at?.r ? { r: at.r } : {}) }).then(JSON.parse).catch(() => ({ vwerr: "fetch" }));
+  let places = (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  places = r ? withinKm(places, near, Number(r)) : sortPlaces(places, q, near);
   if (places.length) return places;
   // 범위 검색에서 브이월드가 "없다"고 답했으면 그대로 없음. 못 답한 거면(vwerr) 일반 검색처럼 이 사이트 자료로 (그 범위 안만, 2026-12-20 ChatGPT 점검)
   if (r && !body.vwerr) return places;
@@ -354,7 +358,9 @@ export function directionsScreen(root, p, ctx) {
     if (q.length < 2) { out.innerHTML = note("두 글자 이상 입력해 주세요"); return; }
     const my = ++seq;
     out.innerHTML = note("찾는 중...");
-    const other = dir.editing === "to" ? dir.from : dir.to;
+    let other = dir.editing === "to" ? dir.from : dir.to;
+    // 다른 쪽이 내 위치면 GPS 대신 지도 가운데 근처에서
+    if (!other || other.name === MY_PLACE) { const c = MapView.center(); other = c ? { lat: c[0], lng: c[1] } : null; }
     const r = await searchPlaces(q, other).catch(() => []);
     if (my !== seq || !alive) return;
     out.innerHTML = !r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
