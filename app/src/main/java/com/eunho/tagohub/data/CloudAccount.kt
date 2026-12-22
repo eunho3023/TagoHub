@@ -77,6 +77,10 @@ object CloudAccount {
         val app = activity.applicationContext
         val auth = FirebaseAuth.getInstance()
         val user = auth.currentUser
+        // 아이디·이메일·전화번호 기록은 우리 서버에도 있음 (2026-12-22). 계정을 지우면 토큰을 못 받으므로 먼저 받아 두고,
+        // 서버에 안 닿으면 아무것도 지우지 않고 멈춤 (서버 기록만 남지 않게)
+        val token = if (user == null || user.isAnonymous) null
+            else IdAccount.reachableToken(user) ?: return "삭제하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요"
         try {
             if (user != null) {
                 com.google.firebase.firestore.FirebaseFirestore.getInstance().collection("users").document(user.uid).delete().await()
@@ -90,10 +94,12 @@ object CloudAccount {
         var note: String? = null
         try {
             user?.delete()?.await()
+            // 계정이 지워진 뒤에만: 먼저 지우면, 다시 로그인해야 하는 경우 아이디로 로그인할 수 없게 됨
+            if (token != null && !IdAccount.forget(token)) note = "계정은 지웠지만 서버의 아이디 기록을 지우지 못했어요. 문의로 삭제를 요청해 주세요"
         } catch (e: com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException) {
-            // 오래 전에 로그인한 구글 계정은 보안상 다시 로그인해야 계정 자체를 지울 수 있음. 데이터는 이미 지움
+            // 오래 전에 로그인한 계정은 보안상 다시 로그인해야 계정 자체를 지울 수 있음. 데이터는 이미 지움
             runCatching { auth.signOut() }
-            note = "데이터는 지웠어요. 계정 자체를 지우려면 구글 계정을 다시 연결한 뒤 한 번 더 눌러 주세요"
+            note = "데이터는 지웠어요. 계정 자체를 지우려면 다시 로그인한 뒤 한 번 더 눌러 주세요"
         } catch (e: Exception) {
             Log.w(TAG, "계정 삭제 실패", e)
             runCatching { auth.signOut() }
@@ -200,8 +206,11 @@ object CloudAccount {
             val data = otherDoc.get().await().data.orEmpty()
             // 먼저 지금 계정에 합쳐 올린 뒤에 지움 (중간에 실패해도 데이터가 사라지지 않게)
             CloudSync.mergeIn(app, me.uid, data)
+            val otherToken = runCatching { other.getIdToken(true).await().token }.getOrNull()
             otherDoc.delete().await()
             other.delete().await()
+            // 지운 계정의 아이디 기록도 서버에서 지움
+            if (otherToken != null && !IdAccount.forget(otherToken)) Log.w(TAG, "합친 계정의 아이디 기록을 지우지 못함")
             val linked = runCatching { me.linkWithCredential(credential).await() }
                 .onFailure { Log.w(TAG, "합친 뒤 로그인 방법 붙이기 실패", it) }.isSuccess
             refresh()

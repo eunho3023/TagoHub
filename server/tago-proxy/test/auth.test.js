@@ -119,6 +119,32 @@ test("가입 → 아이디 로그인 → 아이디 찾기 → 비밀번호 확�
   assert.equal(await isDevRequest(req(tok2), env, fb.fetcher), false);
 });
 
+test("내 데이터 삭제: 토큰 주인의 줄만 지움, 다시 불러도 됨, 지운 아이디는 다시 쓸 수 있음", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  const a = await fb.token({ sub: "U1", email: "me@x.com" }), b = await fb.token({ sub: "U2", email: "you@x.com" });
+  await call(env, fb, "register", { idToken: a, username: "first", phone: "010-1234-5678" });
+  await call(env, fb, "register", { idToken: b, username: "second" });
+  assert.equal((await call(env, fb, "forget", { idToken: "garbage" }))[0], 401);
+  assert.equal((await call(env, fb, "forget", { username: "second" }))[0], 401);
+  assert.deepEqual(await call(env, fb, "forget", { idToken: a }), [200, { ok: true, had: true }]);
+  assert.deepEqual(await call(env, fb, "forget", { idToken: a }), [200, { ok: true, had: false }]);
+  assert.deepEqual(await call(env, fb, "find", { email: "me@x.com" }), [200, { ids: [] }]);
+  assert.deepEqual(await call(env, fb, "find", { phone: "010-1234-5678" }), [200, { ids: [] }]);
+  assert.deepEqual(await call(env, fb, "check", { username: "first" }), [200, { free: true }]);
+  assert.deepEqual(await call(env, fb, "me", { idToken: b }), [200, { username: "second", dev: false }]);
+});
+
+test("막는 시간이 지난 로그인 실패 기록은 다음 기록 때 지움", async () => {
+  const fb = await firebase();
+  const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k" };
+  await call(env, fb, "login", { username: "nobody", password: "x" });
+  await env.DB.prepare("INSERT INTO auth_fail (key, n, until) VALUES ('old', 3, 1)").run();
+  await call(env, fb, "login", { username: "nobody", password: "x" });
+  assert.equal(await env.DB.prepare("SELECT 1 AS x FROM auth_fail WHERE key = 'old'").first(), null);
+  assert.equal((await env.DB.prepare("SELECT n FROM auth_fail WHERE key LIKE 'loginip:%'").first()).n, 2);
+});
+
 test("웹: 가입 → 로그인(토큰) → 토큰 새로 → 비밀번호 메일", async () => {
   const fb = await firebase();
   const env = { DB: d1(), FIREBASE_PROJECT_ID: PROJECT, FIREBASE_API_KEY: "k", DEV_IDS: "webdev" };
