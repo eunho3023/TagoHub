@@ -162,3 +162,28 @@ test("고속도로: 국가교통정보센터 속도가 없는 링크는 붙여 �
   const all = { s: -90, n: 90, w: -180, e: 180 };
   assert.equal(linkSegments([ls[0]], {}, all, g)[0].grade, 3);
 });
+
+test("오래된 소통 지우기: 측정 20분 넘으면 뺌, 시각이 없으면 받은 때, 고속도로는 두 자료를 따로", async () => {
+  const { flowTime, flowFresh, freshHighway, FLOW_OLD_MS } = await import("../site/js/exflow.js");
+  const now = Date.UTC(2026, 11, 22, 0, 30);   // 한국 09:30
+  assert.equal(flowTime("202612220930"), now);
+  assert.equal(flowTime("20261222093000"), now);
+  assert.equal(flowTime(null), null);
+  assert.equal(flowFresh("202612220925", now, now), true);
+  assert.equal(flowFresh("202612220911", now, now), true);
+  assert.equal(flowFresh("202612220910", now, now), false);   // 방금 받았어도 측정이 20분 전이면
+  assert.equal(flowFresh(null, now - FLOW_OLD_MS + 1, now), true);
+  assert.equal(flowFresh(null, now - FLOW_OLD_MS, now), false);
+  const s = { a: 80 }, v = { d: [1, 80, "Z"] };
+  assert.deepEqual(freshHighway({ t: "202612220925", s, vt: "202612220925", v }, now, now), { s, v });
+  assert.deepEqual(freshHighway({ t: "202612220800", s, vt: "202612220925", v }, now, now), { s: null, v });
+  assert.deepEqual(freshHighway({ t: "202612220925", s, vt: "202612220800", v }, now, now), { s, v: null });
+  assert.deepEqual(freshHighway({ t: "202612220925", v }, now, now), { s: null, v });   // 도로공사만 온 답
+  assert.equal(freshHighway({ t: "202612220800", s, vt: "202612220800", v }, now, now), null);
+  assert.equal(freshHighway(null, now, now), null);
+});
+
+test("고속도로 소통 줄이기: 측정 시각은 가장 새 줄 것", () => {
+  const row = (id, h) => ({ vdsId: id, grade: "1", speed: "90", conzoneId: "Z1", stdDate: "20261222", stdHour: h });
+  assert.equal(exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [row("0010VDE00100", "0300"), row("0010VDE00200", "0925"), row("0010VDE00300", "0920")] })).t, "202612220925");
+});

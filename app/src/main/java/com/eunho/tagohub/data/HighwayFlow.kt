@@ -33,7 +33,19 @@ object HighwayFlow {
     fun gradeOf(l: RoadFlow.Link, speeds: Map<String, Int>, ex: Map<String, Int>): Int =
         speedGrade(speeds[l.id]).takeIf { it > 0 } ?: l.vds?.let { ex[it] } ?: 0
 
-    class Now(val speeds: Map<String, Int>, val ex: Map<String, Int>, val exSpeed: Map<String, Int>)
+    /** [at] 국가교통정보센터, [exAt] 한국도로공사 측정 시각 (모르면 null: 받은 때로 봄) */
+    class Now(val speeds: Map<String, Int>, val ex: Map<String, Int>, val exSpeed: Map<String, Int>, val at: Long? = null, val exAt: Long? = null) {
+        /** 오래된 쪽을 뺀 것 (둘 다 오래됐으면 null, 웹 freshHighway). [got] 받은 때 */
+        fun fresh(got: Long, now: Long): Now? {
+            val s = speeds.isNotEmpty() && !FlowAge.isOld(at ?: got, now)
+            val v = ex.isNotEmpty() && !FlowAge.isOld(exAt ?: got, now)
+            if (!s && !v) return null
+            return Now(if (s) speeds else emptyMap(), if (v) ex else emptyMap(), if (v) exSpeed else emptyMap(), if (s) at ?: got else null, if (v) exAt ?: got else null)
+        }
+    }
+
+    /** 지금 보는 고속도로의 소통이 늦거나 못 받았는지 (지도 위 안내). 예전 방법으로 새 자료를 받으면 ItsRoadRepository 가 끔 */
+    @Volatile var late = false
 
     /** /w/ex/flow 답 → 링크 시속·검지기 등급 */
     fun parseNow(text: String?): Now? {
@@ -49,7 +61,9 @@ object HighwayFlow {
             if (g in 1..3) ex[k] = g
             if (!a.isNull(1)) a.optInt(1).takeIf { it > 0 }?.let { exSpeed[k] = it }
         }
-        return if (speeds.isEmpty() && ex.isEmpty()) null else Now(speeds, ex, exSpeed)
+        // s 가 없는 답은 t 가 도로공사 시각 (서버 exFlowWeb)
+        val t = FlowAge.time(o.optString("t"))
+        return if (speeds.isEmpty() && ex.isEmpty()) null else Now(speeds, ex, exSpeed, t, if (s != null) FlowAge.time(o.optString("vt")) else t)
     }
 
     private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(70, TimeUnit.SECONDS).build() }
@@ -73,19 +87,22 @@ object HighwayFlow {
 
     private suspend fun current(): Now? {
         val t = System.currentTimeMillis()
-        now?.takeIf { t - it.first < KEEP_MS }?.let { return it.second }
-        val n = parseNow(get("w/ex/flow"))
-        if (n != null) now = t to n
-        return n ?: now?.second
+        now?.takeIf { t - it.first < KEEP_MS }?.let { (got, n) -> n.fresh(got, t)?.let { return it } }
+        parseNow(get("w/ex/flow"))?.let { now = System.currentTimeMillis() to it }
+        // 새로 못 받으면 지난 것을 오래되기 전까지만
+        return now?.let { (got, n) -> n.fresh(got, System.currentTimeMillis()) }
     }
 
     /** 지도 층: 화면 (남, 서, 북, 동) 에 걸친 고속도로 소통 선. 서버를 못 쓰면 빈 목록 (부르는 쪽이 예전 방법으로) */
     suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
         val ls = allLinks()
         if (ls.isEmpty()) return emptyList()
-        val nw = current() ?: return emptyList()
+        val inBox = withContext(Dispatchers.Default) { ls.filter { l -> PathMath.touches(l.pts, s, w, n, e) } }
+        val nw = current()
+        late = nw == null && inBox.isNotEmpty()
+        if (nw == null) return emptyList()
+        val at = listOfNotNull(nw.at, nw.exAt).minOrNull()
         return withContext(Dispatchers.Default) {
-            val inBox = ls.filter { l -> PathMath.touches(l.pts, s, w, n, e) }
             RoadFlow.segmentsBy(inBox, { l -> gradeOf(l, nw.speeds, nw.ex) }, 0).map { (g, pts, l) ->
                 val mid = pts[pts.size / 2]
                 val its = nw.speeds[l.id]
@@ -97,6 +114,7 @@ object HighwayFlow {
                     mid.lat, mid.lng,
                     path = pts,
                     sideHave = SIDE_HAVE_M,
+                    at = at,
                 )
             }
         }

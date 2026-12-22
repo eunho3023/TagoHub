@@ -170,6 +170,7 @@ object SeoulTopis {
                         .sortedBy { hypot((it.s + it.n) / 2 - cla, ((it.w + it.e) / 2 - clo) * 0.8) }.take(MAX_FLOW)
                 }
                 val sp = speeds(vis.map { it.id })
+                val got = System.currentTimeMillis()
                 vis.mapNotNull { l ->
                     val kmh = sp[l.id] ?: return@mapNotNull null
                     val mid = l.pts[l.pts.size / 2]
@@ -178,6 +179,7 @@ object SeoulTopis {
                         "$kmh km/h · ${l.from} → ${l.to}", mid.lat, mid.lng,
                         path = l.pts,
                         sideHave = SIDE_HAVE_M,
+                        at = got,
                     )
                 }
             }

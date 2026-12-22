@@ -381,3 +381,11 @@ test("터널 주소가 두 조각으로 나뉘어 와도 알아봄 (잘린 주�
   assert.equal(find("INF Registered tunnel connection\n"), "https://source-equipment-has.trycloudflare.com");
   assert.equal(tunnelFinder()('failed: Post "https://api.trycloudflare.com/tunnel": timeout\n'), null);
 });
+
+test("중계 고속도로 모음: 받은 지 10분 넘은 칸은 섞지 않음 (시각을 하나만 주므로)", async () => {
+  const { flowHighways } = await import("../../relay/relay.mjs");
+  const now = 1e12, tile = (min, t, h) => ({ at: now - min * 60000, out: { t, s: {}, h } });
+  const got = flowHighways(now, new Map([["a", tile(11, "202612220900", { 1: 50 })], ["b", tile(2, "202612220925", { 2: 80 })], ["c", tile(8, "202612220918", { 2: 60, 3: 90 })]]));
+  assert.deepEqual(got, { t: "202612220925", s: { 2: 80, 3: 90 } });
+  assert.deepEqual(flowHighways(now, new Map([["a", tile(11, "x", { 1: 50 })]])), { t: null, s: {} });
+});

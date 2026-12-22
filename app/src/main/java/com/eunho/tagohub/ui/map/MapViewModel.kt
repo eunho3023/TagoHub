@@ -349,6 +349,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private var itsCctvGeneration = 0
     val itsRoadCounts = MutableStateFlow<Map<String, Int>>(emptyMap())
     val itsRoadLoading = MutableStateFlow<Set<String>>(emptySet())
+    /** 지금 보는 곳의 도로 소통이 늦어 색을 지웠는지 (지도 위 안내) */
+    val flowLate = MutableStateFlow(false)
     val itsRoadCachedLayers = MutableStateFlow<Set<String>>(emptySet())
     val selectedItsRoadFeature = MutableStateFlow<ItsRoadFeature?>(null)
     private val itsRoadItems = mutableMapOf<String, List<ItsRoadFeature>>()
@@ -561,6 +563,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: IOException) {
                 itsRoadRequestedAt[id] = 0L
                 banner.value = "ITS 도로정보를 불러오지 못했어요: ${e.message}"
+                if (id in FLOW_LAYERS) pushItsRoadFeatures()
             } finally {
                 if (itsRoadGenerations[id] == generation) {
                     itsRoadJobs.remove(id)
@@ -654,6 +657,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushItsRoadFeatures() {
         val box = lastBox
         val counts = mutableMapOf<String, Int>()
+        val now = System.currentTimeMillis()
+        var hidOld = false
         val visible = if (box == null) emptyList() else ITS_ROAD_OVERLAY_IDS
             .filter { it in overlays.value }
             .filter { id ->
@@ -671,13 +676,28 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     (it.path?.let { p -> com.eunho.tagohub.data.PathMath.touches(p, box[0] - latMargin, box[1] - lngMargin, box[2] + latMargin, box[3] + lngMargin) }
                         ?: (it.lat in (box[0] - latMargin)..(box[2] + latMargin) && it.lng in (box[1] - lngMargin)..(box[3] + lngMargin))) &&
                         !(hideUnderSeoul && com.eunho.tagohub.data.SeoulTopis.covers(getApplication<android.app.Application>(), it.lat, it.lng))
+                }.filter {
+                    // 오래된 소통은 그리지 않음 (2026-12-22)
+                    val old = it.at != null && com.eunho.tagohub.data.FlowAge.isOld(it.at, now)
+                    if (old) hidOld = true
+                    !old
                 }.take(if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.RoadFlow.LAYER) ITS_ROAD_MAX_FLOW_LINES else ITS_ROAD_MAX_PER_LAYER)
                 counts[id] = features.size
                 features
             }.take(ITS_ROAD_MAX_MARKERS)
             .map { ItsRoadFeaturePin(it.id, it.layer, it.title, it.lat, it.lng, it.path, it.sideHave) }
         itsRoadCounts.value = counts
+        flowLate.value = hidOld || (com.eunho.tagohub.data.RoadFlow.LAYER in overlays.value && com.eunho.tagohub.data.RoadFlow.late) ||
+            ("ex_flow" in overlays.value && com.eunho.tagohub.data.HighwayFlow.late)
         canvas?.setItsRoadFeatures(visible)
+    }
+
+    /** 1분마다 (지도 화면이 보일 때만): 지도를 움직이지 않아도 소통을 새로 받고, 그사이 오래된 색은 지움 (2026-12-22) */
+    fun tickFlow() {
+        val on = FLOW_LAYERS.filter { it in overlays.value }
+        if (on.isEmpty()) return
+        pushItsRoadFeatures()
+        on.filter { itsRoadJobs[it]?.isActive != true }.forEach(::refreshItsRoadLayer)
     }
 
     private fun persistItsRoadCache(id: String, features: List<ItsRoadFeature>, bounds: DoubleArray) {
@@ -4134,6 +4154,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val ITS_CCTV_MAX_LAT_SPAN = 1.5
         const val ITS_CCTV_MAX_LNG_SPAN = 2.0
         const val ITS_CCTV_MAX_MARKERS = 300
+        /** 실시간 도로 소통 선 레이어 */
+        val FLOW_LAYERS = listOf("ex_flow", com.eunho.tagohub.data.RoadFlow.LAYER, com.eunho.tagohub.data.SeoulTopis.FLOW)
         const val ITS_ROAD_REFRESH_INTERVAL_MS = 60_000L
         const val ITS_ROAD_MAX_LAT_SPAN = 4.0
         const val ITS_ROAD_MAX_LNG_SPAN = 4.0

@@ -245,7 +245,8 @@ export function compactItsFlow(text, ids = null) {
     if (!sp) continue;
     const v = Math.round(parseFloat(sp[1]));
     if (hw) s[id[1]] = v; else (r[tile] || (r[tile] = {}))[id[1]] = v;
-    if (!t) { const c = /"createdDate"\s*:\s*"?(\d{12,14})"?/.exec(row); if (c) t = c[1].slice(0, 12); }
+    const c = /"createdDate"\s*:\s*"?(\d{12})/.exec(row);
+    if (c && (!t || c[1] > t)) t = c[1];   // 가장 새 시각 (한 링크만 멈춰 있어도 칸 전체를 옛 자료로 보지 않게)
   }
   return ids ? { t, s, r } : { t, s };
 }
@@ -293,9 +294,11 @@ async function itsFlow(target, tile, fetcher, now = Date.now()) {
   if (age < ITS_FLOW.staleMs) { p.catch(() => {}); return m.out; }
   return p;
 }
-/** 최근 30분 안에 받은 칸들의 고속도로 {t, s} */
-function flowHighways(now = Date.now()) {
-  const got = [...flowTiles.values()].filter((m) => m.out && now - m.at < ITS_FLOW.staleMs).sort((a, b) => a.at - b.at);
+/** 고속도로로 모으는 칸은 받은 지 10분 안 것만: 시각(t)을 하나만 줘서, 오래된 칸이 섞이면 화면이 새 자료로 잘못 앎 (2026-12-22) */
+const HIGHWAY_MS = 10 * 60000;
+/** 최근 10분 안에 받은 칸들의 고속도로 {t, s} */
+export function flowHighways(now = Date.now(), tiles = flowTiles) {
+  const got = [...tiles.values()].filter((m) => m.out && now - m.at < HIGHWAY_MS).sort((a, b) => a.at - b.at);
   return { t: got.length ? got[got.length - 1].out.t : null, s: Object.assign({}, ...got.map((m) => m.out.h)) };
 }
 
