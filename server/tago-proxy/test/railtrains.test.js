@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, meters, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, meters, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, slidePath, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -337,4 +337,18 @@ test("고친 기차 시간표를 지도 계획에 씌움 (지연보다 먼저)",
   assert.deepEqual(r.stops, [["가", 630, 630], ["다", 650, 650]]);
   assert.equal(railPositions(net, { iso: 1, sec: 640 * 60 }).some((p) => p.no === "1201"), true);
   assert.equal(railPositions(net, { iso: 1, sec: 605 * 60 }).some((p) => p.no === "1201"), false);
+});
+
+test("지연을 고친 열차가 지도에서 따라갈 길: 예전 자리에서 새 자리까지 선로 위를 차례로", () => {
+  const net = railNet(TIMETABLE, STATIONS), clock = { iso: 1, sec: 632 * 60 };
+  const at = () => railPositions(net, clock).find((p) => p.no === "101");
+  setTrainLate(net, "101", 5);
+  const old = at();
+  setTrainLate(net, "101", 0);
+  const now = at(), pts = slidePath(net, "101", old, clock);
+  assert.ok(now.lng > old.lng && pts.length > 10);
+  const lngs = [old.lng - 1e-3, ...pts.map((p) => p[1]), now.lng];
+  for (let i = 1; i < lngs.length; i++) assert.ok(lngs[i] > lngs[i - 1], `${i}`);
+  assert.deepEqual(slidePath(net, "101", now, clock), []);                       // 안 바뀌면 없음
+  assert.deepEqual(slidePath(net, "101", { lat: 38, lng: 128 }, clock), []);     // 엉뚱한 자리면 없음
 });

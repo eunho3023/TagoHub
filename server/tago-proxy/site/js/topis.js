@@ -3,7 +3,7 @@
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText, meters } from "./core.js";
 import { adjacency, placeTrain, advanceTrain, carryOver, routeAhead, sideOf } from "./trainpos.js";
-import { clockKST, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, coupleTrains, coupledText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
+import { clockKST, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, slidePath, coupleTrains, coupledText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { placeFix, trainFixes, ready as editsReady } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
@@ -654,6 +654,20 @@ export function trafficLayer(onChange) {
   /** 지금 그린 열차 점 id → 카드 {title, lines} */
   const trainShown = new Map();
   const mins = (s) => Math.max(1, Math.round(s / 60));
+  // 지연을 고쳐 자리가 바뀐 열차: 점 id → {key, pts} (map.js trainSlide 가 선로를 따라 옮김, 3초만)
+  const slides = new Map(), SLIDE_KEEP_MS = 3000;
+  const railNow = (no) => railPositions(rail, clockKST()).find((q) => String(q.no) === String(no)) || null;
+  /** 고친 열차가 새 자리로 미끄러져 가게. 보이던 열차가 지도 밖으로 나가면 지도도 따라감 */
+  function followTrain(nos, old) {
+    const to = railNow(nos[0]), b = MapView.bounds();
+    if (!old || !to) return;
+    const key = Date.now();
+    for (const no of nos) slides.set("tr:r:" + no, { key, pts: slidePath(rail, no, old, clockKST()) });
+    // 넓은 화면은 왼쪽 목록(440px)이 지도를 덮고 있어 그 뒤로 가도 안 보임 (map.js fit 과 같음)
+    const w = MapView.el.clientWidth, left = w && MapView.el.closest("#side") && matchMedia("(min-width: 860px)").matches ? 440 / w : 0;
+    const seen = (q, pad) => b.e > b.w && q.lat > b.s + (b.n - b.s) * pad && q.lat < b.n - (b.n - b.s) * pad && q.lng > b.w + (b.e - b.w) * Math.max(pad, left) && q.lng < b.e - (b.e - b.w) * pad;
+    if (b && L("train") && seen(old, 0) && !seen(to, 0.06)) MapView.view(to.lat, to.lng, MapView.zoom());
+  }
   /** 간선 열차 카드 내용 (지도 점·기차 탭이 같이 씀) */
   function railInfo(p) {
     // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
@@ -667,7 +681,7 @@ export function trafficLayer(onChange) {
       // 오늘 지연 고치기 (열차 카드 단추, trainpick.js): 지금 더한 분, 평균 지연(있으면), 고치기
       // 역마다: names·late(지금 더한 분)·avg(평균)·pts(고친 역 {역: 분}), set(pts | null)
       lateCtl: { no: p.no, names: p.plan.map((s) => s[0]), late: p.late || p.plan.map(() => 0), avg: p.avgLate || null, pts: p.latePts || {}, user, nextIdx: Math.min(p.nextIdx, last),
-        set: (pts) => { if (!rail) return; for (const no of cp ? cp.nos : [p.no]) { saveLate(no, pts); setTrainLate(rail, no, pts); } if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
+        set: (pts) => { if (!rail) return; const nos = cp ? cp.nos : [p.no], old = railNow(p.no); for (const no of nos) { saveLate(no, pts); setTrainLate(rail, no, pts); } followTrain(nos, old); if (alive) onChange(); window.dispatchEvent(new Event("trainpick")); } },
       // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 평균 지연이 있으면 뒤에 "+3분"
       stops: () => p.plan.map(([n, d, a], k) => ({ name: n, time: (k === 0 ? hhmm(d % 1440) : k === last || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (p.late && p.late[k] > 0 ? ` +${p.late[k]}분` : ""), past: k < p.nextIdx, next: k === p.nextIdx })) };
   }
@@ -681,7 +695,9 @@ export function trafficLayer(onChange) {
       if (!inB(p.lat, p.lng)) continue;
       const id = "tr:r:" + p.no;
       trainShown.set(id, railInfo(p));
-      out.push({ id, at: clock.ms, lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null });
+      const sl = slides.get(id);
+      if (sl && Date.now() - sl.key > SLIDE_KEEP_MS) slides.delete(id);
+      out.push({ id, at: clock.ms, slide: slides.get(id), lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null });
     }
     if (metro && z >= METRO_ZOOM) {
       for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {

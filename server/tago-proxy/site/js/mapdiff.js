@@ -44,13 +44,13 @@ export function reconcile(prev, items, keyOf, make, remove, move = null) {
 export const THIN_OVER = 300;
 /**
  * 빽빽한 점 솎기: [ds] 가 [over] 개보다 많으면 화면 [cellPx]px 칸마다 처음 점 하나만 (앞에 있는 점이 먼저).
- * 고른 점(위에 이름이 뜨는 labelUp: 고른 정류장)은 늘 남김. [mpp]: 1px 이 몇 m
+ * 고른 점(위에 이름이 뜨는 labelUp: 고른 정류장)과 달리는 버스·열차는 늘 남김: 열차가 정류장과 같은 칸에 들 때마다 사라졌다 다시 나왔음 (사용자 보고 2026-12-23). [mpp]: 1px 이 몇 m
  */
 export function thinDots(ds, mpp, cellPx = 22, over = THIN_OVER) {
   if (!mpp || ds.length <= over) return ds;
   const cell = mpp * cellPx, seen = new Set(), out = [];
   for (const d of ds) {
-    if (d.labelUp) { out.push(d); continue; }
+    if (d.labelUp || d.bus3d || String(d.id).startsWith("tr:")) { out.push(d); continue; }
     const k = Math.floor((d.lat * 110540) / cell) + ":" + Math.floor((d.lng * 111320 * Math.cos((d.lat * Math.PI) / 180)) / cell);
     if (seen.has(k)) continue;
     seen.add(k);

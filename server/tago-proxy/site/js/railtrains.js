@@ -278,6 +278,29 @@ export function railPositions(net, clock) {
 }
 
 /**
+ * 지연을 고쳐 자리가 바뀔 때 지도에서 따라갈 선로 위 점들: [from] = {lat, lng} 고치기 전 자리 → 지금 자리 (둘 다 뺌).
+ * 고친 시간표로 몇 분 앞이나 뒤가 예전 자리였는지 찾아 그 사이를 이음. 찾지 못하면 [] (2026-12-23 "정시로 바꾸면 기차가 사라졌다가 다시 나오는데")
+ */
+export function slidePath(net, no, from, clock, n = 24) {
+  const m0 = clock.sec / 60, yday = clock.iso === 1 ? 7 : clock.iso - 1;
+  for (const r of (net && net.runs) || []) {
+    if (String(r.no) !== String(no)) continue;
+    const base = runsOn(r.remark, clock.iso) && railAt(net, r, m0) ? m0 : runsOn(r.remark, yday) && railAt(net, r, m0 + 1440) ? m0 + 1440 : null;
+    if (base == null) continue;
+    let best = null;
+    for (let d = 0; d <= 180; d += 0.25) for (const s of d ? [d, -d] : [0]) {
+      const p = railAt(net, r, base + s), off = p ? meters([p.lat, p.lng], [from.lat, from.lng]) : Infinity;
+      if (off < (best ? best.off - 1 : 3000)) best = { off, s };
+    }
+    if (!best || !best.s) return [];
+    const out = [];
+    for (let i = 1; i < n; i++) { const p = railAt(net, r, base + best.s * (1 - i / n)); if (p) out.push([p.lat, p.lng]); }
+    return out;
+  }
+  return [];
+}
+
+/**
  * 붙어 가는 열차 (중련·병결, 사용자 요청 2026-12-10). 시간표에 따로 적혀 있지 않고, 열차 번호 둘이 같은 구간을
  * 같은 시각에 달리는 것으로 나타남 (예: KTX-산천 23 부산행 + 209 진주행이 행신~동대구 함께).
  * 같은 운행일 종류에서 [역, 계획 출발] → [다음 역, 계획 도착] 이 같은 열차를 짝으로: r.mates = Map(구간 i → [다른 열차 번호…]). 한 번만 계산
