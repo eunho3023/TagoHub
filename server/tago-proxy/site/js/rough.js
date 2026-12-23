@@ -36,6 +36,16 @@ export async function cellStores(kind, c, get) {
   return { list, whole };
 }
 
+/**
+ * 검색 결과를 가까운 순으로 세울 자리 {lat, lng, mine}: 내 위치가 보이는 지도 안이거나 지도 가운데에서 20km 안이면 내 위치(mine), 다른 도시를 보고 있으면 지도 가운데.
+ * 지도를 멀리 두고 찾으면 바로 앞 정류장도 37km 로 나왔음 (2026-12-23). me·c: [위도, 경도], b: {s, w, n, e}. 둘 다 모르면 null
+ */
+export function baseSpot(me, c, b) {
+  const seen = me && b && me[0] >= b.s && me[0] <= b.n && me[1] >= b.w && me[1] <= b.e;
+  if (me && (!c || seen || meters(me[0], me[1], c[0], c[1]) < 20000)) return { lat: me[0], lng: me[1], mine: true };
+  return c ? { lat: c[0], lng: c[1], mine: false } : null;
+}
+
 const TRANSIT = /철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사/;
 /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움. 차례 규칙은 서버 vworldPlaces 와 같음: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 */
 export function sortPlaces(list, query, at) {

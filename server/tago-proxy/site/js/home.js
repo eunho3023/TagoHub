@@ -4,7 +4,7 @@ import { dataBadge, liveKind } from "./databadge.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText, cachedText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
-import { rough } from "./rough.js";
+import { rough, baseSpot, sortPlaces } from "./rough.js";
 import { Favorites, FavOrder, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import { toKorean, similar } from "./suggest.js";
 import { syncState } from "./favs.js";
@@ -135,7 +135,12 @@ export function render(root, _p, ctx) {
   // 검색(엔터·「결과 보기」): 지도를 펴고 장소·노선·정류장 탭, 지도에 핀, 「현 지도에서 검색」
   let found = null, fitKey = "", rebtn = null;
   const PIN = "#E5483F";
-  const km = (f, p) => (f.at && p && Number.isFinite(p.lat) ? distText(f.dist(p)) : null);
+  // 거리는 내 위치에서 (모르면 순서를 세운 자리인 지도 가운데에서)
+  const km = (f, p) => {
+    const me = MapView.me() || (f.at && [f.at.lat, f.at.lng]);
+    return me && p && Number.isFinite(p.lat) ? distText(meters(me[0], me[1], p.lat, p.lng)) : null;
+  };
+  const orderText = (f) => (f.at.mine ? "내 위치에서 가까운 순" : "지도 가운데에서 가까운 순" + (MapView.me() ? " · 거리는 내 위치에서" : ""));
   // 줄 오른쪽 「출발」·「도착」: 화면을 옮겨 다시 찾지 않고 바로 길찾기로
   const ends = (k, i, name) => `<button class="mini" data-end="from:${k}:${i}" aria-label="${esc(name)} 출발로">출발</button><button class="mini" data-end="to:${k}:${i}" aria-label="${esc(name)} 도착으로">도착</button>`;
   const placeRow = (f, pl, i) => `<div class="row srow"><button class="grow plain" data-pi="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(pl.name)}</b><small>${esc([km(f, pl), pl.category, pl.address].filter(Boolean).join(" · "))}</small></span></button>${ends("p", i, pl.name)}</div>`;
@@ -225,7 +230,7 @@ export function render(root, _p, ctx) {
       list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` : note("찾은 노선이 없어요");
     }
     body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장", f.stops.length)}</div>` +
-      (f.at && st.tab !== "route" ? `<p class="muted chipnote">지도 가운데에서 가까운 순</p>` : "") + sayRow(f) + list;
+      (f.at && st.tab !== "route" ? `<p class="muted chipnote">${orderText(f)}</p>` : "") + sayRow(f) + list;
     body.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; draw(); }));
     body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
     // 결과가 처음 나올 때(검색어·탭이 바뀔 때)만 줄이 차례로 떠오름 (사용법 안내 2쪽처럼). 장소가 늦게 와서 다시 그릴 때는 그대로
@@ -257,7 +262,7 @@ export function render(root, _p, ctx) {
         const ps = await searchPlaces(f1.q, { lat: c[0], lng: c[1] }, r.toFixed(1)).catch(() => { const e = []; e.failed = true; return e; });
         if (rebtn) rebtn.textContent = "↻ 현 지도에서 검색";
         if (found !== f1 || !alive) return;
-        f1.at = { lat: c[0], lng: c[1] };
+        f1.at = { lat: c[0], lng: c[1], mine: false };
         f1.dist = (p) => meters(c[0], c[1], p.lat, p.lng);
         f1.places = ps.filter((pl) => !/정류장|승강장/.test(pl.category || "")).sort((a, z) => f1.dist(a) - f1.dist(z));
         f1.placesFailed = !!ps.failed && !f1.places.length;
@@ -281,9 +286,9 @@ export function render(root, _p, ctx) {
       // 같은 검색어면 받아 둔 결과로 (탭을 바꾸거나 결과 보기로 넘어갈 때 다시 묻지 않게)
       if (!found || found.q !== st.q.trim()) {
         body.innerHTML = note("찾는 중...");
-        const c = MapView.center(), at = c ? { lat: c[0], lng: c[1] } : null;
+        const c = MapView.center(), mid = c ? { lat: c[0], lng: c[1] } : null, at = baseSpot(MapView.me(), c, MapView.bounds());
         // 정류장 이름 찾기는 기기 안에서 (이름 목록 파일만 받음, 검색어·위치는 보내지 않음). 정류장 번호·버스 노선 번호·지하철 노선으로도 (2026-12-07)
-        // 이름 목록 파일은 검색어로 "시작"하는 이름만 있어서, 지도 가운데 둘레(약 8km) 정류장 중 이름에 검색어가 든 것도 ("전북교육청 동암고")
+        // 이름 목록 파일은 검색어로 "시작"하는 이름만 있어서, 가까운 순의 기준 자리 둘레(약 8km) 정류장 중 이름에 검색어가 든 것도 ("전북교육청 동암고")
         const key = st.q.trim().replace(/ /g, ""), d = 0.07;
         let [named, byNo, routes, lines, around] = await Promise.all([
           B.searchStops(st.q, 60).catch(() => null), B.searchStopsByNo(st.q).catch(() => []), B.searchRoutes(st.q, 30).catch(() => []), searchLines(st.q).catch(() => []),
@@ -292,14 +297,16 @@ export function render(root, _p, ctx) {
         if (my !== seq || !alive) return;
         const seen = new Set(byNo.map((s) => s.id));
         for (const s of around) if (!seen.has(s.id) && !(named || []).some((x) => x.id === s.id)) (named = named || []).push(s);
-        // 정류장은 지도 가운데에서 가까운 순 (카카오·네이버처럼: 전주에서 "교육청"이면 전주 정류장 먼저, 2026-12-17 사용자). 번호로 찾은 것은 맨 앞
+        // 정류장은 가까운 순: 내 위치, 다른 도시를 보고 있으면 지도 가운데 (카카오·네이버처럼: 전주에서 "교육청"이면 전주 정류장 먼저, 2026-12-17 사용자). 번호로 찾은 것은 맨 앞
         const dist = (p) => (at ? meters(at.lat, at.lng, p.lat, p.lng) : 0);
         const stops = [...byNo, ...(named || []).filter((s) => !seen.has(s.id)).sort((a, b) => dist(a) - dist(b))];
         found = { q: st.q.trim(), at, stops, routes, lines, places: null, dist, ko: toKorean(st.q) };
         // 장소 (공공 장소 검색 /w/pub/place): 받는 대로 채움. 버스 정류장·승강장은 「정류장」에 있으니 뺌
         const f0 = found;
-        searchPlaces(st.q, at).catch(() => { const e = []; e.failed = true; return e; }).then((ps) => {
+        // 서버에는 지도 가운데만 (뭉뚱그려) 보내고, 내 위치는 받은 뒤 순서에만 씀
+        searchPlaces(st.q, mid).catch(() => { const e = []; e.failed = true; return e; }).then((ps) => {
           f0.places = ps.filter((pl) => !/정류장|승강장/.test(pl.category || ""));
+          if (at?.mine) f0.places = sortPlaces(f0.places, f0.q, at);
           f0.placesFailed = !!ps.failed && !f0.places.length;
           if (found === f0 && alive && st.q.trim() === f0.q) draw();
         });

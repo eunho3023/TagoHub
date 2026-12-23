@@ -178,10 +178,11 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
             if (v == null) vm.clearBusSearch() else if (vm.busQuery != v.q) vm.searchBus(v.q)
         }
     }
-    // 거리(지도 가운데에서): 장소·정류장 줄에 "1.2km", 정류장은 가까운 순
-    val center = remember { vm.viewCenter() }
-    fun far(lat: Double?, lng: Double?): Int? = if (center == null || lat == null || lng == null) null
-        else com.eunho.tagohub.core.Geo.meters(center.first, center.second, lat, lng).toInt()
+    // 거리(내 위치에서, 모르면 지도 가운데에서): 장소·정류장 줄에 "1.2km". 정류장은 내 위치, 다른 도시를 보고 있으면 지도 가운데에서 가까운 순
+    val base = remember(query) { vm.searchBase() }
+    fun far(lat: Double?, lng: Double?): Int? = if (base == null || lat == null || lng == null) null else vm.searchMeters(base.lat, base.lng, lat, lng)
+    fun order(lat: Double?, lng: Double?): Int = if (base == null || lat == null || lng == null) Int.MAX_VALUE
+        else com.eunho.tagohub.core.Geo.meters(base.lat, base.lng, lat, lng).toInt()
     fun farText(m: Int?): String? = m?.let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" }
 
     Column(Modifier.fillMaxWidth()) {
@@ -249,7 +250,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                     }
                     if (r.value.stops.isNotEmpty()) {
                         SectionHeader("정류장 ${r.value.stops.size}")
-                        val near = remember(r.value.stops) { r.value.stops.sortedBy { far(it.lat, it.lng) ?: Int.MAX_VALUE } }
+                        val near = remember(r.value.stops) { r.value.stops.sortedBy { order(it.lat, it.lng) } }
                         near.take(30).forEach { st ->
                             val dir by produceState<String?>(null, st.nodeId) { value = vm.stopDirection(st.nodeId)?.let { "$it 방면" } }
                             Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) } }; EndButtons(actions, st.name, null, st.lat, st.lng) }

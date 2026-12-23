@@ -29,6 +29,21 @@ object RoughSpot {
         list.distinctBy { Triple(it.name, it.lat, it.lng) }
             .map { it.copy(distance = Geo.meters(lat, lng, it.lat, it.lng).toInt()) }.sortedBy { it.distance }
 
+    /** 가까운 순의 기준 자리. [mine] 내 위치인지 (아니면 지도 가운데) */
+    data class Base(val lat: Double, val lng: Double, val mine: Boolean)
+
+    /**
+     * 검색 결과를 가까운 순으로 세울 자리: 내 위치가 보이는 지도([box] 남, 서, 북, 동) 안이거나 지도 가운데에서 20km 안이면 내 위치,
+     * 다른 도시를 보고 있으면 지도 가운데 (웹 rough.js baseSpot 과 같음). 둘 다 모르면 null
+     */
+    fun base(me: LatLng?, center: LatLng?, box: DoubleArray?): Base? {
+        if (me != null) {
+            val seen = box != null && me.lat in box[0]..box[2] && me.lng in box[1]..box[3]
+            if (center == null || seen || Geo.meters(me.lat, me.lng, center.lat, center.lng) < 20_000) return Base(me.lat, me.lng, true)
+        }
+        return center?.let { Base(it.lat, it.lng, false) }
+    }
+
     private val TRANSIT = Regex("철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사")
 
     /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 (서버 vworldPlaces 와 같음) */

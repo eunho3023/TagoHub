@@ -1104,11 +1104,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 검색창의 장소 검색 (공공기관 브이월드, 타볼까 서버를 거침) */
     /** 서버에 보내는 자리: 지도 가운데만 (GPS 는 보내지 않음). [com.eunho.tagohub.data.PublicGeo] 가 약 1km 로 뭉뚱그려 보냄 */
     private fun viewSpot(): LatLng? = lastView?.let { LatLng(it.first, it.second) }
-    /** 기기 안에서 가까운 순으로 줄 세우는 자리: 내 위치, 보는 지도가 20km 넘게 떨어졌으면 지도 가운데 */
-    private fun sortSpot(): LatLng? {
-        val v = viewSpot()
-        return me?.let { LatLng(it.first, it.second) }?.takeIf { v == null || Geo.meters(it.lat, it.lng, v.lat, v.lng) < 20_000 } ?: v
+    /** 기기 안에서 가까운 순으로 줄 세우는 자리: 내 위치, 다른 도시를 보고 있으면 지도 가운데 */
+    fun searchBase(): com.eunho.tagohub.data.RoughSpot.Base? = com.eunho.tagohub.data.RoughSpot.base(me?.let { LatLng(it.first, it.second) }, viewSpot(), lastBox)
+    private fun sortSpot(): LatLng? = searchBase()?.let { LatLng(it.lat, it.lng) }
+
+    /** 검색 결과에 적는 거리(m): 내 위치에서, 모르면 순서를 세운 자리([lat], [lng])에서 */
+    fun searchMeters(lat: Double, lng: Double, toLat: Double, toLng: Double): Int {
+        val (a, o) = me ?: (lat to lng)
+        return Geo.meters(a, o, toLat, toLng).toInt()
     }
+    val knowsMe: Boolean get() = me != null
 
     /** AI 장소 검색 (지도 가운데 근처부터) */
     suspend fun aiPlaces(q: String): com.eunho.tagohub.data.PublicGeo.AiPlaces {
@@ -1173,12 +1178,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     // ───── 검색 결과 (카카오맵·네이버 지도처럼): 검색하면 지도 위 아래 칸에 장소·노선·정류장 탭, 지도에 핀 ─────
 
-    /** 검색 결과 보기: 검색어와 그때 지도 가운데 (거리와 가까운 순의 기준) */
-    data class SearchView(val q: String, val lat: Double, val lng: Double)
+    /** 검색 결과 보기: 검색어와 가까운 순의 기준 자리 ([mine] 내 위치인지, 아니면 그때 지도 가운데) */
+    data class SearchView(val q: String, val lat: Double, val lng: Double, val mine: Boolean = false)
     val searchView = MutableStateFlow<SearchView?>(null)
     /** 0 장소 · 1 노선 · 2 정류장 */
     val searchTab = MutableStateFlow(0)
-    /** 검색 장소 (null: 찾는 중), 지도 가운데에서 가까운 순 */
+    /** 검색 장소 (null: 찾는 중), [SearchView] 자리에서 가까운 순 */
     val searchPlacesFound = MutableStateFlow<List<com.eunho.tagohub.data.Place2>?>(null)
     private var searchPlaceJob: kotlinx.coroutines.Job? = null
     /** 지금 [busResult] 가 어느 검색어 것인지 (검색 화면에서 다른 말을 쳤다가 닫으면 결과 보기 검색어로 다시) */
@@ -1190,22 +1195,22 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 지도 가운데 (지도를 아직 못 열었으면 내 위치) */
     fun viewCenter(): Pair<Double, Double>? = lastView?.let { it.first to it.second } ?: me
 
-    /** 정류장 탭 한 줄: 버스 정류장 또는 지하철역, 지도 가운데에서 거리(m) */
+    /** 정류장 탭 한 줄: 버스 정류장 또는 지하철역, 적을 거리(m) */
     sealed class StopRow(val name: String, val lat: Double, val lng: Double, val dist: Int) {
         class Stop(val stop: BusStop, lat: Double, lng: Double, dist: Int) : StopRow(stop.name, lat, lng, dist)
         class Station(val group: StationGroup, dist: Int) : StopRow(group.name, group.lat, group.lng, dist)
     }
 
-    /** 정류장 탭: 이름이 맞는 정류장(앱 안 전국 목록)과 지하철역을 지도 가운데에서 가까운 순으로 */
+    /** 정류장 탭: 이름이 맞는 정류장(앱 안 전국 목록)과 지하철역을 [SearchView] 자리에서 가까운 순으로 */
     fun searchStopRows(): List<StopRow> {
         val v = searchView.value ?: return emptyList()
         val stops = ((busResult.value as? Load.Ok)?.value?.stops.takeIf { busQuery == v.q }).orEmpty().mapNotNull { s ->
             val la = s.lat ?: return@mapNotNull null
             val ln = s.lng ?: return@mapNotNull null
-            StopRow.Stop(s, la, ln, com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, la, ln).toInt())
+            StopRow.Stop(s, la, ln, searchMeters(v.lat, v.lng, la, ln))
         }
-        val stations = searchStations(v.q, 10).map { StopRow.Station(it, com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, it.lat, it.lng).toInt()) }
-        return (stations + stops).sortedBy { it.dist }.take(SEARCH_STOP_MAX)
+        val stations = searchStations(v.q, 10).map { StopRow.Station(it, searchMeters(v.lat, v.lng, it.lat, it.lng)) }
+        return (stations + stops).sortedBy { Geo.meters(v.lat, v.lng, it.lat, it.lng) }.take(SEARCH_STOP_MAX)
     }
 
     /** 검색 결과 보기를 엶 (검색 화면에서 키보드 검색 또는 「검색 결과 보기」) */
@@ -1213,8 +1218,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val k = q.trim()
         if (k.isEmpty()) return
         if (chip.value != null) pickChip(null)
-        val (lat, lng) = viewCenter() ?: (36.5 to 127.8)
-        searchView.value = SearchView(k, lat, lng)
+        val b = searchBase() ?: com.eunho.tagohub.data.RoughSpot.Base(36.5, 127.8, false)
+        searchView.value = SearchView(k, b.lat, b.lng, b.mine)
         searchFitted.clear()
         searchBus(k)
         loadSearchPlaces(null)
@@ -1235,7 +1240,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val v = searchView.value ?: return
         val (lat, lng) = viewCenter() ?: return
         val r = lastBox?.let { b -> com.eunho.tagohub.core.Geo.meters(b[0], b[1], b[2], b[3]) / 2000.0 }?.coerceIn(0.5, 20.0)
-        searchView.value = v.copy(lat = lat, lng = lng)
+        searchView.value = v.copy(lat = lat, lng = lng, mine = false)
         searchFitted.add("p")   // 사용자가 맞춘 지도를 그대로 둠
         loadSearchPlaces(r)
     }
@@ -1245,9 +1250,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         searchPlaceJob?.cancel()
         searchPlacesFound.value = null
         pushSearchMarks()
+        // 서버에는 지도 가운데만 보냄 (내 위치는 보내지 않음). 지도를 아직 못 열었으면 자리 없이 전국에서 찾음
+        val near = viewSpot()
         searchPlaceJob = viewModelScope.launch {
-            // 지도를 아직 못 열어 기준이 내 위치면 자리를 보내지 않고 전국에서 찾음 (거리는 아래에서 기기 안에서)
-            val near = if (lastView == null) null else LatLng(v.lat, v.lng)
             val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.GeoLookup.address(v.q) }.getOrDefault(emptyList()) else emptyList()
             val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r.takeIf { near != null }) }.getOrNull().orEmpty()
             val list = (addr + found)
@@ -1257,6 +1262,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 범위 검색은 자리를 뭉뚱그리느라 조금 넓게 받았으므로 보이는 범위로 거름
                 .filter { p -> r == null || (p.distance ?: 0) <= r * 1000 }
                 .sortedBy { it.distance }
+                .map { p -> p.copy(distance = searchMeters(v.lat, v.lng, p.lat, p.lng)) }
             if (searchView.value?.q != v.q) return@launch
             searchPlacesFound.value = list
             pushSearchMarks()
