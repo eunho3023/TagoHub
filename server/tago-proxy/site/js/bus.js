@@ -1,6 +1,6 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
 import { dataBadge, liveKind } from "./databadge.js";
-import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater, subwayColor } from "./core.js";
+import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn, STAR } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { MapView } from "./map.js";
@@ -590,7 +590,6 @@ const STOP_SNAP_M = 1000;
 /** 주변 정류장이 노선 정류장과 이만큼(m) 안이면 같은 정류장 (노선 점 하나만 그림) */
 const SAME_STOP_M = 40;
 /** 역 점 열쇠 (화면 안 순서 번호였을 때 지도를 옮기면 이름표가 다른 역으로 바뀌며 다시 그려졌음) */
-const stationKey = (g) => (g.keys && g.keys.length ? g.keys.join("|") : g.name + "@" + (g.lines || []).join(","));
 /** 노선 선 위 방향 화살표 자리 (화면 안, 약 [gapPx] px 마다, 최대 300개) → 지도 점 [{chevron}] */
 function lineArrows(line, gapPx = 90) {
   const mpp = MapView.metersPerPx(), b = MapView.bounds();
@@ -671,14 +670,14 @@ export function routeScreen(root, p, ctx) {
   let traffic = null, layerCard = null, cardSeq = 0;
   // 노선 모양을 못 받았으면(서버가 아직 못 만듦) 정류장을 곧게 이어 그리고, 잠시 뒤 다시 받음
   let shapeMissing = false;
-  // 노선을 보는 중에도 지도 탭처럼 다른 정류장(줌 15부터)·지하철역(줌 12부터)을 함께 (app.js nearbyMarks). 노선 정류장은 빼고 노선 점이 위에
-  let near = { stops: [], stations: [] }, nearTimer = null;
+  // 노선을 보는 중에도 지도 탭처럼 다른 정류장(줌 15부터)을 함께 (app.js nearbyMarks). 노선 정류장은 빼고 노선 점이 위에
+  let near = { stops: [] }, nearTimer = null;
   const loadNear = () => {
     clearTimeout(nearTimer);
     nearTimer = setTimeout(async () => { const got = await nearbyMarks().catch(() => null); if (got && alive) { near = got; drawMap(); } }, 300);
   };
   timers.push(() => clearTimeout(nearTimer));
-  /** 다른 정류장·역 점을 누르면 지도 아래 카드 (지도 탭 카드와 같은 단추) */
+  /** 다른 정류장 점을 누르면 지도 아래 카드 (지도 탭 카드와 같은 단추) */
   const nearCard = (d) => {
     if (!layerCard) return false;
     let h = "", onBtn = null;
@@ -687,11 +686,6 @@ export function routeScreen(root, p, ctx) {
       if (!st) return false;
       h = `<div><b>${esc(st.name)}</b><small>${st.no ? "정류장 번호 " + esc(st.no) : ""}</small></div><button class="btn" data-go="1">도착 정보</button>`;
       onBtn = () => go("stop", st.id, { lat: st.lat, lng: st.lng });
-    } else if (d.id.startsWith("ost:")) {
-      const g = near.stations.find((x) => stationKey(x) === d.id.slice(4));
-      if (!g) return false;
-      h = `<div><b>${esc(g.name)}역</b><small>${esc(g.lines.join(" · "))}</small></div>` + g.lines.map((l, i) => `<button class="btn" data-line="${i}">${esc(l)}</button>`).join("");
-      onBtn = (b) => openStation(g, g.lines[+b.dataset.line]);
     } else return false;
     layerCard.innerHTML = h + `<button class="link" data-x="1">닫기</button>`;
     layerCard.style.display = "flex";
@@ -817,12 +811,11 @@ export function routeScreen(root, p, ctx) {
     // 길 모양을 아직 못 받았으면(서버가 처음 만드는 중) 정류장을 곧게 이은 선은 가는 점선으로, 화살표 없이 (진짜 길처럼 보였음, 2026-11-30 구례 1-1)
     MapView.flow(traffic ? traffic.flows() : []);
     MapView.lines([road ? { pts: drawn, color, width: LINE_W } : { pts: drawn, color, width: 3, dash: true }]);
-    const z = MapView.zoom(), z0 = z;
-    // 다른 정류장·지하철역 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
+    const z = MapView.zoom();
+    // 다른 정류장 (맨 아래), 레이어 점, 노선 선 위 진행 방향 화살표 (정류장 점이 아니라 선에, 화면에서 약 90px 마다)
     const mine = new Set(r.stops.map((s) => s.id && B.legacyId(s.id)).filter(Boolean));
     const nearMine = (s) => s.lat != null && r.stops.some((m) => m.lat != null && Math.abs(m.lat - s.lat) < 0.0005 && Math.abs(m.lng - s.lng) < 0.0006 && Ahead.meters([m.lat, m.lng], [s.lat, s.lng]) <= SAME_STOP_M);
     const others = thinDots([
-      ...near.stations.map((g) => { const at = stationAt(g); return { id: "ost:" + stationKey(g), lat: at[0], lng: at[1], color: subwayColor(g.lines[0]), ring: "#fff", r: 8, station: true, label: z0 >= 14 ? g.name + "역" : null }; }),
       // 노선 정류장과 같은 정류장은 빼고 노선 점 하나로 (번호 체계가 달라 id 로 못 맞추는 지역도 있어 40m 안이면 같은 정류장으로)
       ...near.stops.filter((s) => !mine.has(B.legacyId(s.id)) && !nearMine(s)).map((s) => ({ id: "os:" + s.id, lat: s.lat, lng: s.lng, color: BUS_STOP_COLOR, ring: "#fff", r: 7, bus: true })),
     ], MapView.metersPerPx());
@@ -1128,7 +1121,7 @@ export function routeScreen(root, p, ctx) {
 }
 
 // ── 지도 탭 (좁은 화면: 지도 + 아래 카드 / 넓은 화면: 오른쪽 지도) ──
-import { stopsMap, nearbyMarks, openStation, stationAt, BUS_STOP_COLOR } from "./app.js";
+import { stopsMap, nearbyMarks, BUS_STOP_COLOR } from "./app.js";
 import { thinDots } from "./mapdiff.js";
 import { bottomSheet } from "./sheet.js";
 import { stopRowInfo, clockMinutes } from "./routerows.js";

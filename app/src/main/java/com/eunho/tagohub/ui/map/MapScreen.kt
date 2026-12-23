@@ -3426,7 +3426,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                         (if (i == 1) p.transferRemark?.let { " ($it)" }.orEmpty() else ""),
                     when {
                         leg.subway && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
-                        leg.subway -> "실시간 도착은 지도에서 역을 누르면 볼 수 있어요"
+                        leg.subway -> "실시간 도착은 지도에서 역 자리를 꾹 누르면 볼 수 있어요"
                         i > 0 && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
                         i > 1 -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "갈아탈 때 정류장에서 확인"
                         live == null -> "도착 정보 확인 중"

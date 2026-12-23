@@ -157,23 +157,17 @@ function startSide(focus) {
   sideCleanup = stopsMap(side, focus && focus.lat ? { id: parse().id, lat: +focus.lat, lng: +focus.lng } : null);
 }
 
-// 지하철역 점 (data/files/subway_stations.tsv, 이 브라우저에 저장). 줌 12부터
+// 지하철역 점 (data/files/subway_stations.tsv, 이 브라우저에 저장). 지도 고치기 중에만, 줌 12부터.
+// 평소엔 그리지 않음: 역은 지도를 오른쪽 클릭(꾹 누르기)하면 주소 카드의 역 단추로 엶 (사용자 요청 2026-12-24)
 const STATION_ZOOM = 12;
 let stationsP = null;
 const stationGroups = () => (stationsP ||= cachedText("data/files/subway_stations.tsv").then(parseStations).catch(() => { stationsP = null; return []; }));
-/** 지금 지도 화면 안 정류장·지하철역 (지도 탭과 같은 기준: 정류장 줌 15, 역 줌 12부터). 노선 화면이 함께 보여 줌 */
+/** 지금 지도 화면 안 정류장 (지도 탭과 같은 기준: 줌 15부터). 노선 화면이 함께 보여 줌 */
 export async function nearbyMarks() {
   const b = MapView.bounds();
-  if (!b) return { stops: [], stations: [] };
-  const z = MapView.zoom();
-  const [stops, stations] = await Promise.all([
-    z < 15 ? [] : stopsIn(b.s, b.w, b.n, b.e).catch(() => []),
-    z < STATION_ZOOM ? [] : stationGroups().then((gs) => stationsIn(gs, b.s, b.w, b.n, b.e)).catch(() => []),
-  ]);
-  return { stops, stations };
+  if (!b) return { stops: [] };
+  return { stops: MapView.zoom() < 15 ? [] : await stopsIn(b.s, b.w, b.n, b.e).catch(() => []) };
 }
-/** 지하철역 점 자리 (지도 고치기로 옮긴 자리) */
-export const stationAt = (g) => stationPos(g, Edits.stationFix);
 /** 역 카드에서 노선을 누르면: 역 찾기로 그 노선 역 번호를 찾아 역 화면 */
 export async function openStation(g, line) {
   try {
@@ -471,7 +465,7 @@ export function stopsMap(host, focus) {
       const z = MapView.zoom();
       [stops, stations] = await Promise.all([
         z < 15 ? [] : stopsIn(b.s, b.w, b.n, b.e).catch(() => stops),
-        z < STATION_ZOOM ? [] : stationGroups().then((gs) => stationsIn(gs, b.s, b.w, b.n, b.e)),
+        !Edits.editing() || z < STATION_ZOOM ? [] : stationGroups().then((gs) => stationsIn(gs, b.s, b.w, b.n, b.e)),
       ]);
       if (focus && !picked?.name) picked = stops.find((s) => s.id === focus.id) || picked;
       if (alive) draw();
