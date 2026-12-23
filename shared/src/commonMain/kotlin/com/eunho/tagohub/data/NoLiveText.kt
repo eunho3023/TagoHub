@@ -53,6 +53,17 @@ object NoLiveText {
     }
 
     /**
+     * 이 정류장 시간표([times] 분)로 다음 시각: "시간표 12:08" / "2분 후 · 예상" (웹 busdata.js nextPlanned 와 같은 규칙).
+     * 전주 26번(하루 6번)이 12시에 "막차 18:35"로만 나와 하루 두 번뿐인 것처럼 보였음 (사용자 신고 2026-12-23).
+     * 공식 출발 시각이 아니면([official] false) 세 번 넘게 계산될 때만. 오늘 남은 것이 없으면 null → [describe]
+     */
+    fun planned(times: List<Int>?, official: Boolean, nowMin: Int): Text? {
+        if (times == null || (!official && times.size < 3)) return null
+        val at = times.filter { it >= nowMin }.minOrNull() ?: return null
+        return Text("시간표 ${clock(at)}", "${after(at - nowMin)} · 예상", false)
+    }
+
+    /**
      * 오는 버스가 첫차·막차인지 (웹 busdata.js tripTag 와 같은 규칙). [index]: 오는 차 중 몇 번째(0부터), [count]: 오는 차 수.
      *  - 첫차: 맨 앞 차이고, 지금이 첫차 출발 1시간 전 ~ 첫차 뒤 배차 간격(모르면 10분) 안: 아직 두 번째 차가 떠나지 않았으니 오는 차는 첫차
      *  - 막차: 막차가 기점을 떠난 뒤(4시간 안) 오는 차가 하나뿐이면 그 차가 막차

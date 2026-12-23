@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.eunho.tagohub.data.MapEdits
 import kotlinx.coroutines.launch
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -71,7 +72,7 @@ fun RouteDiagramView(
     /** k 번째 → k+1 번째 정류장 사이 걸리는 초: 고른 정류장으로 오는 버스 옆에 "몇 정류장 전 · 몇 분" (null 이면 안 씀) */
     segSec: ((Int) -> Double)? = null,
     /** 기점에 서 있는 버스가 출발할 때까지 남은 초 (RouteLive.approachAt) */
-    originWait: ((Long) -> Double?)? = null,
+    originWait: ((com.eunho.tagohub.data.RouteLive.Motion) -> Double?)? = null,
 ) {
     val context = LocalContext.current
     val editOn by MapEdits.editing.collectAsStateWithLifecycle()   // 설정에서 지도 고치기를 시작했을 때만
@@ -198,7 +199,7 @@ private fun DiagramCanvas(
     onStop: (RouteStop) -> Unit,
     modifier: Modifier,
     segSec: ((Int) -> Double)?,
-    originWait: ((Long) -> Double?)?,
+    originWait: ((com.eunho.tagohub.data.RouteLive.Motion) -> Double?)?,
     /** 배치도 고치는 중: 누르면 정류장 열기 대신 [onEditTap] (누른 정류장 번호 또는 null, 칸, 줄) */
     editing: Boolean = false,
     selected: Int? = null,
@@ -235,7 +236,8 @@ private fun DiagramCanvas(
     }
     BoxWithConstraints(
         // 탭은 스크롤·그림 바깥 상자에서 받는다 (그림 레이어는 입력을 받지 않는다)
-        modifier.pointerInput(cells, rhPx, editing, selected) {
+        // 그림을 스크롤만큼 위로 올려 그리므로 칸 밖(노선 번호·탭 위)으로 나가지 않게 자름 (사용자 신고 2026-12-23)
+        modifier.clipToBounds().pointerInput(cells, rhPx, editing, selected) {
             detectTapGestures { tap ->
                 // 그림은 스크롤 위치만큼 위로 올라가 있으므로 탭 좌표를 내용 좌표로 되돌린다
                 val at = Offset(tap.x, tap.y + scrollState.value)

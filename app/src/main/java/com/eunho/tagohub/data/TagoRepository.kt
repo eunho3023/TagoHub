@@ -192,7 +192,7 @@ class TagoRepository(private val api: TagoApi) {
 
     suspend fun stopArrivals(cityCode: String, nodeId: String) = run {
         all(listOf(100), 3) { p, n -> api.busArrivals(cityCode, nodeId, p, n) }
-            .map(Mappers::busArrival).sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
+            .map(Mappers::busArrival).let(::dropRepeated).sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
     }
 
     suspend fun stopRoutes(cityCode: String, nodeId: String) = run {

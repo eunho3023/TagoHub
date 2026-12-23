@@ -71,7 +71,7 @@ object RoadHazards {
 
     private suspend fun safety(app: Context): List<RoadHazard> =
         UticSafetyRepository(app.cacheDir).safetyPoints().map {
-            RoadHazard(RoadAlertKind.Safety, "교통안전 지점", it.description.takeIf { d -> d.isNotBlank() }, it.lat, it.lng, it.id)
+            RoadHazard(RoadAlertKind.Safety, "교통안전 지점", it.description.takeIf { d -> d.any(Char::isLetter) }, it.lat, it.lng, it.id)
         }
 
     /** ITS 레이어를 전국 범위로 (집 PC 가 모아 둔 저장본이 있으면 그것, 없으면 ITS 호출) */

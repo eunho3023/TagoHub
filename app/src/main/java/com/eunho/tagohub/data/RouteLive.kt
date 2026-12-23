@@ -28,8 +28,9 @@ object RouteLive {
         val left: List<Int>,
     )
 
-    /** 고른 정류장까지: 몇 정류장 전인지와 걸리는 초. [waiting] 은 기점(첫 정류장)에서 아직 출발하지 않은 버스 */
-    data class Approach(val stops: Int, val sec: Double, val waiting: Boolean = false)
+    /** 고른 정류장까지: 몇 정류장 전인지와 걸리는 초. [waiting] 은 기점을 고른 채 거기서 기다리는 버스.
+     *  [departSec] 은 기점에 서 있는 버스가 출발할 때까지 남은 초 (모르거나 이미 달리면 null) */
+    data class Approach(val stops: Int, val sec: Double, val waiting: Boolean = false, val departSec: Double? = null)
 
     /**
      * 배치도 위치 [fraction](3.0 = 3번째 정류장, 3.5 = 3~4번째 사이)에 있는 버스가 [focus] 번째 정류장까지 몇 정류장·몇 초 남았는지.
@@ -49,7 +50,7 @@ object RouteLive {
 
     /** "3정류장 전 · 5분 후" / "1정류장 전 · 곧 도착" / "도착" / 기점에서 "출발 대기" */
     fun approachText(a: Approach, short: Boolean = false): String {
-        if (a.waiting) return "출발 대기"
+        if (a.waiting) return a.departSec?.let { OriginWait.departText(it.toInt()) } ?: "출발 대기"
         if (a.stops <= 0) return "도착"
         val min = Math.ceil(a.sec / 60.0).toInt()
         val time = if (a.sec < 60) "곧 도착" else if (short) "${min}분" else "${min}분 후"
@@ -63,9 +64,13 @@ object RouteLive {
     fun headline(name: String, coming: List<Approach>): String {
         if (coming.isEmpty()) return "${name}까지 · 오는 버스 없음"
         val first = coming.first()
-        val rest = coming.drop(1).joinToString("") { " / 다음 " + approachText(it) }
-        return if (first.waiting || first.stops <= 0) "$name ${approachText(first)}$rest" else "${name}까지 · ${approachText(first)}$rest"
+        val rest = coming.drop(1).joinToString("") { " / 다음 " + part(it) }
+        return if (first.waiting || first.stops <= 0) "$name ${part(first)}$rest" else "${name}까지 · ${part(first)}$rest"
     }
+
+    /** 머리줄에서는 아직 기점에 서 있는 버스임을 함께: "7정류장 전 · 15분 후 (기점에서 5분 후 출발)" (사용자 요청 2026-12-23) */
+    private fun part(a: Approach): String = approachText(a) + if (a.waiting || a.departSec == null) "" else atOriginNote(a.departSec.toInt())
+    private fun atOriginNote(sec: Int): String = " (기점에서 ${OriginWait.departText(sec)})"
 
     /** 정류장 화면의 도착 예정 정보를 이만큼(초) 넘게 못 새로 받았으면 노선 화면 머리줄에 쓰지 않음 (버스 위치 어림으로) */
     const val OFFICIAL_MAX_AGE_SEC = 120
@@ -80,8 +85,9 @@ object RouteLive {
     fun officialHeadline(name: String, arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): String? {
         val parts = officialParts(arrivals, elapsedSec, positionStops) ?: return null
         val first = parts.first()
+        val here = first == "도착" || first == "출발 대기" || Regex("^[^·(]* 출발$").matches(first)   // 기점에서 기다리는 버스
         val rest = parts.drop(1).joinToString("") { " / 다음 $it" }
-        return if (first == "도착" || first == "출발 대기") "$name $first$rest" else "${name}까지 · $first$rest"
+        return if (here) "$name $first$rest" else "${name}까지 · $first$rest"
     }
 
     /**
@@ -100,9 +106,12 @@ object RouteLive {
         if (positionStops != null && !useApiAtFocus(live[0].prevStops, positionStops)) return null
         fun part(a: BusArrival): String {
             val sec = (a.arrSeconds!! - elapsedSec).coerceAtLeast(0)
-            if (a.waiting) return "출발 대기"
+            if (a.waiting) return a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "출발 대기"
+            // 기점에 아직 서 있는 버스를 달리는 버스처럼 "7정류장 전 · 15분"으로 보이지 않게 (전주 385, 사용자 신고 2026-12-23)
+            val leaves = a.departInSec?.takeIf { a.departing }
+            if (a.departing && leaves == null) return listOfNotNull("기점 출발 전", a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }).joinToString(" · ")
             if (a.prevStops == 0 && sec <= 30) return "도착"
-            return listOfNotNull(a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, ArrivalText.time(sec)).joinToString(" · ")
+            return listOfNotNull(a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, ArrivalText.time(sec)).joinToString(" · ") + (leaves?.let { atOriginNote(it - elapsedSec) } ?: "")
         }
         return live.map(::part)
     }
@@ -188,28 +197,32 @@ object RouteLive {
      * 위치가 고정인 버스(GPS·정류장에 서 있음)는 위치 자료가 바뀌지 않는 동안에도 받은 뒤 지난 시간만큼 남은 시간을 줄인다
      * (사용자 신고 2026-12-04: 새로고침을 눌러야만 남은 시간이 바뀜). 정류장 수는 위치 자료대로 둔다.
      */
-    fun approachAt(m: Motion, nowMs: Long, focus: Int, segSec: (Int) -> Double, originWait: ((Long) -> Double?)? = null): Approach? {
+    fun approachAt(m: Motion, nowMs: Long, focus: Int, segSec: (Int) -> Double, originWait: ((Motion) -> Double?)? = null): Approach? {
         val a = approach(m.fraction(nowMs), focus, segSec) ?: return null
         // 기점(첫 정류장)에 서 있는 버스는 출발할 때까지 남은 초를 더함, 모르면 뺌 (첫차 출발 전인데 다음 정류장에 "1정류장 전 · 2분 후"로
         // 보였음, 사용자 보고 2026-12-21 전주 386번. 웹 routerows.js 와 같음). [originWait] 를 안 주면 예전처럼
-        if (originWait != null && !m.animated && m.from == 0 && m.fraction(nowMs) < 0.001f && !a.waiting) {
-            val w = originWait(nowMs) ?: return null
-            return a.copy(sec = a.sec + w)
+        if (originWait != null && atOrigin(m, nowMs)) {
+            val w = originWait(m) ?: return if (a.waiting) a else null
+            return a.copy(sec = a.sec + w, departSec = w)
         }
         if (m.animated || a.waiting || a.stops <= 0) return a
         val age = ((nowMs - m.seenMs) / 1000.0).coerceAtLeast(0.0)
         return a.copy(sec = (a.sec - age).coerceAtLeast(0.0))
     }
 
+    private fun atOrigin(m: Motion, nowMs: Long) = !m.animated && m.from == 0 && m.fraction(nowMs) < 0.001f
+
+    /** 기점에 여러 대가 서 있을 때 [m] 이 몇 번째인지 (0부터): 둘째 버스는 그다음 출발 시각으로 */
+    fun originRank(m: Motion, all: List<Motion>, nowMs: Long): Int = all.filter { atOrigin(it, nowMs) }.indexOfFirst { it === m }.coerceAtLeast(0)
+
     /**
      * 기점에서 다음 출발까지 남은 초. [deps] 는 오늘 기점 출발 시각(분), [firstOnly] 면 첫차 시각만 알아 첫차 전일 때만 셈.
-     * 모르면 null (그 버스는 도착 계산에서 뺌)
+     * 모르면 null (그 버스는 도착 계산에서 뺌).
+     * 2분 안에 지난 출발은 지금 출발하는 것(0) — 정류장 화면 [OriginWait.nextDeparture] 와 같음. [skip] 은 [originRank]
      */
-    fun originWaitSec(deps: List<Int>?, firstOnly: Boolean, nowSec: Int): Double? {
+    fun originWaitSec(deps: List<Int>?, firstOnly: Boolean, nowSec: Int, skip: Int = 0): Double? {
         val list = deps?.takeIf { it.isNotEmpty() } ?: return null
-        val nowMin = nowSec / 60.0
-        val next = if (firstOnly) list.min().takeIf { it >= nowMin } else list.filter { it >= nowMin }.minOrNull()
-        return next?.let { (it * 60.0 - nowSec).coerceAtLeast(0.0) }
+        return OriginWait.nextDeparture(if (firstOnly) listOf(list.min()) else list, nowSec, skip)?.toDouble()
     }
 
     /** 정류장 목록을 순번·정류장 ID 로 한 번만 찾도록 만든 색인 */

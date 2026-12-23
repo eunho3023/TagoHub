@@ -112,8 +112,12 @@ sealed class BusDest {
         val rows = MutableStateFlow<Load<List<StopRouteRow>>>(Load.Loading)
         /** 도착정보를 마지막으로 받은 시각 (매초 카운트다운 기준) */
         val updated = MutableStateFlow<LocalTime?>(null)
-        /** 서버에 마지막으로 물어 답을 받은 시각 (정보가 직전과 같아도 바뀜 → 새로고침이 됐는지 화면에서 보임) */
-        val checked = MutableStateFlow<LocalTime?>(null)
+        /** 서버에 마지막으로 물어 답을 받은 때 ms (정보가 직전과 같아도 바뀜 → 화면의 "실시간 · 20초 전") */
+        val checked = MutableStateFlow<Long?>(null)
+        /** 실시간 버스가 없는 노선의 이 정류장 시각: 노선 id → (분 목록, 공식 출발 시각으로 낸 것인지). 없으면 아직 받는 중, 빈 목록이면 모름. [plansDay] 가 바뀌면 다시 */
+        val plans = MutableStateFlow<Map<String, Pair<List<Int>, Boolean>>>(emptyMap())
+        internal val plansAsked = HashSet<String>()
+        internal var plansDay: com.eunho.tagohub.data.DayKind? = null
 
         internal var lastArrivals: List<BusArrival>? = null
 
@@ -251,6 +255,7 @@ internal suspend fun arrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long
 private suspend fun arrivalsRaw(repo: TagoRepository, s: BusStop, quickMs: Long?): TagoResult<List<BusArrival>> {
     if (SeoulBus.isSeoul(s.nodeId)) return s.nodeNo?.let { Graph.seoulBus.arrivals(it) } ?: TagoResult.Success(emptyList())
     val fetchLocal = localArrivals(s) ?: return repo.stopArrivals(tagoCity(repo, s), s.nodeId)
+    if (com.eunho.tagohub.data.ArrivalMerge.localOnly(s.nodeId)) return fetchLocal()
     return kotlinx.coroutines.coroutineScope {
         val localJob = async { runCatching { fetchLocal() }.getOrNull() }
         if (quickMs != null) kotlinx.coroutines.withTimeoutOrNull(quickMs) { localJob.join() }
@@ -503,7 +508,7 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
             // 서버가 직전과 똑같은 정보를 줘도 따로 알리지 않음 (예전 "정보가 직전과 같아요" 안내는 사용자 요청으로 뺌, 2026-12-17)
             val prevServer = d.lastServer
             d.lastServer = arr.data
-            d.checked.value = LocalTime.now()
+            d.checked.value = System.currentTimeMillis()
             d.note.value = null
             if (arr.data.isNotEmpty() || d.emptyStreak >= 1 || d.lastArrivals.isNullOrEmpty()) {
                 // 받은 남은 시간·정류장 수를 그대로 (옛 TAGO 교통 앱처럼). 예전엔 늘어난 값을 3분까지 무시하고 줄어든 값을 유지했는데,
@@ -524,7 +529,7 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
                 return
             }
             // 실패했는데 이전 정보를 계속 보여주면 초만 줄어드는 것처럼 보이므로 이유를 알림
-            d.note.value = "새로고침에 실패해서 이전 정보를 보여주고 있어요 (${arr.message.take(60)})"
+            d.note.value = "새로고침에 실패했어요 · ${arr.message.take(60)}"
         }
     }
     // 같은 자리의 다른 시군 정류장 (번호를 함께 보여주고, 그 정류장에 서는 버스도 같은 목록에)
@@ -984,18 +989,21 @@ internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<
  */
 private suspend fun jeonjuDepartures(d: BusDest.Stop, list: List<BusArrival>): List<BusArrival> {
     if (list.none { com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) && it.atStop != null }) return list
-    val starts = d.lastRoutes.orEmpty().associate { it.routeId to it.startName }
+    val routes = d.lastRoutes.orEmpty().associateBy { it.routeId }
+    val standing = HashMap<String, Int>()   // 노선마다 기점에 서 있는 버스 수: 둘째 버스는 그다음 출발
     val nowSec = LocalTime.now().toSecondOfDay()
     val day = com.eunho.tagohub.data.DayKind.today()
     return list.map { a ->
         if (!com.eunho.tagohub.data.Jeonju.isJeonju(a.routeId)) return@map a
-        val m = com.eunho.tagohub.data.OriginWait.markDeparting(starts[a.routeId], listOf(a)).first()
-        if (!m.departing) return@map a
+        val m = com.eunho.tagohub.data.OriginWait.mark(d.stop.name, routes[a.routeId]?.startName, routes[a.routeId]?.endName, listOf(a)).first()
+        if (!m.departing && !m.waiting) return@map a
+        val skip = standing[a.routeId] ?: 0
+        standing[a.routeId] = skip + 1
         val courses = (Graph.jeonju.courses(a.routeId) as? TagoResult.Success)?.data.orEmpty()
         val schedule = if (day != com.eunho.tagohub.data.DayKind.Weekday) (Graph.jeonju.schedule(a.routeId) as? TagoResult.Success)?.data else null
         val mins = com.eunho.tagohub.data.JeonjuTimetable.startsFor(day, courses, schedule).map { it.minute }
-        val wait = com.eunho.tagohub.data.OriginWait.nextDeparture(mins, nowSec) ?: return@map m
-        m.copy(departInSec = wait, arrSeconds = wait + (a.arrSeconds ?: 0))
+        val wait = com.eunho.tagohub.data.OriginWait.nextDeparture(mins, nowSec, skip) ?: return@map m
+        m.copy(departInSec = wait, arrSeconds = if (m.waiting) wait else wait + (a.rideSec ?: a.arrSeconds ?: 0))
     }
 }
 

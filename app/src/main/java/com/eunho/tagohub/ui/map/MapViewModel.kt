@@ -2802,12 +2802,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 전주 노선: 회차별 실제 출발시각 */
-    private suspend fun jeonjuStopTimes(d: BusDest.Stop, day: DayKind): List<RouteTimes> {
+    private suspend fun jeonjuStopTimes(d: BusDest.Stop, day: DayKind, only: Set<String>? = null): List<RouteTimes> {
         val routes = LinkedHashMap<String, Pair<String, String?>>()
         val ends = HashMap<String, Pair<String?, String?>>()
         d.lastRoutes.orEmpty().forEach { routes[it.routeId] = it.routeNo to it.routeType; ends[it.routeId] = it.startName to it.endName }
         d.lastArrivals.orEmpty().forEach { routes.putIfAbsent(it.routeId, it.routeNo to it.routeType) }
-        val ids = routes.keys.filter(Jeonju::isJeonju).take(20)
+        val ids = routes.keys.filter(Jeonju::isJeonju).filter { only == null || it in only }.take(20)
         val db = stopDb
         val list = coroutineScope {
             ids.map { id ->
@@ -2836,6 +2836,38 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val now = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
         return list.sortedBy { r -> r.minutes.firstOrNull { it >= now } ?: (r.minutes.first() + 1440) }
+    }
+
+    /**
+     * 실시간 버스가 없는 노선 줄에 보일 이 정류장 시각 (웹 bus.js askPlan 과 같음). 시간표 화면과 같은 계산이라 두 화면 시각이 같음.
+     * 노선마다 하루 한 번만 묻고, 전주 밖 노선은 요청이 몰리지 않게 하나씩. 종점(내리는 곳)은 타는 시각이 아니라서 뺌
+     */
+    private suspend fun fillPlans(d: BusDest.Stop) {
+        val day = DayKind.today()
+        if (d.plansDay != day) { d.plansDay = day; d.plansAsked.clear(); d.plans.value = emptyMap() }
+        val (ends, open) = d.rows.value.valueOrNull().orEmpty().filter { it.arrivals.isEmpty() }.partition { it.endName?.trim() == d.stop.name.trim() && it.startName?.trim() != d.stop.name.trim() }   // 순환 노선은 여기서 탐
+        d.plans.value += ends.associate { it.routeId to (emptyList<Int>() to false) }
+        val rows = open.filter { d.plansAsked.add(it.routeId) }
+        if (rows.isEmpty()) return
+        val left = rows.map { it.routeId }.toMutableSet()
+        try {
+            val jeonju = rows.map { it.routeId }.filter(Jeonju::isJeonju).toSet()
+            if (jeonju.isNotEmpty() && Jeonju.isJeonju(d.stop.nodeId)) {
+                val got = jeonjuStopTimes(d, day, jeonju)
+                d.plans.value += got.associate { it.routeId to (it.minutes to true) }
+                left -= got.map { it.routeId }.toSet()
+            }
+            for (r in rows) {
+                if (r.routeId in jeonju) continue
+                val item = RouteTimes(r.routeId, r.routeNo, r.routeType, emptyList(), r.startName, r.endName, loaded = false, estimated = true, cityCode = r.cityCode ?: d.stop.cityCode)
+                val t = estimateTimes(d, item, day)
+                d.plans.value += r.routeId to (t.minutes to !t.estimated)
+                left -= r.routeId
+            }
+        } finally {
+            d.plans.value += left.associateWith { emptyList<Int>() to false }
+            d.plansAsked -= left   // 못 받은 노선은 다음 새로고침 때 다시
+        }
     }
 
     private val timesComputing = HashSet<String>()
@@ -3012,10 +3044,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         var first = true
         var fails = 0
         var loads = 0
+        // 노선이 몇 개 안 되는 정류장은 노선 목록이 나오자마자 (지역 도착이 늦어도 다음 시각이 먼저 보이게)
+        var planJob: Job? = viewModelScope.launch {
+            val few = d.rows.first { it !is Load.Loading }.valueOrNull().orEmpty()
+            if (few.size <= 5) try { fillPlans(d) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
         while (true) {
             com.eunho.tagohub.core.AppState.awaitMapVisible()
             tracked { loadStopBoard(repo, d) }
             loads++
+            if (selected.value === d && planJob?.isActive != true) planJob = viewModelScope.launch {
+                try { fillPlans(d) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { /* 첫차·막차 글로 남음 */ }
+            }
             // 못 받았으면(처음부터 실패, 또는 이전 정보를 보여 주는 중) 15초 대신 2·4·6초 뒤 다시
             fails = if (d.rows.value is Load.Fail || d.note.value?.startsWith("새로고침에 실패") == true) fails + 1 else 0
             if (first) {

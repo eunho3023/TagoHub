@@ -533,3 +533,31 @@ test("전주 도착: 같은 버스가 같은 값이면 처음 본 때부터 이�
   assert.equal(holdClock(seen, "s|b1", 0, 20, t0 + 175000), 15);
   assert.equal(holdClock(seen, null, 1, 153, t0), 153);             // 버스 번호 없으면 그대로
 });
+
+test("TAGO 가 같은 버스를 두 줄로 주면 한 줄만 (전주 61, 앱 dropRepeated 와 같음, 2026-12-23)", async () => {
+  const { dropRepeated } = await import("../site/js/busdata.js");
+  const a = (prevStops, arrSeconds, routeId = "JUB305001119") => ({ routeId, routeNo: "61", prevStops, arrSeconds });
+  assert.equal(dropRepeated([a(4, 1203), a(4, 1203)]).length, 1);
+  assert.equal(dropRepeated([a(4, 1203), a(5, 1203), a(4, 1203, "JUB2")]).length, 3);
+  assert.equal(dropRepeated([a(null, null), a(null, null)]).length, 2);
+});
+
+test("전주: TAGO 로 대신하지 않고, 기점에 선 버스는 머리줄에도 출발 전으로 (앱과 같음, 2026-12-23)", async () => {
+  const { localOnly, officialHeadline } = await import("../site/js/busdata.js");
+  assert.ok(localOnly("JUB305100490") && !localOnly("GGB200000078"));
+  const a = { routeId: "JUB385", routeNo: "385", prevStops: 7, arrSeconds: 900, atStop: "전주대학교", departing: true, departInSec: 420 };
+  assert.equal(officialHeadline("안행교", [a], 120), "안행교까지 · 7정류장 전 · 13분 (기점에서 5분 후 출발)");
+  assert.equal(officialHeadline("안행교", [{ ...a, departInSec: null }], 0), "안행교까지 · 기점 출발 전 · 7정류장 전");
+});
+
+test("기점 정류장: '출발 대기' 대신 'N분 후 출발', 모르면 그대로, 둘째 버스는 그다음 출발 (앱과 같음, 2026-12-23)", async () => {
+  const { arrivalParts, officialHeadline, nextDeparture, kstSecond } = await import("../site/js/busdata.js");
+  const a = { routeId: "JUB385", routeNo: "385", prevStops: 0, arrSeconds: 420, waiting: true, departInSec: 420 };
+  assert.deepEqual(arrivalParts(a, 120), ["5분 후 출발"]);
+  assert.deepEqual(arrivalParts({ ...a, departInSec: null }, 120), ["출발 대기"]);
+  assert.equal(officialHeadline("전주대학교", [a], 120), "전주대학교 5분 후 출발");
+  assert.equal(officialHeadline("전주대학교", [{ ...a, departInSec: null }], 0), "전주대학교 출발 대기");
+  assert.equal(nextDeparture([605, 705], 600 * 60, 1), 6300);
+  assert.equal(nextDeparture([605], 600 * 60, 1), null);
+  assert.equal(kstSecond(Date.UTC(2026, 11, 23, 3, 0, 5)), 12 * 3600 + 5);
+});

@@ -73,6 +73,8 @@ data class BusArrival(
     val departing: Boolean = false,
     /** [departing] 버스의 다음 기점 출발까지 남은 초 (받은 때 기준, 노선 출발 시각표로). 모르면 null → "기점 출발 전" */
     val departInSec: Int? = null,
+    /** 전주시가 준 소요 시간 그대로(초). [arrSeconds] 는 처음 본 때부터 줄여 세는 값이라, 기점에서 기다리는 버스는 이것에 출발까지 남은 초를 더함 */
+    val rideSec: Int? = null,
 )
 
 data class RouteStop(
