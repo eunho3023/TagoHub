@@ -61,6 +61,8 @@ function D1List {
 function FindLog($list) { return $list | Where-Object { $_.name -eq 'tagohub-log' } | Select-Object -First 1 }
 $d1Why = ''
 $dbs = D1List
+# npx 가 wrangler 를 받다가 한 번 실패하는 일이 있어 (npm ENOENT, 2026-12-23) 한 번 더. 토큰이 거절된 것이면 되풀이하지 않음
+if ($null -eq $dbs -and $d1Why -notmatch '9106|9109|10000|10502|10429') { Start-Sleep -Seconds 3; $dbs = D1List }
 $db = $null
 if ($null -ne $dbs) {
     $db = FindLog $dbs
@@ -75,7 +77,7 @@ if ($null -ne $dbs) {
 if ($db -and $db.uuid) {
     Write-Host '  데이터베이스 있음'
 } else {
-    Write-Host '  데이터베이스를 만들지 못했어요. 지난 운행 기록 모으기만 빼고 서버는 그대로 올려요. 이유:'
+    Write-Host '  데이터베이스를 확인하지 못해 배포를 멈췄어요. 이유:'
     # wrangler 메시지에서 오류 줄만 (키·토큰은 들어 있지 않음)
     ($d1Why -split "`n" | Where-Object { $_ -match 'ERROR|error|Authentication|permission|code:|10000|7403' } | Select-Object -First 6) | ForEach-Object { Write-Host "    $_" }
     Write-Host '  "Authentication error" 나 권한 이야기가 나오면: API 토큰에 Account - D1 - Edit 권한을 더한 뒤 다시 실행'
@@ -86,6 +88,9 @@ if ($db -and $db.uuid) {
         Write-Host '  API 토큰이 맞지 않아요 (Cloudflare 가 거절). 저장해 둔 토큰은 지웠어요. 다시 실행해서 새 토큰을 붙여 넣어 주세요. 아무것도 올리지 않았어요.' -ForegroundColor Red
         exit 1
     }
+    # 데이터베이스 없이 올리면 로그인·중계 주소·상태 확인이 모두 끊김 (2026-12-23 에 그렇게 올라가 /w/health 가 503)
+    Write-Host '  아무것도 올리지 않았어요. 사이트는 그대로예요. 잠시 뒤 다시 실행해 주세요.' -ForegroundColor Red
+    exit 1
 }
 # 처음 붙여 넣은 토큰이 Cloudflare 에서 통하면 저장 (이 Windows 계정으로만 풀림)
 if (-not $tokenSaved -and $null -ne $dbs) {
