@@ -544,6 +544,8 @@ export const MapView = {
   relayout() { impl?.relayout(); },
   view(lat, lng, z) { if (impl) impl.view(lat, lng, z); else pendingView = () => impl.view(lat, lng, z); },
   /** 지금 보는 지도 가운데 [위도, 경도] (지도가 아직 없으면 null) */
+  /** 지금 내 위치 [위도, 경도] (꺼져 있거나 아직 못 받았으면 null) */
+  me() { return myPos ? [myPos[0], myPos[1]] : null; },
   center() { try { return impl?.center?.() || null; } catch (_) { return null; } },
   fit(pts) { if (impl) impl.fit(pts); else pendingView = () => impl.fit(pts); },
   // 그리기는 다음 화면 갱신 때 한 번만 (자료가 잇달아 오면 마지막 것만 그림: 정류장·소통 속도·자전거·주차장·편의시설이 따로 옴)

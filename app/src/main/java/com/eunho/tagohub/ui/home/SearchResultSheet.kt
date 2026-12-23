@@ -54,7 +54,7 @@ private fun meterText(m: Int?): String? = m?.let { if (it >= 1000) "%.1fkm".form
 
 /**
  * 검색 결과 보기 (카카오맵·네이버 지도처럼, 웹 홈 검색과 같음): 지도 아래 칸에 장소·노선·정류장 탭.
- * 지도 가운데(검색한 때)에서 가까운 순, 거리 표시. 장소 탭은 「현 지도에서 다시 찾기」. 지도에는 고른 탭의 핀
+ * 내 위치(다른 도시를 보고 있으면 지도 가운데)에서 가까운 순, 거리는 내 위치에서. 장소 탭은 「현 지도에서 다시 찾기」. 지도에는 고른 탭의 핀
  */
 @Composable
 fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
@@ -118,7 +118,8 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (tab == 0 && com.eunho.tagohub.ui.common.isBigText()) "가까운 순" else "지도 가운데에서 가까운 순", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (tab == 0 && com.eunho.tagohub.ui.common.isBigText()) "가까운 순" else if (v.mine) "내 위치에서 가까운 순"
+                    else "지도 가운데에서 가까운 순" + if (vm.knowsMe) " · 거리는 내 위치에서" else "", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (tab == 0) TextButton(onClick = { vm.searchHere() }) {
                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))

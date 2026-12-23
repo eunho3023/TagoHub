@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rough, roughRange, cellSpots, sortPlaces, cellStores, meters } from "../site/js/rough.js";
+import { rough, roughRange, cellSpots, sortPlaces, cellStores, meters, baseSpot } from "../site/js/rough.js";
 import { pubRequest } from "../src/pubgeo.js";
 
 test("보내는 자리는 약 1km 칸: 같은 칸이면 어디서 물어도 같은 값", () => {
@@ -10,6 +10,16 @@ test("보내는 자리는 약 1km 칸: 같은 칸이면 어디서 물어도 같�
   assert.equal(rough({ lat: NaN, lng: 1 }), null);
   assert.deepEqual(roughRange({ lat: 35.82412, lng: 127.14788 }, "1.5"), { lat: 35.824, lng: 127.148, r: "1.6" });
   assert.equal(roughRange({ lat: 35, lng: 127 }, "20.0").r, "20.0");
+});
+
+test("가까운 순의 기준: 내가 보이는 지도 안이거나 20km 안이면 내 위치, 다른 도시를 보면 지도 가운데", () => {
+  const me = [36.3504, 127.3845], wide = { s: 33, w: 124, n: 39, e: 131 };
+  assert.deepEqual(baseSpot(me, [36.0, 127.4], wide), { lat: 36.3504, lng: 127.3845, mine: true });   // 전국을 보는 중
+  assert.equal(baseSpot(me, [36.33, 127.43], { s: 36.32, w: 127.42, n: 36.34, e: 127.44 }).mine, true);   // 같은 도시
+  assert.deepEqual(baseSpot(me, [35.82, 127.15], { s: 35.8, w: 127.1, n: 35.9, e: 127.2 }), { lat: 35.82, lng: 127.15, mine: false });
+  assert.equal(baseSpot(null, [35.82, 127.15], wide).mine, false);
+  assert.equal(baseSpot(me, null, null).mine, true);
+  assert.equal(baseSpot(null, null, null), null);
 });
 
 test("장소를 정확한 자리에서 다시 줄 세움: 꼭 맞는 이름, 가까운 곳, 먼 곳", () => {

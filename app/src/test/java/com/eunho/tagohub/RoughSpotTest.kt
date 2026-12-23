@@ -23,6 +23,19 @@ class RoughSpotTest {
     }
 
     @Test
+    fun baseForOrder() {
+        val me = LatLng(36.3504, 127.3845)
+        val wide = doubleArrayOf(33.0, 124.0, 39.0, 131.0)
+        // 전국을 보고 있어도 내가 지도 안이면 내 위치
+        assertEquals(RoughSpot.Base(36.3504, 127.3845, true), RoughSpot.base(me, LatLng(36.0, 127.4), wide))
+        assertEquals(true, RoughSpot.base(me, LatLng(36.33, 127.43), doubleArrayOf(36.32, 127.42, 36.34, 127.44))?.mine)
+        // 다른 도시를 보고 있으면 지도 가운데
+        assertEquals(RoughSpot.Base(35.82, 127.15, false), RoughSpot.base(me, LatLng(35.82, 127.15), doubleArrayOf(35.8, 127.1, 35.9, 127.2)))
+        assertEquals(false, RoughSpot.base(null, LatLng(35.82, 127.15), wide)?.mine)
+        assertEquals(null, RoughSpot.base(null, null, null))
+    }
+
+    @Test
     fun sorts() {
         val l = listOf(Place2("하이마트 군산점", null, 35.97, 126.7), Place2("롯데하이마트 나", null, 35.83, 127.15),
             Place2("롯데하이마트 가", null, 35.8242, 127.148), Place2("하이마트", null, 37.5, 127.0))
