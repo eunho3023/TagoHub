@@ -22,6 +22,15 @@ class AssetFilesTest {
     }
 
     @Test
+    fun restAreasMissingFromTheExpresswayApiAreFilledIn() {
+        val rows = ExMapLayers.parsePlaces(asset("ex_places.json"), ExMapLayers.REST).associateBy { it["unitName"] }
+        assertTrue(rows["춘향(순천)휴게소"]!!["yValue"]!!.startsWith("35.33"))
+        assertTrue(rows["춘향(완주)휴게소"]!!["stdRestCd"] == "000595")
+        assertTrue(rows["홍천(양양)휴게소"]!!["yValue"]!!.startsWith("37.75"))   // 예전엔 김해 자리
+        assertTrue("부안하쉼터" !in rows)
+    }
+
+    @Test
     fun airRoutesAndUlsanCrossroadsParse() {
         val air = AirRoutes.parse(asset("air_routes.json"))
         assertTrue(air.size > 300)

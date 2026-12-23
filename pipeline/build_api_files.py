@@ -206,6 +206,28 @@ def write(name, data, n, least):
 
 
 OUT_DIR = ASSETS
+REST_EXTRA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rest_extra.tsv")
+
+
+def fix_rest(rows, path=REST_EXTRA):
+    """도로공사 휴게소 위치에 빠진 곳(춘향 등)을 보태고, 좌표가 틀린 곳을 고치고, 없어진 쉼터를 뺌 (rest_extra.tsv, 2026-12-24)"""
+    out = {r["stdRestCd"]: dict(r) for r in rows}
+    for line in open(path, encoding="utf-8"):
+        if line.startswith("#") or not line.strip():
+            continue
+        cd, name, route, lat, lng = line.rstrip("\r\n").split("\t")
+        old = out.get(cd)
+        if lat == "-":
+            out.pop(cd, None)
+        elif old and name in (old.get("unitName") or "") and old.get("xValue") and not (cd in WRONG_REST):
+            continue   # 도로공사가 좌표를 주기 시작하면 그것을 씀
+        else:
+            out[cd] = {**(old or {"stdRestCd": cd, "unitCode": "", "serviceAreaCode": "", "routeNo": ""}), "unitName": name, "routeName": route, "xValue": lng, "yValue": lat}
+    return list(out.values())
+
+
+# 도로공사 좌표가 다른 휴게소 자리로 되어 있는 곳: 우리 좌표를 씀
+WRONG_REST = {"000509", "000510", "000499", "000500"}
 
 
 def main():
@@ -215,7 +237,7 @@ def main():
         os.makedirs(OUT_DIR, exist_ok=True)
     ex = key("EX_API_KEY", need=False)   # 데이터 갱신 러너에 도로공사 키가 없으면 휴게소 파일만 건너뜀 (앱 안 파일 그대로)
     if ex:
-        places = {"ex_rest": ex_all(ex, "/openapi/locationinfo/locationinfoRest"),
+        places = {"ex_rest": fix_rest(ex_all(ex, "/openapi/locationinfo/locationinfoRest")),
                   "ex_toll": ex_all(ex, "/openapi/locationinfo/locationinfoUnit"),
                   "ex_ic": ex_all(ex, "/openapi/locationinfo/locationinfoIc")}
         write("ex_places.json", places, min(len(v) for v in places.values()), 50)
