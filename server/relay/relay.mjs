@@ -41,6 +41,9 @@ const UPSTREAM_TIMEOUT_MS = 12000;
 // 공공데이터포털이 요청을 절반쯤 7~20초 붙잡다 HTTP_ERROR 로 끝냄 (2026-11-24 잰 것: 국내에서 바로 물어도 도착·위치·정류소·노선 모두,
 // 되는 요청은 0.1~0.8초). 그래서 1.2초 안에 답이 없으면 같은 요청을 하나 더(최대 3개) 보내고 먼저 온 좋은 답을 씀
 export const HEDGE_MS = 1200, HEDGE_TRIES = 3;
+// 도착 정보는 첫 요청 셋 중 둘이 매달려 늘 1.2초를 기다렸다 다시 물었음 (되는 답은 가운데 값 0.33초). 화면에서 바로 기다리는 자료라 더 일찍 (2026-12-23)
+export const HEDGE_ARVL_MS = 600;
+const hedgeFor = (u) => (/\/ArvlInfoInqireService\//.test(u) ? HEDGE_ARVL_MS : HEDGE_MS);
 const FLAKY = /HTTP_ERROR|SERVICETIMEOUT_ERROR|SERVICE_TIMEOUT/;
 const BEAT_MS = 5 * 60 * 1000;
 // 터널 스스로 확인: 1분마다 바깥 주소로 /health 를 물어 2번 잇달아 안 되면 cloudflared 를 다시 띄움 (새 주소로 다시 알림).
@@ -106,7 +109,7 @@ export function flaky(status, body) {
  * 먼저 온 좋은 답을 쓰고 나머지는 끊음. 모두 탈 난 답이면 마지막 답, 답이 하나도 없으면 마지막 오류(시간 넘김은 TimeoutError).
  * 돌려주는 것: {status, type, body, tries}
  */
-export function askUpstream(target, headers, fetcher = fetch, { hedgeMs = HEDGE_MS, tries = HEDGE_TRIES, totalMs = UPSTREAM_TIMEOUT_MS } = {}) {
+export function askUpstream(target, headers, fetcher = fetch, { hedgeMs = hedgeFor(target), tries = HEDGE_TRIES, totalMs = UPSTREAM_TIMEOUT_MS } = {}) {
   if (new URL(target).hostname !== "apis.data.go.kr") tries = 1;
   return new Promise((resolve, reject) => {
     const ctrls = [];

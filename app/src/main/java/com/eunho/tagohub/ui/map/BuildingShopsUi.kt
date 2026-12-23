@@ -1,5 +1,6 @@
 package com.eunho.tagohub.ui.map
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -75,6 +76,52 @@ fun PlaceRestArea(lat: Double, lng: Double, name: String) {
                     Text(v, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                 }
             }
+        }
+    }
+}
+
+/** 처음 보이는 지번 수 (넘으면 「N개 더 보기」) */
+private const val LOTS_SHOWN = 15
+
+/** 장소 카드: 지번이 여러 개인 주소의 건물 이름과 지번을 한 줄씩, 끝에 우편번호 (2026-12-23 사용자 사진처럼, 웹 app.js .lots) */
+@Composable
+fun PlaceLots(building: String?, lots: List<String>, zip: String?) {
+    var all by remember(lots) { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    @Composable fun line(tag: String, v: String) = Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(tag, Modifier.border(1.dp, cs.outlineVariant).padding(horizontal = 4.dp), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        Text(v, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+    }
+    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(3.dp)) {
+        building?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+        (if (all) lots else lots.take(LOTS_SHOWN)).forEach { line("지번", it) }
+        if (!all && lots.size > LOTS_SHOWN) Text(
+            "지번 ${lots.size - LOTS_SHOWN}개 더 보기", Modifier.clickable { all = true }.padding(vertical = 6.dp),
+            style = MaterialTheme.typography.labelLarge, color = cs.primary,
+        )
+        zip?.let { line("우", it) }
+    }
+}
+
+/** 장소 카드: 고른 곳이 역이면 「기차 시간표」(출발에 그 역)와 지하철 노선 단추 (2026-12-23 사용자) */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun PlaceStations(vm: MapViewModel, p: MapViewModel.PickedPlace) {
+    val s by produceState<MapViewModel.NearStations?>(null, p) { value = vm.stationsAt(p) }
+    val near = s ?: return
+    @Composable fun label(t: String) = Text(t, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    @Composable fun row(content: @Composable () -> Unit) = androidx.compose.foundation.layout.FlowRow(
+        Modifier.padding(top = 6.dp, end = 10.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically,
+    ) { content() }
+    // 이름이 역이면 아래에 「기차 출발」「기차 도착」이 이미 있음
+    near.train?.takeIf { p.kind != com.eunho.tagohub.ui.ModeJump.Kind.Train }?.let { t ->
+        row { label("기차역 · $t"); com.eunho.tagohub.ui.common.PillChip("기차 시간표", false, { vm.openPickedTrain(t) }) }
+    }
+    near.subways.forEach { (g, m) ->
+        row {
+            label("지하철역 · ${g.name}" + if (m >= 15) " ${m.toInt()}m" else "")
+            g.displayLines.forEach { l -> com.eunho.tagohub.ui.common.PillChip(l, false, { vm.openPickedSubway(g, l) }, textColor = com.eunho.tagohub.ui.theme.subwayLineColor(l)) }
         }
     }
 }

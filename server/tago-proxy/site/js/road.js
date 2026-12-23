@@ -21,7 +21,7 @@ async function allRows(path) {
 const inKr = (la, lo) => la >= 30 && la <= 40 && lo >= 123 && lo <= 133;
 export async function incidents() {
   const seen = new Set();
-  return (await allRows("burstInfo/realTimeSms")).filter((r) => r.accType !== "이벤트/홍보").map((r) => {
+  return (await allRows("burstInfo/realTimeSms")).filter((r) => r.accType !== "이벤트/홍보" && !/종료|완료|해제/.test(r.accProcessNM || "")).map((r) => {
     const text = (r.smsText || "").replace(/\*/g, "").trim(), la = parseFloat(r.latitude), lo = parseFloat(r.altitude);
     const ok = inKr(la, lo);
     return { id: [r.nosunNM, r.seriesNM, r.accDate, r.accHour, text.slice(0, 20)].join("|"), kind: r.accType || "돌발", road: r.roadNM, text, place: r.accPointNM,

@@ -108,15 +108,77 @@ export function advanceTrain(line, t, sec) {
   return { ...t, lat: xy[0], lng: xy[1], f };
 }
 
+/** 역 사이 길이 (m) */
+function edgeMeters(line, a, b) {
+  const pts = edgePath(line, a, b);
+  let len = 0;
+  for (let k = 1; k < pts.length; k++) len += Math.hypot((pts[k][0] - pts[k - 1][0]) * 110540, (pts[k][1] - pts[k - 1][1]) * 111320 * Math.cos((pts[k][0] * Math.PI) / 180));
+  return Math.max(1, len);
+}
+/** 따라잡을 때 가장 빠르게 (m/초, 약 110km/h), 이보다 뒤처졌으면 [FOLLOW_SEC] 초에 걸쳐 따라감, 역 몇 개까지 이어 볼지, 이보다 멀면 그냥 새 자리로 */
+const FOLLOW_MPS = 30, FOLLOW_SEC = 15, FOLLOW_HOPS = 4, FOLLOW_MAX_M = 6000, FOLLOW_GAP_SEC = 20;
 /**
- * 새로 받은 열차 [t] 가 지난번 그린 자리 [shown](advanceTrain 결과)와 같은 역 사이인데 더 뒤면 지난번 자리부터 (뒤로 튀지 않게).
- * 서울 API 는 'A 출발'과 '다음 역 B 전역 출발'을 둘 다 A→B 30% 로 주어서, 앞으로 그려 둔 점이 다시 받을 때 뒤로 돌아가곤 함
+ * 그린 자리 [shown] 에서 지금 있어야 할 자리 [t](advanceTrain 결과)로 [sec] 초 동안 선로를 따라 앞으로만 옮긴 자리 (2026-12-23 사용자
+ * "사라졌다가 흔들렸다가 빨리갔다가"). 서울 API 는 역 단위 상태만 줘서 받을 때마다 자리가 앞뒤로 튀었음:
+ * 앞이면 뒤처진 거리만큼 조금 빠르게 따라가고, 뒤면 그 자리에서 기다림. 이어지지 않거나 너무 멀거나 오래 못 봤으면 새 자리 그대로
  */
-export function carryOver(shown, t) {
-  if (!shown || !shown.seg || !t || !t.seg || shown.no !== t.no) return t;
-  const [a, b] = shown.seg;
-  if (t.seg[0] !== a || t.seg[1] !== b || !(shown.f > t.seg[2])) return t;
-  return { ...t, seg: [a, b, shown.f] };
+export function followTrack(line, adj, shown, t, sec) {
+  if (!shown || !shown.pos || !t || shown.no !== t.no || !(sec >= 0) || sec > FOLLOW_GAP_SEC) return withPos(t);
+  const want = withPos(t), put = (a, b, f) => {
+    const xy = alongPath(edgePath(line, a, b), f);
+    return { ...t, lat: xy[0], lng: xy[1], pos: [a, b, f], way: [[line.stations[a][1], line.stations[a][2]], [line.stations[b][1], line.stations[b][2]]] };
+  };
+  let [a, b, f] = shown.pos;
+  const [ta, tb, tf] = want.pos;
+  if (a === b && ta === tb && a === ta) return want;
+  // 이미 역에 닿았는데 새 자리가 그 역 바로 앞이면 역에서 기다림 (뒤로 튀지 않게)
+  if (a === b && ta !== tb && tb === a) return { ...t, lat: line.stations[a][1], lng: line.stations[a][2], pos: [a, a, 0] };
+  // 역에 서 있던 열차: 가는 쪽 첫 역 사이의 처음으로
+  if (a === b) {
+    const way = ta === a ? [a, tb] : chain(adj, a, ta === tb ? ta : tb);
+    if (!way || way.length < 2) return want;
+    [a, b, f] = [way[0], way[1], 0];
+  }
+  // 반대쪽을 보고 있었으면 (끝 역에서 되돌아감) 같은 자리에서 돌려세움
+  if (ta !== tb && a === tb && b === ta) [a, b, f] = [b, a, 1 - f];
+  // 그린 자리 → 있어야 할 자리: 지나는 역 차례와 거리
+  let nodes = [a, b], gap;
+  if (ta === a && (tb === b || tb === a)) gap = ((tb === a ? 0 : tf) - f) * edgeMeters(line, a, b);
+  else {
+    const rest = ta === b ? [b] : chain(adj, b, ta);
+    if (!rest || rest.length > FOLLOW_HOPS) return want;
+    if (rest[1] === a) gap = -1;          // 있어야 할 자리가 뒤쪽
+    else {
+      nodes = [a, ...rest, ...(tb !== ta ? [tb] : [])];
+      gap = (1 - f) * edgeMeters(line, a, b);
+      for (let i = 1; i + 1 < nodes.length; i++) gap += edgeMeters(line, nodes[i], nodes[i + 1]) * (tb !== ta && i + 2 === nodes.length ? tf : 1);
+    }
+  }
+  if (gap > FOLLOW_MAX_M) return want;
+  let go = gap <= 0 ? 0 : Math.min(gap, Math.min(FOLLOW_MPS, Math.max(TRAIN_MPS, gap / FOLLOW_SEC)) * sec);
+  if (gap > 0 && go >= gap - 1) return want;
+  for (let i = 0; i + 1 < nodes.length; i++) {
+    const len = edgeMeters(line, nodes[i], nodes[i + 1]), left = (1 - f) * len;
+    if (go <= left || i + 2 === nodes.length) return put(nodes[i], nodes[i + 1], Math.min(1, f + go / len));
+    go -= left; f = 0;
+  }
+  return want;
+}
+/**
+ * 받은 행 모두 → 지도 위 열차. 서울 API 는 같은 열차를 옛 기록과 새 기록으로 두 번 줄 때가 있어(1호선 67대 중 6대) 열차번호마다 가장 새것 하나만:
+ * 둘 다 그리면 한 열차가 두 자리를 오가며 깜박였음 (2026-12-23)
+ */
+export function placeTrains(line, adj, rows) {
+  const last = new Map();
+  for (const r of rows || []) { const p = last.get(r.trainNo); if (!p || String(r.recptnDt || "") >= String(p.recptnDt || "")) last.set(r.trainNo, r); }
+  return [...last.values()].map((r) => placeTrain(line, adj, r)).filter(Boolean);
+}
+/** 받은 열차의 선로 위 자리 pos = [앞 역, 뒤 역, 비율] (역에 있으면 두 역이 같음) */
+const withPos = (t) => (t ? { ...t, pos: t.seg ? [t.seg[0], t.seg[1], t.f ?? t.seg[2]] : [t.at, t.at, 0] } : t);
+/** 역 [from] → [to] 가장 적은 역 차례 (못 가면 null) */
+function chain(adj, from, to) {
+  const out = routeAhead(adj, from, to);
+  return out[out.length - 1] === to ? out : null;
 }
 
 /**

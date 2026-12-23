@@ -185,8 +185,8 @@ object SeoulTopis {
                     )
                 }
             }
-            ACC -> parseAcc(get("acc") ?: throw java.io.IOException("서울 돌발정보를 받지 못했어요")).filter { it.lat in s..n && it.lng in w..e }.map { a ->
-                val when_ = listOfNotNull(a.from?.let { "$it 부터" }, a.to?.let { "$it 까지" }).joinToString(" ")
+            ACC -> parseAcc(get("acc") ?: throw java.io.IOException("서울 돌발정보를 받지 못했어요")).filter { it.lat in s..n && it.lng in w..e && EventTime.on(it.type, it.from, it.to) }.map { a ->
+                val when_ = EventTime.period(a.from, a.to).orEmpty()
                 ItsRoadFeature("$ACC:${a.id}", ACC, accName(a), listOf(a.info.replace(Regex("\\n+"), " "), when_).filter { it.isNotBlank() }.joinToString("\n"), a.lat, a.lng)
             }
             else -> emptyList()

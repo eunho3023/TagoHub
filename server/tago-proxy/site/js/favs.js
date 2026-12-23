@@ -5,12 +5,13 @@ import { go } from "./nav.js";
 import { Favorites, FavOrder } from "./store.js";
 import * as Account from "./account.js";
 import * as Sync from "./sync.js";
+import { policyOn } from "./newpolicy.js";
 import { agoText } from "./databadge.js";
 
 /** 연동 상태 한 줄 {on, title, text} (설정 화면과 같은 뜻) */
 export function syncState(now = Date.now()) {
   if (!Account.current()) return { on: false, title: "연동 안 함", text: "이 브라우저에만 저장돼요. 로그인하면 폰 앱과 같게 맞출 수 있어요" };
-  if (!Sync.enabled()) return { on: false, title: "연동 꺼짐", text: "이 브라우저에만 저장돼요. 설정에서 켤 수 있어요" };
+  if (!Sync.enabled()) return { on: false, title: "연동 꺼짐", text: "이 브라우저에만 저장돼요. 설정에서 켤 수 있어요" + (policyOn(now) ? "" : ". 12월 31일부터는 로그인하면 저절로 연동돼요") };
   const s = Sync.status, last = Sync.lastAt(), when = last ? `마지막 연동 ${agoText(last, now)}` : "아직 맞춘 적이 없어요";
   if (s.error) return { on: true, bad: true, title: "연동하지 못했어요", text: `${s.error} · ${when}` };
   if (s.busy) return { on: true, title: "연동 중", text: when };

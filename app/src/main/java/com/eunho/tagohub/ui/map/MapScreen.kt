@@ -624,7 +624,7 @@ fun MapScreen(
     }
     selectedItsRoadFeature?.takeIf { it.layer != com.eunho.tagohub.data.ExMapLayers.REST && it.layer != com.eunho.tagohub.data.BuildingShops.LAYER }?.let { feature ->
         val lines = feature.details.lines().filter { it.isNotBlank() }
-        val period = lines.filter { Regex("""\d{4}-\d{2}-\d{2}""").containsMatchIn(it) }
+        val period = lines.filter { Regex("""\d{4}[-.]\d{2}[-.]\d{2}""").containsMatchIn(it) }
         MapInfoDialog(
             title = feature.title,
             body = (lines - period.toSet()).joinToString("\n").ifBlank { "ITS에서 제공한 도로 정보입니다." },
@@ -642,7 +642,7 @@ fun MapScreen(
         MapInfoDialog(
             title = i.title,
             body = i.address.orEmpty(),
-            period = listOfNotNull(i.startDate, i.endDate),
+            period = listOfNotNull(com.eunho.tagohub.data.EventTime.period(i.startDate, i.endDate)),
             source = "UTIC 제공",
             onDismiss = vm::dismissUticIncident,
         )
@@ -1163,6 +1163,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                     p.sub?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     // 도로명 · (지번) … · (우) … (지도에서 누른 곳)
                     p.detail?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (p.lots.isNotEmpty()) PlaceLots(p.building, p.lots, p.zip)
                     val extra = listOfNotNull(p.category, p.phone).joinToString(" · ")
                     if (extra.isNotEmpty()) Text(extra, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val uri = androidx.compose.ui.platform.LocalUriHandler.current
@@ -1187,7 +1188,9 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
             }
             // 휴게소면 주유 가격·편의시설·메뉴
             PlaceRestArea(p.lat, p.lng, p.name)
-            // 둘레 전동휠체어 충전기·자동차 정비소 (층 대신 카드에)
+            // 고른 곳이 역이면 기차 시간표·지하철 노선 단추
+            PlaceStations(vm, p)
+            // 둘레 전동휠체어 충전기·자동차 정비소·졸음쉼터·교통약자 이동지원센터·환승센터
             PlaceNearAmenity(p.lat, p.lng)
             // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
             PlaceBuildingShops(p.lat, p.lng)
@@ -2828,6 +2831,7 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
             Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             onSearch = { t.search(q) },
         )
+        if (q.isNotBlank()) com.eunho.tagohub.ui.home.SearchBasePicker { t.search(q) }
         LazyColumn(Modifier.weight(1f)) {
             if (field == PlanField.Origin) {
                 item {

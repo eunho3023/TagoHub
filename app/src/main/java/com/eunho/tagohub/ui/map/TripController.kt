@@ -442,10 +442,12 @@ class TripController(
                 results.value = Load.Fail("장소 검색 서버 주소가 설정되지 않았어요.")
                 return@launch
             }
-            // 서버에는 지도 가운데만 (약 1km 로 뭉뚱그려), 내 위치는 받은 뒤 줄 세우기에만 씀
+            // 서버에는 약 1km 로 뭉뚱그린 자리만, 정확한 자리는 받은 뒤 줄 세우기에만 씀. 기준은 「내 위치 중심」/「지도 중심」에서 고른 쪽
             val view = center()
-            val here = me()?.takeIf { view == null || com.eunho.tagohub.core.Geo.meters(it.lat, it.lng, view.lat, view.lng) < 20_000 } ?: view
-            val response = tracked { PlaceSearch.searchResult(k, view).map { com.eunho.tagohub.data.RoughSpot.sortPlaces(it, k, here) } }
+            val base = com.eunho.tagohub.data.RoughSpot.base(me(), view, com.eunho.tagohub.data.SearchBase.map.value)
+            val here = base?.let { LatLng(it.lat, it.lng) }
+            val ask = com.eunho.tagohub.data.SearchBase.ask(base, view)
+            val response = tracked { PlaceSearch.searchResult(k, ask).map { com.eunho.tagohub.data.RoughSpot.sortPlaces(it, k, here) } }
             results.value = response.fold(
                 onSuccess = { places -> Load.Ok(places.map { PlanPoint(it.name, it.address, it.lat, it.lng) }) },
                 onFailure = { Load.Fail("장소 검색 실패: ${it.message ?: "네트워크 오류"}") },

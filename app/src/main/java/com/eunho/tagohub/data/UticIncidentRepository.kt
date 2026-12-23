@@ -93,11 +93,14 @@ class UticIncidentRepository(
 ) {
     suspend fun incidents(): List<UticIncident> {
         // 집 PC 가 받아 둔 저장본이 있으면 그것 (공공 API 를 직접 부르지 않음)
-        OverlaySnapshot.get("ov_utic_incidents.xml") { UticIncidentParser.parse(it) }?.let { return it }
+        OverlaySnapshot.get("ov_utic_incidents.xml") { UticIncidentParser.parse(it) }?.let { return it.filter(::now) }
         if (key.isBlank()) throw IOException(com.eunho.tagohub.core.DevMode.msg("local.properties에 UTIC_API_KEY를 설정하세요."))
         val request = Request.Builder().url(UticFeeds.incidents.url(key)).build()
-        return UticHttp.get(request).let(UticIncidentParser::parse)
+        return UticHttp.get(request).let(UticIncidentParser::parse).filter(::now)
     }
+
+    /** 끝난 것은 뺌 ([EventTime]) */
+    private fun now(i: UticIncident) = EventTime.on(i.title, i.startDate, i.endDate)
 }
 
 internal object UticHttp {

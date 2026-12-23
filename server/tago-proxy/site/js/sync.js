@@ -1,8 +1,9 @@
-// 즐겨찾기 연동 (2026-12-22): 로그인한 사람이 설정에서 직접 켰을 때만, 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 폰 앱과 같게 맞춤.
+// 즐겨찾기 연동 (2026-12-22): 로그인한 사람의 것만 (2026-12-31부터 저절로 켜지고 설정에서 끌 수 있음, 그 전에는 직접 켰을 때만), 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 폰 앱과 같게 맞춤.
 // 자료는 폰 앱이 쓰는 계정 문서(Firestore, 앱 CloudSync.kt)이고 서버 /w/auth/sync 가 로그인 쿠키로 대신 읽고 씀 (src/usersync.js).
 // 합치는 방법: 지난번 맞춘 모습(base)과 비교해 이 브라우저에서 더하고 뺀 것만 계정에 반영하고, 계정에서 바뀐 것은 이 브라우저에 반영.
 import { cachedText } from "./core.js";
 import * as Account from "./account.js";
+import { policyOn } from "./newpolicy.js";
 import { Favorites, Recent, HomeWork, onStored } from "./store.js";
 import { parseStations, pickSearchRow } from "./stations.js";
 import { merge, stationKeyer, decodeFavs, decodeRecent, FAV, REC } from "./syncmerge.js";
@@ -18,7 +19,9 @@ export function onChange(f) { listeners.add(f); return () => listeners.delete(f)
 const notify = () => listeners.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 
 /** 켜져 있는지 (켠 아이디로 로그인해 있을 때만) */
-export const enabled = () => { const s = read(), a = Account.current(); return !!(s && a && s.user === a.username); };
+export const enabled = () => { const s = read(), a = Account.current(); return !!(s && a && s.user === a.username && !s.off); };
+/** 로그인해 있고 직접 끈 적이 없으면 저절로 켬 (2026-12-23 사용자 "안 켜도 자동으로", 처리방침 시행일부터) */
+function auto() { const a = Account.current(); if (a && policyOn() && read()?.user !== a.username) { write({ user: a.username, base: null }); notify(); return true; } return false; }
 export const status = { busy: false, at: 0, error: "" };
 /** 마지막으로 맞춘 때 (화면을 닫았다 열어도 남음, 모르면 0) */
 export const lastAt = () => status.at || (enabled() && read()?.at) || 0;
@@ -122,14 +125,15 @@ async function work() {
 }
 
 /** 켜기: 이 브라우저의 것과 계정의 것을 합침 */
-export function enable() { const a = Account.current(); if (!a) return; if (read()?.user !== a.username) write({ user: a.username, base: null }); run(); }
+export function enable() { const a = Account.current(); if (!a) return; const s = read(); if (s?.user !== a.username || s.off) write({ user: a.username, base: null }); run(); }
 /** 끄기: 이 브라우저와 계정에 있는 것은 그대로 두고 더는 맞추지 않음 */
-export function disable() { write(null); status.at = 0; status.error = ""; notify(); }
+export function disable() { const a = Account.current(); write(a ? { user: a.username, off: true } : null); status.at = 0; status.error = ""; notify(); }
 
 let timer = null;
 /** 화면을 열 때 한 번 (app.js) */
 export function start() {
-  run();
+  auto(); run();
+  Account.onChange(() => { if (auto()) run(); });
   onStored(() => { if (applying || !enabled()) return; clearTimeout(timer); timer = setTimeout(run, 2000); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - status.at > 60000) run(); });
 }

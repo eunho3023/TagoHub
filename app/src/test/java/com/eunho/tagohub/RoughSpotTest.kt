@@ -25,14 +25,16 @@ class RoughSpotTest {
     @Test
     fun baseForOrder() {
         val me = LatLng(36.3504, 127.3845)
-        val wide = doubleArrayOf(33.0, 124.0, 39.0, 131.0)
-        // 전국을 보고 있어도 내가 지도 안이면 내 위치
-        assertEquals(RoughSpot.Base(36.3504, 127.3845, true), RoughSpot.base(me, LatLng(36.0, 127.4), wide))
-        assertEquals(true, RoughSpot.base(me, LatLng(36.33, 127.43), doubleArrayOf(36.32, 127.42, 36.34, 127.44))?.mine)
-        // 다른 도시를 보고 있으면 지도 가운데
-        assertEquals(RoughSpot.Base(35.82, 127.15, false), RoughSpot.base(me, LatLng(35.82, 127.15), doubleArrayOf(35.8, 127.1, 35.9, 127.2)))
-        assertEquals(false, RoughSpot.base(null, LatLng(35.82, 127.15), wide)?.mine)
-        assertEquals(null, RoughSpot.base(null, null, null))
+        val other = LatLng(35.82, 127.15)
+        assertEquals(RoughSpot.Base(36.3504, 127.3845, true), RoughSpot.base(me, other))            // 기본은 내 위치
+        assertEquals(RoughSpot.Base(35.82, 127.15, false), RoughSpot.base(me, other, map = true))
+        assertEquals(false, RoughSpot.base(null, other)?.mine)                                      // 내 위치를 모르면 지도 가운데
+        assertEquals(true, RoughSpot.base(me, null, map = true)?.mine)
+        // 새 처리방침 시행 전에는 지도 가운데만 보냄
+        val b = RoughSpot.base(me, other)
+        assertEquals(other, com.eunho.tagohub.data.SearchBase.ask(b, other, com.eunho.tagohub.data.SearchBase.POLICY_FROM_MS - 1))
+        assertEquals(me, com.eunho.tagohub.data.SearchBase.ask(b, other, com.eunho.tagohub.data.SearchBase.POLICY_FROM_MS))
+        assertEquals(null, RoughSpot.base(null, null))
     }
 
     @Test

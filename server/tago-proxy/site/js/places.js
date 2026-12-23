@@ -11,6 +11,7 @@ import { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwa
 import { findTransit, kstDaySec } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { rough, roughRange, sortPlaces } from "./rough.js";
+import { searchSpot, askSpot, baseHtml } from "./searchbase.js";
 import { parseStations } from "./stations.js";
 import { shape as routeShape, stopAt, arrivals, officialTimes, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote, longWait } from "./transitlive.js";
@@ -399,13 +400,13 @@ export function directionsScreen(root, p, ctx) {
     if (q.length < 2) { out.innerHTML = note("두 글자 이상 입력해 주세요"); return; }
     const my = ++seq;
     out.innerHTML = note("찾는 중...");
-    let other = dir.editing === "to" ? dir.from : dir.to;
-    // 다른 쪽이 내 위치면 GPS 대신 지도 가운데 근처에서
-    if (!other || other.name === MY_PLACE) { const c = MapView.center(); other = c ? { lat: c[0], lng: c[1] } : null; }
-    const r = await searchPlaces(q, other).catch(() => []);
+    // 내 위치나 지도 가운데 가운데 고른 쪽에서 가까운 순 (searchbase.js, 2026-12-23 사용자)
+    const got = await searchPlaces(q, askSpot()).catch(() => []);
     if (my !== seq || !alive) return;
-    out.innerHTML = !r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
-      ${pl.category ? `<small class="cat">${esc(pl.category)}</small>` : ""}<button class="mini" ${act((e, t) => { HomeWork.saveHome(pl); t.textContent = "집 ✓"; })}>집</button><button class="mini" ${act((e, t) => { HomeWork.saveWork(pl); t.textContent = "회사 ✓"; })}>회사</button><button class="mini" ${act((e, t) => { HomeWork.saveSchool(pl); t.textContent = "학교 ✓"; })}>학교</button></div>`).join("")}</div>` : note("찾는 장소가 없어요");
+    const r = sortPlaces(got, q, searchSpot());
+    r.failed = got.failed;
+    out.innerHTML = baseHtml(() => draw()) + (!r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
+      ${pl.category ? `<small class="cat">${esc(pl.category)}</small>` : ""}<button class="mini" ${act((e, t) => { HomeWork.saveHome(pl); t.textContent = "집 ✓"; })}>집</button><button class="mini" ${act((e, t) => { HomeWork.saveWork(pl); t.textContent = "회사 ✓"; })}>회사</button><button class="mini" ${act((e, t) => { HomeWork.saveSchool(pl); t.textContent = "학교 ✓"; })}>학교</button></div>`).join("")}</div>` : note("찾는 장소가 없어요"));
     // 영어 자판으로 친 한글이면 그 말로 찾게
     const ko = toKorean(q);
     if (ko) out.insertAdjacentHTML("afterbegin", `<div class="didyou">혹시 <button class="pillbtn" ${act(() => { dir.q = ko; draw(); })}>${esc(ko)}</button></div>`);

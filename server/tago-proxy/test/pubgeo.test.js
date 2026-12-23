@@ -67,7 +67,7 @@ test("요청 검사: 이상한 값은 null, 주유소는 500m 칸·반경으로 
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.5&lng=127&r=9000"), null);
   assert.equal(pubRequest("/w/pub/nope", ""), null);
   assert.equal(pubRequest("/w/pub/gas", "?lat=37.50312&lng=127.01088&r=2400").cacheKey, "gas?lat=37.505&lng=127.010&r=2500");
-  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where4?lat=37.5031&lng=127.0109");
+  assert.equal(pubRequest("/w/pub/where", "?lat=37.503123&lng=127.010881").cacheKey, "where5?lat=37.5031&lng=127.0109");
 });
 
 function fakeFetch(routes) {
@@ -283,12 +283,12 @@ test("/w/pub/where?quick=1: 주소만 바로 (브이월드 한 번), 저장 열�
   const asked = [];
   const get = async (u) => { asked.push(u); return u.includes("/address?") ? body : vw([SCHOOL]); };
   const job = pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137&quick=1");
-  assert.equal(job.cacheKey, "where4q?lat=35.8149&lng=127.1514");
+  assert.equal(job.cacheKey, "where5q?lat=35.8149&lng=127.1514");
   const w = await job.run({ VWORLD_KEY: "k" }, get);
   assert.equal(w.parcel, P);
   assert.equal(w.zip, "55041");
   assert.equal(asked.length, 1);
-  assert.equal(pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137").cacheKey, "where4?lat=35.8149&lng=127.1514");
+  assert.equal(pubRequest("/w/pub/where", "?lat=35.81491&lng=127.15137").cacheKey, "where5?lat=35.8149&lng=127.1514");
 });
 
 test("/w/pub/where: 우편번호, 건물 옆 마당(지번만)이면 그 땅 대표 지점으로 도로명", async () => {

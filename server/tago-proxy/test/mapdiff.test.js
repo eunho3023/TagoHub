@@ -63,11 +63,14 @@ test("움직이는 점: id 가 같으면 자리만 옮겨 같은 그림을 씀 (
   assert.equal(made, 1);
   assert.equal([...cur.values()][0], first);
   assert.deepEqual(first.at, [36.34, 127.43]);
-  // 진행 방향 각도만 바뀌면 그대로 옮김 (화살표는 map.js 가 돌림), 모양(이름표)이 바뀌면 새로
+  // 진행 방향 각도만 바뀌면 그대로 옮김 (화살표는 map.js 가 돌림), 열차는 이름표도 map.js 가 바꿈 (깜박이지 않게), 다른 점은 이름표가 바뀌면 새로
   cur = reconcile(cur, [{ ...t, lat: 36.35, dir: 200 }], dotKeys(), make, () => {}, move);
   assert.equal(made, 1);
   cur = reconcile(cur, [{ ...t, lat: 36.35, label: "KTX 274" }], dotKeys(), make, () => {}, move);
-  assert.equal(made, 2);
+  assert.equal(made, 1);
+  cur = reconcile(cur, [{ ...t, id: "x", label: "가" }], dotKeys(), make, () => {}, move);
+  cur = reconcile(cur, [{ ...t, id: "x", label: "나" }], dotKeys(), make, () => {}, move);
+  assert.equal(made, 3);
   // id 가 없는 점·같은 id 가 두 번이면 위치까지 열쇠로 (서로 다른 점이 하나로 합쳐지지 않게)
   const a = { lat: 37.5, lng: 127, color: "#0f0", ring: "#fff", r: 5 };
   cur = reconcile(cur, [a, { ...a, lat: 37.6 }, { ...t, id: "x" }, { ...t, id: "x", lat: 1 }], dotKeys(), make, () => {}, move);

@@ -1,0 +1,37 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { stationsAt, namesStation } from "../site/js/placestations.js";
+import { eventOn, eventWhen, eventMs } from "../site/js/eventtime.js";
+import { lotsKey, lotList, pubRequest } from "../src/pubgeo.js";
+
+test("고른 곳이 역이면 그 역: 가까우면 이름이 달라도, 조금 멀면 이름이 그 역일 때만", () => {
+  const list = [{ name: "전주", lat: 35.8498, lng: 127.1617 }, { name: "강남", lat: 37.4979, lng: 127.0276 }];
+  assert.deepEqual(stationsAt(list, 35.8498, 127.1630, "덕진구 우아동3가 747").map((v) => v.x.name), ["전주"]);
+  assert.equal(stationsAt(list, 35.8530, 127.1617, "우아동").length, 0);
+  assert.equal(stationsAt(list, 35.8530, 127.1617, "전주역").length, 1);
+  assert.ok(namesStation("서울역 1번출구", "서울") && !namesStation("동전주역", "전주") && !namesStation("전주시청", "전주"));
+});
+
+test("돌발: 연도까지 쓰고, 끝난 것과 하루 지난 사고는 뺌", () => {
+  const now = Date.parse("2026-12-23T22:00:00+09:00");
+  const x = { kind: "공사", from: "2026-12-23 14:03", to: "2026-12-24 18:00" };
+  assert.equal(eventWhen(x), "2026.12.23 14:03부터 2026.12.24 18:00까지");
+  assert.equal(eventWhen({ from: "2026-12-23 14:03", to: null }), "2026.12.23 14:03부터");
+  assert.ok(eventOn(x, now) && !eventOn({ ...x, to: "2026-12-23 21:59" }, now));
+  assert.ok(eventOn({ kind: "공사", from: "2021-06-30 00:00" }, now) && !eventOn({ kind: "교통사고", from: "2026-12-22 20:00" }, now));
+  assert.ok(eventOn({ kind: "기타돌발", from: "2026-12-23 20:00" }, now) && eventOn({ kind: "공사", to: "2026-12-23" }, now));
+  assert.equal(eventMs("없음"), null);
+});
+
+const body = (s) => ({ response: { status: "OK", result: [{ type: "parcel", text: "전북특별자치도 전주시 덕진구 송천동2가 1035" }, { type: "road", text: "전북특별자치도 전주시 덕진구 고내천변로 58", zipcode: "54816", structure: { level4AC: "5211364200", level4LC: "3267010", level5: "58", ...s } }] } });
+test("지번이 여러 개인 주소: 열쇠·목록 (전주 고내천변로 58)", async () => {
+  assert.deepEqual(lotsKey(body()), { file: "52113_0", road: "3267010", no: "58" });
+  assert.equal(lotsKey(body({ level5: "58-3" })).no, "58-3");
+  assert.equal(lotsKey(body({ level5: "지하 58" })).no, "U58");
+  assert.equal(lotsKey(body({ level5: "" })), null);
+  assert.deepEqual(lotList("송천동2가 1035, 1102-1, 산 9, 전미동2가 5, 구이면 원기리 산 3, 7"), ["송천동2가 1035", "송천동2가 1102-1", "송천동2가 산 9", "전미동2가 5", "구이면 원기리 산 3", "구이면 원기리 7"]);
+  const ASSETS = { fetch: async (r) => (r.url.endsWith("/data/lots/52113_0.tsv") ? new Response("\n3267010\t5\t송천동2가 1, 2\n3267010\t58\t송천동2가 1035, 1093\n") : new Response("", { status: 404 })) };
+  const run = (env) => pubRequest("/w/pub/where", "?lat=35.87&lng=127.12&quick=1").run({ VWORLD_KEY: "k", ...env }, async () => body());
+  assert.deepEqual((await run({ ASSETS })).lots, ["송천동2가 1035", "송천동2가 1093"]);
+  assert.equal((await run({})).lots, undefined);
+});

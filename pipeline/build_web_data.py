@@ -30,6 +30,9 @@ ASSETS = ROOT / "app/src/main/assets"
 RELEASE_DB = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/bus_stops.db.gz"
 # 전국 노선 길 (pipeline/build_national_shapes.py 가 표준노드링크로 만들어 자료 새로고침 때 올림, 2026-12-01)
 RELEASE_KR_SHAPES = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/bus_route_shapes_kr.tsv.gz"
+# 도로명주소 하나에 지번이 여러 개인 곳 (pipeline/build_address_lots.py, 행정안전부 자료, 2026-12-23)
+RELEASE_LOTS = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/address_lots.tsv.gz"
+LOT_SHARDS = 2
 BUCKETS = 1024
 # 파일 하나가 25MB 를 넘으면 올라가지 않으므로 큰 DB 는 빼고, 나머지 자료 파일만
 SKIP_FILES = {"bus_stops.db"}
@@ -167,6 +170,35 @@ def fetch_release_kr_shapes(tmp: pathlib.Path, opener=None) -> dict:
     except Exception as e:
         print(f"전국 노선 길을 받지 못했어요 (서버가 도로 길로 만듦): {e}", flush=True)
         return {}
+
+
+def write_lots(gz: bytes, out: pathlib.Path) -> int:
+    """지번 목록 → out/lots/<시군구 5자리>_<도로명번호 나머지>.tsv ("도로명번호 7자리 \\t 건물번호 \\t 지번들", 서버 pubgeo.js lotsAt 이 읽음) → 파일 수"""
+    parts = defaultdict(list)
+    for ln in gzip.decompress(gz).decode("utf-8").splitlines():
+        road, rest = ln.split("\t", 1)
+        if len(road) == 12 and road.isdigit():
+            parts[f"{road[:5]}_{int(road[5:]) % LOT_SHARDS}"].append(road[5:] + "\t" + rest)
+    d = out / "lots"
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    for k, rows in parts.items():
+        (d / f"{k}.tsv").write_text("\n" + "\n".join(rows) + "\n", encoding="utf-8", newline="\n")
+    return len(parts)
+
+
+def fetch_release_lots(out: pathlib.Path, opener=None) -> int:
+    """지번 목록을 받아 나눠 넣음. 못 받으면 0 (주소에 지번 하나만 보임)"""
+    opener = opener or (lambda req: urllib.request.urlopen(req, timeout=300))
+    try:
+        with opener(urllib.request.Request(RELEASE_LOTS, headers={"User-Agent": "TagoHub-build"})) as r:
+            n = write_lots(r.read(), out)
+        print(f"도로명주소 지번 목록: 파일 {n}개", flush=True)
+        return n
+    except Exception as e:
+        print(f"도로명주소 지번 목록을 받지 못했어요: {e}", flush=True)
+        return 0
 
 
 def encode_polyline(pts, precision: int = 5) -> str:
@@ -382,6 +414,7 @@ def main(argv=None):
             db = ASSETS / "bus_stops.db"
         kr = seoul_shapes(pathlib.Path(a.kr_shapes), prefix="") if a.kr_shapes else fetch_release_kr_shapes(pathlib.Path(tmp))
         m = build(db, pathlib.Path(a.out), kr_shapes=kr)
+        fetch_release_lots(pathlib.Path(a.out))
     print(f"웹 자료 만듦: 칸 {m['tiles']}개, 이름 {m['names']}개, 노선 묶음 {m['routeBuckets']}개, 자료 파일 {m['files']}개 → {a.out}", flush=True)
     return 0
 

@@ -67,6 +67,7 @@ object ItsRoadParser {
 
     fun events(xml: String): List<ItsRoadFeature> =
         parseItems(xml, "돌발") { item ->
+            if (!EventTime.on(item.text("eventType"), item.text("startDate"), item.text("endDate"))) return@parseItems null
             val lat = item.text("coordY")?.toDoubleOrNull() ?: return@parseItems null
             val lng = item.text("coordX")?.toDoubleOrNull() ?: return@parseItems null
             feature(
@@ -77,8 +78,7 @@ object ItsRoadParser {
                     item.text("roadName"),
                     item.text("roadDrcType"),
                     item.text("message"),
-                    item.text("startDate")?.let { "시작 $it" },
-                    item.text("endDate")?.let { "종료 $it" },
+                    EventTime.period(item.text("startDate"), item.text("endDate")),
                 ),
                 lat = lat,
                 lng = lng,
@@ -87,6 +87,7 @@ object ItsRoadParser {
 
     fun disasters(xml: String): List<ItsRoadFeature> =
         parseItems(xml, "재난") { item ->
+            if (!EventTime.on(null, item.text("startDate"), item.text("endDate"))) return@parseItems null
             val geometry = item.text("locationGeometry")
                 ?: item.text("locationInfo")?.takeIf { Regex("(?i)POINT|LINESTRING|POLYGON").containsMatchIn(it) }
                 ?: return@parseItems null
@@ -106,8 +107,7 @@ object ItsRoadParser {
                     item.text("roadName"),
                     item.text("roadDrcType"),
                     item.text("message"),
-                    item.text("startDate")?.let { "시작 $it" },
-                    item.text("endDate")?.let { "종료 $it" },
+                    EventTime.period(item.text("startDate"), item.text("endDate")),
                 ),
                 lat = lat,
                 lng = lng,

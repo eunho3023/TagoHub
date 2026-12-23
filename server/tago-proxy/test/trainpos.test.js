@@ -64,8 +64,8 @@ test("선로 모양: 풀기·방향·선 위 지점", async () => {
   assert.ok(Math.abs(mid[0] - 37.505) < 1e-9 && mid[1] === 127.0);
 });
 
-test("열차 자리: 받은 뒤 흐른 시간만큼 달리는 쪽으로, 다음 역 바로 앞까지만, 다시 받아도 뒤로 안 튐", async () => {
-  const { advanceTrain, carryOver } = await import("../site/js/trainpos.js");
+test("열차 자리: 받은 뒤 흐른 시간만큼 달리는 쪽으로, 다음 역 바로 앞까지만, 다시 받아도 앞으로만", async () => {
+  const { advanceTrain, followTrack } = await import("../site/js/trainpos.js");
   // 가–나 약 11km 남북 선 (1초에 11m 면 1000초에 끝)
   const line = { stations: [["가", 37.0, 127.0], ["나", 37.1, 127.0], ["다", 37.2, 127.0]], edges: [[0, 1], [1, 2]] };
   const adj = adjacency(line);
@@ -77,10 +77,22 @@ test("열차 자리: 받은 뒤 흐른 시간만큼 달리는 쪽으로, 다음 
   assert.ok(advanceTrain(line, dep, 1e6).lat <= 37.09 + 1e-9);          // 다음 역 앞(90%)까지만
   const stop = placeTrain(line, adj, row("나", 1));
   assert.equal(advanceTrain(line, stop, 100).lat, 37.1);               // 역에 서 있으면 그대로
-  // 다시 받으니 '나 전역 출발'(가→나 30%) → 앞서 그린 자리부터
-  const again = carryOver(later, placeTrain(line, adj, row("나", 3)));
-  assert.ok(Math.abs(again.seg[2] - later.f) < 1e-9);
-  assert.equal(carryOver(later, stop), stop);                          // 다른 상태면 받은 대로
+  // 그린 자리에서 새 자리로: 뒤면 그 자리에서 기다리고, 앞이면 정해진 빠르기로만 따라감
+  const follow = (was, t, sec = 2) => followTrack(line, adj, was, t, sec), first = follow(null, later);
+  assert.deepEqual(first.pos.slice(0, 2), [0, 1]);
+  assert.equal(follow(first, dep).lat, first.lat);                      // 받은 자리가 뒤: 멈춤
+  const far = follow(first, advanceTrain(line, dep, 400));              // 3.3km 앞: 2초에 60m 까지만
+  assert.ok(far.lat > first.lat && (far.lat - first.lat) * 110540 <= 61, String(far.lat));
+  const past = placeTrain(line, adj, row("나", 2));                     // 역을 지나 다음 구간 (나→다 30%)
+  const over = follow({ ...first, pos: [0, 1, 0.85] }, past);
+  assert.ok(over.pos[0] === 0 && over.pos[2] > 0.85);                   // 역을 건너뛰지 않고 선로를 따라
+  // 역에 닿아 있는데 새 자리가 역 바로 앞이면 역에서 기다림, 역에서 출발하면 앞으로
+  const at = follow(null, stop);
+  assert.equal(follow(at, placeTrain(line, adj, row("나", 0))).lat, 37.1);
+  assert.ok(follow(at, past).lat > 37.1);
+  // 오래 못 봤거나(20초 넘음) 너무 멀거나 다른 열차면 새 자리 그대로
+  assert.equal(follow(first, past, 60).lat, past.lat);
+  assert.equal(follow({ ...first, no: "8" }, past).lat, past.lat);
 });
 
 test("열차 카드: 지금 역부터 행선지까지 남은 역 (4호선 진접행·오이도행, 1호선 인천행)", () => {
@@ -111,4 +123,13 @@ test("같은 역에 선 상·하행 열차는 가는 쪽 오른쪽으로 비켜 
   assert.ok(Math.abs((ul - 127) * 111320 * Math.cos((37.1 * Math.PI) / 180) - 20) < 0.01);
   // 가는 쪽을 모르면 그대로
   assert.deepEqual(sideOf({ lat: 1, lng: 2 }, 20), [1, 2]);
+});
+
+test("같은 열차를 옛 기록·새 기록으로 두 번 주면 새것 하나만 (서울 1호선, 2026-12-23)", async () => {
+  const { placeTrains, adjacency: adj2 } = await import("../site/js/trainpos.js");
+  const line = { stations: [["가", 37, 127], ["나", 37.1, 127], ["다", 37.2, 127]], edges: [[0, 1], [1, 2]], shapes: [] };
+  const r = (no, st, at) => ({ trainNo: no, statnNm: st, statnTnm: "다", trainSttus: "1", updnLine: "1", recptnDt: "2026-12-23 22:4" + at });
+  const got = placeTrains(line, adj2(line), [r("0221", "나", "8:16"), r("0221", "가", "6:57"), r("0815", "가", "7:46")]);
+  assert.deepEqual(got.map((t) => [t.no, t.at]), [["0221", 1], ["0815", 0]]);
+  assert.deepEqual(placeTrains(line, adj2(line), null), []);
 });

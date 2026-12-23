@@ -58,5 +58,7 @@ test("카드 종류(전동휠체어 충전기·정비소): 60m 안, 종류마다
   const at = (kind, name, dm) => ({ kind, name, lat: 37.5 + dm / 110540, lng: 127, lines: ["1층 현관", "02-000-0000"] });
   const list = [at("wheel", "먼 곳", 80), at("wheel", "가", 10), at("repair", "정비", 30), at("wheel", "나", 20), at("wheel", "다", 40), at("wheel", "라", 50)];
   assert.deepEqual(nearOf(list, 37.5, 127).map((x) => [x.kind, x.name, x.m]), [["wheel", "가", 10], ["wheel", "나", 20], ["repair", "정비", 30], ["wheel", "다", 40]]);
-  assert.deepEqual(CARD_KINDS, ["wheel", "repair"]);
+  assert.deepEqual(CARD_KINDS, ["wheel", "repair", "drowsy", "mobility", "transfer"]);
+  // 터가 넓은 졸음쉼터·환승센터는 더 멀리까지
+  assert.deepEqual(nearOf([at("drowsy", "쉼터", 200), at("transfer", "환승", 190), at("mobility", "센터", 150)], 37.5, 127).map((x) => x.name), ["환승", "쉼터"]);
 });

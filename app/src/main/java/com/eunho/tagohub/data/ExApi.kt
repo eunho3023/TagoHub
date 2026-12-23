@@ -283,7 +283,7 @@ object ExMapLayers {
      * 이벤트/홍보 문구(상황실 전화 안내 등)는 지도에 쓸모가 없어 뺀다.
      */
     fun burst(rows: List<Map<String, String>>): List<ItsRoadFeature> = rows.mapNotNull { r ->
-        if (r["accType"] == "이벤트/홍보") return@mapNotNull null
+        if (r["accType"] == "이벤트/홍보" || Regex("종료|완료|해제").containsMatchIn(r["accProcessNM"].orEmpty())) return@mapNotNull null
         val lat = lat(r["latitude"]) ?: return@mapNotNull null
         val lng = lng(r["altitude"]) ?: return@mapNotNull null
         val text = r["smsText"]?.replace("*", "")?.trim().orEmpty()

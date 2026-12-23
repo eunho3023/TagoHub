@@ -14,11 +14,10 @@ test("보내는 자리는 약 1km 칸: 같은 칸이면 어디서 물어도 같�
 
 test("가까운 순의 기준: 내가 보이는 지도 안이거나 20km 안이면 내 위치, 다른 도시를 보면 지도 가운데", () => {
   const me = [36.3504, 127.3845], wide = { s: 33, w: 124, n: 39, e: 131 };
-  assert.deepEqual(baseSpot(me, [36.0, 127.4], wide), { lat: 36.3504, lng: 127.3845, mine: true });   // 전국을 보는 중
-  assert.equal(baseSpot(me, [36.33, 127.43], { s: 36.32, w: 127.42, n: 36.34, e: 127.44 }).mine, true);   // 같은 도시
-  assert.deepEqual(baseSpot(me, [35.82, 127.15], { s: 35.8, w: 127.1, n: 35.9, e: 127.2 }), { lat: 35.82, lng: 127.15, mine: false });
-  assert.equal(baseSpot(null, [35.82, 127.15], wide).mine, false);
-  assert.equal(baseSpot(me, null, null).mine, true);
+  assert.deepEqual(baseSpot(me, [35.82, 127.15]), { lat: 36.3504, lng: 127.3845, mine: true });             // 기본은 내 위치
+  assert.deepEqual(baseSpot(me, [35.82, 127.15], "map"), { lat: 35.82, lng: 127.15, mine: false });
+  assert.equal(baseSpot(null, [35.82, 127.15]).mine, false);                                                // 내 위치를 모르면 지도 가운데
+  assert.equal(baseSpot(me, null, "map").mine, true);
   assert.equal(baseSpot(null, null, null), null);
 });
 
@@ -55,4 +54,10 @@ test("칸을 나눈 아홉 자리의 300m 원이 1km 칸을 다 덮음", () => {
 test("서버: 옛 앱이 정확한 자리를 보내도 약 1km 로 (범위 검색은 그대로)", () => {
   assert.equal(pubRequest("/w/pub/place", "?q=a&x=127.14788&y=35.82412").cacheKey, "place3?q=a&y=35.82&x=127.15");
   assert.match(pubRequest("/w/pub/place", "?q=a&x=127.148&y=35.824&r=1.6").cacheKey, /y=35\.824&x=127\.148&r=1\.6/);
+});
+
+test("흔한 말은 이름이 꼭 맞아도 20km 밖이면 가까운 곳 뒤로", () => {
+  const at = { lat: 37.4979, lng: 127.0276 }, far = { name: "약국", lat: 36.3, lng: 128.8 }, near = { name: "강남약국", lat: 37.5, lng: 127.03 };
+  assert.deepEqual(sortPlaces([far, near], "약국", at).map((p) => p.name), ["강남약국", "약국"]);
+  assert.equal(sortPlaces([{ ...near, name: "서울역약국" }, { ...far, name: "서울역" }], "서울역", at)[0].name, "서울역");
 });

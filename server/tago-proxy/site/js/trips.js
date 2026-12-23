@@ -7,6 +7,8 @@ import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
+import { lateScreen } from "./trainlateui.js";
+import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
 import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "./coachweekday.js";
@@ -288,6 +290,14 @@ export function trainTransfers(all, d, dep, arr) {
 }
 
 const train = blank();
+/** 기차 화면 안 탭: time 시간표 · late 열차 지연 고치기 */
+let trainTab = "time";
+/** 이 역을 출발역으로 기차 탭 열기 (지도에서 고른 곳이 기차역일 때, app.js, 2026-12-23) */
+export function trainFrom(name) {
+  clearTrain(); trainTab = "time";
+  Object.assign(train, { dep: name, arr: train.arr === name ? null : train.arr, searched: false, editing: null, q: "" });
+  if (location.hash === "#/transit/train") window.dispatchEvent(new Event("trainpick")); else go("transit", "train");
+}
 export function trainScreen(root, chipsHtml) {
   const MAX = 30;
   let alive = true, trips = null, failed = false, stations = [], transfers = null, showTransfers = false;
@@ -320,7 +330,7 @@ export function trainScreen(root, chipsHtml) {
       draw();
     }
   };
-  const redraw = () => { if (train.searched && !train.editing) load(); else draw(); };
+  const redraw = () => { if (train.searched && !train.editing && trainTab === "time") load(); else draw(); };
   // 지도에서 누른 열차 (trainpick.js): 시간표 위에 카드로, 15초마다 지금 자리로 다시 (닫으면 시간표만)
   const pickedHtml = () => {
     const pk = pickedTrain();
@@ -333,8 +343,14 @@ export function trainScreen(root, chipsHtml) {
   };
   const pickTimer = setInterval(() => { if (alive && pickedTrain() && !train.editing && !document.hidden) draw(); }, 15000);
   // 기차 탭에 있을 때 지도에서 다른 열차를 누르면 바로 (trainpick.js)
-  const onPick = () => { if (alive) draw(); };
+  let paintLate = null;
+  const onPick = () => { if (!alive) return; if (pickedTrain()) trainTab = "time"; if (trainTab === "late") return; draw(); };
   window.addEventListener("trainpick", onPick);
+  // 열차를 고른 채(또는 조회한 채) 위의 「기차」를 다시 누르면 역 고르기부터 (2026-12-23 사용자 "기차탭을 누르면 아무 일도 안 일어나는데")
+  const onTab = () => { if (!alive) return; clearTrain(); trainTab = "time"; train.searched = false; train.editing = null; draw(); };
+  window.addEventListener("traintab", onTab);
+  const offRail = onRail(() => { if (alive && trainTab === "late" && paintLate) paintLate(); });
+  const lateTimer = setInterval(() => { if (alive && trainTab === "late" && paintLate && !document.hidden) paintLate(); }, 30000);
   const transferHtml = () => {
     if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trainsNow(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
@@ -346,7 +362,10 @@ export function trainScreen(root, chipsHtml) {
   };
   function draw() {
     if (!alive) return;
-    let h = header("타볼까", "기차 시간표") + chipsHtml;
+    const tabs = train.editing ? "" : `<div class="seg">${[["time", "시간표"], ["late", "열차 지연 고치기"]].map(([k, l]) => `<button class="${trainTab === k ? "on" : ""}" ${act(() => { trainTab = k; if (k === "late") clearTrain(); redraw(); })}>${l}</button>`).join("")}</div>`;
+    let h = header("타볼까", trainTab === "late" && !train.editing ? "열차 지연 고치기" : "기차 시간표") + chipsHtml + tabs;
+    if (!train.editing && trainTab === "late") { paintLate = lateScreen(root, h); return; }
+    paintLate = null;
     if (!train.editing) h += pickedHtml();
     if (train.editing) {
       const q = norm(train.q);
@@ -380,10 +399,11 @@ export function trainScreen(root, chipsHtml) {
     done(stLinks + r.html + transferHtml());
     if (!showTransfers && !pickedTrain()) r.after();
   }
-  train.searched && train.dep && train.arr ? load() : draw();
+  if (pickedTrain()) trainTab = "time";
+  redraw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
   const offReturn = onReturn(() => { if (alive && failed) load(); });
-  return () => { alive = false; offReturn(); clearInterval(pickTimer); window.removeEventListener("trainpick", onPick); };
+  return () => { alive = false; offReturn(); offRail(); clearInterval(pickTimer); clearInterval(lateTimer); window.removeEventListener("trainpick", onPick); window.removeEventListener("traintab", onTab); };
 }
 
 // ── 고속·시외버스 ──

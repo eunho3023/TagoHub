@@ -33,17 +33,17 @@ object RoughSpot {
     data class Base(val lat: Double, val lng: Double, val mine: Boolean)
 
     /**
-     * 검색 결과를 가까운 순으로 세울 자리: 내 위치가 보이는 지도([box] 남, 서, 북, 동) 안이거나 지도 가운데에서 20km 안이면 내 위치,
-     * 다른 도시를 보고 있으면 지도 가운데 (웹 rough.js baseSpot 과 같음). 둘 다 모르면 null
+     * 검색 결과를 가까운 순으로 세울 자리: 「내 위치 중심」이면 내 위치(모르면 지도 가운데), 「지도 중심」([map])이면 지도 가운데(모르면 내 위치).
+     * 웹 rough.js baseSpot 과 같음, 둘 다 모르면 null (2026-12-23 사용자가 고르게, [SearchBase])
      */
-    fun base(me: LatLng?, center: LatLng?, box: DoubleArray?): Base? {
-        if (me != null) {
-            val seen = box != null && me.lat in box[0]..box[2] && me.lng in box[1]..box[3]
-            if (center == null || seen || Geo.meters(me.lat, me.lng, center.lat, center.lng) < 20_000) return Base(me.lat, me.lng, true)
-        }
-        return center?.let { Base(it.lat, it.lng, false) }
+    fun base(me: LatLng?, center: LatLng?, map: Boolean = false): Base? {
+        val mine = me?.let { Base(it.lat, it.lng, true) }
+        val mid = center?.let { Base(it.lat, it.lng, false) }
+        return if (map) mid ?: mine else mine ?: mid
     }
 
+    /** 흔한 말: 이름이 꼭 "약국"인 210km 밖 가게가 가까운 약국보다 먼저 나오지 않게 (2026-12-23) */
+    private val COMMON = Regex("^(약국|병원|의원|치과|한의원|내과|카페|편의점|은행|마트|식당|음식점|주유소|주차장|미용실|빵집|학교|도서관|공원|화장실|호텔|모텔)$")
     private val TRANSIT = Regex("철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사")
 
     /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 (서버 vworldPlaces 와 같음) */
@@ -54,7 +54,7 @@ object RoughSpot {
         return list.map { p ->
             val d = Geo.meters(at.lat, at.lng, p.lat, p.lng).toDouble()
             val n = p.name.replace(space, "")
-            val r = (if (n == q) 0 else if (d <= 20_000) 1 else if (n.startsWith(q)) 2 else 3) * 2 + (if (TRANSIT.containsMatchIn(p.category.orEmpty())) 0 else 1)
+            val r = (if (n == q && (d <= 20_000 || !COMMON.matches(q))) 0 else if (d <= 20_000) 1 else if (n.startsWith(q)) 2 else 3) * 2 + (if (TRANSIT.containsMatchIn(p.category.orEmpty())) 0 else 1)
             Triple(p, r, d)
         }.sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
     }

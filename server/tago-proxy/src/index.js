@@ -619,9 +619,19 @@ async function itsEventWeb(request, env, ctx) {
   const r = itsEventRequest(env.ITS_API_KEY), u = uticRequest(env.UTIC_API_KEY, "incidents");
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   if (!r && !u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/its/event/all3");
+  const cache = caches.default, key = new Request("https://cache.tagohub/its/event/all4");
+  // 새로 받는 데 3~4초 걸려서, 때가 지난 답(15분 안)이 있으면 그것부터 주고 뒤에서 새로 받음 (2026-12-23 "교통정보 제공이 좀 늦는데")
   const hit = await cache.match(key);
-  if (hit) return new Response(hit.body, hit);
+  if (hit) {
+    const age = Date.now() - +(hit.headers.get("X-At") || 0), keep = +(hit.headers.get("X-Keep") || 300) * 1000;
+    if (age > keep) ctx.waitUntil(itsEventFresh(r, u, env, ctx, cache, key, headers).catch(() => null));
+    const out = new Response(hit.body, hit);
+    out.headers.set("Cache-Control", "public, max-age=" + Math.max(20, Math.round((keep - age) / 1000)));
+    return out;
+  }
+  return itsEventFresh(r, u, env, ctx, cache, key, headers);
+}
+async function itsEventFresh(r, u, env, ctx, cache, key, headers) {
   // 국가교통정보센터(고속도로·국도·일부 시군도) + UTIC 돌발정보(경찰청·지자체 시내 도로, 2026-12-10). 하나만 돼도 씀
   const get = async (req, parse) => {
     if (!req) return null;
@@ -638,7 +648,8 @@ async function itsEventWeb(request, env, ctx) {
   // 한쪽이 안 됐으면 1분만 저장 (곧 다시 물음)
   const ttl = typeof got.its === "number" && (!u || typeof got.utic === "number") ? 300 : 60;
   const out = new Response(JSON.stringify({ at: Date.now(), items, got }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + ttl } });
-  ctx.waitUntil(cache.put(key, out.clone()));
+  const saved = new Response(out.clone().body, { headers: { ...headers, "Cache-Control": "public, max-age=900", "X-At": String(Date.now()), "X-Keep": String(ttl) } });
+  ctx.waitUntil(cache.put(key, saved));
   return out;
 }
 

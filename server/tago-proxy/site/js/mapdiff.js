@@ -14,9 +14,12 @@ export const dotKey = (d) => [d.id, d.lat, d.lng, d.color, d.ring, d.r, d.label,
  */
 // 진행 방향은 있는지만 (각도가 바뀌면 옮길 때 화살표만 돌림: map.js turnDot)
 const hasDir = (v) => (v != null && Number.isFinite(v) ? 1 : 0);
-export const dotShapeKey = (d) => [d.id, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, hasDir(d.dir), d.arrow, d.chevron,
+// 열차("tr:")는 이름표·행선지도 뺌: 확대·축소로 이름표가 생기고 없어질 때마다 열차가 통째로 새로 만들어져 사라졌다 나타났음.
+// 이름표만 켜고 끔 (map.js turnDot, 2026-12-23 사용자)
+const isTrain = (d) => String(d.id).startsWith("tr:");
+export const dotShapeKey = (d) => [d.id, d.color, d.ring, d.r, isTrain(d) ? "" : d.label, d.labelColor, d.labelUp ? 1 : 0, hasDir(d.dir), d.arrow, d.chevron,
   // 입체 버스의 진행 방향은 열쇠에서 뺌 (자료마다 생겼다 없어졌다 해서 그림이 새로 만들어졌음: 화살표만 켜고 끔, map.js turnDot)
-  d.bus3d ? [d.bus3d.no, d.bus3d.caption || "", d.bus3d.train ? 1 : 0].join("/") : ""].join("|");
+  d.bus3d ? [d.bus3d.no, isTrain(d) ? "" : d.bus3d.caption || "", d.bus3d.train ? 1 : 0].join("/") : ""].join("|");
 /** 이번 그리기의 점 열쇠 함수: id 가 처음 나온 점은 위치 뺀 열쇠, id 가 없거나 겹치면 위치까지 (서로 다른 점이 하나로 합쳐지지 않게) */
 export function dotKeys() {
   const seen = new Set();

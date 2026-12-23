@@ -48,7 +48,7 @@ class SeoulSubwayRepository(private val api: SeoulSubwayApi) {
     }
 
     suspend fun positions(line: SeoulLine) = run {
-        SeoulXml.parse(api.positions(key, 0, 300, line.apiName)).map(SeoulMappers::train)
+        SeoulMappers.newest(SeoulXml.parse(api.positions(key, 0, 300, line.apiName)).map(SeoulMappers::train))
     }
 
     /**

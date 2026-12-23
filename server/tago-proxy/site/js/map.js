@@ -13,7 +13,7 @@ el.className = "map";
 let impl = null;           // { view, fit, lines, dots, bounds, zoom, relayout }
 let idleCbs = [], tapCb = null, dotCb = null;
 // 지도 오른쪽 클릭(PC)·꾹 누르기(폰·태블릿): 출발·도착·경유 고르기 (app.js 가 한 번 정함, 화면이 바뀌어도 그대로)
-let ctxCb = null, ctxAt = 0;
+let ctxCb = null, ctxAt = 0, soonCb = null;
 const fireCtx = (ll) => { if (!ll || !ctxCb || Date.now() - ctxAt < 700) return; ctxAt = Date.now(); ctxCb(ll); };
 let pendingView = null;
 // 지난번 내 위치 (이 기기 브라우저에만 저장): 지도를 처음부터 그 자리로 열어 바로 보이게
@@ -85,6 +85,7 @@ function glide(m, to, via = null) {
   if (REDUCE() || far || document.hidden) { m.setLatLng(to); return; }
   const at = glidePath([from.lat, from.lng], to, via && via.length ? via : null);
   const step = (t) => {
+    if (m._map && m._map._animatingZoom) { m._glide = requestAnimationFrame(step); return; }
     const k = Math.min(1, (t - now) / dur);
     m.setLatLng(at(k));
     m._glide = k < 1 ? requestAnimationFrame(step) : 0;
@@ -122,6 +123,8 @@ function trainTrail(m, to, calcAt) {
   if (now - prev[0] > TRAIN_HOLD_MS) m._trail.push([now - TRAIN_STEP_MS, prev[1], prev[2]]);
   m._trail.push([now, to[0], to[1]]);
   const step = () => {
+    // 확대·축소가 움직이는 동안에는 자리를 옮기지 않음: 지도가 점을 새 축척 자리로 옮기는 중에 또 옮기면 튀었다 돌아왔음 (2026-12-23)
+    if (m._map && m._map._animatingZoom) { m._follow = requestAnimationFrame(step); return; }
     const t = performance.now() - TRAIN_LAG_MS, tr = m._trail;
     while (tr.length > 1 && tr[1][0] <= t) tr.shift();
     const a = tr[0], b = tr[1];
@@ -219,10 +222,23 @@ function dotEl(d) {
   return wrap;
 }
 
+/** 열차 이름표("KTX 101")·행선지("성수행")만 바꿈: 확대·축소 때 열차 그림은 그대로 두고 (mapdiff dotShapeKey) */
+function trainLabel(el, d) {
+  const set = (cls, box, text, css) => {
+    let t = box && box.querySelector("." + cls);
+    if (!text) { if (t) t.remove(); return; }
+    if (!t && box) { t = document.createElement("div"); t.className = cls; if (css) t.style.cssText = css; box.appendChild(t); }
+    if (t && t.textContent !== text) t.textContent = text;
+  };
+  if (d.bus3d) set("cap", el.querySelector(".mbus3d"), d.bus3d.caption);
+  else set("mdot-label", el, d.label, `left:${d.r + 6}px;background:${d.labelColor || d.color}`);
+}
+
 /** 옮겨 쓰는 점(mapdiff dotShapeKey)의 지금 내용: 누를 때 쓸 내용과 진행 방향 화살표 각도 */
 function turnDot(el, d) {
   if (!el || typeof el !== "object") return;
   el._d = d;
+  if (String(d.id).startsWith("tr:")) trainLabel(el, d);
   const deg = d.bus3d ? d.bus3d.dir : d.dir;
   const a = d.bus3d ? el.querySelector(".mbus3d .dir") : el.querySelector(".mdot > svg");
   if (deg == null || !Number.isFinite(deg)) { if (a && d.bus3d) a.style.display = "none"; return; }
@@ -362,6 +378,19 @@ async function leafletImpl() {
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   map.on("moveend", () => idleCbs.forEach((f) => f()));
   map.on("click", (e) => tapCb && tapCb(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null));
+  // 누르는 순간(꾹 누르기는 0.2초 뒤) 미리 알림 → 카드가 뜨기 전에 주소를 묻기 시작 (2026-12-23 "웹은 느려 빠르게")
+  let soonT = null, soonAt = null;
+  const soon = (e) => { if (soonCb) { const p = map.mouseEventToLatLng(e); soonCb([p.lat, p.lng]); } };
+  el.addEventListener("pointerdown", (e) => {
+    clearTimeout(soonT);
+    if (!e.target.closest(".leaflet-container") || e.target.closest(".side-card, .leaflet-control")) return;
+    if (e.pointerType === "mouse") { if (e.button === 2) soon(e); return; }
+    if (!e.isPrimary) return;
+    soonAt = [e.clientX, e.clientY];
+    soonT = setTimeout(() => soon(e), 200);
+  });
+  el.addEventListener("pointermove", (e) => { if (soonAt && Math.hypot(e.clientX - soonAt[0], e.clientY - soonAt[1]) > 8) clearTimeout(soonT); });
+  for (const ev of ["pointerup", "pointercancel"]) el.addEventListener(ev, () => clearTimeout(soonT));
   map.on("contextmenu", (e) => fireCtx(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null));
   const lineLayer = L.layerGroup().addTo(map), dotLayer = L.layerGroup().addTo(map), meLayer = L.layerGroup().addTo(map);
   paint();
@@ -566,7 +595,7 @@ export const MapView = {
   },
   editMap: editMapPref,
   /** 오른쪽 클릭·꾹 누르기 [위도, 경도] (앱 전체에서 하나, clear 로 지워지지 않음) */
-  onContext(f) { ctxCb = f; },
+  onContext(f, soon = null) { ctxCb = f; soonCb = soon; },
   /** 지도를 옮기거나 확대할 때마다 (돌려준 함수로 그만 받기) */
   onIdle(f) { idleCbs.push(f); return () => { idleCbs = idleCbs.filter((x) => x !== f); }; },
   /** 지도를 옮기지 않고 그림을 다시 (고친 정류장 위치를 바로 보이게) */

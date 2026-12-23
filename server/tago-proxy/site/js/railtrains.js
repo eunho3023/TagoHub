@@ -248,20 +248,23 @@ export function setTrainLate(net, no, pts) {
   let n = 0;
   for (const r of (net && net.runs) || []) {
     if (String(r.no) !== String(no)) continue;
-    r.plan = r.plan || r.stops;
-    if (pts == null) { r.late = r.avgLate || null; r.lateSrc = r.avgLate ? "avg" : null; r.latePts = null; }
-    else {
-      const P = typeof pts === "number" ? { [r.plan[0][0]]: pts } : pts;
-      let cur = null;
-      r.late = r.plan.map(([n], i) => { if (Number.isFinite(P[n])) cur = Math.max(0, Math.round(P[n])); return cur != null ? cur : r.avgLate ? r.avgLate[i] : 0; });
-      r.lateSrc = "user";
-      r.latePts = P;
-    }
-    applyLate(r);
+    lateRun(r, pts);
     n++;
   }
   if (n) syncCoupled(net);
   return n;
+}
+function lateRun(r, pts) {
+  r.plan = r.plan || r.stops;
+  if (pts == null) { r.late = r.avgLate || null; r.lateSrc = r.avgLate ? "avg" : null; r.latePts = null; }
+  else {
+    const P = typeof pts === "number" ? { [r.plan[0][0]]: pts } : pts;
+    let cur = null;
+    r.late = r.plan.map(([n], i) => { if (Number.isFinite(P[n])) cur = Math.max(0, Math.round(P[n])); return cur != null ? cur : r.avgLate ? r.avgLate[i] : 0; });
+    r.lateSrc = "user";
+    r.latePts = P;
+  }
+  applyLate(r);
 }
 
 /** 지난 운행 기록에만 있고 다음 3주 시간표에 없는 열차 (pipeline/fill_train_kinds.mjs): 지도에 그리지 않음 */
@@ -377,7 +380,7 @@ export function coupleTrains(net, ps, nearM = 1500) {
       const i0 = idx.length ? Math.min(...idx) : 0;
       return i0 > 0 ? q.plan[i0][0] : null;
     };
-    out.push({ ...group[0], coupled: group.slice(1).map((q) => ({ no: q.no, kind: q.kind, dest: q.dest, from: from(q) })), coupledFrom: from(group[0]) });
+    out.push({ ...group[0], coupled: group.slice(1).map((q) => ({ no: q.no, kind: q.kind, dest: q.dest, from: from(q), run: q.run, plan: q.plan, late: q.late, lateSrc: q.lateSrc, avgLate: q.avgLate, nextIdx: q.nextIdx })), coupledFrom: from(group[0]) });
   }
   return out;
 }
@@ -400,6 +403,71 @@ export function coupledText(p) {
     label: kinds.size === 1 ? `${p.kind} ${all.map((x) => x.no).join("+")}` : all.map((x) => `${x.kind} ${x.no}`).join("+"),
     nos: all.map((x) => String(x.no)),
   };
+}
+
+/** 열차 [no] 가 역 [name](없으면 어디든)을 지날 때 붙어 가는 열차 번호들 */
+export function matesAt(net, no, name = null) {
+  if (!net) return [];
+  coupleIndex(net);
+  const out = new Set();
+  for (const r of net.runs) {
+    if (String(r.no) !== String(no) || !r.pairs) continue;
+    const plan = r.plan || r.stops;
+    for (const [i, q] of r.pairs) if (name == null || plan[i][0] === name || plan[i + 1][0] === name) out.add(String(q.no));
+  }
+  return [...out];
+}
+/** 고친 지연 전부 {번호: {역: 분} | 분} 를 처음부터 다시 적용 (하나를 되돌리면 짝 열차에 옮겨 간 값도 함께 없어지게) */
+export function setLates(net, map) {
+  for (const r of (net && net.runs) || []) if (r.lateSrc) lateRun(r, null);
+  for (const r of (net && net.runs) || []) if (map && map[r.no] != null) lateRun(r, map[r.no]);
+  if (net) syncCoupled(net);
+  return net;
+}
+/** 요일 [iso] 에 다니는 열차 (비정기 임시열차 빼고) */
+export const dayRuns = (net, iso) => { coupleIndex(net); return net.runs.filter((r) => r.kind !== IRREGULAR_KIND && runsOn(r.remark, iso)); };
+const flat = (s) => String(s || "").replace(/\s/g, "").toLowerCase();
+/** 「열차 지연 고치기」 화면(trainlateui.js)에 보일 열차 [{r, pos, state, at}] (출발 순). state: run | before | end, at = 기본으로 고칠 역 차례 */
+export function lateRows(net, clock, { q = "", all = false } = {}) {
+  const pos = new Map(railPositions(net, clock).map((p) => [p.run, p])), now = clock.sec / 60, key = flat(q).replace(/역$/, "");
+  const runs = new Set([...pos.keys(), ...dayRuns(net, clock.iso)]);
+  return [...runs].map((r) => {
+    const p = pos.get(r), s = r.stops, state = p ? "run" : now < s[0][1] ? "before" : "end";
+    return { r, pos: p || null, state, at: p ? Math.min(p.nextIdx, s.length - 1) : 0 };
+  }).filter((x) => (all || key || x.state === "run") && (!key || flat(x.r.kind + x.r.no).includes(key) || (x.r.plan || x.r.stops).some(([n]) => flat(n).startsWith(key))))
+    .sort((a, b) => a.r.stops[0][1] - b.r.stops[0][1] || parseInt(a.r.no, 10) - parseInt(b.r.no, 10));
+}
+
+/** 함께 달리는 구간 [처음 역 차례, 끝 역 차례] ([nos] 와), 없으면 null */
+function sharedSpan(r, nos) {
+  const at = (r.pairs || []).filter(([, q]) => nos.includes(String(q.no))).map(([i]) => i);
+  return at.length ? [Math.min(...at), Math.max(...at) + 1] : null;
+}
+/** 다른 열차와 붙어 가는 구간 글: "익산부터 530(진주 출발)과 함께" (없으면 null) */
+export function joinText(r) {
+  const plan = r.plan || r.stops, by = new Map();
+  for (const [, q] of r.pairs || []) by.set(String(q.no), q);
+  return [...by].map(([no, q]) => {
+    const [s, e] = sharedSpan(r, [no]), qp = q.plan || q.stops;
+    return `중련 · ${plan[s][0]}~${plan[e][0]} ${no}(${qp[0][0]}→${qp[qp.length - 1][0]})와 함께`;
+  }).join(", ") || null;
+}
+/**
+ * 중련 열차의 시간표를 구간마다 (2026-12-23 사용자 "두 열차가 출발지가 어디인지 알려주고 시간을 두개 다, 중련된 역부터는 하나로"):
+ * [{no, title, rows: [{i, name, time: "dep"|"arr"|"both"}]}] — 붙기 전은 열차마다, 함께 가는 구간은 하나, 갈라진 뒤는 다시 열차마다
+ */
+export function coupledGroups(p) {
+  const all = [p, ...(p.coupled || [])], out = [], span = (t) => sharedSpan(t.run, all.filter((x) => x !== t).map((x) => String(x.no)));
+  const spans = all.map(span);
+  if (all.length < 2 || spans.some((s) => !s)) return null;
+  const rows = (t, from, to, first, last) => t.plan.slice(from, to + 1).map(([name], k) => ({ i: from + k, name, time: k === 0 && first ? "dep" : from + k === to && last ? "arr" : "both" }));
+  all.forEach((t, k) => { const s = spans[k][0]; if (s > 0) out.push({ no: t.no, title: `${t.no} · ${t.plan[0][0]} 출발 → ${t.plan[s][0]}에서 연결`, rows: rows(t, 0, s, true, true) }); });
+  const [s, e] = spans[0], alone = all.filter((_, k) => spans[k][0] === 0), nos = all.map((t) => t.no).join("·");
+  // 함께 가는 구간의 끝은 가장 멀리 함께 가는 쪽까지, 두 열차의 끝 역이 다르면 갈라짐
+  const split = all.some((t, k) => spans[k][1] < t.plan.length - 1);
+  out.push({ no: p.no, title: alone.length === all.length ? `${nos} · ${p.plan[s][0]}에서 함께 출발` : `${nos} · ${p.plan[s][0]}부터 함께`, shared: true, rows: rows(p, s, e, s === 0, e === p.plan.length - 1 || split) });
+  all.forEach((t, k) => { const x = spans[k][1], n = t.plan.length - 1; if (x < n) out.push({ no: t.no, title: `${t.no} · ${t.plan[x][0]}에서 갈라져 ${t.plan[n][0]}행`, rows: rows(t, x, n, true, true) }); });
+  return out;
 }
 
 /** 열차 종류 색 (앱과 같음) */

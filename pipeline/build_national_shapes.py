@@ -334,13 +334,13 @@ KNOWN_LINE_M = 45.0    # 정류장이 공식 길에서 이보다 멀면 그 구�
 KNOWN_LIMITS = (1.6, 150.0)   # 조각 길이는 직선의 1.6배+150m 까지 (공식 그림이 엉뚱하게 도는 곳은 안 씀)
 
 
-def stop_places(stops, line):
+def stop_places(stops, line, lim=KNOWN_LINE_M):
     """정류장마다 촘촘한 선 line 에서 지나는 자리(점 번호). 차례가 뒤로 가지 않으면서 정류장과의 거리 제곱 합이 가장 작게.
     같은 길을 갔다 돌아와도 제 방향 자리를 고름. KNOWN_LINE_M 안에 자리가 없는 정류장은 None"""
     best, back = [(0.0, -1, None)], []     # best: (지금까지 합, 점 번호, 바로 앞 후보) — 점 번호 차례, 합은 줄어듦
     for si, p in enumerate(stops):
         near = [ic.meters(p, q) for q in line]
-        cand = [i for i, d in enumerate(near) if d <= KNOWN_LINE_M and (i == 0 or d <= near[i - 1]) and (i + 1 == len(near) or d < near[i + 1])]
+        cand = [i for i, d in enumerate(near) if d <= lim and (i == 0 or d <= near[i - 1]) and (i + 1 == len(near) or d < near[i + 1])]
         now = []
         for i in cand:
             prev = [b for b in best if b[1] <= i]
@@ -582,6 +582,295 @@ def fix_cuts(line, roads, extra=None):
     return (simplify(pts) if fixed else line), fixed
 
 
+# ── 공식 그림을 안내로 삼아 도로를 따라가는 선 (2026-12-23) ──
+# 그림의 점이 듬성듬성해 큰 모퉁이를 100m 넘게 잘라 그림 (75번 서원로 → 홍산로). fix_cuts 는 골목 위를 지나면 '도로 위'로 보고
+# 200m 넘는 구간은 안 고쳐서 놓침. 그래서 그림은 어느 길로 가는지만 알려 주고, 선은 표준노드링크(방향 있음)를 따라가게 함:
+# 그림 위 FOLLOW_STEP_M 마다의 점을 가까운 도로에 붙이고, 이어지는 길이가 그림과 가장 비슷한 차례를 고름(비터비).
+# 표준노드링크에 없는 작은 길은 도로중심선으로, 그것도 없으면 그림 그대로.
+FOLLOW_STEP_M = 40.0
+FOLLOW_SNAP_M = 32.0
+FOLLOW_SIGMA_M = 12.0     # 그림이 도로에서 이만큼 떨어지는 것은 흔함
+FOLLOW_SKIP_M = 450.0     # 도로에 못 붙은 점이 이만큼 이어지는 것까지는 건너뛰고 이음 (모퉁이)
+FOLLOW_FAR_M = 130.0      # 이은 길이 건너뛴 그림에서 이보다 멀면 쓰지 않음
+
+
+def _angle(a, b):
+    return math.degrees(math.atan2((b[0] - a[0]) * 111_000, (b[1] - a[1]) * 88_000))
+
+
+def _turn(x, y):
+    return abs((y - x + 180) % 360 - 180)
+
+
+def _samples(line, step=FOLLOW_STEP_M):
+    """[(점, 그림 방향, 처음부터 m)]"""
+    d = dense(line, 10.0)
+    at = [0.0]
+    for a, b in zip(d, d[1:]):
+        at.append(at[-1] + ic.meters(a, b))
+    out, nxt = [], 0.0
+    for i, p in enumerate(d):
+        if at[i] >= nxt or i == len(d) - 1:
+            a, b = d[max(0, i - 1)], d[min(len(d) - 1, i + 1)]
+            out.append((p, _angle(a, b) if ic.meters(a, b) > 1 else None, at[i]))
+            nxt = at[i] + step
+    return out
+
+
+def _near_roads(p, ang, roads, lim, k=6):
+    """p 에서 lim m 안, 그림과 같은 쪽으로 가는 도로 자리 [(거리, 링크, 시작부터 m, 점, 조각)]"""
+    roads.SNAP_M = lim
+    try:
+        got = roads.snaps(p, k=14)
+    finally:
+        del roads.SNAP_M
+    out = []
+    for c in got:
+        g = roads.links[c[1]][3]
+        if ang is None or _turn(ang, _angle(g[c[4]], g[c[4] + 1])) <= 65:
+            out.append(c)
+    return out[:k]
+
+
+def _road_path(roads, a, b, limit):
+    """도로 자리 a → b 를 도로로 (길이, 거치는 링크들). limit m 안에 못 가면 None"""
+    if a[1] == b[1] and b[2] >= a[2] - 12:
+        return max(0.0, b[2] - a[2]), []
+    left = roads.links[a[1]][4] - a[2]
+    dist, prev = roads._tree(roads.links[a[1]][1], limit * roads.maxw)
+    v = roads.links[b[1]][0]
+    if v not in dist:
+        return None
+    chain, start = [], roads.links[a[1]][1]
+    while v != start:
+        li = prev[v]
+        chain.append(li)
+        v = roads.links[li][0]
+    real = left + sum(roads.links[li][4] for li in chain) + b[2]
+    return (real, chain[::-1]) if real <= limit else None
+
+
+def _road_points(roads, a, b, chain):
+    ga, gb = roads.links[a[1]][3], roads.links[b[1]][3]
+    if a[1] == b[1] and not chain and b[2] >= a[2] - 12:
+        return [a[3]] + (ga[a[4] + 1:b[4] + 1] if b[2] > a[2] else []) + ([b[3]] if b[2] > a[2] else [])
+    out = [a[3]] + ga[a[4] + 1:]
+    for li in chain:
+        out += roads.links[li][3][1:]
+    return out + gb[1:b[4] + 1] + [b[3]]
+
+
+def _match(smp, roads, usable=None):
+    """그림 점들(_samples)을 도로에 붙임 → [(처음 점 번호, 끝 점 번호, 도로 선)...] (이어지는 토막마다)"""
+    runs, layer = [], None      # layer: (점 번호, [(비용, 자리, 앞 칸 번호, 거친 길)])
+    layers = []
+
+    def close():
+        nonlocal layers
+        if len(layers) >= 2:
+            i, col = layers[-1]
+            k = min(range(len(col)), key=lambda t: col[t][0])
+            path = []
+            for n in range(len(layers) - 1, -1, -1):
+                path.append((layers[n][0], layers[n][1][k]))
+                k = layers[n][1][k][2]
+            path.reverse()
+            pts = [path[0][1][1][3]]
+            for (_, x), (_, y) in zip(path, path[1:]):
+                pts += _road_points(roads, x[1], y[1], y[3])[1:]
+            runs.append((path[0][0], path[-1][0], pts))
+        layers = []
+
+    for i, (p, ang, at) in enumerate(smp):
+        cand = _near_roads(p, ang, roads, FOLLOW_SNAP_M)
+        if not cand:
+            continue
+        if layers:
+            gap = at - smp[layers[-1][0]][2]
+            if gap > FOLLOW_SKIP_M:
+                close()
+        if not layers:
+            layers = [(i, [(c[0] ** 2 / (2 * FOLLOW_SIGMA_M ** 2), c, None, []) for c in cand])]
+            continue
+        j, col = layers[-1]
+        gap, limit = at - smp[j][2], (at - smp[j][2]) * 1.6 + 90
+        now = []
+        for c in cand:
+            best = None
+            for k, (cost, pc, _, _) in enumerate(col):
+                r = _road_path(roads, pc, c, limit)
+                if r is None:
+                    continue
+                w = cost + abs(r[0] - gap) / 12.0
+                if best is None or w < best[0]:
+                    best = (w, k, r[1])
+            if best:
+                now.append((best[0] + c[0] ** 2 / (2 * FOLLOW_SIGMA_M ** 2), c, best[1], best[2]))
+        if now:
+            layers.append((i, now))
+        elif gap > 160:
+            close()
+            layers = [(i, [(c[0] ** 2 / (2 * FOLLOW_SIGMA_M ** 2), c, None, []) for c in cand])]
+        # 가까운 점 하나가 다른 도로에만 붙은 것이면 그 점은 건너뜀
+    close()
+    return runs
+
+
+def on_small_road(smp, i, j, extra):
+    """그림 점 i~j 가 도로중심선의 작은 길을 나란히 따라감 (큰길 모퉁이를 자른 것이 아니라 정말 그 길로 감)"""
+    seg = smp[i:j + 1]
+    if extra is None or not seg:
+        return False
+    ok = sum(1 for p, a, _ in seg if any(_turn(a or 0, _angle(extra.links[c[1]][3][c[4]], extra.links[c[1]][3][c[4] + 1])) <= 20
+                                         for c in _near_roads(p, a, extra, 9.0)))
+    return ok >= 0.75 * len(seg)
+
+
+def follow_roads(line, roads, extra=None):
+    """공식 그림 line 이 가는 길을 도로 모양으로 → (선, 도로를 따라간 몫 0~1). 도로에 못 붙은 곳은 그림 그대로"""
+    smp = _samples(line)
+    if len(smp) < 3:
+        return line, 0.0
+    # 작은 길로 나란히 가는 곳을 큰길로 끌어가지 않게, 큰길에서 먼 점 토막마다 먼저 가림
+    far = [not _near_roads(p, a, roads, FOLLOW_SNAP_M) for p, a, _ in smp]
+    cuts, i = [], 0
+    while i < len(smp):
+        if not far[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(smp) and far[j + 1]:
+            j += 1
+        if j - i >= 2 and on_small_road(smp, i, j, extra):
+            cuts.append((i, j))
+        i = j + 1
+    runs, s = [], 0
+    for a, b in cuts + [(len(smp), len(smp))]:
+        if a - s >= 2:
+            runs += [(x + s, y + s, g) for x, y, g in _match(smp[s:a], roads)]
+        s = b + 1
+    d = [p for p, _, _ in smp]
+    good = []
+    for x, y, g in runs:
+        # 이은 길이 그림에서 너무 멀면 버림
+        if y - x >= 1 and all(ic.dist_to_path(p, d[x:y + 1]) <= FOLLOW_FAR_M for p in dense(g, 25.0)):
+            good.append((x, y, g))
+    # 남은 토막은 도로중심선으로
+    if extra is not None:
+        more, s = [], 0
+        for x, y, _ in good + [(len(smp) - 1, len(smp) - 1, None)]:
+            if x - s >= 1:
+                more += [(p + s, q + s, g) for p, q, g in _match(smp[s:x + 1], extra)
+                         if q > p and all(ic.dist_to_path(t, d[s:x + 1]) <= 40 for t in dense(g, 25.0))]
+            s = y
+        good = sorted(good + more, key=lambda t: t[0])
+    out, s, on = [], 0, 0.0
+    for x, y, g in good:
+        if x < s:
+            continue
+        out += d[s:x] if s == 0 else d[s + 1:x]
+        out += g
+        on += smp[y][2] - smp[x][2]
+        s = y
+    out += d[s + 1:] if s else d
+    pts = []
+    for p in out:
+        if not pts or ic.meters(pts[-1], p) > 0.5:
+            pts.append(p)
+    return simplify(pts, 1.0), on / max(1.0, smp[-1][2])
+
+
+# ── 그림이 점 두 개로 1km 넘게 건너뛴 곳 (2026-12-24) ──
+# 56번 서당리 → 운곡마을: 도로는 구만리로 휘어 가는데 그림은 1.3km 직선이라 논밭을 가로질렀음. 도로에서 200m 넘게 떨어져 follow_roads 도 못 붙임.
+# 그런 토막은 그 사이 정류장(도로 위에 있음)을 차례로 지나는 길로 바꿈
+GAP_MIN_M = 120.0
+GAP_STOP_M = 350.0
+GAP_LIMITS = (1.7, 250.0)
+
+
+def off_flags(d, roads, extra=None):
+    """촘촘한 선 d 의 점마다 도로 밖인지 (가는 쪽이 맞는 표준노드링크 15m, 도로중심선은 방향 상관없이 나란하면 10m)"""
+    out = []
+    for i, p in enumerate(d):
+        a, b = d[max(0, i - 1)], d[min(len(d) - 1, i + 1)]
+        ang = _angle(a, b) if ic.meters(a, b) > 0.5 else None
+        on = bool(_near_roads(p, ang, roads, 15.0))
+        if not on and extra is not None:
+            for c in _near_roads(p, None, extra, 10.0):
+                g = extra.links[c[1]][3]
+                t = _turn(ang, _angle(g[c[4]], g[c[4] + 1])) if ang is not None else 0
+                if min(t, 180 - t) <= 25:
+                    on = True
+                    break
+        out.append(not on)
+    return out
+
+
+def off_length(line, roads, extra=None):
+    """선에서 도로 밖인 길이(m)"""
+    d = dense(line, 10.0)
+    off = off_flags(d, roads, extra)
+    return sum(ic.meters(a, b) for a, b, x in zip(d, d[1:], off[1:]) if x)
+
+
+def bridge_gaps(line, stops, roads, extra=None):
+    """길게 도로 밖을 지나는 토막을 그 사이 정류장을 지나는 도로로 → (선, 바꾼 수). 못 찾거나 너무 돌면 그대로"""
+    d = dense(line, 10.0)
+    off = off_flags(d, roads, extra)
+    where = stop_places(stops, d, GAP_STOP_M)
+    out, i, n = [], 0, 0
+    while i < len(d):
+        if not off[i]:
+            out.append(d[i])
+            i += 1
+            continue
+        j = i
+        # 도로를 스쳐 지나는 곳(가로지르는 길 위 몇 점)은 이어진 것으로
+        while j < len(d) and (off[j] or any(off[j:j + 8])):
+            j += 1
+        seg, end = None, j
+        run = sum(ic.meters(x, y) for x, y in zip(d[max(0, i - 1):j], d[max(0, i - 1) + 1:j + 1]))
+        if i > 0 and j < len(d) and run >= GAP_MIN_M:
+            # 토막 끝이 교차로에서 옆 도로에 붙으면 한 바퀴 돌아오므로, 안 되면 끝점을 조금씩 넓혀 다시
+            for wa, wb in ((0, 0), (0, 4), (4, 0), (4, 4), (0, 9), (9, 0), (9, 9)):
+                a, b = i - 1 - wa, j + wb
+                if a < 0 or b >= len(d) or len(out) <= wa:
+                    continue
+                via = [st for st, w in zip(stops, where) if w is not None and a < w < b and ic.meters(st, d[a]) > 40 and ic.meters(st, d[b]) > 40]
+                got, pts = [], [d[a]] + via + [d[b]]
+                for x, y in zip(pts, pts[1:]):
+                    g = pair_line(x, y, roads) or (pair_line(x, y, extra) if extra is not None else None)
+                    if not g:
+                        got = None
+                        break
+                    got += g if not got else g[1:]
+                if got and sum(ic.meters(x, y) for x, y in zip(got, got[1:])) <= run * GAP_LIMITS[0] + GAP_LIMITS[1] and not turns_back(got):
+                    seg, end = got, b
+                    if wa:
+                        del out[-wa:]
+                    break
+        if seg:
+            out += seg
+            n += 1
+        else:
+            out += d[i:j]
+        i = max(i + 1, end)
+    pts = []
+    for p in out:
+        if not pts or ic.meters(pts[-1], p) > 0.5:
+            pts.append(p)
+    return (simplify(pts, 1.0) if n else line), n
+
+
+def better_line(old, new, stops, roads, extra=None):
+    """도로를 따라가게 한 선 new 를 쓸지 (아니면 old): 도로 밖 길이가 줄고, 정류장과 덜 맞게 되지 않고, 길이가 크게 달라지지 않을 때만"""
+    ln = lambda g: sum(ic.meters(a, b) for a, b in zip(g, g[1:]))
+    fit = lambda g: sum(ic.dist_to_path(p, g) <= 40 for p in stops)
+    if fit(new) < fit(old) or not 0.9 <= ln(new) / max(1.0, ln(old)) <= 1.15:
+        return False
+    return off_length(new, roads, extra) < off_length(old, roads, extra) - 20
+
+
 def jeonju_stops(db_path):
     """{전주 노선 id: [(위도, 경도)...]} (정류장 차례)"""
     db = sqlite3.connect(db_path)
@@ -615,6 +904,9 @@ def jeonju_lines(net, centers, db_path, key, prev, log=print, fetch=None):
         if draw:
             got += 1
             line, fixed = fix_cuts(draw, roads, extra)
+            road = bridge_gaps(follow_roads(draw, roads, extra)[0], stops, roads, extra)[0]
+            if better_line(line, road, stops, roads, extra):
+                line, fixed = road, fixed + 1
             if ic.fits(line, stops, 120, 0.95):
                 # 고칠 곳이 없어도 넣음: 서버가 공식 그림을 못 쓰고(정류장을 달리 앎) 버스 GPS 기록 선을 줘서,
                 # 앱·웹이 블록을 대각선으로 가로지르는 선을 그렸음 (420번 월드컵경기장→중인동, 2026-12-16).
