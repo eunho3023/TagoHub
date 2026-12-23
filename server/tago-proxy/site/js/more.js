@@ -33,6 +33,8 @@ export function transit(root, p, ctx) {
 export function navi(root, p, ctx) { return directionsScreen(root, p, ctx); }
 
 // ── 설정 ──
+/** 안드로이드 앱 파일 (GitHub 릴리스 app-latest, 새 판을 올릴 때 같은 이름으로 바꿈) */
+const APK_URL = "https://github.com/eunho3023/TagoHub/releases/download/app-latest/Tabolkka.apk";
 const ISSUES = "https://github.com/eunho3023/TagoHub/issues/new?title=" + encodeURIComponent("[웹 제보] ");
 /** 몇 분 전 / 몇 시간 전 */
 function ago(ms) {
@@ -112,6 +114,7 @@ export function settings(root) {
       `<div class="list"><button class="row" ${act(() => go("favs"))}><span class="grow"><b>즐겨찾기 관리</b><small>순서 바꾸기, 여러 개 지우기, 파일로 내보내기·가져오기</small></span></button></div>` +
       sectionHead("정보") +
       `<div class="list"><button class="row" ${act(() => showOnboarding())}><span class="grow"><b>사용법 보기</b><small>처음 열었을 때 나온 안내를 다시 봐요</small></span></button>
+       ${/iPhone|iPad|iPod/.test(navigator.userAgent) ? "" : `<a class="row" href="${APK_URL}"><span class="grow"><b>안드로이드 앱 내려받기</b><small>앱 파일(APK) 약 46MB · 처음 한 번 「출처를 알 수 없는 앱」 설치를 허용해야 해요</small></span></a>`}
        <button class="row" ${act(() => go("notices"))}><b class="grow">뉴스</b></button>
        <button class="row" ${act(() => go("report"))}><span class="grow"><b>앱 제보</b><small>불편한 점이나 틀린 정보를 알려 주세요</small></span></button></div>` +
       accountHtml() +
