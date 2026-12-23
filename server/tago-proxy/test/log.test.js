@@ -149,3 +149,21 @@ test("웹 정류장 기록 읽기: 노선을 주면 기본 키로 그 노선만 
   assert.doesNotMatch(asked.sql, /route_id IN/);
   assert.match(old.headers.get("Cache-Control"), /max-age=300$/);
 });
+
+test("정류장마다 그날 첫·마지막 통과: 새벽 3시에 날이 바뀌고 오늘은 뺌", async (t) => {
+  const { handleEdges, serviceDay } = await import("../src/log.js");
+  const sqlite = await import("node:sqlite").catch(() => null);
+  if (!sqlite) return t.skip("node:sqlite 없음");
+  const db = new sqlite.DatabaseSync(":memory:");
+  const DB = { prepare: (sql) => ({ run: async () => db.exec(sql), bind: (...a) => ({ all: async () => ({ results: db.prepare(sql).all(...a) }) }) }) };
+  db.exec("CREATE TABLE hits (route_id TEXT NOT NULL, node_id TEXT NOT NULL, minute INTEGER NOT NULL, PRIMARY KEY (route_id, node_id, minute)) WITHOUT ROWID");
+  const put = db.prepare("INSERT INTO hits VALUES (?, ?, ?)"), min = (s) => Date.parse(s + "+09:00") / 60000;
+  for (const s of ["2026-12-22T07:05", "2026-12-22T12:00", "2026-12-23T00:10", "2026-12-23T08:00", "2026-12-01T07:00"]) put.run("R1", "A", min(s));
+  put.run("R1", "B", min("2026-12-22T07:09")); put.run("R2", "C", min("2026-12-22T07:09"));
+  const r = await handleEdges(new URL("https://x/w/log/edges?route=R1"), { DB }, Date.parse("2026-12-23T23:00+09:00"));
+  const day = Date.parse("2026-12-22") / 86400000;
+  assert.equal(serviceDay(min("2026-12-23T02:59")), day);
+  assert.equal(serviceDay(min("2026-12-23T03:00")), day + 1);
+  assert.deepEqual(await r.json(), { nodes: { A: [[day, 425, 1450]], B: [[day, 429, 429]] } });
+  assert.equal((await handleEdges(new URL("https://x/w/log/edges?route=a%20b"), { DB })).status, 400);
+});

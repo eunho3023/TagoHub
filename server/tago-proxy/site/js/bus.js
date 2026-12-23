@@ -659,6 +659,7 @@ function saveArrived() {
 /** 정류장 화면이 마지막으로 받은 도착 (정류장 id → {stop, list, at}): 그 정류장에서 연 노선 화면 머리줄을 같은 시간으로 */
 const STOP_LIVE = new Map();
 export function routeScreen(root, p, ctx) {
+  let edges = null;   // 정류장마다 실제 첫·마지막 통과 (busdata.routeEdges)
   let depFL = null, depList = null;   // 공식 배차시간표의 오늘 첫·막 출발, 출발 시각들 (분)
   let r = null, pos = null, road = null, snapped = null, alive = true, fitted = false, focusSeq = null, linesOf = null, refreshing = false;
   // 지도에서 방금 받은 이 노선 버스 위치가 있으면 처음부터 그것으로 (노선 정보를 받는 동안에도 "받는 중..." 대신, 사용자 보고 2026-12-09)
@@ -884,7 +885,7 @@ export function routeScreen(root, p, ctx) {
     // 기점에 서 있는 버스가 출발할 때까지 남은 분: 배차시간표의 다음 출발, 없으면 첫차 전일 때만 첫차까지 (모르면 null: 그 버스는 도착 계산에서 뺌)
     const nowMin = B.kstMinute();
     const nextDep = depList ? depList.find((t) => t >= nowMin - 2) : fl && nowMin < fl[0] ? fl[0] : null;
-    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl, nextDep != null ? Math.max(0, nextDep - nowMin) : null);
+    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl, nextDep != null ? Math.max(0, nextDep - nowMin) : null, edges, r.sum ? B.intervalOn(r.sum, scheduleDay()) : null);
     const at = B.busAtStops(r.stops, pos?.buses || []);
     const status = !pos ? "버스 위치를 받는 중..." : pos.stale ? `연결이 불안정해요 · ${Math.max(1, Math.round((Date.now() - pos.at) / 60000))}분 전에 받은 위치예요 (다시 받는 중)` : refreshing && pos.state !== "ok" ? "버스 위치를 다시 받는 중..." : pos.state === "unsupported" ? "이 노선의 실시간 버스 위치는 웹 버전에서 볼 수 없어요" :
       pos.state === "failed" ? "버스 위치를 받지 못했어요" : pos.buses.length ? `운행 중 ${pos.buses.length}대 · 15초마다 새로` :
@@ -1048,6 +1049,8 @@ export function routeScreen(root, p, ctx) {
       const hm = (m) => String(Math.floor(m / 60) % 24).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
       el.innerHTML = `<details class="rtimes"><summary>오늘 기점 출발 시각 ${list.length}회 · ${esc(deps.source || "공식 배차시간표")}</summary><div class="tt">${list.map((m) => `<span class="${m < now ? "past" : ""}">${hm(m)}</span>`).join("")}</div></details>`;
     }).catch(() => {});
+    // 첫차~막차를 거리 어림 대신 실제로 지난 시각에 맞춤 (2026-12-23 사용자)
+    Promise.all([B.routeEdges(r.stops, p.id), B.withSegs(r, p.id)]).then(([e]) => { if (!alive) return; edges = e; drawList(); }).catch(() => {});
     // 하차("내릴 곳")·도착 알림 단추는 뺌: 웹은 화면을 끄거나 다른 앱으로 가면 알림을 받아 볼 수 없음 (사용자 요청 2026-12-21 "웹은 알림 해도 못 보니깐 지워줘")
     let tickNow = () => {};
     // 새로고침: 누르자마자 "다시 받는 중"으로 바꾸고(받지 못했어요가 그대로 남아 안 눌린 것 같았음) 받는 대로 그림

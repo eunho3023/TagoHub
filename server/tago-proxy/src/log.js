@@ -149,6 +149,37 @@ export async function handleSegs(url, env) {
   return new Response(JSON.stringify({ segs }), { headers: { ...WEB_HEAD, "Cache-Control": "public, max-age=3600" } });
 }
 
+// ── 정류장마다 그날 처음·마지막 지난 시각 (2026-12-23 사용자 "첫차 막차 정류장 도착 시간 보고 시간을 수정해야") ──
+export const EDGE_DAYS = 14;
+/** 한국 시각 03시에 바뀌는 운행일 번호와, 그 날이 시작하는 분(1970 기준) */
+export const serviceDay = (minute) => Math.floor((minute + 360) / 1440);
+const dayStart = (day) => day * 1440 - 360;
+/**
+ * GET /w/log/edges?route=노선 → {nodes: {정류장: [[운행일, 첫 분, 마지막 분], …]}} 최근 14일(오늘 빼고). 분은 그날 0시부터 (03:00=180 … 다음날 02:59=1619).
+ * 노선의 기록을 다 읽지 않고 기본 키(노선·정류장·분)로 정류장마다 하루 두 줄만 찾음 (100곳 × 14일 ≈ 3천 줄, D1 하루 읽기 한도 때문). 6시간 저장
+ */
+export const EDGE_SQL = `WITH RECURSIVE n(node) AS (
+  SELECT (SELECT node_id FROM hits WHERE route_id = ?1 ORDER BY node_id LIMIT 1)
+  UNION ALL SELECT (SELECT node_id FROM hits WHERE route_id = ?1 AND node_id > n.node ORDER BY node_id LIMIT 1) FROM n WHERE n.node IS NOT NULL LIMIT 400
+), d(day) AS (SELECT value FROM json_each(?2))
+SELECT n.node AS node, d.day AS day,
+  (SELECT minute FROM hits WHERE route_id = ?1 AND node_id = n.node AND minute >= d.day * 1440 - 360 AND minute < d.day * 1440 + 1080 ORDER BY minute LIMIT 1) AS f,
+  (SELECT minute FROM hits WHERE route_id = ?1 AND node_id = n.node AND minute >= d.day * 1440 - 360 AND minute < d.day * 1440 + 1080 ORDER BY minute DESC LIMIT 1) AS l
+FROM n CROSS JOIN d WHERE n.node IS NOT NULL`;
+export async function handleEdges(url, env, nowMs = Date.now()) {
+  const route = url.searchParams.get("route") || "";
+  if (!ID.test(route)) return new Response(JSON.stringify({ error: "bad id" }), { status: 400, headers: WEB_HEAD });
+  const nodes = {};
+  if (env.DB) {
+    await ensureTable(env.DB);
+    const today = serviceDay(Math.floor(nowMs / 60000));
+    const days = Array.from({ length: EDGE_DAYS }, (_, i) => today - 1 - i);
+    const rows = await env.DB.prepare(EDGE_SQL).bind(route, JSON.stringify(days)).all();
+    for (const r of rows.results || []) if (r.f != null) (nodes[r.node] ||= []).push([r.day, r.f - dayStart(r.day) + 180, r.l - dayStart(r.day) + 180]);
+  }
+  return new Response(JSON.stringify({ nodes }), { headers: { ...WEB_HEAD, "Cache-Control": "public, max-age=21600" } });
+}
+
 /** 차량 번호 대신 쓰는 짧은 값 (같은 노선 안에서 같은 차인지만 알면 됨, 번호는 저장하지 않음) */
 function vehKey(routeId, v) {
   let h = 0x811c9dc5;

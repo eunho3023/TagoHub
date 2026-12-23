@@ -35,3 +35,15 @@ test("지번이 여러 개인 주소: 열쇠·목록 (전주 고내천변로 58)
   assert.deepEqual((await run({ ASSETS })).lots, ["송천동2가 1035", "송천동2가 1093"]);
   assert.equal((await run({})).lots, undefined);
 });
+
+test("축소한 지도에서 아이콘을 누르면 멀어도 가장 가까운 한 곳은 나옴", async () => {
+  const { nearOf, tapSlack } = await import("../site/js/amenity.js");
+  const { stationsAt } = await import("../site/js/placestations.js");
+  const at = (kind, name, m) => ({ kind, name, lat: 36 + m / 110540, lng: 127, lines: [] });
+  const list = [at("drowsy", "가", 500), at("drowsy", "나", 600), at("repair", "다", 300), at("transfer", "라", 150), at("transfer", "마", 400)];
+  assert.deepEqual(nearOf(list, 36, 127).map((x) => x.name), ["라"]);
+  assert.deepEqual(nearOf(list, 36, 127, 60, 3, 700).map((x) => x.name), ["라", "가"], "아이콘이 없는 정비소는 그대로");
+  assert.deepEqual(stationsAt([at("", "강남", 400), at("", "역삼", 500)], 36, 127, "", { slack: 700 }).map((v) => v.x.name), ["강남"]);
+  assert.equal(stationsAt([at("", "강남", 400)], 36, 127, "").length, 0);
+  assert.equal(tapSlack(null), 0); assert.equal(tapSlack(30), 660); assert.equal(tapSlack(9999), 3000);
+});

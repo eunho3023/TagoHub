@@ -1191,7 +1191,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
             // 고른 곳이 역이면 기차 시간표·지하철 노선 단추
             PlaceStations(vm, p)
             // 둘레 전동휠체어 충전기·자동차 정비소·졸음쉼터·교통약자 이동지원센터·환승센터
-            PlaceNearAmenity(p.lat, p.lng)
+            PlaceNearAmenity(p.lat, p.lng, vm.tapSlack(p.lat))
             // 이 자리 건물의 가게 (상가정보, 누르면 층별로)
             PlaceBuildingShops(p.lat, p.lng)
             // 주변 찾기: 분류 버튼 + "주변 지하철역" 바로 뒤에 "주변 버스정류장" 버튼 (앱 정류장 자료로 찾음)

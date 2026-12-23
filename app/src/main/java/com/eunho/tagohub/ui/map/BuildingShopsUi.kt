@@ -128,8 +128,8 @@ fun PlaceStations(vm: MapViewModel, p: MapViewModel.PickedPlace) {
 
 /** 장소 카드: 누른 자리 60m 안 전동휠체어 충전기·자동차 정비소 (지도 층 대신, data/Amenity.kt CARD, 2026-12-20 사용자). 없으면 아무것도 안 그림 */
 @Composable
-fun PlaceNearAmenity(lat: Double, lng: Double) {
-    val near by produceState<List<com.eunho.tagohub.data.Amenity.Near>>(emptyList(), lat, lng) { value = runCatching { com.eunho.tagohub.data.Amenity.cardNear(lat, lng) }.getOrDefault(emptyList()) }
+fun PlaceNearAmenity(lat: Double, lng: Double, slack: Double = 0.0) {
+    val near by produceState<List<com.eunho.tagohub.data.Amenity.Near>>(emptyList(), lat, lng) { value = runCatching { com.eunho.tagohub.data.Amenity.cardNear(lat, lng, slack) }.getOrDefault(emptyList()) }
     if (near.isEmpty()) return
     Column(Modifier.padding(top = 4.dp, end = 10.dp)) {
         for (x in near) {

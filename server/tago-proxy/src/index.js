@@ -3,7 +3,7 @@
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
 import { cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
-import { handleLog, handleWebLog, handleSegs, hitsFromBusLc, prevStore } from "./log.js";
+import { handleLog, handleWebLog, handleSegs, handleEdges, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
 import { storeKey, getStored, putStored, DAY_MS } from "./tagostore.js";
@@ -213,6 +213,15 @@ async function web(request, url, env, ctx) {
   // 정류장 지난 운행 기록 (정류장 시간표, src/log.js)
   if (url.pathname === "/w/log/stop") return handleWebLog(url, env);
   if (url.pathname === "/w/log/segs") return handleSegs(url, env);
+  // 정류장마다 실제 첫·마지막 통과 (노선 화면 첫차~막차). 같은 노선은 6시간 저장해 둔 답으로
+  if (url.pathname === "/w/log/edges") {
+    const c = typeof caches !== "undefined" ? caches.default : null, key = new Request("https://cache.tagohub/edges/" + encodeURIComponent(url.searchParams.get("route") || ""));
+    const hit = c && await c.match(key).catch(() => null);
+    if (hit) return hit;
+    const res = await handleEdges(url, env);
+    if (c && res.ok) ctx.waitUntil(c.put(key, res.clone()).catch(() => {}));
+    return res;
+  }
   if (url.pathname.startsWith("/w/gps/")) return new Response(JSON.stringify(await gpsInfo(env.DB, decodeURIComponent(url.pathname.slice("/w/gps/".length))).catch(() => null)), { headers: { ...WEB_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   // 공공데이터포털 서비스별·시간대별·쓴 곳별 실제 요청 수 (src/usage.js). ?day=YYYY-MM-DD, 없으면 오늘(한국 시각)
   if (url.pathname === "/w/use") {

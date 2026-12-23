@@ -52,13 +52,18 @@ object Amenity {
     /** 카드에 보이는 둘레 한 곳: 종류(층 id)·이름·설명(충전기는 자리, 정비소는 전화)·거리 m */
     data class Near(val layer: String, val name: String, val desc: String, val m: Int)
 
+    /** 지도에서 아이콘을 눌렀다고 볼 거리(m): 22dp, 3km 까지. 배율을 모르면(99) 0 */
+    fun tapSlack(lat: Double, zoom: Double): Double =
+        if (zoom > 30) 0.0 else minOf(3000.0, 22 * 156543.03 * kotlin.math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom))
+
     /** [list] (층 id, 곳) 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 (가까운 순) */
-    fun nearOf(list: List<Pair<String, Place>>, lat: Double, lng: Double, maxM: Int = CARD_NEAR_M, per: Int = CARD_PER_KIND): List<Near> {
+    fun nearOf(list: List<Pair<String, Place>>, lat: Double, lng: Double, maxM: Int = CARD_NEAR_M, per: Int = CARD_PER_KIND, slack: Int = 0): List<Near> {
         val cos = kotlin.math.cos(Math.toRadians(lat))
         val count = HashMap<String, Int>()
         return list.map { (layer, p) -> Triple(layer, p, kotlin.math.round(hypot((p.lat - lat) * 110540, (p.lng - lng) * 111320 * cos)).toInt()) }
-            .filter { it.third <= maxOf(maxM, CARD_FAR[it.first] ?: 0) }.sortedBy { it.third }
-            .filter { (layer) -> count.merge(layer, 1, Int::plus)!! <= per }
+            .filter { it.third <= maxOf(maxM, CARD_FAR[it.first] ?: 0, if (it.first in CARD_ONLY) 0 else slack) }.sortedBy { it.third }
+            // 축소한 지도에서 아이콘을 누른 것(slack)은 종류마다 가장 가까운 한 곳만
+            .filter { (layer, _, m) -> count.merge(layer, 1, Int::plus)!! <= if (m <= maxOf(maxM, CARD_FAR[layer] ?: 0)) per else 1 }
             .map { (layer, p, m) ->
                 // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
                 val raw = if (layer == "amenity_repair") p.lines.getOrNull(1) else p.lines.firstOrNull()
@@ -67,10 +72,10 @@ object Amenity {
     }
 
     /** 지도에서 고른 곳 둘레의 카드 종류 (전동휠체어 충전기·정비소) */
-    suspend fun cardNear(lat: Double, lng: Double): List<Near> = coroutineScope {
-        val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max()) / 110540.0
+    suspend fun cardNear(lat: Double, lng: Double, slack: Double = 0.0): List<Near> = coroutineScope {
+        val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max(), slack.toInt()) / 110540.0
         val got = CARD.map { layer -> async { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3).map { layer to it } } }.awaitAll().flatten()
-        nearOf(got, lat, lng)
+        nearOf(got, lat, lng, slack = slack.toInt())
     }
 
     /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
