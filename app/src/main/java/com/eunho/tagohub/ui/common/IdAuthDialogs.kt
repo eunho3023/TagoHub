@@ -183,7 +183,7 @@ fun IdAuthDialog(onDismiss: () -> Unit, start: String = "login") {
                             titleTaps = titleTaps.filter { now - it < 3000 } + now
                             if (titleTaps.size >= 5) { titleTaps = emptyList(); go(IdPage.Admin) }
                         } else Modifier)
-                    if (page == IdPage.Login) Text("TagoHub 아이디로 로그인해요", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (page == IdPage.Login) Text("타볼까 아이디로 로그인해요", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.height(12.dp))
                     when (page) {
                         IdPage.Login -> {
