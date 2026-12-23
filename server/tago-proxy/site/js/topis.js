@@ -665,6 +665,8 @@ export function trafficLayer(onChange) {
     if (b && L("train") && seen(old, 0) && !seen(to, 0.06)) MapView.view(to.lat, to.lng, MapView.zoom());
   }
   /** 간선 열차 카드 내용 (지도 점·기차 탭이 같이 씀) */
+  /** 열차가 떠난 날의 요일 (자정을 넘겨 달리는 열차는 어제) */
+  const runDay = (p) => { const c = clockKST(); return c.sec / 60 < p.plan[0][1] - 60 && p.plan[p.plan.length - 1][2] > 1440 ? ((c.iso + 5) % 7) + 1 : c.iso; };
   function railInfo(p) {
     // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
     const last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
@@ -678,7 +680,7 @@ export function trafficLayer(onChange) {
         time: (how === "dep" ? hhmm(d % 1440) : how === "arr" || a === d ? hhmm(a % 1440) : `${hhmm(a % 1440)}–${hhmm(d % 1440)}`) + (t.late && t.late[k] > 0 ? ` +${t.late[k]}분` : "") };
     };
     // 중련이면 열차마다 출발지·도착지와 시각을 따로, 정차역은 붙기 전까지 따로 · 붙은 뒤 하나로 (2026-12-23 사용자)
-    const groups = cp ? coupledGroups(p) : null, join = cp ? null : joinText(p.run);
+    const groups = cp ? coupledGroups(p) : null, join = cp ? null : joinText(p.run, runDay(p));
     const ends = (t) => { const x = t.plan[0], y = t.plan[t.plan.length - 1]; return `${cp ? t.no + " · " : ""}${x[0]} ${hhmm(x[1] % 1440)} 출발 → ${y[0]} ${hhmm(y[2] % 1440)} 도착`; };
     return { title: cp ? cp.title : `${p.kind} ${p.no} · ${p.dest}행`, lines: [...(cp ? [cp.line] : []), ...all.map(ends), ...(join ? [join] : []),
       (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],

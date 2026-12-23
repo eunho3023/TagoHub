@@ -306,23 +306,28 @@ export function slidePath(net, no, from, clock, n = 24) {
 /**
  * 붙어 가는 열차 (중련·병결, 사용자 요청 2026-12-10). 시간표에 따로 적혀 있지 않고, 열차 번호 둘이 같은 구간을
  * 같은 시각에 달리는 것으로 나타남 (예: KTX-산천 23 부산행 + 209 진주행이 행신~동대구 함께).
- * 같은 운행일 종류에서 [역, 계획 출발] → [다음 역, 계획 도착] 이 같은 열차를 짝으로: r.mates = Map(구간 i → [다른 열차 번호…]). 한 번만 계산
+ * 함께 다니는 요일이 있고 [역, 계획 출발] → [다음 역, 계획 도착] 이 같은 열차를 짝으로 (요일 글자가 똑같을 때만 묶어 매일 366 + 평일 390 이 따로 갔음, 2026-12-24): r.mates = Map(구간 i → [다른 열차 번호…]). 한 번만 계산
  */
+const shareDay = (a, b) => a === b || [1, 2, 3, 4, 5, 6, 7].some((d) => runsOn(a, d) && runsOn(b, d));
+/** 20량 KTX 끼리는 붙일 수 없음 (번호 56·58 은 한 구간 시각만 우연히 같음). 한쪽이라도 산천·청룡 등이면 됨 */
+const canJoin = (a, b) => a !== "KTX" || b !== "KTX";
 function coupleIndex(net) {
   if (net.coupleDone) return;
   const seg = new Map();
   for (const r of net.runs) {
     const s = r.plan || r.stops;
     for (let i = 0; i + 1 < s.length; i++) {
-      const k = `${r.remark}|${s[i][0]}|${s[i][1]}|${s[i + 1][0]}|${s[i + 1][2]}`;
+      const k = `${s[i][0]}|${s[i][1]}|${s[i + 1][0]}|${s[i + 1][2]}`;
       (seg.get(k) || seg.set(k, []).get(k)).push([r, i]);
     }
   }
   for (const list of seg.values()) {
     if (list.length < 2) continue;
     for (const [r, i] of list) {
-      (r.mates || (r.mates = new Map())).set(i, list.filter(([q]) => q.no !== r.no).map(([q]) => q.no));
-      for (const [q, j] of list) if (q.no !== r.no) (r.pairs || (r.pairs = [])).push([i, q, j]);
+      const with_ = list.filter(([q]) => q.no !== r.no && shareDay(r.remark, q.remark) && canJoin(r.kind, q.kind));
+      if (!with_.length) continue;
+      (r.mates || (r.mates = new Map())).set(i, [...new Set(with_.map(([q]) => q.no))]);
+      for (const [q, j] of with_) (r.pairs || (r.pairs = [])).push([i, q, j]);
     }
   }
   net.coupleDone = true;
@@ -369,7 +374,7 @@ export function coupleTrains(net, ps, nearM = 1500) {
     const m = p.run && p.run.mates, group = [p];
     if (m) for (const i of p.stopped ? [p.nextIdx - 1, p.nextIdx] : [p.nextIdx - 1]) for (const no of m.get(i) || []) {
       const q = byNo.get(String(no));
-      if (q && !used.has(q) && !group.includes(q) && meters([p.lat, p.lng], [q.lat, q.lng]) < nearM) group.push(q);
+      if (q && !used.has(q) && !group.includes(q) && p.run.pairs.some(([k, x]) => k === i && x === q.run) && meters([p.lat, p.lng], [q.lat, q.lng]) < nearM) group.push(q);
     }
     if (group.length === 1) { out.push(p); continue; }
     for (const q of group) used.add(q);
@@ -444,9 +449,9 @@ function sharedSpan(r, nos) {
   return at.length ? [Math.min(...at), Math.max(...at) + 1] : null;
 }
 /** 다른 열차와 붙어 가는 구간 글: "익산부터 530(진주 출발)과 함께" (없으면 null) */
-export function joinText(r) {
+export function joinText(r, iso = 0) { // iso: 이 요일에 다니는 짝만 (0 이면 모두)
   const plan = r.plan || r.stops, by = new Map();
-  for (const [, q] of r.pairs || []) by.set(String(q.no), q);
+  for (const [, q] of r.pairs || []) if (!iso || runsOn(q.remark, iso)) by.set(String(q.no), q);
   return [...by].map(([no, q]) => {
     const [s, e] = sharedSpan(r, [no]), qp = q.plan || q.stops;
     return `중련 · ${plan[s][0]}~${plan[e][0]} ${no}(${qp[0][0]}→${qp[qp.length - 1][0]})와 함께`;

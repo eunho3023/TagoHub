@@ -2293,12 +2293,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val no = id.removePrefix("r:")
         val (run, m) = rail.running(no, LocalDateTime.now()) ?: return null
         val t = run.train ?: return null
+        val pair = rail.positions(LocalDateTime.now()).firstOrNull { it.no == no && it.coupled.isNotEmpty() }   // 중련이면 두 번호를 함께
         val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
         val stops = t.stops.indices.map { k ->
             TimedStop(com.eunho.tagohub.data.RailTrains.display(t.stops[k].first), (if (k == 0) t.stops[k].second else t.arr(k)) * 60, t.stops[k].second * 60)
         }
         return TrainView(
-            lineId = "rail", lineName = run.kind, dest = run.destName, trainId = id, trainNo = no, status = null, path = emptyList(),
+            lineId = "rail", lineName = run.kind, dest = pair?.dests ?: run.destName, trainId = id, trainNo = pair?.let { "${it.nos} 중련" } ?: no, status = null, path = emptyList(),
             focusNorm = null, trainAtNorm = null,
             timed = TimedTrain(run.kind, railKindColor(run.kind), stops) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
         )
@@ -3395,7 +3396,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 endFrac = 1.0,
                 durationMs = p.toArriveSec * 1000L,
                 color = railKindColor(p.kind),
-                label = "${p.kind} ${p.no} ${p.destName}행",
+                label = "${p.kind} ${p.nos} ${p.dests}행",
                 glyph = "",
             )
         }

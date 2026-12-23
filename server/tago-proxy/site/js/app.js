@@ -38,6 +38,7 @@ import { installMarquee } from "./marquee.js";
 installBadges();
 installMarquee();
 import { onboardSeen, showOnboarding } from "./onboard.js";
+import { watchFresh } from "./fresh.js";
 
 const TABS = [
   { id: "", label: "홈", icon: "home" },
@@ -631,6 +632,7 @@ applyTheme();
 Sync.start();
 show();
 document.getElementById("splash")?.remove();
+watchFresh();
 // 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)
 if (!onboardSeen() && /^#?\/?(home)?$/.test(location.hash)) showOnboarding();
 // 열자마자 내 위치로 (정류장·노선 같은 화면 주소로 열었으면 위치 점만 켜고 지도는 그대로)

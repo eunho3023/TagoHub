@@ -32,7 +32,16 @@ class RailTrains(
         val path: List<Pair<Double, Double>>,
         val frac: Double,
         val toArriveSec: Int,
-    )
+        /** 지금 달리는 구간 "역|출발|다음 역|도착" (중련을 알아보는 열쇠) */
+        val seg: String = "",
+        /** 붙어 가는 다른 열차 (번호, 행선지) */
+        val coupled: List<Pair<String, String>> = emptyList(),
+    ) {
+        /** "366·390" */
+        val nos: String get() = (listOf(no) + coupled.map { it.first }).joinToString("·")
+        /** "수서" 또는 갈라지면 "부산·진주" */
+        val dests: String get() = (listOf(destName) + coupled.map { it.second }).distinct().joinToString("·")
+    }
 
     /** 좌표가 있는 정차역이 둘 넘는 열차 (좌표 없는 역은 건너뜀) */
     val runs: List<Run> = trains.mapNotNull { t ->
@@ -126,7 +135,12 @@ class RailTrains(
             if (TrainTable.runsOn(r.remark, today)) at(r, m)?.let { out += it }
             if (TrainTable.runsOn(r.remark, yesterday)) at(r, m + 1440)?.let { out += it }
         }
-        return out.distinctBy { it.no }
+        return couple(out.distinctBy { it.no })
+    }
+
+    /** 같은 구간을 같은 시각에 달리는 열차(중련)를 번호가 작은 쪽 하나로 (웹 railtrains.js coupleTrains 와 같음, 2026-12-24) */
+    private fun couple(list: List<Planned>): List<Planned> = list.groupBy { if (it.kind == "KTX" && list.none { o -> o !== it && o.seg == it.seg && o.kind != "KTX" }) it.no else it.seg.ifEmpty { it.no } }.values.map { g ->
+        if (g.size == 1) g[0] else g.sortedBy { it.no.toIntOrNull() ?: Int.MAX_VALUE }.let { s -> s[0].copy(coupled = s.drop(1).map { it.no to it.destName }) }
     }
 
     /** 지금 달리는 [no] 열차와 그 운행일 기준 지금 분 (어제 출발해 자정을 넘긴 열차는 1440 더함). 열차를 누르면 보이는 정차역 시각표용 */
@@ -142,6 +156,8 @@ class RailTrains(
         return null
     }
 
+    private fun segOf(r: Run, i: Int) = "${r.stops[i].first}|${r.stops[i].second}|${r.stops[i + 1].first}|${r.arrivals.getOrNull(i + 1) ?: r.stops[i + 1].second}"
+
     /** 운행일 [m] 분에 [r] 이 있는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준이라 역에 서 있는 시간은 없음) */
     fun at(r: Run, m: Double): Planned? {
         val s = r.stops
@@ -152,10 +168,10 @@ class RailTrains(
             // 다음 역 도착 시각까지 달리고, 도착~출발 사이는 그 역에 서 있음 (웹 railtrains.js 와 같음)
             val tb = r.arrivals.getOrNull(i + 1)?.toDouble()?.coerceAtMost(s[i + 1].second.toDouble()) ?: s[i + 1].second.toDouble()
             if (m >= ta && m < tb) {
-                return Planned(r.no, r.kind, r.destName, hopPath(a, b, r.kind), (m - ta) / maxOf(0.01, tb - ta), ((tb - m) * 60).toInt())
+                return Planned(r.no, r.kind, r.destName, hopPath(a, b, r.kind), (m - ta) / maxOf(0.01, tb - ta), ((tb - m) * 60).toInt(), segOf(r, i))
             }
             if (i + 1 < s.lastIndex && m >= tb && m < s[i + 1].second) {
-                return Planned(r.no, r.kind, r.destName, hopPath(b, s[i + 2].first, r.kind), 0.0, 0)
+                return Planned(r.no, r.kind, r.destName, hopPath(b, s[i + 2].first, r.kind), 0.0, 0, segOf(r, i + 1))
             }
         }
         return null

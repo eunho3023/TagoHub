@@ -848,3 +848,5 @@ a.mini { display: inline-flex; align-items: center; }
 .favrow .plain { min-width: 0; }
 .favrow .mini { min-width: 36px; text-align: center; }
 .mini:disabled { color: var(--muted); opacity: .4; cursor: default; }
+/* 새 판 알림 (fresh.js) */
+.freshbar { position: fixed; left: 50%; top: calc(72px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 5000; padding: 11px 20px; border: 0; border-radius: 999px; background: #1d4ed8; color: #fff; font: 600 14px/1.2 inherit; font-family: inherit; box-shadow: 0 4px 16px rgba(0,0,0,.3); cursor: pointer; white-space: nowrap; }
