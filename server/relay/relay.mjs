@@ -161,10 +161,12 @@ export function askUpstream(target, headers, fetcher = fetch, { hedgeMs = HEDGE_
 /**
  * 도로 소통: 국가교통정보센터 소통(trafficInfo)은 9443 포트라 Cloudflare 가 못 불러서 여기서 받아 {t, s: {링크 번호: 시속}} 로 줄여 줌.
  * 전국을 한 번에 받으면 39만 줄·76MB 라 노트북 무선(2026-12-22 잰 것 초당 180KB)으로는 150초 안에 못 받아 밤새 실패했음.
- * 그래서 0.5도 칸만 받음 (한 칸 1~5MB, 그 칸 링크가 빠짐없이 옴). 칸마다 2분 저장, 30분까지는 받아 둔 것을 바로 주고 뒤에서 새로 받음.
- * 칸 없이 물으면(고속도로 전국) 새로 받지 않고 최근 30분 안에 받은 칸들의 고속도로만 모아 줌 (나머지는 타볼까가 도로공사 검지기로 칠함)
+ * 그래서 0.5도 칸만 받음 (한 칸 1~5MB, 그 칸 링크가 빠짐없이 옴). 칸마다 2분 저장, 10분까지는 받아 둔 것을 바로 주고 뒤에서 새로 받음.
+ * 그보다 오래됐으면 새로 받을 때까지 기다림: 웹·앱은 잰 지 20분 넘은 색을 버려서, 한동안 아무도 안 본 지역은
+ * 새 자료가 있는데도 색이 빠지고 「교통정보가 늦어지고 있어요」가 나왔음 (2026-12-23). 새로 못 받았을 때만 30분 안의 것을 줌.
+ * 칸 없이 물으면(고속도로 전국) 새로 받지 않고 최근 10분 안에 받은 칸들의 고속도로만 모아 줌 (나머지는 타볼까가 도로공사 검지기로 칠함)
  */
-export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, staleMs: 30 * 60 * 1000, timeoutMs: 120000, atOnce: 2 };
+export const ITS_FLOW = { path: "/itsflow", target: "/trafficInfo", keepMs: 2 * 60 * 1000, staleMs: 10 * 60 * 1000, lastMs: 30 * 60 * 1000, timeoutMs: 120000, atOnce: 2 };
 const flowTiles = new Map();   // 칸 → { at, out, pending }
 let flowBusy = 0;
 const flowWait = [];
@@ -297,7 +299,7 @@ async function itsFlow(target, tile, fetcher, now = Date.now()) {
   if (age < ITS_FLOW.keepMs && (m.out.roads || !(roadIds && roadIds.map))) return m.out;
   const p = refreshFlow(target, tile, fetcher);
   if (age < ITS_FLOW.staleMs) { p.catch(() => {}); return m.out; }
-  return p;
+  return age < ITS_FLOW.lastMs ? p.catch(() => m.out) : p;
 }
 /** 고속도로로 모으는 칸은 받은 지 10분 안 것만: 시각(t)을 하나만 줘서, 오래된 칸이 섞이면 화면이 새 자료로 잘못 앎 (2026-12-22) */
 const HIGHWAY_MS = 10 * 60000;

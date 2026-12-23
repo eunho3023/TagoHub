@@ -298,6 +298,11 @@ test("중계 /itsflow: 국가교통정보센터 소통을 칸만 받아 2분 저
   await new Promise((r) => setTimeout(r, 20));
   assert.equal((await get(fetcher, T)).h[1220012300], 40);
   assert.equal(asked.length, 2);
+  // 10분 넘게 묵었으면 기다렸다 새것 (웹·앱이 20분 넘은 색을 버려 한동안 안 본 지역이 비어 보였음, 2026-12-23). 새로 못 받으면 받아 둔 것
+  _ageFlow(12 * 60 * 1000);
+  assert.equal((await get(async () => new Response("x", { status: 500 }), T)).h[1220012300], 40);
+  assert.equal((await get(fetcher, T)).h[1220012300], 87);
+  assert.equal(asked.length, 3);
   // 30분 넘게 묵었으면 고속도로 모음에서 빼고, 칸은 기다렸다 새것
   _ageFlow(40 * 60 * 1000);
   assert.deepEqual((await get(fetcher)).s, {});
