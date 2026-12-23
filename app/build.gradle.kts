@@ -73,8 +73,8 @@ android {
         // 한국공항공사 항공 스케줄 API (공공데이터포털 flight-schedule). 비우면 TAGO_SERVICE_KEY 를 대신 씀
         buildConfigField("String", "KAC_API_KEY", "\"${apiKey("KAC_API_KEY", "TAGO_SERVICE_KEY")}\"")
         buildConfigField("String", "KRIC_SUBWAY_KEY", "\"${apiKey("KRIC_SUBWAY_KEY")}\"")
-        // 도시교통정보센터는 등록한 IP 에서만 응답해서 중계 서버를 써도 앱에 둠
-        buildConfigField("String", "UTIC_API_KEY", "\"${localProps.getProperty("UTIC_API_KEY", "")}\"")
+        // 도시교통정보센터는 등록한 IP(집 PC 국내 중계)에서만 응답함 → 서버가 중계를 거쳐 물음
+        buildConfigField("String", "UTIC_API_KEY", "\"${apiKey("UTIC_API_KEY")}\"")
         // 서울 교통빅데이터 플랫폼(T Data) 실시간 교차로 신호 인증키. 비우면 서울 실시간 신호는 지도에 나오지 않음
         buildConfigField("String", "SEOUL_SIGNAL_KEY", "\"${apiKey("SEOUL_SIGNAL_KEY")}\"")
         // 한국도로공사 고속도로 공공데이터(data.ex.co.kr) 인증키
@@ -85,8 +85,8 @@ android {
         buildConfigField("String", "KEPCO_API_KEY", "\"${apiKey("KEPCO_API_KEY")}\"")
         // 기상청 CCTV 기반 도로날씨 인증키 (공공데이터포털 RoadWthrInfoService)
         buildConfigField("String", "KMA_ROAD_KEY", "\"${localProps.getProperty("KMA_ROAD_KEY", "")}\"")
-        // 국가교통정보센터는 9443 포트라 Cloudflare 가 못 불러서 중계 서버를 써도 앱에 둠
-        buildConfigField("String", "ITS_API_KEY", "\"${localProps.getProperty("ITS_API_KEY", "")}\"")
+        // 국가교통정보센터는 9443 포트라 Cloudflare 가 못 부름 → 서버가 국내 중계를 거쳐 물음
+        buildConfigField("String", "ITS_API_KEY", "\"${apiKey("ITS_API_KEY")}\"")
         // CCTV 영상 중계 서버 (집 PC, tools/cctv_proxy.py). 비워 두면 원래 영상 주소로 직접 재생
         // 공공데이터 중계 서버 (server/tago-proxy, Cloudflare Workers). 둘 다 있으면 공공데이터를 서버로 묻고 앱에는 키를 넣지 않음, 비우면 예전처럼 직접
         buildConfigField("String", "TAGO_PROXY_URL", "\"${localProps.getProperty("TAGO_PROXY_URL", "")}\"")

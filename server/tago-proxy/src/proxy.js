@@ -40,6 +40,8 @@ export function ttlFor(path) {
   // 부산 stopArrByBstopid·광주 arriveInfo·여수 getArrInfoByStopID 는 이름에 arrival 이 없어 60초 저장되고 있었음 (도착이 최대 1분 늦게 보임)
   if (/arvl|buslc|location|arrival|arrive|arrinfo|arrby|realtime|position|buspos|stationbyuid|businfobyrouteid/.test(p)) return 5;
   if (/wthrwrn/.test(p)) return 300;           // 기상특보
+  if (/imsopendata|getroadaccjson|disasterinfo/.test(p)) return 300;   // UTIC 돌발·도로위험, ITS 재난
+  if (/plancrossroadinfo/.test(p)) return 86400;   // 신호 계획
   // 연안여객선 그날 운항 (해양교통안전공단): 1분 저장이면 하루 한도가 찼음 (2026-12-18 22:52). 통제 소식이 최대 5분 늦을 수 있음
   if (/oprt-schd/.test(p)) return 300;
   if (/prxmt|crdnt/.test(p)) return 3600;
@@ -94,8 +96,7 @@ export function cacheable(status, body) {
 // 앱은 키 자리에 자리표시("TAGOHUB_<키 이름>")를 넣어 보내고, 서버가 같은 이름의 비밀 값으로 바꿔 넣는다.
 // 키가 주소의 검색 조건·경로·Authorization 헤더 어디에 있든 같은 방식이라 기관마다 따로 짜지 않아도 됨.
 
-// 중계를 허락하는 호스트 (기본 포트만). 뺀 것: 국가교통정보센터 openapi.its.go.kr(9443 포트라 Cloudflare 가 못 부름),
-// 도시교통정보센터 utic.go.kr(등록한 IP 에서만 응답해서 Cloudflare 를 거치면 "허용된 IP가 아닙니다")
+// 중계를 허락하는 호스트 (기본 포트만)
 export const HOSTS = [
   "apis.data.go.kr",       // 공공데이터포털: TAGO·지자체 버스·공항·코레일 등
   "openapi.kric.go.kr",    // 철도공사 지하철
@@ -105,7 +106,20 @@ export const HOSTS = [
   "ws.bus.go.kr",          // 서울 버스 (공공데이터포털 키. 빠져 있어 앱이 자리표시 키를 그대로 보내 HTTP 401 이 났음)
   "apihub.kma.go.kr",      // 기상청 API허브 (해양 관측: 여객선 출항지 근처 파고·바람, 키 authKey)
   "bigdata.kepco.co.kr",   // 한국전력 전력데이터 개방포털 (전기차 충전소, 키 apiKey)
+  "openapi.its.go.kr",     // 국가교통정보센터 (9443 포트, 국내 중계로만)
+  "www.utic.go.kr",        // 도시교통정보센터 (등록한 IP 에서만 답해서 국내 중계로만)
+  "tsihub.utic.go.kr",     // 도시교통정보센터 신호 계획 (국내 중계로만)
 ];
+
+/**
+ * 국내 중계(집 PC)로만 답을 받는 호스트 → 실제로 물을 주소 앞부분 (2026-12-24 앱에서 ITS·UTIC 키를 빼려고).
+ * 중계를 못 거친 답은 "허용된 IP가 아닙니다" 같은 안내라 저장하지도 내보내지도 않음
+ */
+export const RELAY_ONLY = {
+  "openapi.its.go.kr": "https://openapi.its.go.kr:9443",
+  "www.utic.go.kr": "https://www.utic.go.kr",
+  "tsihub.utic.go.kr": "http://tsihub.utic.go.kr",
+};
 
 /**
  * 호스트마다 앱이 실제로 쓰는 길 앞부분만 (2026-12-22). 앱 공통 토큰은 APK 를 뜯으면 나오므로, 토큰이 새어 나가도
@@ -121,13 +135,16 @@ export const HOST_PATHS = {
   "ws.bus.go.kr": ["api/rest"],
   "apihub.kma.go.kr": ["api/typ01/url/sea_obs.php"],
   "bigdata.kepco.co.kr": ["openapi/v1/EVchargeManage.do"],
+  "openapi.its.go.kr": ["cctvInfo", "eventInfo", "disasterInfo", "vslInfo", "vmsInfo", "posIncidentInfo", "trafficInfo", "bypassFCastInfo"],
+  "www.utic.go.kr": ["guide/imsOpenData.do", "guide/getRoadAccJson.do"],
+  "tsihub.utic.go.kr": ["tsi/api/PlanCrossRoadInfoService"],
 };
 
 // 서버 비밀 값으로 둘 수 있는 키 이름 (자리표시 TAGOHUB_<이름>)
 export const KEY_NAMES = [
   "TAGO_SERVICE_KEY", "KLID_BUS_KEY", "KAC_API_KEY", "KRIC_SUBWAY_KEY",
   "SEOUL_SIGNAL_KEY", "EX_API_KEY", "SEOUL_SUBWAY_KEY",
-  "KMA_HUB_KEY", "KEPCO_API_KEY",
+  "KMA_HUB_KEY", "KEPCO_API_KEY", "ITS_API_KEY", "UTIC_API_KEY",
 ];
 export const PLACEHOLDER = /TAGOHUB_([A-Z_]+?_KEY)/g;
 

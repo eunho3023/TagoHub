@@ -421,10 +421,10 @@ class ItsRoadRepository(
             .addQueryParameter("apiKey", key)
             .apply {
                 if (south != null && west != null && north != null && east != null) {
-                    addQueryParameter("minX", west.toString())
-                    addQueryParameter("maxX", east.toString())
-                    addQueryParameter("minY", south.toString())
-                    addQueryParameter("maxY", north.toString())
+                    addQueryParameter("minX", DataProxy.floorCell(west))
+                    addQueryParameter("maxX", DataProxy.ceilCell(east))
+                    addQueryParameter("minY", DataProxy.floorCell(south))
+                    addQueryParameter("maxY", DataProxy.ceilCell(north))
                 }
                 configure()
             }

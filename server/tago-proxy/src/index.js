@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { RELAY_ONLY, cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, handleEdges, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -407,7 +407,7 @@ async function relay(request, url, env, ctx) {
   }
   let target, headers;
   try {
-    target = `${t.scheme}://${t.host}${fillKeys(t.path, env, false)}${fillKeys(url.search, env, true)}`;
+    target = `${RELAY_ONLY[t.host] || `${t.scheme}://${t.host}`}${fillKeys(t.path, env, false)}${fillKeys(url.search, env, true)}`;
     headers = { Accept: request.headers.get("Accept") || "*/*", "User-Agent": "TagoHub" };
     if (auth) headers.Authorization = fillKeys(auth, env, false);
     for (const h of ["Content-Type", "KA"]) { const v = request.headers.get(h); if (v) headers[h] = v; }
@@ -415,6 +415,9 @@ async function relay(request, url, env, ctx) {
     return new Response("server key missing: " + e.message.replace("missing ", ""), { status: 500 });
   }
   const upstream = await upstreamFetch(target, { headers }, env);
+  if (RELAY_ONLY[t.host] && upstream.headers.get("X-Via") !== "kr-relay") {
+    return await getLast(cache, key.url, ttlFor(t.path)) || new Response("relay off", { status: 502 });
+  }
   // 앱이 공공데이터포털에 물은 수도 셈 (/w/use). 예전엔 웹 길(/w/dg)만 세서 앱이 쓴 한도가 안 보였음 (2026-12-18 여객선 한도 초과)
   if (env.DB && t.host === "apis.data.go.kr") ctx.waitUntil(noteUse(env.DB, t.path, "app").catch(() => false));
   const body = await upstream.arrayBuffer();

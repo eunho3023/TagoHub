@@ -55,8 +55,11 @@ test("여러 기관 중계: 허락한 호스트만", () => {
   // 서울 버스 (앱이 자리표시 키로 보냄)
   assert.deepEqual(hostTarget("/h/http/ws.bus.go.kr/api/rest/busRouteInfo/getRoutePath"), { scheme: "http", host: "ws.bus.go.kr", path: "/api/rest/busRouteInfo/getRoutePath" });
   assert.equal(hostTarget("/h/https/evil.example.com/x"), null);
-  assert.equal(hostTarget("/h/https/openapi.its.go.kr/x"), null);   // 9443 포트라 중계 못 함
-  assert.equal(hostTarget("/h/http/www.utic.go.kr/guide/x"), null);   // 등록한 IP 에서만 응답
+  assert.equal(hostTarget("/h/https/openapi.its.go.kr/x"), null);
+  assert.equal(hostTarget("/h/http/www.utic.go.kr/guide/tsdmsOpenData.do"), null);   // 16MB 원본은 중계하지 않음
+  assert.equal(hostTarget("/h/https/openapi.its.go.kr/cctvInfo").path, "/cctvInfo");
+  assert.equal(hostTarget("/h/http/www.utic.go.kr/guide/imsOpenData.do").host, "www.utic.go.kr");
+  assert.equal(fillKeys("?apiKey=TAGOHUB_ITS_API_KEY&key=TAGOHUB_UTIC_API_KEY", { ITS_API_KEY: "a", UTIC_API_KEY: "b" }, true), "?apiKey=a&key=b");
   assert.equal(hostTarget("/h/ftp/apis.data.go.kr/x"), null);
   assert.equal(hostTarget("/h/https/apis.data.go.kr/../x"), null);
 });

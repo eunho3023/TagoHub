@@ -33,8 +33,18 @@ class DataProxyTest {
     }
 
     @Test
+    fun trafficCentersGoThroughServer() {
+        assertEquals("https://p.example.workers.dev/h/https/openapi.its.go.kr/cctvInfo?apiKey=TAGOHUB_ITS_API_KEY",
+            p.rewrite("https://openapi.its.go.kr:9443/cctvInfo?apiKey=TAGOHUB_ITS_API_KEY".toHttpUrl()).toString())
+        assertEquals("https://p.example.workers.dev/h/http/www.utic.go.kr/guide/imsOpenData.do?key=TAGOHUB_UTIC_API_KEY",
+            p.rewrite("http://www.utic.go.kr/guide/imsOpenData.do?key=TAGOHUB_UTIC_API_KEY".toHttpUrl()).toString())
+        assertEquals("127.02", DataProxy.floorCell(127.0276))
+        assertEquals("127.03", DataProxy.ceilCell(127.0276))
+    }
+
+    @Test
     fun leavesOtherHostsAndPortsAlone() {
-        assertNull(p.rewrite("https://openapi.its.go.kr:9443/cctvInfo?apiKey=x".toHttpUrl()))
+        assertNull(p.rewrite("https://openapi.its.go.kr/cctvInfo?apiKey=x".toHttpUrl()))
         assertNull(p.rewrite("https://router.project-osrm.org/route/v1".toHttpUrl()))
         assertNull(p.rewrite("https://p.example.workers.dev/h/https/apis.data.go.kr/x".toHttpUrl()))
         assertNull(p.rewrite("https://apis.data.go.kr:8443/x".toHttpUrl()))
