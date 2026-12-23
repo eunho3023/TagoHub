@@ -416,3 +416,16 @@ test("D1 에 적히지 않으면 이유를 답하고, 오래된 줄만 있어도
     assert.equal((await (await handleRelay(new Request(s), s, env)).json()).on, true);
   } finally { globalThis.caches = before; }
 });
+
+test("새 터널 주소가 DNS 에 늦게 올라와도 다시 띄우지 않고 기다림", async () => {
+  const { waitOpen } = await import("../../relay/relay.mjs");
+  let t = 0, asked = 0, health = 0;
+  const o = { now: () => t, wait: async (ms) => { t += ms; }, resolves: async () => { asked++; if (t < 600000) throw new Error("ENOTFOUND"); return true; }, healthy: async () => { health++; return t >= 620000; } };
+  assert.equal(await waitOpen("a.trycloudflare.com", o), true);
+  assert.equal(t, 620000);
+  assert.equal(asked, 61, "한 번 찾은 뒤에는 다시 묻지 않음");
+  assert.equal(health, 3, "주소가 생기기 전에는 /health 를 묻지 않음");
+  t = 0;
+  assert.equal(await waitOpen("a", { ...o, resolves: async () => false, maxMs: 60000 }), false);
+  assert.equal(await waitOpen("a", { ...o, stop: () => true }), false);
+});
