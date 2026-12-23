@@ -5,7 +5,7 @@ import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
-import { adjacency, placeTrain, advanceTrain, carryOver, TRAIN_STATUS, edgePath } from "./trainpos.js";
+import { adjacency, placeTrains, advanceTrain, followTrack, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
 import { pickSearchRow, parseStations, lineMatches, stationNorm as groupNorm } from "./stations.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
@@ -452,7 +452,15 @@ export function lineScreen(root, p, ctx) {
   root.innerHTML = header("지하철 노선", null, { back: true }) + note("노선을 불러오는 중...");
   const trainText = (t) => [t.dest && t.dest + "행", TRAIN_STATUS[t.status], t.express && "급행", t.last && "막차"].filter(Boolean).join(" ");
   // 받은 위치에서 흐른 시간만큼 달리는 쪽으로 (서울 API 는 역 단위 상태만 줘서 다시 받기 전엔 점이 멈춰 있었음)
-  const moved = () => (trains || []).map((t) => advanceTrain(L, t, (Date.now() - gotAt) / 1000));
+  // 새로 받을 때 앞뒤로 튀지 않게, 지난번 그린 자리에서 선로를 따라 이어 감 (followTrack)
+  const shown = new Map();
+  const moved = () => (trains || []).map((t0) => {
+    const now = Date.now(), was = shown.get(t0.no);
+    const t = followTrack(L, adj, was, advanceTrain(L, t0, (now - gotAt) / 1000), was ? (now - was.ms) / 1000 : 0);
+    t.ms = now;
+    shown.set(t0.no, t);
+    return t;
+  });
   const drawMap = () => {
     if (!L || !alive) return;
     // 역 사이는 실제 선로 모양 (OSM, pipeline/build_subway_lines.py). 없는 이음만 직선
@@ -516,8 +524,7 @@ export function lineScreen(root, p, ctx) {
         return false;
       }
       if (!alive) return;
-      const before = new Map(moved().map((t) => [t.no, t]));
-      trains = rows.map((r) => carryOver(before.get(String(r.trainNo || "")), placeTrain(L, adj, r))).filter(Boolean);
+      trains = placeTrains(L, adj, rows);
       gotAt = Date.now();
       failed = false;
       drawList(); drawMap();

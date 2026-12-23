@@ -8,6 +8,7 @@ import { busSearch } from "./bus.js";
 import * as Edits from "./edits.js";
 import * as Account from "./account.js";
 import * as Sync from "./sync.js";
+import { policyOn } from "./newpolicy.js";
 import { trainsNow } from "./trips.js";
 import { directionsScreen } from "./places.js";
 
@@ -21,7 +22,7 @@ let mode = "bus";
 
 export function transit(root, p, ctx) {
   if (p.id && MODES.some(([k]) => k === p.id)) mode = p.id;
-  const chipsHtml = chips(MODES.map(([k, l]) => ({ label: l, on: k === mode, run: () => { location.hash = "#/transit/" + k; } })));
+  const chipsHtml = chips(MODES.map(([k, l]) => ({ label: l, on: k === mode, run: () => { if (k === mode && location.hash === "#/transit/" + k) window.dispatchEvent(new Event(k + "tab")); else location.hash = "#/transit/" + k; } })));
   if (mode === "bus") return busSearch(root, chipsHtml);
   const fn = modeScreens[mode];
   if (fn) return fn(root, chipsHtml, ctx);
@@ -80,7 +81,7 @@ export function settings(root) {
   // 관리자 키: 맞는 키를 넣은 브라우저에서만 노선 모양·정류장 위치 고치기 단추가 보임 (키는 배포한 컴퓨터의 local.properties EDIT_ADMIN_KEY)
   // 아이디 계정: 폰 앱과 같은 아이디. 개발자 아이디면 지도 고치기
   let accMsg = "";
-  const syncText = () => !Sync.enabled() ? "켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해, 폰 앱과 같게 맞춰요"
+  const syncText = () => !Sync.enabled() ? "켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해, 폰 앱과 같게 맞춰요" + (policyOn() ? "" : ". 12월 31일부터는 로그인하면 저절로 켜져요")
     : Sync.status.error ? Sync.status.error + (Sync.lastAt() ? ` · 마지막 연동 ${ago(Sync.lastAt())}` : "") : Sync.status.busy && !Sync.status.at ? "맞추는 중..." : Sync.lastAt() ? `폰 앱과 맞췄어요 · 마지막 연동 ${ago(Sync.lastAt())}` : "폰 앱과 같게 맞춰요";
   const accountHtml = () => {
     const a = Account.current();
@@ -120,7 +121,7 @@ export function settings(root) {
       sectionHead("약관 및 정책") +
       `<div class="list">${[["legal/terms.html", "이용약관"], ["legal/privacy.html", "개인정보 처리방침"], ["legal/sources.html", "정보 제공처", "교통 자료·지도를 제공하는 기관"], ["legal/licenses.html", "오픈소스 라이선스"]]
         .map(([h, t, s]) => `<a class="row" href="${h}"><span class="grow"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></a>`).join("")}</div>` +
-      note("웹 버전 · 폰 앱과 같은 공공 자료를 씁니다. 즐겨찾기·집·회사·최근 기록은 이 기기(브라우저)에만 저장되고, 즐겨찾기 연동을 켰을 때만 계정에도 저장돼요. 교통 정보는 제공처 사정으로 늦거나 실제와 다를 수 있어요.");
+      note("웹 버전 · 폰 앱과 같은 공공 자료를 씁니다. 즐겨찾기·집·회사·최근 기록은 이 기기(브라우저)에만 저장되고, 로그인해 즐겨찾기 연동이 켜져 있을 때만 계정에도 저장돼요. 교통 정보는 제공처 사정으로 늦거나 실제와 다를 수 있어요.");
   };
   draw();
   Account.refreshMe();

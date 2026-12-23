@@ -255,13 +255,16 @@ def test_jeonju_lines_falls_back_to_roads_when_drawing_misses_stops():
         near = [(35.80, 127.10), (35.81, 127.10)]          # JUB2 그림: 정류장 위
         draws = {"JUB1": far, "JUB2": near}
         road = [(35.80, 127.10), (35.805, 127.1001), (35.81, 127.10)]
-        saved = n.fix_cuts, n.route_line
+        saved = n.fix_cuts, n.route_line, n.follow_roads, n.bridge_gaps, n.better_line
         try:
             n.fix_cuts = lambda line, roads, extra=None: (line, 0)
+            n.follow_roads = lambda line, roads, extra=None: (line, 0)
+            n.bridge_gaps = lambda line, stops, roads, extra=None: (line, 0)
+            n.better_line = lambda *a: False
             n.route_line = lambda stops, roads, extra=None: (list(road), 1.0, 0.0)
             got = n.jeonju_lines(Fake(), Fake(), db, "key", {}, log=lambda _m: None, fetch=draws.get)
         finally:
-            n.fix_cuts, n.route_line = saved
+            n.fix_cuts, n.route_line, n.follow_roads, n.bridge_gaps, n.better_line = saved
         assert sorted(got) == ["JUB1", "JUB2"]
         assert got["JUB1"] == n.ic.tsv_line("JUB1", n.simplify(road))                                                # 도로선
         assert got["JUB2"] == n.ic.tsv_line("JUB2", near)                                                              # 그림
@@ -282,6 +285,43 @@ def test_known_lines_lend_jeonju_path_in_the_same_direction():
     # 직선보다 너무 멀리 도는 그림(222m 를 1.3km 로)은 안 빌림
     far = [a, (35.820, 127.156), (35.822, 127.156), b]
     assert n.KnownLines({"JUB1": [a, b]}, {"JUB1": far}).segs == {}
+
+
+def test_bridge_gaps_follows_road_between_stops():
+    """그림이 1km 넘게 들판을 곧게 지나면 그 사이 정류장을 지나는 도로로 (전주 56번 서당리~운곡마을, 2026-12-23 사용자)"""
+    real = n.pair_line, n.off_flags
+    a, b = (35.900, 127.150), (35.910, 127.150)
+    corner, stop = (35.905, 127.154), (35.905, 127.1541)
+    try:
+        # 도로는 동쪽으로 꺾어 정류장을 지남. 그림은 곧은 선이고 가운데 90% 가 도로 밖
+        n.off_flags = lambda d, roads, extra=None: [35.9005 < p[0] < 35.9095 for p in d]
+        n.pair_line = lambda x, y, roads, *r, **k: [x, corner, y] if roads else None
+        line, k = n.bridge_gaps([a, b], [a, stop, b], None)
+        assert (line, k) == ([a, b], 0)                       # 이을 도로가 없으면 그대로
+        n.pair_line = lambda x, y, roads, *r, **k: [x, y]
+        line, k = n.bridge_gaps([a, b], [a, b], object())
+        assert k == 1 and n.ic.meters(line[0], a) < 1 and n.ic.meters(line[-1], b) < 1   # 양 끝은 그대로
+        # 직선보다 훨씬 멀리 도는 길은 쓰지 않음
+        n.pair_line = lambda x, y, roads, *r, **k: [x, (35.905, 127.200), y]
+        assert n.bridge_gaps([a, b], [a, b], object())[1] == 0
+    finally:
+        n.pair_line, n.off_flags = real
+
+
+def test_better_line_only_when_it_helps():
+    real = n.off_length
+    a, m, b = (35.900, 127.150), (35.905, 127.1502), (35.910, 127.150)
+    try:
+        off = {2: 900.0, 3: 100.0}
+        n.off_length = lambda g, roads, extra=None: off[len(g)]
+        assert n.better_line([a, b], [a, m, b], [a, b], None)
+        off[3] = 890.0
+        assert not n.better_line([a, b], [a, m, b], [a, b], None)          # 거의 안 줄면 그대로
+        off[3] = 0.0
+        assert not n.better_line([a, b], [a, (35.905, 127.160), b], [a, b], None)   # 길이가 크게 늘면 그대로
+        assert not n.better_line([a, b], [a, m, (35.9099, 127.1510)], [a, b], None)  # 정류장에서 멀어지면 그대로
+    finally:
+        n.off_length = real
 
 
 def test_resume_keeps_only_finished_regions():

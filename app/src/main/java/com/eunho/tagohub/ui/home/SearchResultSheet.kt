@@ -117,6 +117,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            if (tab != 1) SearchBasePicker { vm.rebaseSearch() }
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (tab == 0 && com.eunho.tagohub.ui.common.isBigText()) "가까운 순" else if (v.mine) "내 위치에서 가까운 순"
                     else "지도 가운데에서 가까운 순" + if (vm.knowsMe) " · 거리는 내 위치에서" else "", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

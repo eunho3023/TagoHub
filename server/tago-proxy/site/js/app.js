@@ -6,7 +6,9 @@ import { go, isWide, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
 import { hereStores, shopsHtml } from "./stores.js";
-import { addrLine } from "./addrline.js";
+import { addrLine, roadOnly } from "./addrline.js";
+import { stationsAt } from "./placestations.js";
+import { trainStations, trainFrom } from "./trips.js";
 import { cardPlacesNear, CARD_NAMES, restNear } from "./amenity.js";
 import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace } from "./places.js";
@@ -507,33 +509,43 @@ export function stopsMap(host, focus) {
   return () => { alive = false; offPins(); clearInterval(liveTimer); busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
 }
 
+/** 주소 카드에 처음 보이는 지번 수 */
+const LOTS_SHOWN = 15;
 // ── 지도 오른쪽 클릭(PC)·꾹 누르기(폰·태블릿): 그 자리를 출발·경유·도착으로 (모든 지도 화면) ──
 const pickCard = document.createElement("div");
 pickCard.className = "side-card pick-card";
 pickCard.style.zIndex = "650";
 for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "contextmenu", "click"]) pickCard.addEventListener(ev, (e) => e.stopPropagation());
 let pickSeq = 0;
+/** 고른 자리의 주소: 주소만(빠름)과 건물 이름까지(조금 늦음)를 함께 물음. 누르기 시작할 때 미리 물은 것이 있으면 그것을 씀 */
+let asked = null;
+function askWhere(lat, lng) {
+  if (asked && Date.now() - asked.at < 5000 && Math.hypot((asked.lat - lat) * 110540, (asked.lng - lng) * 88000) < 4) return asked;
+  const ask = (quick) => getText("w/pub/where", { lat: lat.toFixed(6), lng: lng.toFixed(6), quick: quick ? 1 : null });
+  asked = { lat, lng, at: Date.now(), quick: ask(true), full: ask(false) };
+  asked.quick.catch(() => {}); asked.full.catch(() => {});
+  return asked;
+}
 MapView.onContext((ll) => {
   const my = ++pickSeq;
   const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
   let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
   let lot = null, zip = null;   // 지번 주소·우편번호: 카카오·네이버 지도처럼 도로명 아래 "(지번) … · (우) …" (2026-12-20 사용자)
-  // 주소(quick)를 먼저 받아 카드에 띄우고, 이어서 건물·장소 이름까지 찾은 답으로 바꿈 (2026-12-20 "주소가 늦게 뜬다").
-  // 서버가 quick 때 받은 브이월드 답을 저장해 둬서 두 번째 물음은 그 뒤 단계만 함
-  const ask = (quick) => getText("w/pub/where", { lat: place.lat.toFixed(6), lng: place.lng.toFixed(6), quick: quick ? 1 : null });
-  let full = false;
+  // 주소(quick)를 먼저 받아 카드에 띄우고, 건물·장소 이름까지 찾은 답이 오면 바꿈 (2026-12-20 "주소가 늦게 뜬다", 2026-12-23 둘을 함께 물음)
+  const ask = askWhere(place.lat, place.lng);
+  let full = false, lots = null, moreLots = false;
   const take = (t, last) => {
     const w = JSON.parse(t) || {};
     if (full) return;
     if (last) full = true;
-    lot = w.parcel || null; zip = w.zip || null;
+    lot = w.parcel || null; zip = w.zip || null; lots = Array.isArray(w.lots) && w.lots.length > 1 ? w.lots : null;
     // 이름이 "둔산로 100 (둔산동)"처럼 주소뿐이면 이름으로 치지 않음
     if (w.name) { place.name = w.name; named = !(w.road && w.name.startsWith(w.road)); } else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
   };
-  const quickly = ask(true).then((t) => take(t, false)).catch(() => {});
-  const naming = quickly.then(() => ask(false)).then((t) => take(t, true)).catch(() => {});
+  const quickly = ask.quick.then((t) => take(t, false)).catch(() => {});
+  const naming = ask.full.then((t) => take(t, true)).catch(() => {});
   // 누른 자리가 건물이면 그 안에 입주한 곳(가게·학원·병원 등)을 층별로 (상가정보, 2026-12-16). 펼침 상자라 카드는 그대로 작게
   // 학원·유치원도 들어 있어 "가게" 대신 "입주"로 씀 (2026-12-17 사용자)
   let here = null;
@@ -547,6 +559,16 @@ MapView.onContext((ll) => {
     rest = restNear(all, place.lat, place.lng, place.name);
     if (rest) restHtml = restCard(rest, (h) => { restHtml = h; fill(); });
   }).catch(() => {});
+  // 고른 곳이 역이면 기차 시간표·지하철 노선으로 가는 단추 (2026-12-23 사용자)
+  let trainsAt = [], subsAt = [];
+  const stationing = Promise.all([trainStations().catch(() => []), stationGroups()]).then(([tr, su]) => {
+    const find = () => {
+      trainsAt = stationsAt(tr, place.lat, place.lng, place.name, { near: 250, far: 700, max: 1 });
+      subsAt = stationsAt(su, place.lat, place.lng, place.name);
+    };
+    find(); fill();
+    return naming.then(find);
+  }).catch(() => {});
   const fill = () => {
     if (my !== pickSeq) return;
     // 상가정보 가게 + 상가정보에 없는 그 주소의 기관·시설 (교육청·어린이집·은행 지점, 2026-12-17)
@@ -558,17 +580,31 @@ MapView.onContext((ll) => {
     }
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
     // 도로명 · (지번) · (우) 를 한 줄로 (예전엔 도로명 줄과 지번 줄이 따로, 2026-12-20 사용자)
-    const line = addrLine(place.name, place.address, lot, zip);
+    const line = lots ? "" : addrLine(place.name, place.address, lot, zip);
+    // 지번이 여러 개인 주소: 도로명주소를 제목으로, 지번을 한 줄씩 (2026-12-23 사용자 사진처럼)
+    const road = lots && roadOnly(place.address), bname = lots && place.name !== place.address && roadOnly(place.name) !== road ? place.name : "";
+    const tag = (t, v) => `<span class="lotrow"><i>${t}</i>${esc(v)}</span>`;
+    const lotHtml = !lots ? "" : `${bname ? `<small>${esc(bname)}</small>` : ""}<div class="lots">${(moreLots ? lots : lots.slice(0, LOTS_SHOWN)).map((v) => tag("지번", v)).join("")}` +
+      `${!moreLots && lots.length > LOTS_SHOWN ? `<button class="link" data-k="lots">지번 ${lots.length - LOTS_SHOWN}개 더 보기</button>` : ""}${zip ? tag("우", zip) : ""}</div>`;
+    const away = (m) => (m >= 15 ? ` <i>${m}m</i>` : "");
+    const stHtml = (trainsAt.length || subsAt.length ? `<div class="pickst">` : "") +
+      trainsAt.map(({ x, m }) => `<div><small class="lot near">기차역 · ${esc(x.name)}${away(m)}</small><button class="pillbtn" data-train="${esc(x.name)}">기차 시간표</button></div>`).join("") +
+      subsAt.map(({ x, m }, i) => `<div><small class="lot near">지하철역 · ${esc(x.name)}${away(m)}</small>${x.lines.map((l, k) => `<button class="pillbtn" style="border-color:${subwayColor(l)};color:${subwayColor(l)}" data-sub="${i}:${k}">${esc(l)}</button>`).join("")}</div>`).join("") +
+      (trainsAt.length || subsAt.length ? `</div>` : "");
     // 휠체어 충전기는 자리 설명(예: 1층 현관 · 동시 2대), 정비소는 전화. 15m 넘으면 거리
     // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
     const desc = (x) => String((x.kind === "repair" ? x.lines[1] : x.lines[0]) || "").split(" · ").filter((s) => s && s !== x.name).join(" · ");
     const nearHtml = near.map((x) => `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}</small>`).join("");
-    pickCard.innerHTML = `<div><b>${esc(place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}` +
+    pickCard.innerHTML = `<div class="pickbody"><b>${esc(road || place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}${lotHtml}${stHtml}` +
       (rest ? `<div class="restin">${restHtml}</div>` : "") + nearHtml + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;
+      if (k === "lots") { moreLots = true; fill(); return; }
+      if (!k && !b.dataset.train && !b.dataset.sub) return;
       pickCard.style.display = "none";
+      if (b.dataset.train) { trainFrom(b.dataset.train); return; }
+      if (b.dataset.sub) { const [i, n] = b.dataset.sub.split(":"), g = subsAt[+i]?.x; if (g) openStation(g, g.lines[+n]); return; }
       if (k === "x") return;
       await Promise.race([naming, new Promise((r) => setTimeout(r, 1500))]);
       pickPlace(k, { ...place });
@@ -582,7 +618,8 @@ MapView.onContext((ll) => {
   shops.then(fill);
   nearby.then(fill);
   resting.then(fill);
-});
+  stationing.then(fill);
+}, (ll) => askWhere(+ll[0].toFixed(6), +ll[1].toFixed(6)));
 // 다른 화면으로 가면 고르기 카드는 닫음
 window.addEventListener("hashchange", () => { pickSeq++; pickCard.style.display = "none"; });
 

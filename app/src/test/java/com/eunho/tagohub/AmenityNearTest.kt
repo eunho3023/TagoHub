@@ -25,6 +25,7 @@ class AmenityNearTest {
     }
 
     @Test fun notLayers() {
-        for (k in Amenity.CARD) assertFalse(k in Amenity.LAYERS)
+        for (k in Amenity.CARD_ONLY) assertFalse(k in Amenity.LAYERS)
+        for (k in Amenity.CARD - Amenity.CARD_ONLY) assertEquals(true, k in Amenity.LAYERS)
     }
 }

@@ -67,6 +67,17 @@ class SearchActions(
     val onEnd: ((com.eunho.tagohub.ui.map.PlanPoint, Boolean) -> Unit)? = null,
 )
 
+/** 검색 기준 고르기 「내 위치 중심」/「지도 중심」 ([com.eunho.tagohub.data.SearchBase], 웹 searchbase.js) */
+@Composable
+fun SearchBasePicker(onChange: () -> Unit = {}) {
+    val map by com.eunho.tagohub.data.SearchBase.map.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((label, on) in listOf("내 위치 중심" to false, "지도 중심" to true)) com.eunho.tagohub.ui.common.PillChip(label, map == on, {
+            if (map != on) { com.eunho.tagohub.data.SearchBase.set(on); onChange() }
+        })
+    }
+}
+
 /** 결과 줄 오른쪽 「출발」「도착」: 그곳을 바로 길찾기에 넣음 (웹 검색 결과와 같음, 2026-12-22) */
 @Composable
 private fun EndButtons(actions: SearchActions, name: String, sub: String?, lat: Double?, lng: Double?) {
@@ -151,7 +162,8 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
     val names by vm.cityNames.collectAsStateWithLifecycle()
     var settled by remember { mutableStateOf("") }
     var placesDown by remember(query, scope) { mutableStateOf(false) }
-    val places by produceState(emptyList<Place2>(), query, scope) {
+    val byMap by com.eunho.tagohub.data.SearchBase.map.collectAsStateWithLifecycle()
+    val places by produceState(emptyList<Place2>(), query, scope, byMap) {
         value = emptyList()
         if (scope == SearchScope.All && query.isNotBlank()) {
             kotlinx.coroutines.delay(300)
@@ -179,13 +191,14 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
         }
     }
     // 거리(내 위치에서, 모르면 지도 가운데에서): 장소·정류장 줄에 "1.2km". 정류장은 내 위치, 다른 도시를 보고 있으면 지도 가운데에서 가까운 순
-    val base = remember(query) { vm.searchBase() }
+    val base = remember(query, byMap) { vm.searchBase() }
     fun far(lat: Double?, lng: Double?): Int? = if (base == null || lat == null || lng == null) null else vm.searchMeters(base.lat, base.lng, lat, lng)
     fun order(lat: Double?, lng: Double?): Int = if (base == null || lat == null || lng == null) Int.MAX_VALUE
         else com.eunho.tagohub.core.Geo.meters(base.lat, base.lng, lat, lng).toInt()
     fun farText(m: Int?): String? = m?.let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" }
 
     Column(Modifier.fillMaxWidth()) {
+        if (scope != SearchScope.Subway && query.isNotBlank()) SearchBasePicker()
         progress?.let { (done, total) ->
             LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, modifier = Modifier.fillMaxWidth(), color = ModeColor.Bus)
             Text(
@@ -250,7 +263,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                     }
                     if (r.value.stops.isNotEmpty()) {
                         SectionHeader("정류장 ${r.value.stops.size}")
-                        val near = remember(r.value.stops) { r.value.stops.sortedBy { order(it.lat, it.lng) } }
+                        val near = remember(r.value.stops, byMap) { r.value.stops.sortedBy { order(it.lat, it.lng) } }
                         near.take(30).forEach { st ->
                             val dir by produceState<String?>(null, st.nodeId) { value = vm.stopDirection(st.nodeId)?.let { "$it 방면" } }
                             Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) } }; EndButtons(actions, st.name, null, st.lat, st.lng) }

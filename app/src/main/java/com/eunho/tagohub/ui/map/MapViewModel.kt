@@ -1035,7 +1035,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 지도에서 고른 곳 (꾹 누른 곳, 정류장·역이 아닌 POI) — 출발·도착으로 쓰기 */
     data class PickedPlace(val name: String, val sub: String?, val lat: Double, val lng: Double, val kind: com.eunho.tagohub.ui.ModeJump.Kind? = null,
                            val category: String? = null, val phone: String? = null, val url: String? = null,
-                           val linkLabel: String? = null, val detail: String? = null)
+                           val linkLabel: String? = null, val detail: String? = null,
+                           /** 지번이 여러 개인 주소의 지번 모두와 우편번호, 그 자리 건물 이름 (2026-12-23) */
+                           val lots: List<String> = emptyList(), val zip: String? = null, val building: String? = null)
 
     /** 장소 카드의 '주변 찾기' 결과 (GeoLookup.category) */
     val nearby = MutableStateFlow<Pair<String, List<com.eunho.tagohub.data.Place2>>?>(null)
@@ -1104,8 +1106,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 검색창의 장소 검색 (공공기관 브이월드, 타볼까 서버를 거침) */
     /** 서버에 보내는 자리: 지도 가운데만 (GPS 는 보내지 않음). [com.eunho.tagohub.data.PublicGeo] 가 약 1km 로 뭉뚱그려 보냄 */
     private fun viewSpot(): LatLng? = lastView?.let { LatLng(it.first, it.second) }
-    /** 기기 안에서 가까운 순으로 줄 세우는 자리: 내 위치, 다른 도시를 보고 있으면 지도 가운데 */
-    fun searchBase(): com.eunho.tagohub.data.RoughSpot.Base? = com.eunho.tagohub.data.RoughSpot.base(me?.let { LatLng(it.first, it.second) }, viewSpot(), lastBox)
+    /** 기기 안에서 가까운 순으로 줄 세우는 자리: 내 위치나 지도 가운데 가운데 고른 쪽 */
+    fun searchBase(): com.eunho.tagohub.data.RoughSpot.Base? = com.eunho.tagohub.data.RoughSpot.base(me?.let { LatLng(it.first, it.second) }, viewSpot(), com.eunho.tagohub.data.SearchBase.map.value)
+    private fun askSpot(): LatLng? = com.eunho.tagohub.data.SearchBase.ask(searchBase(), viewSpot())
     private fun sortSpot(): LatLng? = searchBase()?.let { LatLng(it.lat, it.lng) }
 
     /** 검색 결과에 적는 거리(m): 내 위치에서, 모르면 순서를 세운 자리([lat], [lng])에서 */
@@ -1117,7 +1120,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** AI 장소 검색 (지도 가운데 근처부터) */
     suspend fun aiPlaces(q: String): com.eunho.tagohub.data.PublicGeo.AiPlaces {
-        val r = com.eunho.tagohub.data.PublicGeo.aiPlaces(q.trim(), viewSpot())
+        val r = com.eunho.tagohub.data.PublicGeo.aiPlaces(q.trim(), askSpot())
         val at = sortSpot()
         return if (r.near && at != null) r.copy(places = com.eunho.tagohub.data.RoughSpot.nearest(r.places, at.lat, at.lng)) else r
     }
@@ -1127,7 +1130,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (q.isBlank() || Chosung.hasInitials(q)) return emptyList()
         // 주소처럼 보이면(숫자가 있으면) 주소 검색 결과를 앞에 (브이월드 주소로 좌표 변환)
         val addr = if (q.any(Char::isDigit)) com.eunho.tagohub.data.GeoLookup.address(q) else emptyList()
-        return addr + com.eunho.tagohub.data.RoughSpot.sortPlaces(com.eunho.tagohub.data.PlaceSearch.search(q, viewSpot()), q, sortSpot())
+        return addr + com.eunho.tagohub.data.RoughSpot.sortPlaces(com.eunho.tagohub.data.PlaceSearch.search(q, askSpot()), q, sortSpot())
     }
 
     /**
@@ -1225,6 +1228,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         loadSearchPlaces(null)
     }
 
+    /** 결과 보기에서 「내 위치 중심」/「지도 중심」을 바꿈: 그 자리에서 다시 찾음 */
+    fun rebaseSearch() {
+        val v = searchView.value ?: return
+        val b = searchBase() ?: return
+        searchView.value = v.copy(lat = b.lat, lng = b.lng, mine = b.mine)
+        searchFitted.remove("0"); searchFitted.remove("2")
+        loadSearchPlaces(null)
+    }
+
     /** 결과 보기의 처음 탭은 검색마다 한 번만 고름 (노선·정류장을 보고 돌아왔을 때 보던 탭 그대로) */
     fun firstSearchTab(): Boolean = searchFitted.add("tab")
 
@@ -1253,8 +1265,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         searchPlaceJob?.cancel()
         searchPlacesFound.value = null
         pushSearchMarks()
-        // 서버에는 지도 가운데만 보냄 (내 위치는 보내지 않음). 지도를 아직 못 열었으면 자리 없이 전국에서 찾음
-        val near = viewSpot()
+        // 서버에는 약 1km 로 뭉뚱그린 자리만 보냄 ([askSpot]). 지도를 아직 못 열었으면 자리 없이 전국에서 찾음
+        val near = if (r == null) askSpot() else viewSpot()
         searchPlaceJob = viewModelScope.launch {
             val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.GeoLookup.address(v.q) }.getOrDefault(emptyList()) else emptyList()
             val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r.takeIf { near != null }) }.getOrNull().orEmpty()
@@ -1319,6 +1331,20 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         loadNearbyTransit(p.lat, p.lng)
     }
     val picked = MutableStateFlow<PickedPlace?>(null)
+
+    /** 고른 자리의 역: 기차역 이름과 지하철역 (가까우면 이름이 달라도, 조금 멀면 이름이 그 역일 때만. 웹 placestations.js, 2026-12-23 사용자) */
+    data class NearStations(val train: String?, val subways: List<Pair<StationGroup, Double>>)
+
+    suspend fun stationsAt(p: PickedPlace): NearStations = withContext(Dispatchers.Default) {
+        val geo = com.eunho.tagohub.data.TrainStationGeo
+        fun named(station: String): Boolean = com.eunho.tagohub.data.StationNear.names(p.name, station) || com.eunho.tagohub.data.StationNear.names(p.building, station)
+        val train = geo.nearest(geo.places(), p.lat, p.lng, 3).firstOrNull { (s, m) -> m <= 250 || (m <= 700 && named(s.name)) }?.first?.name
+        NearStations(train, index?.nearbyGroups(p.lat, p.lng, 600.0, 6).orEmpty().filter { (g, m) -> m <= 200 || named(g.name) }.take(2))
+    }
+
+    /** 주소 카드의 역 단추: 기차는 출발에 그 역, 지하철은 누른 노선을 보여 줌 */
+    fun openPickedTrain(name: String) { jumpToTrain(name, asOrigin = true); closePick() }
+    fun openPickedSubway(g: StationGroup, line: String) = focusStation(g, line = line)
 
     /** 지도의 POI 를 누름: 정류장이면 정류장, 지하철역이면 역, 아니면 출발·도착 고르기 */
     fun onMapPoi(name: String, lat: Double, lng: Double) {
@@ -1444,7 +1470,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val address = w?.name
             val current = picked.value ?: return@launch
             if (current.lat == p.lat && current.lng == p.lng) {
-                picked.value = current.copy(sub = address ?: "%.5f, %.5f".format(p.lat, p.lng), detail = w?.detail())
+                val road = w?.road?.let(com.eunho.tagohub.data.PublicGeo::roadOnly)?.takeIf { w.lots.isNotEmpty() }
+                picked.value = if (road != null) current.copy(sub = road, detail = null, lots = w.lots, zip = w.zip, building = address?.takeIf { com.eunho.tagohub.data.PublicGeo.roadOnly(it) != road })
+                    else current.copy(sub = address ?: "%.5f, %.5f".format(p.lat, p.lng), detail = w?.detail(), building = address)
             }
         }
     }

@@ -291,6 +291,37 @@ const BRANDS = { SKE: "SK에너지", GSC: "GS칼텍스", HDO: "HD현대오일뱅
  */
 export const WHERE_WAIT_MS = 4500;
 
+/** 브이월드 주소 답의 도로명주소 → 지번 목록 파일 열쇠 {file, road, no}: 시군구 5자리 + 도로명번호 7자리 + 건물번호 (지하는 U). 없으면 null */
+export function lotsKey(body) {
+  const r = body && body.response, road = r && Array.isArray(r.result) && r.result.find((x) => x.type === "road"), s = road && road.structure;
+  const sgg = String((s && s.level4AC) || "").slice(0, 5), code = String((s && s.level4LC) || "").padStart(7, "0");
+  const m = /^(지하)?\s*(\d+)(?:-(\d+))?$/.exec(String((s && s.level5) || "").trim());
+  if (!/^\d{5}$/.test(sgg) || !/^\d{7}$/.test(code) || !+code || !m) return null;
+  return { file: `${sgg}_${+code % 2}`, road: code, no: (m[1] ? "U" : "") + +m[2] + (+m[3] ? "-" + +m[3] : "") };
+}
+/** 지번 목록 글("송천동2가 1035, 1093, 전미동2가 5") → ["송천동2가 1035", "송천동2가 1093", "전미동2가 5"] */
+export function lotList(text) {
+  let dong = "";
+  return String(text || "").split(", ").filter(Boolean).map((t) => {
+    const m = /^(?:산 )?\d/.test(t) ? null : /^(.*?)\s+((?:산 )?\d+(?:-\d+)?(?: .*)?)$/.exec(t);
+    if (m) { dong = m[1]; return t; }
+    return (dong + " " + t).trim();
+  });
+}
+/** 도로명주소 하나에 지번이 여러 개면 그 목록, 아니면 null (행정안전부 도로명주소 자료, pipeline/build_address_lots.py, 2026-12-23) */
+async function lotsAt(env, body) {
+  const k = env.ASSETS && lotsKey(body);
+  if (!k) return null;
+  try {
+    const r = await env.ASSETS.fetch(new Request(`https://assets.local/data/lots/${k.file}.tsv`));
+    if (!r.ok || /html/.test(r.headers.get("Content-Type") || "")) return null;
+    const t = await r.text(), head = `\n${k.road}\t${k.no}\t`, i = t.indexOf(head);
+    if (i < 0) return null;
+    const list = lotList(t.slice(i + head.length, t.indexOf("\n", i + head.length)));
+    return list.length > 1 ? list : null;
+  } catch (e) { return null; }
+}
+
 /**
  * 좌표 → 주소 브이월드 답 (getAddress). quick 으로 먼저 물은 답을 잠깐 저장해, 곧이어 오는 전체 물음(건물 이름 찾기)이
  * 브이월드에 같은 것을 또 묻지 않게 (2026-12-20 "주소가 늦게 뜬다": 주소 먼저, 이름은 뒤에)
@@ -456,8 +487,8 @@ export function pubRequest(pathname, search) {
     // quick=1: 주소(도로명·지번·우편번호)만 바로. 건물·장소 이름은 quick 없이 다시 물어 채움 (2026-12-20 "주소가 늦게 뜬다")
     const quick = p.get("quick") === "1";
     return {
-      // where4: 우편번호·건물 밖 도로명을 넣기 전 답(where3)을 쓰지 않게 (2026-12-20)
-      cacheKey: `${quick ? "where4q" : "where4"}?lat=${la}&lng=${lo}`, ttl: 86400,
+      // where5: 지번 목록(lots)을 넣기 전 답(where4)을 쓰지 않게 (2026-12-23)
+      cacheKey: `${quick ? "where5q" : "where5"}?lat=${la}&lng=${lo}`, ttl: 86400,
       async run(env, get) {
         // 브이월드가 안 되거나(국내 중계가 멈추면 HTTP 520) 늦으면(중계가 반쯤 고장 나면 20초 넘게) 통계청 SGIS 주소.
         // 5분만 저장해 브이월드가 돌아오면 건물·장소 이름으로 (2026-12-17)
@@ -487,6 +518,8 @@ export function pubRequest(pathname, search) {
           throw e;
         }
         const w = vworldWhere(body) || { name: null, road: null, parcel: null, zip: null, legal: null, region: null };
+        const lots = await lotsAt(env, body);
+        if (lots) w.lots = lots;
         if (quick) return w;
         const building = vworldBuilding(body);
         const ask = landmarkQueries(building);

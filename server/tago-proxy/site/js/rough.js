@@ -37,15 +37,16 @@ export async function cellStores(kind, c, get) {
 }
 
 /**
- * 검색 결과를 가까운 순으로 세울 자리 {lat, lng, mine}: 내 위치가 보이는 지도 안이거나 지도 가운데에서 20km 안이면 내 위치(mine), 다른 도시를 보고 있으면 지도 가운데.
- * 지도를 멀리 두고 찾으면 바로 앞 정류장도 37km 로 나왔음 (2026-12-23). me·c: [위도, 경도], b: {s, w, n, e}. 둘 다 모르면 null
+ * 검색 결과를 가까운 순으로 세울 자리 {lat, lng, mine}. mode "me"(기본): 내 위치, 모르면 지도 가운데 · "map": 지도 가운데, 모르면 내 위치 (2026-12-23 사용자가 고르게).
+ * me·c: [위도, 경도]. 둘 다 모르면 null
  */
-export function baseSpot(me, c, b) {
-  const seen = me && b && me[0] >= b.s && me[0] <= b.n && me[1] >= b.w && me[1] <= b.e;
-  if (me && (!c || seen || meters(me[0], me[1], c[0], c[1]) < 20000)) return { lat: me[0], lng: me[1], mine: true };
-  return c ? { lat: c[0], lng: c[1], mine: false } : null;
+export function baseSpot(me, c, mode = "me") {
+  const m = me && { lat: me[0], lng: me[1], mine: true }, mid = c && { lat: c[0], lng: c[1], mine: false };
+  return (mode === "map" ? mid || m : m || mid) || null;
 }
 
+/** 흔한 말: 이름이 꼭 "약국"인 210km 밖 가게가 가까운 약국보다 먼저 나오지 않게 (2026-12-23) */
+const COMMON = /^(약국|병원|의원|치과|한의원|내과|카페|편의점|은행|마트|식당|음식점|주유소|주차장|미용실|빵집|학교|도서관|공원|화장실|호텔|모텔)$/;
 const TRANSIT = /철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사/;
 /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움. 차례 규칙은 서버 vworldPlaces 와 같음: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 */
 export function sortPlaces(list, query, at) {
@@ -53,6 +54,6 @@ export function sortPlaces(list, query, at) {
   const q = String(query || "").replace(/\s+/g, "");
   return list.map((p, i) => {
     const d = meters(at.lat, at.lng, p.lat, p.lng), n = String(p.name).replace(/\s+/g, "");
-    return { p, i, d, r: (n === q ? 0 : d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (TRANSIT.test(p.category || "") ? 0 : 1) };
+    return { p, i, d, r: (n === q && (d <= 20000 || !COMMON.test(q)) ? 0 : d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (TRANSIT.test(p.category || "") ? 0 : 1) };
   }).sort((x, y) => x.r - y.r || x.d - y.d || x.i - y.i).map((x) => x.p);
 }

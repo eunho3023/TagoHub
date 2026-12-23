@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, meters, railNet, applyTrainFixes, withDelays, setTrainLate, railPositions, slidePath, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, meters, railNet, applyTrainFixes, withDelays, setTrainLate, setLates, matesAt, coupledGroups, joinText, dayRuns, lateRows, railPositions, slidePath, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -351,4 +351,36 @@ test("지연을 고친 열차가 지도에서 따라갈 길: 예전 자리에서
   for (let i = 1; i < lngs.length; i++) assert.ok(lngs[i] > lngs[i - 1], `${i}`);
   assert.deepEqual(slidePath(net, "101", now, clock), []);                       // 안 바뀌면 없음
   assert.deepEqual(slidePath(net, "101", { lat: 38, lng: 128 }, clock), []);     // 엉뚱한 자리면 없음
+});
+
+test("중련 시간표: 붙기 전은 열차마다, 함께 가는 구간은 하나, 갈라지면 다시 따로 (2026-12-23)", () => {
+  const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.111", "N3\t다\t\t36.0\t127.222", "N4\t라\t\t36.2\t127.222"].join("\n");
+  const net = railNet(["23\tKTX-산천\t실적평일\t가@600;나@612;다@624", "209\tKTX-산천\t실적평일\t가@600;나@612;라@630", "8\tKTX-산천\t실적평일\t다@700;나@712;가@724", "292\tKTX-산천\t실적평일\t라@690;나@712;가@724"].join("\n"), st);
+  const at = (m) => coupleTrains(net, railPositions(net, { iso: 1, sec: m * 60 }))[0];
+  const brief = (p) => coupledGroups(p).map((g) => [g.no, g.title, g.rows.map((r) => r.name + ":" + r.time).join(" ")]);
+  assert.deepEqual(brief(at(718)), [["8", "8 · 다 출발 → 나에서 연결", "다:dep 나:arr"], ["292", "292 · 라 출발 → 나에서 연결", "라:dep 나:arr"], ["8", "8·292 · 나부터 함께", "나:both 가:arr"]]);
+  assert.deepEqual(brief(at(605)), [["23", "23·209 · 가에서 함께 출발", "가:dep 나:arr"], ["23", "23 · 나에서 갈라져 다행", "나:dep 다:arr"], ["209", "209 · 나에서 갈라져 라행", "나:dep 라:arr"]]);
+  assert.equal(coupledGroups({ ...at(718), coupled: [] }), null);
+  assert.equal(joinText(net.runs.find((r) => r.no === "8")), "중련 · 나~가 292(라→가)와 함께");
+  assert.deepEqual([matesAt(net, "8"), matesAt(net, "8", "다"), matesAt(net, 292, "나")], [["292"], [], ["8"]]);
+  assert.equal(dayRuns(net, 6).length, 0);
+});
+
+test("고친 지연을 되돌리면 짝 열차에 옮겨 간 값도 없어짐", () => {
+  const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.5", "N3\t다\t\t36.0\t128.0", "N4\t라\t\t36.3\t127.0"].join("\n");
+  const net = withDelays(railNet(["438\tKTX-산천\t실적평일\t가@600;나@620;다@640", "530\tKTX-산천\t실적평일\t라@580;가@600;나@620;다@640"].join("\n"), st), { trains: { 438: { 가: 0, 나: 1, 다: 2 }, 530: { 라: 0, 가: 2, 나: 2, 다: 3 } } });
+  const late = (no) => net.runs.find((r) => r.no === no).late;
+  setLates(net, { 438: { 가: 9 } });
+  assert.deepEqual([late("438"), late("530")], [[9, 9, 9], [0, 9, 9, 9]]);
+  setLates(net, {});
+  assert.deepEqual([late("438"), late("530")], [[2, 2, 3], [0, 2, 2, 3]]);
+});
+
+test("열차 지연 고치기 목록: 지금 달리는 열차 먼저, 번호·역 이름으로 찾기", () => {
+  const net = railNet(TIMETABLE, STATIONS), clock = { iso: 1, sec: 605 * 60 };
+  const run = lateRows(net, clock), all = lateRows(net, clock, { all: true });
+  assert.ok(run.length && run.every((x) => x.state === "run") && all.length >= run.length);
+  assert.ok(lateRows(net, clock, { q: "1201" }).every((x) => x.r.no === "1201"));
+  assert.ok(lateRows(net, clock, { q: "나역" }).length);
+  assert.equal(lateRows(net, clock, { q: "없는역이름" }).length, 0);
 });

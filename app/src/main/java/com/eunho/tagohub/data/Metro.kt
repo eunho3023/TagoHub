@@ -477,6 +477,10 @@ class StationIndex(val rawStations: List<MetroStation>) {
 // ───────────────────────── 서울 응답 매핑 ─────────────────────────
 
 object SeoulMappers {
+    /** 같은 열차를 옛 기록과 새 기록으로 두 번 줄 때가 있어 (1호선 67대 중 6대) 열차번호마다 가장 새것 하나만: 한 열차가 두 자리에서 깜박였음 (2026-12-23, 웹 trainpos.js placeTrains) */
+    fun newest(list: List<SubwayTrain>): List<SubwayTrain> =
+        list.groupBy { it.lineId to it.trainNo }.values.map { same -> same.reduce { a, b -> if (b.received == null || (a.received != null && b.received < a.received)) a else b } }
+
     fun train(r: Row) = SubwayTrain(
         lineId = r.text("subwayId"),
         trainNo = r.text("trainNo"),

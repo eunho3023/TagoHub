@@ -31,7 +31,9 @@ object PublicGeo {
     private val client by lazy { Http.builder().connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build() }
 
     /** 꾹 누른 곳 이름·법정동 (좌표 → 주소), 도로명·지번·우편번호 */
-    data class Where(val name: String?, val legal: String?, val road: String? = null, val parcel: String? = null, val zip: String? = null) {
+    data class Where(val name: String?, val legal: String?, val road: String? = null, val parcel: String? = null, val zip: String? = null,
+                     /** 이 도로명주소의 지번 모두 ("송천동2가 1035", …). 하나뿐이면 빈 목록 (2026-12-23) */
+                     val lots: List<String> = emptyList()) {
         /**
          * 장소 카드 이름 아래 한 줄: 도로명 · (지번) 효자동2가 1325 · (우) 55065 (카카오·네이버 지도처럼, 2026-12-20 사용자).
          * 예전엔 도로명 줄과 지번 줄이 따로였음 → "주소하고 지번 같으면 하나로 합쳐서" (2026-12-20 사용자, 웹 site/js/addrline.js 와 같음).
@@ -262,7 +264,8 @@ object PublicGeo {
     /** 좌표 → 이름·법정동 (null: 서버에 못 물음) */
     suspend fun where(lat: Double, lng: Double): Where? = get("where", "lat" to "%.6f".format(java.util.Locale.ROOT, lat), "lng" to "%.6f".format(java.util.Locale.ROOT, lng))
         ?.let { Where(it["name"].str(), it["legal"].str()?.takeIf { c -> c.length == 10 && c.all(Char::isDigit) },
-            it["road"].str(), it["parcel"].str(), it["zip"].str()?.takeIf { z -> z.length == 5 && z.all(Char::isDigit) }) }
+            it["road"].str(), it["parcel"].str(), it["zip"].str()?.takeIf { z -> z.length == 5 && z.all(Char::isDigit) },
+            (it["lots"] as? List<*>).orEmpty().mapNotNull { l -> l.str() }.takeIf { l -> l.size > 1 }.orEmpty()) }
 
     /** 주변 주유소 1.5km 가까운 순 (null: 서버에 못 물음) */
     suspend fun gas(lat: Double, lng: Double, r: Int = 1500): List<Place2>? =

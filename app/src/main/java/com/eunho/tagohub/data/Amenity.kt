@@ -38,11 +38,16 @@ object Amenity {
      * 지도 층에서 빼고 지도에서 고른 곳 카드에만 보이는 종류 (2026-12-20 사용자 "휠체어나 정비소도 주소에 보여주고 레이어 지워줘", 웹 amenity.js CARD_KINDS 와 같음).
      * 예전에 켜 둔 저장값도 LAYERS 에 없어서 그려지지 않음
      */
-    val CARD = setOf("amenity_wheel", "amenity_repair")
-    val CARD_NAMES = mapOf("amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비")
+    val CARD = setOf("amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer")
+    /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터는 층에도 그대로 */
+    val CARD_ONLY = setOf("amenity_wheel", "amenity_repair")
+    val CARD_NAMES = mapOf("amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비",
+        "amenity_drowsy" to "졸음쉼터", "amenity_mobility" to "교통약자 이동지원센터", "amenity_transfer" to "환승센터")
+    /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자, 웹 amenity.js CARD_FAR) */
+    val CARD_FAR = mapOf("amenity_drowsy" to 250, "amenity_mobility" to 100, "amenity_transfer" to 200)
     const val CARD_NEAR_M = 60
     const val CARD_PER_KIND = 3
-    val LAYERS: Set<String> get() = KINDS.keys - CARD
+    val LAYERS: Set<String> get() = KINDS.keys - CARD_ONLY
 
     /** 카드에 보이는 둘레 한 곳: 종류(층 id)·이름·설명(충전기는 자리, 정비소는 전화)·거리 m */
     data class Near(val layer: String, val name: String, val desc: String, val m: Int)
@@ -52,7 +57,7 @@ object Amenity {
         val cos = kotlin.math.cos(Math.toRadians(lat))
         val count = HashMap<String, Int>()
         return list.map { (layer, p) -> Triple(layer, p, kotlin.math.round(hypot((p.lat - lat) * 110540, (p.lng - lng) * 111320 * cos)).toInt()) }
-            .filter { it.third <= maxM }.sortedBy { it.third }
+            .filter { it.third <= maxOf(maxM, CARD_FAR[it.first] ?: 0) }.sortedBy { it.third }
             .filter { (layer) -> count.merge(layer, 1, Int::plus)!! <= per }
             .map { (layer, p, m) ->
                 // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
@@ -63,7 +68,7 @@ object Amenity {
 
     /** 지도에서 고른 곳 둘레의 카드 종류 (전동휠체어 충전기·정비소) */
     suspend fun cardNear(lat: Double, lng: Double): List<Near> = coroutineScope {
-        val d = CARD_NEAR_M / 110540.0
+        val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max()) / 110540.0
         val got = CARD.map { layer -> async { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3).map { layer to it } } }.awaitAll().flatten()
         nearOf(got, lat, lng)
     }
