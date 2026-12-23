@@ -44,7 +44,7 @@ import com.eunho.tagohub.core.TagoResult
 import com.eunho.tagohub.data.BusStop
 import com.eunho.tagohub.data.Graph
 import com.eunho.tagohub.data.StopDb
-import com.eunho.tagohub.ui.bus.arrivalsFor
+import com.eunho.tagohub.ui.bus.cardArrivalsFor
 import com.eunho.tagohub.ui.bus.currentLocation
 import com.eunho.tagohub.ui.bus.hasLocationPermission
 import com.eunho.tagohub.ui.bus.lastKnownLocation
@@ -153,7 +153,7 @@ private fun clockNow(): String =
 /**
  * 지도 중심 홈의 실시간 도착 카드.
  * 가까운 정류장(700m 안) 두 곳에서 지금 오는 버스를 30초마다 새로 받아 보여 준다.
- * 조회는 기존 NearbyStops·Favorites 와 같은 함수(arrivalsFor · HomeText.routeEtas)를 그대로 쓴다.
+ * 조회는 기존 NearbyStops·Favorites 와 같은 함수(cardArrivalsFor · HomeText.routeEtas)를 그대로 쓴다.
  */
 @Composable
 internal fun LiveArrivalsCard(
@@ -225,7 +225,7 @@ internal fun LiveArrivalsCard(
             coroutineScope {
                 near.forEach { (s, _) ->
                     launch {
-                        got[s.nodeId] = when (val r = runCatching { arrivalsFor(Graph.repo, s, quickMs = quick) }.getOrNull()) {
+                        got[s.nodeId] = when (val r = runCatching { cardArrivalsFor(Graph.repo, s, quickMs = quick) }.getOrNull()) {
                             is TagoResult.Success -> { ok++; HomeText.routeEtas(r.data) }
                             else -> { failed = true; before[s.nodeId].orEmpty() }
                         }

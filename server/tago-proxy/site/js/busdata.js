@@ -1862,6 +1862,24 @@ export function markDeparting(start, list) {
   if (!s) return list;
   return list.map((x) => (!x.waiting && !x.estimated && !x.scheduled && (x.prevStops ?? 0) > 0 && x.atStop && normName(x.atStop) === s ? { ...x, departing: true } : x));
 }
+/**
+ * 홈 카드·노선 머리줄의 도착: arrivals 에 정류장 화면처럼 기점에서 기다리는 시간을 더함 (홈은 "6분", 정류장은 "3분 후 출발"로 달랐음, 2026-12-23).
+ * 시간표가 2.5초 넘게 늦으면 받은 그대로 먼저. 앱 cardArrivalsFor 와 같음
+ */
+export async function cardArrivals(stop, opt) {
+  const fix = async (g) => {
+    if (!g || g.state !== "ok" || !g.list.some((a) => a.atStop)) return g;
+    const work = (async () => {
+      const sums = await routeSums([...new Set(g.list.map((a) => a.routeId).filter(Boolean))]);
+      const at = (a) => { const s = sums[a.routeId]; return !!s && markWaiting(stop.name, s.start, s.end, [a])[0].waiting === true; };
+      const list = await withDepartures(g.list, (id) => sums[id]?.start || null, at);
+      return { ...g, list: [...list].sort((a, b) => (a.arrSeconds ?? 1e9) - (b.arrSeconds ?? 1e9)) };
+    })().catch(() => g);
+    return Promise.race([work, new Promise((ok) => setTimeout(() => ok(g), 2500))]);
+  };
+  const got = await arrivals(stop, opt), out = await fix(got);
+  return got.later ? { ...out, later: got.later.then(fix) } : out;
+}
 /** 기점에 선 버스에 노선 출발 시각표(routeDeps)로 다음 출발까지 남은 초를 붙임. startOf(노선 id) → 기점 이름, waitingAt(도착) → 이 정류장이 그 노선 기점이고 거기서 기다리는 버스인지 */
 export async function withDepartures(list, startOf, waitingAt = () => false) {
   if (!list.some((a) => a.atStop)) return list;

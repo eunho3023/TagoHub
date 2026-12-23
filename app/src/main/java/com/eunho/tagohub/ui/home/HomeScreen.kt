@@ -86,7 +86,7 @@ import com.eunho.tagohub.data.SavedKind
 import com.eunho.tagohub.data.SavedPlace
 import com.eunho.tagohub.ui.ModeJump
 import com.eunho.tagohub.ui.common.AnimatedValueText
-import com.eunho.tagohub.ui.bus.arrivalsFor
+import com.eunho.tagohub.ui.bus.cardArrivalsFor
 import com.eunho.tagohub.ui.map.MapViewModel
 import com.eunho.tagohub.ui.theme.LocalDarkTheme
 import com.eunho.tagohub.ui.theme.NumberFont
@@ -677,7 +677,7 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
             kotlinx.coroutines.coroutineScope {
                 stops.forEach { f ->
                     launch {
-                        when (val r = runCatching { arrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
+                        when (val r = runCatching { cardArrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
                             is TagoResult.Success -> got[f.id] = HomeText.routeEtas(r.data)
                             else -> { failed = true; miss += f.id }   // 이번에 못 받으면 지난 값을 그대로 둠
                         }

@@ -1100,7 +1100,7 @@ export function routeScreen(root, p, ctx) {
     async function tick({ lastTry = true } = {}) {
       // 정류장에서 연 노선: 그 정류장 도착 예정도 같이 새로 (머리줄을 정류장 화면과 같은 시간으로)
       const from = p.from && STOP_LIVE.get(B.legacyId(p.from));
-      if (from) B.arrivals(from.stop).then((g) => { if (g.state === "ok") { STOP_LIVE.set(B.legacyId(p.from), { stop: from.stop, list: g.list, at: Date.now() }); if (alive) drawList(); } }).catch(() => {});
+      if (from) B.cardArrivals(from.stop).then((g) => { if (g.state === "ok") { STOP_LIVE.set(B.legacyId(p.from), { stop: from.stop, list: g.list, at: Date.now() }); if (alive) drawList(); } }).catch(() => {});
       const got = await B.positions(r);
       if (!alive) return;
       if (got.state === "failed" && !lastTry && fresh(pos)) return false;
