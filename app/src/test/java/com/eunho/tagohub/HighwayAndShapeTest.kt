@@ -60,4 +60,17 @@ class HighwayAndShapeTest {
         val stops = listOf(LatLng(37.50, 127.00), LatLng(37.51, 127.00), LatLng(37.51, 127.01))
         assertTrue(Shapes.smooth(stops).none { it == stops[1] })
     }
+
+    /** 전주 75번 서원로 → 홍산로: 곧은 길이 수백 m 여도 모퉁이를 몇 m 만 깎아 길 위에 남음 (2026-12-23) */
+    @Test
+    fun smoothingStaysOnTheRoadAtLongCorners() {
+        val corner = LatLng(35.81363, 127.1059)
+        val road = listOf(LatLng(35.8140, 127.0990), corner, LatLng(35.8111, 127.10584))
+        val out = Shapes.smooth(road)
+        val near = out.minOf { com.eunho.tagohub.core.Geo.meters(it.lat, it.lng, corner.lat, corner.lng).toDouble() }
+        assertTrue("모퉁이에서 가장 가까운 점 ${near}m", near < 8)
+        assertTrue("선이 모퉁이에서 떨어진 거리", Shapes.coverage(out, listOf(corner), 6.0) == 1.0)
+        assertEquals(road.first(), out.first())
+        assertEquals(road.last(), out.last())
+    }
 }

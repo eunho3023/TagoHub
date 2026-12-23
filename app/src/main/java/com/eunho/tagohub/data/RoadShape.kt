@@ -737,8 +737,11 @@ object Shapes {
 
     /**
      * 꺾이는 곳을 부드럽게 (Chaikin 2번). 각 꼭짓점을 양옆 1/4 지점 두 개로 바꿔 모서리를 둥글게 — 처음·끝 점은 그대로.
+     * 꼭짓점에서 [ROUND_M] 넘게는 깎지 않음: 예전엔 곧은 길이 수백 m 면 모퉁이도 100m 넘게 깎여, 길을 안 따라가고
+     * 블록을 가로질렀음 (전주 75번 서원로 → 홍산로, 2026-12-23).
      * 점이 너무 많으면(이미 촘촘한 도로 경로) 그대로.
      */
+    private const val ROUND_M = 6.0
     fun smooth(path: List<LatLng>, rounds: Int = 2): List<LatLng> {
         var p = path
         if (p.size < 3 || p.size > 4000) return p
@@ -747,8 +750,10 @@ object Shapes {
             out += p.first()
             for (i in 0 until p.size - 1) {
                 val a = p[i]; val b = p[i + 1]
-                out += LatLng(a.lat * 0.75 + b.lat * 0.25, a.lng * 0.75 + b.lng * 0.25)
-                out += LatLng(a.lat * 0.25 + b.lat * 0.75, a.lng * 0.25 + b.lng * 0.75)
+                val d = Geo.meters(a.lat, a.lng, b.lat, b.lng).toDouble()
+                val t = if (d * 0.25 > ROUND_M) ROUND_M / d else 0.25
+                out += LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t)
+                out += LatLng(b.lat + (a.lat - b.lat) * t, b.lng + (a.lng - b.lng) * t)
             }
             out += p.last()
             p = out

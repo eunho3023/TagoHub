@@ -1225,6 +1225,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         loadSearchPlaces(null)
     }
 
+    /** 결과 보기의 처음 탭은 검색마다 한 번만 고름 (노선·정류장을 보고 돌아왔을 때 보던 탭 그대로) */
+    fun firstSearchTab(): Boolean = searchFitted.add("tab")
+
     /** 결과 보기를 닫음 (✕·뒤로 가기·홈이 아닌 지도로 감) */
     fun closeSearch() {
         searchPlaceJob?.cancel()
@@ -2474,6 +2477,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearBusSearch() {
+        // 검색 결과 보기에서 노선·정류장을 연 것이면 그대로 둠. 예전엔 지워서, 닫고 돌아오면 「찾는 중…」에서 멈췄음 (2026-12-23)
+        if (searchView.value != null && searchView.value?.q == busQuery) return
         busQuery = null
         busSearchJob?.cancel()
         busProgress.value = null
@@ -3060,6 +3065,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun runRoute(d: BusDest.Route) {
         val first = d.stops.value.valueOrNull() == null
+        // 도로 선은 정류장·버스를 기다리지 않고 지금부터 받아 둠
+        val road = if (d.shape.value == null) viewModelScope.async { com.eunho.tagohub.data.AppShapes.publicShape(d.routeId) } else null
+        if (road != null) viewModelScope.launch { com.eunho.tagohub.data.MapEdits.refresh() }
         if (first) {
             // 다시 연 노선이면 마지막 버스 위치를 먼저 보여 주고 새 위치로 곧 고친다.
             if (d.buses.value.isEmpty()) d.buses.value = RouteBusCache.get(d.routeId)
@@ -3078,10 +3086,29 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     tracked { refreshBusData(repo, d) }
                     pushBuses()
                 }
+                // 노선 선은 정류장만 있으면 바로 그림. 예전엔 버스 위치까지 다 받은 뒤에 그려 전주 75번이 3초쯤 늦게 떴음 (2026-12-23)
+                val draw = launch {
+                    d.stopsReady.await()
+                    if (d.stops.value.valueOrNull() != null) showRoute(d, fit = d.fitOnOpen, road)
+                }
                 load.join()
                 buses.join()
+                draw.join()
             }
         }
+        // 그사이 정류장이 바뀌었을 수 있어(경기: 앱 안 목록 → 경기 API) 한 번 더. 처음에 못 그렸으면 여기서 그림
+        showRoute(d, fit = false, road)
+        if (d.stopTimes.value.isEmpty()) viewModelScope.launch { loadRouteStopTimes(d) }
+        while (true) {
+            com.eunho.tagohub.core.AppState.awaitMapVisible()
+            tracked { refreshBusData(repo, d) }
+            pushBuses()
+            com.eunho.tagohub.core.AppState.pause(MAP_BUS_REFRESH_MS, map = true)
+        }
+    }
+
+    /** 노선 선과 정류장을 지도에 그리고 도로 선을 받기 시작함. 같은 정류장으로 다시 부르면 도로 선은 다시 받지 않음 */
+    private fun showRoute(d: BusDest.Route, fit: Boolean, road: kotlinx.coroutines.Deferred<List<LatLng>?>?) {
         if (!d.dirChosen) {
             // 정류장에서 노선을 열었으면 그 정류장을 지나는 방향부터
             d.dirChosen = true
@@ -3090,16 +3117,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         pushRoute()
         // 노선 검색에서 열었을 때만 노선 전체가 보이게. 정류장에서 노선을 누른 경우는 지도 그대로
-        if (first && d.fitOnOpen) {
+        if (fit) {
             // 아래쪽은 노선 패널이 가리므로 노선이 그 위 지도에 들어오게 맞춤
             located(d).map { s -> LatLng(s.lat!!, s.lng!!) }
                 .takeIf { it.size >= 2 }?.let { canvas?.fitTo(com.eunho.tagohub.data.Shapes.withRoomBelow(it, ROUTE_SHEET_FRAC.toDouble())) }
         }
-        if (d.stopTimes.value.isEmpty()) viewModelScope.launch { loadRouteStopTimes(d) }
         // 도로 선형은 처음 한 번만 (노선별 캐시). 받는 동안에도 버스는 직선 구간으로 움직인다
-        if (d.shape.value == null) {
+        val pts = located(d).map { s -> LatLng(s.lat!!, s.lng!!) }
+        if (d.shape.value == null && d.shapeFor != pts) {
+            d.shapeFor = pts
             viewModelScope.launch {
-                val pts = d.stops.value.valueOrNull()?.mapNotNull { s -> s.lat?.let { la -> s.lng?.let { LatLng(la, it) } } }.orEmpty()
                 // 노선 선: 공공 자료 노선 길(서버 자료 조각, 인천·대구는 앱 안 파일) → 지역 공식 모양(서울시·경기·전주시).
                 // 저장해 둔 모양도 지금 정류장과 맞을 때만 씀 (예전에 잘못 저장됐거나 노선이 바뀌었으면 새로 만듦)
                 // 1) 바로 그림: 손으로 고친 모양(받아 둔 것) 또는 폰에 저장된 모양 — 서버를 기다리지 않음 (노선을 열 때마다 늦던 문제)
@@ -3118,7 +3145,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     (if (com.eunho.tagohub.data.RouteShapes.isRegionFile(d.routeId))
                         withContext(Dispatchers.IO) { com.eunho.tagohub.data.RouteShapes.regionFile(getApplication(), d.routeId) }
                             ?.takeIf { pts.size < 2 || com.eunho.tagohub.data.Shapes.fitsStops(it, pts) } else null)
-                        ?: com.eunho.tagohub.data.AppShapes.publicShape(d.routeId)
+                        ?: (road?.await() ?: com.eunho.tagohub.data.AppShapes.publicShape(d.routeId))
                             ?.takeIf { pts.size < 2 || com.eunho.tagohub.data.Shapes.fitsStops(it, pts) }
                     ) else null
                 val shared = if (fixed == null && incheon == null) com.eunho.tagohub.data.AppShapes.fetch(d.routeId) else null
@@ -3150,13 +3177,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     pushRoute()
                     pushBuses()
                 }
+                // 못 받았거나 그사이 다른 노선으로 갔으면 다음에 열 때 다시 받게
+                if (d.shape.value == null) d.shapeFor = null
             }
-        }
-        while (true) {
-            com.eunho.tagohub.core.AppState.awaitMapVisible()
-            tracked { refreshBusData(repo, d) }
-            pushBuses()
-            com.eunho.tagohub.core.AppState.pause(MAP_BUS_REFRESH_MS, map = true)
         }
     }
 
