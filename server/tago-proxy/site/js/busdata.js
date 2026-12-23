@@ -1839,6 +1839,11 @@ export function arrivalParts(a, elapsed = 0) {
   const late = sec != null && sec <= 30 && (a.prevStops ?? 0) >= 2;
   return [late ? "잠시 후" : timeText(sec), a.prevStops == null ? null : a.prevStops <= 0 ? "이번 정류장" : a.prevStops + "정류장 전", low, a.crowd].filter(Boolean);
 }
+/**
+ * 홈 카드·즐겨찾기 한 줄의 시간: 기점에서 기다리는 버스도 이 정류장에 올 때까지 남은 시간 (앱 홈과 같게, 2026-12-23).
+ * "곧 출발"만 보이면 50분 뒤에 올 버스가 곧 오는 것처럼 읽혔음. 정류장이 기점이면(waiting) 출발 시간 그대로
+ */
+export const homeEta = (a, elapsed = 0) => arrivalParts(a.departing && a.departInSec != null && a.arrSeconds != null ? { ...a, departing: false } : a, elapsed)[0];
 /** 남은 초 → "곧 출발" / "12분 후 출발" / "1시간 5분 후 출발" (앱 OriginWait.departText) */
 export function departText(sec) {
   if (sec <= 30) return "곧 출발";
