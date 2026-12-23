@@ -454,27 +454,62 @@ export function tunnelFinder() {
     return all.length ? all[all.length - 1][0] : null;
   };
 }
+/**
+ * 새 터널 주소가 바깥에서 열릴 때까지 기다림 → 열리면 true, stop() 이 참이거나 시간이 다 되면 false.
+ * 2026-12-15 부터 빠른 터널은 연결된 뒤에도 주소가 DNS 에 올라오는 데 4~14분 걸림 (github.com/cloudflare/cloudflared/issues/1835).
+ * 예전엔 2분 동안 안 닿으면 새로 띄워서, 그때마다 주소가 바뀌어 끝내 열리지 않았음 (2026-12-23 중계를 다시 켠 뒤).
+ * 아직 없는 주소를 이 PC 의 DNS 로 물으면 "없음"이 한동안 기억되므로, resolves 는 담당 서버에 바로 물음
+ */
+export async function waitOpen(host, { resolves, healthy, stop = () => false, wait = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, stepMs = 10000, maxMs = READY_WAIT_MS }) {
+  const from = now();
+  let found = false;
+  while (!stop() && now() - from < maxMs) {
+    found = found || await resolves(host).catch(() => false);
+    if (found && await healthy(host).catch(() => false)) return !stop();
+    await wait(stepMs);
+  }
+  return false;
+}
+/** 주소가 열리기를 기다리는 가장 긴 시간 */
+export const READY_WAIT_MS = 25 * 60 * 1000;
+
+/** trycloudflare.com 을 맡은 DNS 서버에 바로 물어 주소가 있는지 */
+async function tunnelResolves(host) {
+  const ns = await dns.promises.resolveNs("trycloudflare.com");
+  const ips = (await Promise.all(ns.slice(0, 2).map((n) => dns.promises.resolve4(n).catch(() => [])))).flat();
+  if (!ips.length) return false;
+  const r = new dns.promises.Resolver({ timeout: 4000, tries: 2 });
+  r.setServers(ips.slice(0, 3));
+  return (await r.resolve4(host)).length > 0;
+}
+
 /** 이 안에 터널 주소를 못 받으면 cloudflared 를 다시 띄움 (ms) */
 export const OPEN_WAIT_MS = 90000;
 
 function startTunnel(key) {
-  let tunnel = null, beat = null, check = null, misses = 0;
+  let tunnel = null, beat = null, check = null, misses = 0, again = false;
+  const healthy = (host) => fetch(`https://${host}/health`, { signal: AbortSignal.timeout(10000) }).then((r) => r.ok, () => false);
   const exe = findCloudflared();
   const child = spawn(exe, ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${PORT}`], { windowsHide: true });
   const opening = setTimeout(() => { if (!tunnel) { log("터널 주소를 못 받아 cloudflared 를 다시 띄움"); child.kill(); } }, OPEN_WAIT_MS);
-  const onData = (find) => (buf) => {
+  const onData = (find) => async (buf) => {
     const url = find(buf.toString());
     if (url && url !== tunnel) {
       tunnel = url;
       clearTimeout(opening);
-      log("터널 열림 (주소를 타볼까에 알림)");
-      // 터널이 바로 쓸 수 있게 될 때까지 잠깐 기다렸다 알림
-      setTimeout(() => retry(() => register(tunnel, key)), 5000);
       clearInterval(beat);
-      beat = setInterval(() => register(tunnel, key), BEAT_MS);
       clearInterval(check);
+      log("터널 주소 받음 (바깥에서 열리기를 기다림)");
+      const from = Date.now(), gone = () => again || tunnel !== url;
+      const open = await waitOpen(new URL(url).host, { resolves: tunnelResolves, healthy, stop: gone });
+      if (gone()) return;
+      if (!open) { log("터널 주소가 끝내 안 열려 cloudflared 를 다시 띄움"); child.kill(); return; }
+      misses = 0;
+      log(`터널 열림 ${Math.round((Date.now() - from) / 1000)}초 만에 (주소를 타볼까에 알림)`);
+      retry(() => register(tunnel, key));
+      beat = setInterval(() => register(tunnel, key), BEAT_MS);
       check = setInterval(async () => {
-        const ok = await fetch(tunnel + "/health", { signal: AbortSignal.timeout(10000) }).then((r) => r.ok, () => false);
+        const ok = await healthy(new URL(tunnel).host);
         if (ok) { misses = 0; return; }
         misses++;
         log(`터널 확인 실패 ${misses}번`);
@@ -489,7 +524,6 @@ function startTunnel(key) {
   child.stdout.on("data", onData(tunnelFinder()));
   child.stderr.on("data", onData(tunnelFinder()));
   // 못 띄웠을 때(error)와 끝났을 때(exit) 둘 다 올 수 있어서 한 번만 다시 띄움 (못 띄우면 1분 뒤)
-  let again = false;
   const restart = (why, ms) => {
     if (again) return;
     again = true;
