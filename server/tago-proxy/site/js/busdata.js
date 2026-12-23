@@ -1290,6 +1290,9 @@ export const OUTSIDE_TIMES = [
   // 곡성·무안 군내버스: 군청 누리집 표가 방면별 출발·회차표라 우리 노선(갈래 번호)과 1:1 로 안 맞음 → 틀린 시간을 넣지 않고 링크만 (2026-12-01)
   { city: "36320", label: "곡성 군내버스 시간표 (곡성군)", url: "https://gokseong.go.kr/kr/subPage.do?menuNo=103003001000" },
   { city: "36420", label: "무안 군내버스 운행시간표 (무안군)", url: "https://www.muan.go.kr/www/information/traffic" },
+  // 군산·함평: 누리집 시간표가 공공누리 제4유형(변경금지)이라 옮기지 않음 (2026-12-23)
+  { city: "35020", label: "군산 시내버스 시간표 (군산시)", url: "https://www.gunsan.go.kr/main/m140/view/1022002" },
+  { city: "36430", label: "함평 농어촌버스 시간표 (함평군)", url: "https://www.hampyeong.go.kr/contentsView.do?pageId=www341" },
 ];
 /** 이 정류장에 붙일 원본 시간표 링크들: city 는 정류장 도시 코드, areas 는 [자리 사각형 + 그 안에서 맞는 도시 코드] 중 하나에 들면 (이웃 군과 겹치지 않게) */
 const inBox = (b, lat, lng) => lat != null && lng != null && lat >= b[0] && lat <= b[1] && lng >= b[2] && lng <= b[3];

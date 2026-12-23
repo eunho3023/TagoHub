@@ -60,6 +60,22 @@ test("고장 확인은 정각이 아니어도 마지막 확인이 29분 지났�
   assert.equal(await healthDue({}, now), false);   // DB 없음
 });
 
+test("오피넷은 하루 300번뿐이라 정상이면 3시간에 한 번만 확인, 고장 중이면 매번", async () => {
+  const run = async (row) => {
+    const asked = [];
+    const stmt = { bind: () => stmt, run: async () => ({}), all: async () => ({ results: row ? [row] : [] }) };
+    const env = { OPINET_KEY: "k", DB: { prepare: () => stmt, batch: async () => [] } };
+    await healthCron(env, async (u) => { asked.push(String(u)); return { status: 200, text: async () => '{"RESULT":{"OIL":[]}}' }; }, -1);
+    return asked.some((u) => u.includes("opinet.co.kr"));
+  };
+  const ago = (min) => Date.now() - min * 60000;
+  assert.equal(await run(null), true);
+  assert.equal(await run({ name: "opinet", at: ago(30), ok: 1, fail_since: null }), false);
+  assert.equal(await run({ name: "opinet", at: ago(181), ok: 1, fail_since: null }), true);
+  assert.equal(await run({ name: "opinet", at: ago(30), ok: 1, fail_since: ago(30) }), true);
+  assert.equal(await run({ name: "opinet", at: ago(30), ok: 0, fail_since: ago(60) }), true);
+});
+
 test("한도 초과 서비스 이름: 공공데이터포털 주소·경로만", () => {
   assert.equal(quotaService("https://apis.data.go.kr/1613000/SubwayInfoService/getSubwaySttnAcctoSchdulList?serviceKey=x"), "1613000/SubwayInfoService");
   assert.equal(quotaService("6410000/busrouteservice/v2/getBusRouteStationListv2"), "6410000/busrouteservice");

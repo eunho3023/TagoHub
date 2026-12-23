@@ -706,7 +706,7 @@ def static_city_info(db, prefix, path, city=None):
 
 
 def fill_city_times(db_path):
-    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·군산·사천·청송·곡성·무안·원주·영암·함평·제주·밀양·울산 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
+    """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·사천·청송·곡성·무안·원주·영암·함평·제주·밀양·울산 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
     db = sqlite3.connect(db_path)
     geoje_ids = [rid[3:] for (rid,) in db.execute("SELECT r.id FROM routes r LEFT JOIN route_info i ON i.id = r.id WHERE r.id LIKE 'GJB%' AND r.city = '38090' "
                                                      "AND (i.id IS NULL OR (i.first IS NULL AND i.last IS NULL))")]
@@ -718,8 +718,6 @@ def fill_city_times(db_path):
         # 공공데이터포털 파일데이터에서 옮김 (static_times/README.md)
         "창녕": fill_route_info(db, static_city_info(db, "FCN", STATIC_TIMES / "changnyeong.csv", "38330")),
         "영양": fill_route_info(db, static_city_info(db, "YDB", STATIC_TIMES / "yeongyang.csv", "37340")),
-        # 군산시 누리집 시내버스 확정 시간표 (static_times/README.md)
-        "군산": fill_route_info(db, static_city_info(db, "GUB", STATIC_TIMES / "gunsan.csv", "35020")),
         # 사천시 누리집 시내버스 시간표 (2026-06-01, 그림에서 옮김)
         "사천": fill_route_info(db, static_city_info(db, "SAB", STATIC_TIMES / "sacheon.csv", "38060")),
         # 청송군 누리집 버스터미널별 시내버스 출발 시각 (static_times/README.md). 영덕은 누리집 표가 저작자표시-비영리-변경금지라 웹에서 원본 링크만
@@ -730,7 +728,7 @@ def fill_city_times(db_path):
         # 담양·화순 군 버스정보 노선 상세 (못 받으면 옮겨 둔 사본 static_times/damyang.csv·hwasun.csv)
         **{c: fill_route_info(db, county_info(db, c, county_bis_times(fetch_county_bis(base)) or static_times(STATIC_TIMES / f)))
            for c, base, f in (("담양", COUNTY_BIS["담양"], "damyang.csv"), ("화순", COUNTY_BIS["화순"], "hwasun.csv"))},
-        # 원주시 교통정보센터 시간표(평일), 영암군 누리집 농어촌버스 운행계통, 함평군 누리집 100번 표·함평군 버스정보 500번,
+        # 원주시 교통정보센터 시간표(평일), 영암군 누리집 농어촌버스 운행계통, 함평군 버스정보 500번,
         # 제주 버스정보 누리집 노선별 시간표 (static_times/README.md)
         "원주": fill_route_info(db, static_city_info(db, "WJB", STATIC_TIMES / "wonju.csv", "32020")),
         "영암": fill_route_info(db, static_city_info(db, "MPB", STATIC_TIMES / "yeongam.csv", "36410")),
