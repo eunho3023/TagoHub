@@ -39,7 +39,7 @@ fun UticTrafficScreen() {
     val context = LocalContext.current
     val key = BuildConfig.UTIC_API_KEY.trim()
     // 키를 중계 서버에 두면 앱에는 자리표시만 있어서 브라우저로 원본을 열 수 없음
-    val onServer = key.startsWith("TAGOHUB_")
+    val onServer = com.eunho.tagohub.data.DataProxy.onServer(key)
     var error by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize()) {
