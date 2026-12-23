@@ -553,7 +553,7 @@ MapView.onContext((ll) => {
   // 둘레 전동휠체어 충전기·자동차 정비소 (레이어 대신 카드에, amenity.js CARD_KINDS, 2026-12-20 사용자)
   let near = [];
   const slack = tapSlack(MapView.metersPerPx());
-  const nearby = cardPlacesNear(place.lat, place.lng, slack).then((v) => { near = v; }).catch(() => {});
+  const nearby = cardPlacesNear(place.lat, place.lng).then((v) => { near = v; }).catch(() => {});
   // 휴게소면 주유 가격·편의시설·대표 메뉴 (휴게소 층의 카드와 같은 내용, 2026-12-22 사용자)
   let rest = null, restHtml = "";
   const resting = naming.then(restAll).then((all) => {

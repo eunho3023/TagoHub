@@ -45,7 +45,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
   // 편의점·카페·음식점·약국·병원 레이어(상가정보)와 「건물 가게」 레이어는 뺌 (2026-12-17 사용자):
   // 위치를 누르면 그 건물 안 장소가 다 나오고, 분류 찾기는 검색으로 됨
-  // 전동휠체어 충전기·정비소는 레이어에서 빼고 지도에서 고른 곳 카드에 (amenity.js CARD_ONLY, 2026-12-20 사용자)
+  // 전동휠체어 충전기·정비소·졸음쉼터·이동지원센터·환승센터는 레이어에서 빼고 지도에서 고른 곳 카드에 (amenity.js CARD_ONLY, 2026-12-20 사용자)
   ...Object.keys(PLACE_KINDS).filter((k) => !CARD_ONLY.includes(k)).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
 const CARD_LAYERS = new Set(CARD_ONLY.map((k) => "pl:" + k));
 /** 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬) */

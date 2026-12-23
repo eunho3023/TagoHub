@@ -28,7 +28,7 @@ export const CARD_NAMES = { wheel: "전동휠체어 충전", repair: "자동차 
 /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자 "졸음쉼터, 교통약자 이동지원센터, 환승센터도 주소에") */
 export const CARD_FAR = { drowsy: 250, mobility: 100, transfer: 200 };
 /** 지도 층에서 뺀 종류 (주소 카드에만 보임) */
-export const CARD_ONLY = ["wheel", "repair"];
+export const CARD_ONLY = CARD_KINDS;
 /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
 export const PLACE_MAX = 120;
 const MAX_TILES = 12;
@@ -75,23 +75,22 @@ export async function placesIn(kind, b) {
 
 /**
  * 지도에서 아이콘을 눌렀다고 볼 거리(m): 아이콘 반쪽 크기 22px. 축소하면 아이콘을 바로 눌러도 실제 거리는 수백 m 라
- * 졸음쉼터·환승센터·지하철역이 카드에 안 나왔음 (2026-12-23 사용자). 3km 까지만
+ * 지하철역이 카드에 안 나왔음 (2026-12-23 사용자). 3km 까지만
  */
 export const tapSlack = (mPerPx) => (mPerPx > 0 ? Math.min(3000, mPerPx * 22) : 0);
 /** [list] 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 → [{kind, name, lines, m}] (가까운 순) */
-export function nearOf(list, lat, lng, maxM = CARD_NEAR_M, per = CARD_PER_KIND, slack = 0) {
+export function nearOf(list, lat, lng, maxM = CARD_NEAR_M, per = CARD_PER_KIND) {
   const cos = Math.cos((lat * Math.PI) / 180), count = {};
   return (list || []).map((x) => ({ x, m: Math.round(Math.hypot((x.lat - lat) * 110540, (x.lng - lng) * 111320 * cos)) }))
-    .filter((v) => v.m <= Math.max(maxM, CARD_FAR[v.x.kind] || 0, CARD_ONLY.includes(v.x.kind) ? 0 : slack)).sort((a, b) => a.m - b.m)
-    // 축소한 지도에서 아이콘을 누른 것(slack)은 종류마다 가장 가까운 한 곳만
-    .filter((v) => (count[v.x.kind] = (count[v.x.kind] || 0) + 1) <= (v.m <= Math.max(maxM, CARD_FAR[v.x.kind] || 0) ? per : 1))
+    .filter((v) => v.m <= Math.max(maxM, CARD_FAR[v.x.kind] || 0)).sort((a, b) => a.m - b.m)
+    .filter((v) => (count[v.x.kind] = (count[v.x.kind] || 0) + 1) <= per)
     .map(({ x, m }) => ({ kind: x.kind, name: x.name, lines: x.lines, m }));
 }
 /** 지도에서 고른 곳 둘레의 카드 종류(전동휠체어 충전기·정비소) */
-export async function cardPlacesNear(lat, lng, slack = 0) {
-  const d = Math.max(CARD_NEAR_M, slack, ...Object.values(CARD_FAR)) / 110540, b = { s: lat - d, n: lat + d, w: lng - d * 1.3, e: lng + d * 1.3 };
+export async function cardPlacesNear(lat, lng) {
+  const d = Math.max(CARD_NEAR_M, ...Object.values(CARD_FAR)) / 110540, b = { s: lat - d, n: lat + d, w: lng - d * 1.3, e: lng + d * 1.3 };
   const lists = await Promise.all(CARD_KINDS.map((k) => placesIn(k, b).catch(() => [])));
-  return nearOf(lists.flat(), lat, lng, CARD_NEAR_M, CARD_PER_KIND, slack);
+  return nearOf(lists.flat(), lat, lng);
 }
 /**
  * 지도에서 고른 곳이 휴게소면 그 휴게소 (없으면 null). 2026-12-22 사용자 "주소 누를 때 휴게소 주소 뜨면 나오게".

@@ -26,11 +26,12 @@ class RouteEdgesTest {
         assertEquals(mapOf(1 to (411 to 1373), 2 to (425 to 1391)), t)
     }
 
-    @Test fun `축소한 지도에서 아이콘을 누르면 가장 가까운 한 곳`() {
+    @Test fun `카드 종류와 역 아이콘 거리`() {
         fun at(k: String, n: String, m: Int) = k to Amenity.Place(n, n, 36 + m / 110540.0, 127.0, emptyList())
         val l = listOf(at("amenity_drowsy", "가", 500), at("amenity_drowsy", "나", 600), at("amenity_repair", "다", 300), at("amenity_transfer", "라", 150))
         assertEquals(listOf("라"), Amenity.nearOf(l, 36.0, 127.0).map { it.name })
-        assertEquals(listOf("라", "가"), Amenity.nearOf(l, 36.0, 127.0, slack = 700).map { it.name })
+        assertEquals(Amenity.CARD, Amenity.CARD_ONLY)
+        assertEquals(3000.0, Amenity.tapSlack(36.0, 8.0), 0.0)
         assertEquals(0.0, Amenity.tapSlack(36.0, 99.0), 0.0)
     }
 }

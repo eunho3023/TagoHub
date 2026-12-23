@@ -39,8 +39,8 @@ object Amenity {
      * 예전에 켜 둔 저장값도 LAYERS 에 없어서 그려지지 않음
      */
     val CARD = setOf("amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer")
-    /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터는 층에도 그대로 */
-    val CARD_ONLY = setOf("amenity_wheel", "amenity_repair")
+    /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터도 (2026-12-23 사용자) */
+    val CARD_ONLY = CARD
     val CARD_NAMES = mapOf("amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비",
         "amenity_drowsy" to "졸음쉼터", "amenity_mobility" to "교통약자 이동지원센터", "amenity_transfer" to "환승센터")
     /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자, 웹 amenity.js CARD_FAR) */
@@ -57,13 +57,12 @@ object Amenity {
         if (zoom > 30) 0.0 else minOf(3000.0, 22 * 156543.03 * kotlin.math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom))
 
     /** [list] (층 id, 곳) 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 (가까운 순) */
-    fun nearOf(list: List<Pair<String, Place>>, lat: Double, lng: Double, maxM: Int = CARD_NEAR_M, per: Int = CARD_PER_KIND, slack: Int = 0): List<Near> {
+    fun nearOf(list: List<Pair<String, Place>>, lat: Double, lng: Double, maxM: Int = CARD_NEAR_M, per: Int = CARD_PER_KIND): List<Near> {
         val cos = kotlin.math.cos(Math.toRadians(lat))
         val count = HashMap<String, Int>()
         return list.map { (layer, p) -> Triple(layer, p, kotlin.math.round(hypot((p.lat - lat) * 110540, (p.lng - lng) * 111320 * cos)).toInt()) }
-            .filter { it.third <= maxOf(maxM, CARD_FAR[it.first] ?: 0, if (it.first in CARD_ONLY) 0 else slack) }.sortedBy { it.third }
-            // 축소한 지도에서 아이콘을 누른 것(slack)은 종류마다 가장 가까운 한 곳만
-            .filter { (layer, _, m) -> count.merge(layer, 1, Int::plus)!! <= if (m <= maxOf(maxM, CARD_FAR[layer] ?: 0)) per else 1 }
+            .filter { it.third <= maxOf(maxM, CARD_FAR[it.first] ?: 0) }.sortedBy { it.third }
+            .filter { (layer) -> count.merge(layer, 1, Int::plus)!! <= per }
             .map { (layer, p, m) ->
                 // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
                 val raw = if (layer == "amenity_repair") p.lines.getOrNull(1) else p.lines.firstOrNull()
@@ -72,10 +71,10 @@ object Amenity {
     }
 
     /** 지도에서 고른 곳 둘레의 카드 종류 (전동휠체어 충전기·정비소) */
-    suspend fun cardNear(lat: Double, lng: Double, slack: Double = 0.0): List<Near> = coroutineScope {
-        val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max(), slack.toInt()) / 110540.0
+    suspend fun cardNear(lat: Double, lng: Double): List<Near> = coroutineScope {
+        val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max()) / 110540.0
         val got = CARD.map { layer -> async { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3).map { layer to it } } }.awaitAll().flatten()
-        nearOf(got, lat, lng, slack = slack.toInt())
+        nearOf(got, lat, lng)
     }
 
     /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */

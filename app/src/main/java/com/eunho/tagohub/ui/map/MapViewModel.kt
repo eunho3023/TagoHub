@@ -303,7 +303,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         "bicycle_road", "hill_shading",
         // 건물 가게 레이어 (위치를 누르면 나오는 「이 건물 가게」 목록과 겹쳐 뺌, 2026-12-17)
         com.eunho.tagohub.data.BuildingShops.LAYER,
-    ) + LEGACY_SIGNAL_OVERLAYS
+    ) + LEGACY_SIGNAL_OVERLAYS + com.eunho.tagohub.data.Amenity.CARD_ONLY   // 주소 카드로 옮긴 편의시설
     val overlays = MutableStateFlow(savedOverlays - removedOverlays)
 
     init {
