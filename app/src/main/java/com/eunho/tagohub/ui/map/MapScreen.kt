@@ -74,9 +74,6 @@ import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.EvStation
 import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Hotel
-import androidx.compose.material.icons.filled.TransferWithinAStation
-import androidx.compose.material.icons.filled.Accessible
 import androidx.compose.material.icons.automirrored.filled.DirectionsBike
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Check
@@ -711,9 +708,6 @@ private fun MapLayerSheet(
         // 편의시설 (표준데이터, data/Amenity.kt): 공중화장실, 교통약자(전동휠체어 충전기·이동지원센터 예약 전화), 졸음쉼터, 환승센터
         MapLayerOption(listOf("amenity_toilet"), "화장실", Icons.Filled.Wc),
         // 전동휠체어 충전기·정비소는 층에서 빼고 지도에서 고른 곳 카드에 (data/Amenity.kt CARD, 2026-12-20 사용자)
-        MapLayerOption(listOf("amenity_mobility"), "교통약자", Icons.Filled.Accessible),
-        MapLayerOption(listOf("amenity_drowsy"), "졸음쉼터", Icons.Filled.Hotel),
-        MapLayerOption(listOf("amenity_transfer"), "환승센터", Icons.Filled.TransferWithinAStation),
         // 자동차 정비소(영업 중), 버스전용차로(시작점·운영시간) — 표준데이터
         MapLayerOption(listOf("amenity_buslane"), "버스전용차로", Icons.Filled.DirectionsBus),
         // 일방통행(시작점·가는 방향), 횡단보도(신호등·음향신호기 등) — 표준데이터

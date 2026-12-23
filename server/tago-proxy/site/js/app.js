@@ -9,7 +9,7 @@ import { hereStores, shopsHtml } from "./stores.js";
 import { addrLine, roadOnly } from "./addrline.js";
 import { stationsAt } from "./placestations.js";
 import { trainStations, trainFrom } from "./trips.js";
-import { cardPlacesNear, CARD_NAMES, restNear } from "./amenity.js";
+import { cardPlacesNear, CARD_NAMES, restNear, tapSlack } from "./amenity.js";
 import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
@@ -552,6 +552,7 @@ MapView.onContext((ll) => {
   const shops = hereStores(place.lat, place.lng).then((r) => { here = r; });
   // 둘레 전동휠체어 충전기·자동차 정비소 (레이어 대신 카드에, amenity.js CARD_KINDS, 2026-12-20 사용자)
   let near = [];
+  const slack = tapSlack(MapView.metersPerPx());
   const nearby = cardPlacesNear(place.lat, place.lng).then((v) => { near = v; }).catch(() => {});
   // 휴게소면 주유 가격·편의시설·대표 메뉴 (휴게소 층의 카드와 같은 내용, 2026-12-22 사용자)
   let rest = null, restHtml = "";
@@ -563,8 +564,8 @@ MapView.onContext((ll) => {
   let trainsAt = [], subsAt = [];
   const stationing = Promise.all([trainStations().catch(() => []), stationGroups()]).then(([tr, su]) => {
     const find = () => {
-      trainsAt = stationsAt(tr, place.lat, place.lng, place.name, { near: 250, far: 700, max: 1 });
-      subsAt = stationsAt(su, place.lat, place.lng, place.name);
+      trainsAt = stationsAt(tr, place.lat, place.lng, place.name, { near: 250, far: 700, max: 1, slack });
+      subsAt = stationsAt(su, place.lat, place.lng, place.name, { slack });
     };
     find(); fill();
     return naming.then(find);

@@ -1,6 +1,7 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
 import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay } from "./core.js";
+import { edgesOf } from "./routerows.js";
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
 
@@ -1261,6 +1262,11 @@ export async function withSegs(r, routeId) {
   const segs = await remembered("segs|" + routeId, 3600000, async () => segMap(await getJson("w/log/segs", { route: routeId }))).catch(() => null);
   if (segs && !r.stops.segs) Object.defineProperty(r.stops, "segs", { value: segs, enumerable: false, configurable: true });
   return r;
+}
+/** 노선 정류장마다 최근 2주 실제 첫·마지막 통과 [[첫…], [마지막…]] (오늘과 같은 종류의 요일만: 평일·토·일). 못 받으면 null. 1시간 기억 */
+export async function routeEdges(stops, routeId, day = scheduleDay()) {
+  const body = await remembered("edges|" + routeId, 3600000, () => getJson("w/log/edges", { route: routeId })).catch(() => null);
+  return body && body.nodes ? edgesOf(stops, body.nodes, day, (id) => [currentId(id), legacyId(id)]) : null;
 }
 /** 노선 정류장 목록에서 from 번째 정류장부터 이 정류장(ids 중 하나)까지 걸리는 분 (정류장 사이마다 segMinutes). 못 찾으면 null */
 export function offsetMinutes(stops, ids, from = 0) {

@@ -303,7 +303,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         "bicycle_road", "hill_shading",
         // 건물 가게 레이어 (위치를 누르면 나오는 「이 건물 가게」 목록과 겹쳐 뺌, 2026-12-17)
         com.eunho.tagohub.data.BuildingShops.LAYER,
-    ) + LEGACY_SIGNAL_OVERLAYS
+    ) + LEGACY_SIGNAL_OVERLAYS + com.eunho.tagohub.data.Amenity.CARD_ONLY   // 주소 카드로 옮긴 편의시설
     val overlays = MutableStateFlow(savedOverlays - removedOverlays)
 
     init {
@@ -1335,11 +1335,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 고른 자리의 역: 기차역 이름과 지하철역 (가까우면 이름이 달라도, 조금 멀면 이름이 그 역일 때만. 웹 placestations.js, 2026-12-23 사용자) */
     data class NearStations(val train: String?, val subways: List<Pair<StationGroup, Double>>)
 
+    /** 축소한 지도에서 아이콘을 눌렀다고 볼 거리(m): 아이콘 반쪽 22dp, 3km 까지 (웹 amenity.js tapSlack, 2026-12-23 사용자) */
+    fun tapSlack(lat: Double): Double = com.eunho.tagohub.data.Amenity.tapSlack(lat, viewZoom())
+
     suspend fun stationsAt(p: PickedPlace): NearStations = withContext(Dispatchers.Default) {
         val geo = com.eunho.tagohub.data.TrainStationGeo
         fun named(station: String): Boolean = com.eunho.tagohub.data.StationNear.names(p.name, station) || com.eunho.tagohub.data.StationNear.names(p.building, station)
-        val train = geo.nearest(geo.places(), p.lat, p.lng, 3).firstOrNull { (s, m) -> m <= 250 || (m <= 700 && named(s.name)) }?.first?.name
-        NearStations(train, index?.nearbyGroups(p.lat, p.lng, 600.0, 6).orEmpty().filter { (g, m) -> m <= 200 || named(g.name) }.take(2))
+        val slack = tapSlack(p.lat)
+        val trains = geo.nearest(geo.places(), p.lat, p.lng, 3)
+        val train = (trains.firstOrNull { (s, m) -> m <= 250 || (m <= 700 && named(s.name)) } ?: trains.firstOrNull()?.takeIf { it.second <= slack })?.first?.name
+        val subs = index?.nearbyGroups(p.lat, p.lng, maxOf(600.0, slack), 6).orEmpty()
+        NearStations(train, subs.filterIndexed { i, (g, m) -> m <= 200 || (m <= 600 && named(g.name)) || (i == 0 && m <= slack) }.take(2))
     }
 
     /** 주소 카드의 역 단추: 기차는 출발에 그 역, 지하철은 누른 노선을 보여 줌 */
@@ -2978,6 +2984,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val t = JeonjuTimetable.stopTimes(starts, listOf(st.ord), mins)
                 st.ord to ((t.firstOrNull() ?: -1) to (t.lastOrNull() ?: -1))
             }.filterValues { it.first >= 0 }
+            fitRealTimes(d, stops, day, null)
             return
         }
         val info = d.info.value.valueOrNull() ?: return
@@ -2991,6 +2998,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val off = Math.round(mins(startOrd, st.ord)).toInt()
             st.ord to ((first + off) to (last + off))
         }
+        val day = DayKind.today()
+        fitRealTimes(d, stops, day, JeonjuTimetable.intervalFor(day, info.interval, info.intervalSat, info.intervalSun))
+    }
+
+    /** 첫차·막차를 거리 어림 대신 실제로 지난 시각에 맞춤 (data/RouteEdges.kt, 2026-12-23 사용자) */
+    private suspend fun fitRealTimes(d: BusDest.Route, stops: List<RouteStop>, day: DayKind, interval: Int?) {
+        val edges = com.eunho.tagohub.data.RouteEdges.fetch(d.routeId)
+        d.stopTimes.value = com.eunho.tagohub.data.RouteEdges.adjust(d.stopTimes.value, stops.map { it.ord to it.nodeId }, edges, day, interval)
     }
 
     /** TAGO 도시 목록 (거의 안 바뀜 → 휴대폰에 저장, 7일) */

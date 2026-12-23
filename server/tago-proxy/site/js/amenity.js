@@ -28,7 +28,7 @@ export const CARD_NAMES = { wheel: "전동휠체어 충전", repair: "자동차 
 /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자 "졸음쉼터, 교통약자 이동지원센터, 환승센터도 주소에") */
 export const CARD_FAR = { drowsy: 250, mobility: 100, transfer: 200 };
 /** 지도 층에서 뺀 종류 (주소 카드에만 보임) */
-export const CARD_ONLY = ["wheel", "repair"];
+export const CARD_ONLY = CARD_KINDS;
 /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
 export const PLACE_MAX = 120;
 const MAX_TILES = 12;
@@ -73,6 +73,11 @@ export async function placesIn(kind, b) {
   return lists.flat();
 }
 
+/**
+ * 지도에서 아이콘을 눌렀다고 볼 거리(m): 아이콘 반쪽 크기 22px. 축소하면 아이콘을 바로 눌러도 실제 거리는 수백 m 라
+ * 지하철역이 카드에 안 나왔음 (2026-12-23 사용자). 3km 까지만
+ */
+export const tapSlack = (mPerPx) => (mPerPx > 0 ? Math.min(3000, mPerPx * 22) : 0);
 /** [list] 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 → [{kind, name, lines, m}] (가까운 순) */
 export function nearOf(list, lat, lng, maxM = CARD_NEAR_M, per = CARD_PER_KIND) {
   const cos = Math.cos((lat * Math.PI) / 180), count = {};

@@ -470,8 +470,8 @@ export async function waitOpen(host, { resolves, healthy, stop = () => false, wa
   }
   return false;
 }
-/** 주소가 열리기를 기다리는 가장 긴 시간 */
-export const READY_WAIT_MS = 25 * 60 * 1000;
+/** 주소가 열리기를 기다리는 가장 긴 시간 (2026-12-23 잰 것 19분) */
+export const READY_WAIT_MS = 45 * 60 * 1000;
 
 /** trycloudflare.com 을 맡은 DNS 서버에 바로 물어 주소가 있는지 */
 async function tunnelResolves(host) {

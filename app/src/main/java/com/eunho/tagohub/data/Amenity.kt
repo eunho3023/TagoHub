@@ -39,8 +39,8 @@ object Amenity {
      * 예전에 켜 둔 저장값도 LAYERS 에 없어서 그려지지 않음
      */
     val CARD = setOf("amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer")
-    /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터는 층에도 그대로 */
-    val CARD_ONLY = setOf("amenity_wheel", "amenity_repair")
+    /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터도 (2026-12-23 사용자) */
+    val CARD_ONLY = CARD
     val CARD_NAMES = mapOf("amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비",
         "amenity_drowsy" to "졸음쉼터", "amenity_mobility" to "교통약자 이동지원센터", "amenity_transfer" to "환승센터")
     /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자, 웹 amenity.js CARD_FAR) */
@@ -51,6 +51,10 @@ object Amenity {
 
     /** 카드에 보이는 둘레 한 곳: 종류(층 id)·이름·설명(충전기는 자리, 정비소는 전화)·거리 m */
     data class Near(val layer: String, val name: String, val desc: String, val m: Int)
+
+    /** 지도에서 아이콘을 눌렀다고 볼 거리(m): 22dp, 3km 까지. 배율을 모르면(99) 0 */
+    fun tapSlack(lat: Double, zoom: Double): Double =
+        if (zoom > 30) 0.0 else minOf(3000.0, 22 * 156543.03 * kotlin.math.cos(Math.toRadians(lat)) / Math.pow(2.0, zoom))
 
     /** [list] (층 id, 곳) 중 (lat, lng) 에서 [maxM] 안, 종류마다 가까운 [per] 곳 (가까운 순) */
     fun nearOf(list: List<Pair<String, Place>>, lat: Double, lng: Double, maxM: Int = CARD_NEAR_M, per: Int = CARD_PER_KIND): List<Near> {

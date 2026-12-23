@@ -22,6 +22,6 @@ class AmenityTest {
         assertEquals("amenity_toilet:187_634:0", f.id)
         assertEquals("amenity_toilet", f.layer)
         assertTrue(Amenity.parseTile("amenity_toilet", "x", "oops").isEmpty())
-        assertTrue("amenity_mobility" in Amenity.LAYERS)
+        assertTrue("amenity_toilet" in Amenity.LAYERS)
     }
 }
