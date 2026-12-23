@@ -1225,6 +1225,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         loadSearchPlaces(null)
     }
 
+    /** 결과 보기의 처음 탭은 검색마다 한 번만 고름 (노선·정류장을 보고 돌아왔을 때 보던 탭 그대로) */
+    fun firstSearchTab(): Boolean = searchFitted.add("tab")
+
     /** 결과 보기를 닫음 (✕·뒤로 가기·홈이 아닌 지도로 감) */
     fun closeSearch() {
         searchPlaceJob?.cancel()
@@ -2474,6 +2477,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearBusSearch() {
+        // 검색 결과 보기에서 노선·정류장을 연 것이면 그대로 둠. 예전엔 지워서, 닫고 돌아오면 「찾는 중…」에서 멈췄음 (2026-12-23)
+        if (searchView.value != null && searchView.value?.q == busQuery) return
         busQuery = null
         busSearchJob?.cancel()
         busProgress.value = null

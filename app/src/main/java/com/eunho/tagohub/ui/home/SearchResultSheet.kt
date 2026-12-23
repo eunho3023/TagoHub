@@ -71,7 +71,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
 
     // 처음 탭: 장소가 있으면 장소, 없으면 정류장, 그것도 없으면 노선 (웹과 같음). 장소를 다 받은 뒤 한 번만 고름
     LaunchedEffect(v.q, places == null, busDone) {
-        if (places != null && busDone) {
+        if (places != null && busDone && vm.firstSearchTab()) {
             val pick = when {
                 places!!.isNotEmpty() -> 0
                 stops.isNotEmpty() -> 2
