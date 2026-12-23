@@ -453,7 +453,7 @@ export function render(root, _p, ctx) {
       // 지역 도착(전주 등)이 3초 안에 안 오면 TAGO 도착을 먼저 보여 주고, 지역 도착은 오는 대로 바꿈 (정류장 화면과 같음).
       // 전주시 서버가 20~40초 답이 없을 때 이 카드가 그동안 계속 불러오는 모양이었음
       const seq = ++liveSeq;
-      const lists = await Promise.all(near.map(({ s }) => Promise.race([B.arrivals(s, { quickMs: QUICK_LOCAL_MS }), new Promise((r) => setTimeout(() => r({ state: "failed", list: [] }), LIVE_WAIT_MS))]).catch(() => ({ state: "failed", list: [] }))));
+      const lists = await Promise.all(near.map(({ s }) => Promise.race([B.cardArrivals(s, { quickMs: QUICK_LOCAL_MS }), new Promise((r) => setTimeout(() => r({ state: "failed", list: [] }), LIVE_WAIT_MS))]).catch(() => ({ state: "failed", list: [] }))));
       const show = (got) => {
         const rows = [];
         near.forEach(({ s, m }, i) => {
@@ -546,7 +546,7 @@ export function render(root, _p, ctx) {
   // 예전엔 한도를 아끼려고 4곳·30초마다
   const refresh = async () => {
     const got = await Promise.all(homeStops().map(async (s) => {
-      const a = await B.arrivals(s, { quickMs: QUICK_LOCAL_MS });
+      const a = await B.cardArrivals(s, { quickMs: QUICK_LOCAL_MS });
       if (received(a)) st.first.set(s.id, { a: a.list[0] || null, at: a.at });
       else if (a.state === "unsupported") st.first.set(s.id, { a: null, at: a.at, no: "unsupported" });
       // 처음부터 못 받았거나 받은 지 2분이 넘었으면 못 받았다고 (그 안이면 전에 받은 것을 그대로)

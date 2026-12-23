@@ -113,7 +113,7 @@ internal fun NearbyStops(onStop: (com.eunho.tagohub.data.BusStop) -> Unit, onSho
             kotlinx.coroutines.coroutineScope {
                 stops.forEach { (s, _) ->
                     launch {
-                        got[s.nodeId] = when (val r = runCatching { com.eunho.tagohub.ui.bus.arrivalsFor(com.eunho.tagohub.data.Graph.repo, s) }.getOrNull()) {
+                        got[s.nodeId] = when (val r = runCatching { com.eunho.tagohub.ui.bus.cardArrivalsFor(com.eunho.tagohub.data.Graph.repo, s) }.getOrNull()) {
                             is com.eunho.tagohub.core.TagoResult.Success -> HomeText.routeEtas(r.data)
                             else -> { failed = true; got[s.nodeId] ?: emptyList() }
                         }

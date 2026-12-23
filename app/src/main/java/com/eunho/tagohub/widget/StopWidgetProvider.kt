@@ -14,7 +14,7 @@ import com.eunho.tagohub.data.Favorite
 import com.eunho.tagohub.data.FavoriteCodec
 import com.eunho.tagohub.data.Graph
 import com.eunho.tagohub.data.StopDb
-import com.eunho.tagohub.ui.bus.arrivalsFor
+import com.eunho.tagohub.ui.bus.cardArrivalsFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -73,7 +73,7 @@ class StopWidgetProvider : AppWidgetProvider() {
 
     private suspend fun arrivalText(f: Favorite): String =
         withTimeoutOrNull(12_000L) {
-            when (val r = runCatching { arrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
+            when (val r = runCatching { cardArrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
                 is TagoResult.Success -> WidgetText.arrivalLines(r.data)
                 else -> WidgetText.failed()
             }

@@ -499,7 +499,7 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) {
     // 남은 정류장을 줄였는데, 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠졌음 (2026-12-07 사용자).
     // 전주 기점에 서 있는 버스의 다음 출발 시각만 붙임 (2026-12-01 사용자 요청)
     val fixedJob = (arr as? TagoResult.Success)?.let { s -> CoroutineScope(currentCoroutineContext()).async {
-        runCatching { jeonjuDepartures(d, s.data) }.getOrDefault(s.data)
+        runCatching { jeonjuDepartures(d.stop.name, d.lastRoutes.orEmpty(), s.data) }.getOrDefault(s.data)
     } }
 
     var applyFixed: (suspend () -> Unit)? = null
@@ -987,15 +987,33 @@ internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<
  * (전주시 노선 운행별 출발 시각, 주말은 주말 시각표). 도착 예정은 출발 시각 + 전주시가 준 소요 시간으로 (목록 순서도 그대로 맞음).
  * 2026-12-01 사용자: "기점에서 출발하는 버스는 기점 출발 시간 보고 몇 분 후 출발이라고 띄워"
  */
-private suspend fun jeonjuDepartures(d: BusDest.Stop, list: List<BusArrival>): List<BusArrival> {
+/**
+ * 홈 카드·즐겨찾기·위젯의 도착: [arrivalsFor] 에 정류장 화면처럼 기점에서 기다리는 시간을 더함
+ * (홈은 "6분", 정류장은 "3분 후 출발"로 서로 달랐음, 2026-12-23). 시간표가 늦으면 받은 그대로 먼저 보이고 다음 갱신 때 더함.
+ * 웹 busdata.js cardArrivals 와 같음
+ */
+internal suspend fun cardArrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null): TagoResult<List<BusArrival>> {
+    val r = arrivalsFor(repo, s, quickMs)
+    if (r !is TagoResult.Success || r.data.none { it.atStop != null && com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) }) return r
+    // 시간표를 못 받아도 받은 도착은 그대로 보임
+    val fixed = runCatching {
+        kotlinx.coroutines.withTimeoutOrNull(2_500) {
+            val routes = (stopRoutesFor(repo, s) as? TagoResult.Success)?.data.orEmpty()
+            jeonjuDepartures(s.name, routes, r.data)
+        }
+    }.getOrNull() ?: return r
+    return TagoResult.Success(fixed.sortedBy { it.arrSeconds ?: Int.MAX_VALUE })
+}
+
+private suspend fun jeonjuDepartures(stopName: String?, stopRoutes: List<BusRoute>, list: List<BusArrival>): List<BusArrival> {
     if (list.none { com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) && it.atStop != null }) return list
-    val routes = d.lastRoutes.orEmpty().associateBy { it.routeId }
+    val routes = stopRoutes.associateBy { it.routeId }
     val standing = HashMap<String, Int>()   // 노선마다 기점에 서 있는 버스 수: 둘째 버스는 그다음 출발
     val nowSec = LocalTime.now().toSecondOfDay()
     val day = com.eunho.tagohub.data.DayKind.today()
     return list.map { a ->
         if (!com.eunho.tagohub.data.Jeonju.isJeonju(a.routeId)) return@map a
-        val m = com.eunho.tagohub.data.OriginWait.mark(d.stop.name, routes[a.routeId]?.startName, routes[a.routeId]?.endName, listOf(a)).first()
+        val m = com.eunho.tagohub.data.OriginWait.mark(stopName, routes[a.routeId]?.startName, routes[a.routeId]?.endName, listOf(a)).first()
         if (!m.departing && !m.waiting) return@map a
         val skip = standing[a.routeId] ?: 0
         standing[a.routeId] = skip + 1
