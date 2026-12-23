@@ -239,13 +239,6 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
             note?.let { NoteChip(it, MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer) }
         }
 
-        // ── 회전이 가까우면(250m 안) 큰 화살표: 어느 쪽으로 꺾는지 한눈에 ──
-        val turn = st?.nextGuide
-        // 큰 글씨면 위쪽 카드가 길어져 이 칸이 카드를 가림 → 대신 위 배너의 화살표를 키움 (TurnBanner)
-        if (!com.eunho.tagohub.ui.common.isBigText() && st != null && turn != null && !turn.isDestination && !st.arrived && !st.offRoute && st.distanceToNext <= 250.0 && TurnKind.isManeuverGuide(turn)) {
-            JunctionArrow(turn, st.distanceToNext, Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
-        }
-
         // ── 과속 경고: 단속 제한속도를 3km/h 넘으면 화면 가장자리가 천천히 빨갛게 숨 쉼 ──
         val speedNow = info?.speedKmh ?: 0
         val limitNow = info?.zone?.next?.zone?.limitKmh?.takeIf { info?.zone?.next?.zone?.kind?.isCamera == true && (info?.zone?.distance ?: 9e9) <= 1500.0 }
@@ -302,27 +295,26 @@ internal fun DriveGuidanceOverlay(vm: MapViewModel, modifier: Modifier = Modifie
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                     if (st != null) {
-                        Text(
-                            GuidanceText.duration(st.remainingSeconds),
-                            style = MaterialTheme.typography.bodySmall,
+                        com.eunho.tagohub.ui.common.FitText(
+                            GuidanceText.shortPlace(DriveGuidance.destinationName).ifBlank { "목적지" },
+                            Modifier.fillMaxWidth(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            DriveGuidance.destinationName.ifBlank { "목적지" },
-                            style = MaterialTheme.typography.bodyMedium,
+                            maxSizeSp = 13f,
+                            minSizeSp = 10f,
                             fontWeight = FontWeight.Bold,
                         )
                         // 한 줄에 안 들어가면 남은 거리를 다음 줄로 (글자가 쪼개지지 않게)
-                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
                                 GuidanceText.etaLabel(System.currentTimeMillis(), st.remainingSeconds),
-                                fontSize = 28.sp,
+                                fontSize = 20.sp,
                                 fontWeight = FontWeight.Black,
                             )
                             Text(
-                                NavText.short(st.remainingMeters),
-                                fontSize = 28.sp,
-                                fontWeight = FontWeight.Black,
+                                "${GuidanceText.duration(st.remainingSeconds)} · ${NavText.short(st.remainingMeters)}",
+                                Modifier.align(Alignment.CenterVertically),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
                     } else {
@@ -365,8 +357,8 @@ internal fun SpeedGauge(speedKmh: Int, limitKmh: Int?, modifier: Modifier = Modi
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("$speedKmh", fontSize = 42.sp, fontWeight = FontWeight.ExtraBold, color = if (over) BoardColor.Danger else MaterialTheme.colorScheme.onSurface)
-                    Text("km/h", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+                    Text("$speedKmh", fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, color = if (over) BoardColor.Danger else MaterialTheme.colorScheme.onSurface)
+                    Text("km/h", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp))
                 }
                 if (lanes > 0) Text("${lanes}차로 도로", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -471,25 +463,6 @@ private fun ZoneCard(z: ZoneStatus) {
     }
 }
 
-/** 교차로 확대 화살표: 회전 250m 전부터 크게. 아래 막대가 회전 지점에 가까워질수록 차오름 */
-@Composable
-private fun JunctionArrow(guide: DriveGuide, meters: Double, modifier: Modifier = Modifier) {
-    val kind = TurnKind.of(guide)
-    Surface(shape = RoundedCornerShape(12.dp), color = bannerColor(), shadowElevation = 2.dp, modifier = modifier.width(132.dp)) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(kind.icon(), contentDescription = TurnKind.bannerText(guide), tint = Color.White, modifier = Modifier.size(92.dp))
-            Text(NavText.short(meters), color = Color.White, fontSize = 30.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-            Spacer(Modifier.height(8.dp))
-            androidx.compose.material3.LinearProgressIndicator(
-                progress = { (1f - (meters / 250.0).toFloat()).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                color = Color.White,
-                trackColor = Color.White.copy(alpha = 0.3f),
-            )
-        }
-    }
-}
-
 /** 어린이 보호구역 표지: 도로 표지처럼 빨간 테두리 원 안에 제한속도, 옆에 이름과 남은 거리 (제한속도를 넘으면 카드가 빨갛게) */
 @Composable
 private fun SchoolZoneSign(z: ZoneStatus, limit: Int) {
@@ -525,6 +498,10 @@ private fun SchoolZoneSign(z: ZoneStatus, limit: Int) {
     }
 }
 
+/**
+ * 다음 회전 배너. 회전 250m 전부터 화살표가 커짐 (예전엔 지도 왼쪽에 같은 화살표·거리를 담은 큰 카드를 하나 더 띄워
+ * 아래 경고 카드를 가렸음, 사용자 의견 2026-12-23 "글들이 너무 크다")
+ */
 @Composable
 private fun TurnBanner(guide: DriveGuide, meters: Double) {
     val kind = TurnKind.of(guide)
@@ -535,14 +512,14 @@ private fun TurnBanner(guide: DriveGuide, meters: Double) {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(kind.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.size(if (meters <= 250.0 && com.eunho.tagohub.ui.common.isBigText()) 92.dp else 60.dp))
+            Icon(kind.icon(), contentDescription = null, tint = Color.White, modifier = Modifier.size(if (meters <= 250.0) 68.dp else 48.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(NavText.short(meters), color = Color.White, fontSize = 44.sp, lineHeight = 48.sp, fontWeight = FontWeight.ExtraBold)
+                Text(NavText.short(meters), color = Color.White, fontSize = 32.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold)
                 Text(
                     if (guide.isDestination) "목적지" else TurnKind.bannerText(guide),
                     color = Color.White.copy(alpha = 0.92f),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -556,13 +533,13 @@ private fun TurnBanner(guide: DriveGuide, meters: Double) {
 private fun AfterBanner(guide: DriveGuide, meters: Double) {
     Surface(shape = RoundedCornerShape(14.dp), color = subBannerColor(), shadowElevation = 2.dp, modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(TurnKind.of(guide).icon(), contentDescription = "이어서", tint = Color.White, modifier = Modifier.size(28.dp))
+            Icon(TurnKind.of(guide).icon(), contentDescription = "이어서", tint = Color.White, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
             com.eunho.tagohub.ui.common.FitText(
                 "이후 ${NavText.short(meters)} · ${TurnKind.bannerText(guide)}",
                 Modifier.weight(1f),
                 color = Color.White,
-                maxSizeSp = 15f,
+                maxSizeSp = 14f,
                 minSizeSp = 11f,
                 fontWeight = FontWeight.Bold,
             )

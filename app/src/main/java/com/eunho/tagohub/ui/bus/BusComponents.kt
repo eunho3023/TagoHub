@@ -152,6 +152,7 @@ internal fun StopRouteItem(
     dirLabel: String? = null,
     bellOn: Boolean = false,
     onBell: (() -> Unit)? = null,
+    plan: Pair<List<Int>, Boolean>? = null,
     onClick: () -> Unit,
 ) {
     // API 가 "정류장 도착"을 계속 주는 지역(전주 등)은 버스가 떠난 뒤에도 몇 분씩 남는다.
@@ -173,7 +174,14 @@ internal fun StopRouteItem(
             val first = row.arrivals.getOrNull(0)
             val second = row.arrivals.getOrNull(1)
             // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
-            val noLive = if (first == null) com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, java.time.LocalTime.now().let { it.hour * 60 + it.minute }) else null
+            // 이 정류장 시간표를 알면 다음 시각을 먼저 (막차만 보여 하루 두 번뿐인 것처럼 보이지 않게)
+            val noLive = if (first == null) java.time.LocalTime.now().let { it.hour * 60 + it.minute }.let { n ->
+                com.eunho.tagohub.data.NoLiveText.planned(plan?.first, plan?.second == true, n)
+                    ?: com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, n)?.let {
+                        // 시간표를 받는 몇 초 동안 "막차 18:35"가 다음 차처럼 보이지 않게
+                        if (plan == null && it.main.startsWith("막차")) com.eunho.tagohub.data.NoLiveText.Text("시간표 받는 중", null, false) else it
+                    }
+            } else null
             if (first == null) {
                 Text(noLive?.main ?: if (row.ended) "운행 종료" else "정보없음", style = MaterialTheme.typography.bodyLarge, color = variant, maxLines = 1)
                 noLive?.sub?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = variant, maxLines = if (big) 4 else 2, textAlign = if (big) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End) }

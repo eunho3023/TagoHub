@@ -147,6 +147,11 @@ object DriveGuidance {
 
 /** 알림·배너에 보여줄 한 줄 문구 (순수 함수라 테스트할 수 있음) */
 object GuidanceText {
+    private val province = Regex("^(\\S+(특별자치도|특별자치시|특별시|광역시|도))\\s+(?=\\S+\\s+\\S)")
+
+    /** 목적지가 주소면 앞의 시·도 이름을 뺌: "전북특별자치도 전주시 완산구 삼천동1가 760" → "전주시 완산구 삼천동1가 760" (한 줄에 들어가게) */
+    fun shortPlace(name: String): String = name.trim().replace(province, "")
+
     fun title(st: NavState): String = when {
         st.arrived -> "목적지에 도착했습니다"
         st.offRoute -> "경로를 다시 찾는 중"

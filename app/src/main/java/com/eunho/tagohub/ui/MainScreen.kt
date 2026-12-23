@@ -274,6 +274,8 @@ fun MainScreen() {
     }
     if (showNotices) NoticesDialog { showNotices = false }
     if (showReport) ReportDialog { showReport = false }
+    val reportAbout by com.eunho.tagohub.data.ReportAbout.open.collectAsStateWithLifecycle()
+    reportAbout?.let { about -> ReportDialog(com.eunho.tagohub.data.ReportAbout.firstLine(about)) { com.eunho.tagohub.data.ReportAbout.open.value = null } }
     com.eunho.tagohub.ui.common.LoginGateHost(mapVm)
     com.eunho.tagohub.ui.common.EmailLinkHost()
     com.eunho.tagohub.ui.common.AccountSwitchHost()
@@ -326,9 +328,9 @@ private fun NoticesDialog(onClose: () -> Unit) {
 /** 앱 제보: 오류·추가·삭제 → 앱에서 바로 보냄 (깃허브 로그인 필요 없음). 못 보내면 깃허브 제보 화면(제목·내용 채움)으로 */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ReportDialog(onClose: () -> Unit) {
+private fun ReportDialog(first: String = "", onClose: () -> Unit) {
     var kind by rememberSaveable { mutableStateOf("오류") }
-    var text by rememberSaveable { mutableStateOf("") }
+    var text by rememberSaveable { mutableStateOf(first) }   // 정류장에서 열었으면 어느 정류장인지 적혀 있음
     var sending by rememberSaveable { mutableStateOf(false) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -349,7 +351,7 @@ private fun ReportDialog(onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(enabled = text.isNotBlank() && !sending, onClick = {
+            androidx.compose.material3.TextButton(enabled = text.isNotBlank() && text.trim() != first.trim() && !sending, onClick = {
                 sending = true
                 com.eunho.tagohub.data.ReportSender.send(context, kind, text) { ok ->
                     if (ok) {

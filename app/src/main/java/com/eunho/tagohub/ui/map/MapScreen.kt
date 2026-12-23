@@ -158,6 +158,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.composed
 import com.eunho.tagohub.ui.common.pressScale
@@ -1375,6 +1376,8 @@ private fun PanelHeader(
     onFavorite: () -> Unit = {},
     /** null 이면 새로고침 버튼 없음 */
     onRefresh: (() -> Unit)? = null,
+    /** 둘째 줄(번호·방면) 오른쪽 끝에 붙일 것 */
+    badge: (@Composable () -> Unit)? = null,
 ) {
     // 정류소·노선 패널 머리: 큰 굵은 이름, 오른쪽에 회색 원 안의 닫기(X) — 색 띠 없이 깔끔하게
     // 이름은 한 줄(길면 글자를 줄이고, 그래도 넘치면 옆으로 흐름). 번호·방면은 버튼 아래 전체 폭에 잘리지 않게 다 보여 줌
@@ -1391,13 +1394,14 @@ private fun PanelHeader(
             Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, contentDescription = "닫기") }
         }
     }
-    if (!subtitle.isNullOrBlank()) {
+    if (!subtitle.isNullOrBlank() || badge != null) Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            subtitle,
-            Modifier.padding(start = if (full) 48.dp else 0.dp, end = 8.dp),
+            subtitle.orEmpty(),
+            Modifier.weight(1f).padding(start = if (full) 48.dp else 0.dp, end = 8.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        badge?.invoke()
     }
     }
 }
@@ -1488,6 +1492,37 @@ fun BusDetailScreen(vm: MapViewModel, runLoops: Boolean, onShowMap: () -> Unit, 
     }
 }
 
+/** 도착 정보를 언제 받았는지 한 줄 (웹 정류장 화면의 배지와 같은 말·색). 누르면 뜻 풀이. 목록 자리를 줄이지 않게 번호·방면과 같은 줄에 둠 */
+@Composable
+private fun StopLiveBadge(at: Long?, failed: Boolean) {
+    val context = LocalContext.current
+    val now by produceState(System.currentTimeMillis(), at) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val late = failed || (at != null && com.eunho.tagohub.data.LiveBadge.late(at, now))   // 새로고침이 실패했다고 알리면서 "실시간"이라고 하지 않게
+    val text = if (at != null) com.eunho.tagohub.data.LiveBadge.text(at, now, late) else if (failed) "받지 못했어요" else "받는 중"
+    val (fg, bg) = when {
+        late -> if (dark) Color(0xFFFCA5A5) to Color(0xFF3C1614) else Color(0xFFB42318) to Color(0xFFFDE8E6)
+        at == null -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceVariant
+        else -> if (dark) Color(0xFF6EE7A0) to Color(0xFF12331F) else Color(0xFF0F7A3D) to Color(0xFFE3F6EA)
+    }
+    Text(
+        text,
+        Modifier
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(bg)
+            .clickable(enabled = at != null, onClickLabel = "뜻 보기") {
+                android.widget.Toast.makeText(context, com.eunho.tagohub.data.LiveBadge.help(late), android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .padding(horizontal = 10.dp, vertical = 3.dp),
+        color = fg, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.labelMedium,
+    )
+}
+
 @Composable
 private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
     val showMap = LocalShowMap.current
@@ -1511,6 +1546,7 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
             delay(1000)
         }
     }
+    val timetable by vm.stopTimetable.collectAsStateWithLifecycle()
     PanelSurface {
         PanelHeader(
             title = d.stop.name.replace(Regex("\\.지하철(\\d+호선)$"), " (\$1)"),   // "당산역.지하철2호선" → "당산역 (2호선)"
@@ -1522,14 +1558,15 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
             favorite = favs.any { it.kind == Favorite.Kind.Stop && it.id == d.stop.nodeId },
             onFavorite = { vm.toggleFavorite(Favorite.of(d.stop)) },
             onRefresh = vm::refreshNow,
+            badge = if (timetable == null && rows !is Load.Fail) ({ StopLiveBadge(checked, failed = liveNote != null) }) else null,
         )
-        val timetable by vm.stopTimetable.collectAsStateWithLifecycle()
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         val admin by com.eunho.tagohub.data.MapEdits.editing.collectAsStateWithLifecycle()   // 설정에서 지도 고치기를 시작했을 때만
         // 위치는 지도에서 바로 옮김 (고치기 중 정류장을 누르면 이미 골라져 있음). 같은 자리 묶기는 아래 막대에서
         if (admin && d.stop.lat != null) Text("지도에서 새 위치를 누르면 이 정류장이 옮겨져요", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        // 접힌 화면에서 버스 목록을 가리지 않게 한 줄로 (배지가 "연결 지연"을 알림)
         liveNote?.let {
-            Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            Text(it, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
         }
         // 노선 목록(가운데, 남는 높이를 모두 씀) + 아래 고정 바
         Box(Modifier.weight(1f)) {
@@ -1538,14 +1575,22 @@ private fun StopPanel(vm: MapViewModel, d: BusDest.Stop, hasRoute: Boolean) {
                 StopTimetable(vm, tt, d.stop.nodeId)
             } else {
                 val companions by d.others.collectAsStateWithLifecycle()
+                val plans by d.plans.collectAsStateWithLifecycle()
                 com.eunho.tagohub.ui.bus.BoardBellHost(d.stop, companions) { bellOn, onBell ->
                     LoadView(rows, isEmpty = { it.isEmpty() }, emptyText = "이 정류장을 지나는 노선 정보가 없어요.") { list ->
                         // 도착 정보: 따로 판에 담지 않고 패널 바탕에 노선마다 한 칸씩, 칸 사이는 가는 줄 (카카오·네이버 지도 정류장 화면처럼)
                         LazyColumn(Modifier.fillMaxSize()) {
                             items(hideDuplicateNumbers(list)) { row ->
                                 // 노선을 누르면 지도에 노선 + 실시간 버스 위치, 종을 누르면 승차 알림
-                                StopRouteItem(row, elapsedSec, direction, bellOn = bellOn(row), onBell = { onBell(row) }) { vm.showRoute(row) }
+                                StopRouteItem(row, elapsedSec, direction, bellOn = bellOn(row), onBell = { onBell(row) }, plan = plans[row.routeId]) { vm.showRoute(row) }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            // 웹 정류장 화면과 같게 목록 맨 아래에
+                            item {
+                                TextButton(
+                                    onClick = { com.eunho.tagohub.data.ReportAbout.run { open.value = stop(d.stop.name, d.stop.nodeNo, d.stop.nodeId) } },
+                                    modifier = Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp),
+                                ) { Text("틀린 정보 알리기") }
                             }
                         }
                     }
@@ -2018,8 +2063,11 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val liveTick by produceState(System.currentTimeMillis(), motions) { while (true) { value = System.currentTimeMillis(); delay(1000) } }
             // 기점에 서 있는 버스: 다음 출발까지 남은 초를 도착 시간에 더함 (모르면 그 버스는 빼고 셈, 웹과 같음 2026-12-21)
             val originDeps by d.originDeps.collectAsStateWithLifecycle()
-            val originWait: (Long) -> Double? = remember(originDeps) {
-                { _ -> com.eunho.tagohub.data.RouteLive.originWaitSec(originDeps?.first, originDeps?.second == true, LocalTime.now().toSecondOfDay()) }
+            val originWait: (com.eunho.tagohub.data.RouteLive.Motion) -> Double? = remember(originDeps, motions) {
+                { m ->
+                    val rank = com.eunho.tagohub.data.RouteLive.originRank(m, motions, System.currentTimeMillis())
+                    com.eunho.tagohub.data.RouteLive.originWaitSec(originDeps?.first, originDeps?.second == true, LocalTime.now().toSecondOfDay(), rank)
+                }
             }
             // 고른 정류장 줄에 머리줄과 같은 도착 예정 글귀 (정류장 화면에서 연 그 정류장이고 도착 정보가 새것일 때)
             var focusOfficial: String? = null
@@ -2035,6 +2083,8 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     val s = fromStop ?: return@run null
                     if (s.stop.nodeId != list[focusIdx].nodeId) return@run null
                     val row = (stopRows as? com.eunho.tagohub.core.Load.Ok)?.value?.firstOrNull { it.routeId == d.routeId } ?: return@run null
+                    // 전주시 서버가 늦을 때 잠깐 쓰는 TAGO 값은 기점에서 기다리는 버스를 크게 다르게 줌(7분 뒤 버스가 19분) → 아래 목록·배치도와 같은 버스 위치 어림으로
+                    if (com.eunho.tagohub.data.Jeonju.isJeonju(d.routeId) && row.arrivals.none { it.atStop != null }) return@run null
                     val elapsed = stopUpdated?.let { java.time.Duration.between(it, liveTick.let { java.time.LocalTime.now() }).seconds.toInt().coerceAtLeast(0) } ?: return@run null
                     val stopsAway = approaching.filter { !it.waiting }.map { it.stops }
                     focusOfficial = com.eunho.tagohub.data.RouteLive.officialParts(row.arrivals, elapsed, stopsAway)?.first()?.let { if (it.contains("정류장 전")) it else null }

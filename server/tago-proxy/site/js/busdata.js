@@ -379,6 +379,7 @@ export function mayRun(first, last, stopCount, nowMin) {
 }
 /** 지금 한국 시각 (자정 기준 분) */
 export const kstMinute = (ms = Date.now()) => { const d = new Date(ms + 9 * 3600e3); return d.getUTCHours() * 60 + d.getUTCMinutes(); };
+export const kstSecond = (ms = Date.now()) => Math.floor(((ms + 9 * 3600e3) % 86400e3) / 1000);
 export function intervalOn(s, day) { return day === 6 ? s.intervalSat ?? s.interval : day === 7 ? s.intervalSun ?? s.intervalSat ?? s.interval : s.interval; }
 
 export async function routeSums(ids) {
@@ -867,9 +868,18 @@ async function targets(stop) {
   return { tago: out, metro: [...metro] };
 }
 
+/** TAGO 가 같은 버스를 똑같은 두 줄로 줄 때(전주 61 "4정류장 전 · 1203초" 두 번) 한 줄만 (앱 dropRepeated 와 같음, 2026-12-23) */
+export function dropRepeated(list) {
+  const seen = new Set();
+  return list.filter((a) => {
+    if (a.arrSeconds == null || a.prevStops == null) return true;
+    const k = `${a.routeId}|${a.prevStops}|${a.arrSeconds}`;
+    return !seen.has(k) && !!seen.add(k);
+  });
+}
 async function tagoArrivals(city, node) {
   const rows = xmlRows(await getText("w/dg/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList", { cityCode: city, nodeId: currentId(node) }));
-  return rows.map((r) => ({ routeId: r.routeid || "", routeNo: cleanNo(r.routeno), routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city }));
+  return dropRepeated(rows.map((r) => ({ routeId: r.routeid || "", routeNo: cleanNo(r.routeno), routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city })));
 }
 
 /** 정류장 실시간 도착: {state: "ok"|"unsupported"|"failed", list, at} */
@@ -911,7 +921,7 @@ async function jeonjuArrivals(id) {
     for (const c of el.children) r[c.tagName.toLowerCase()] = c.textContent.trim();
     const no = jeonjuNo(r.brtid, r.brtclass);
     return { routeId: "JUB" + (r.brtstdid || ""), routeNo: no, routeType: jeonjuType(r.brtclass, no, ...(r.brtvianame || "").split("->")),
-      vehicleType: r.buslow === "1" ? "저상버스" : null, prevStops: int(r.rstop), arrSeconds: holdClock(jeonjuSeen, r.bidno ? id + "|" + r.bidno : null, int(r.rstop), int(r.rtime), now), city: "35010",
+      vehicleType: r.buslow === "1" ? "저상버스" : null, prevStops: int(r.rstop), arrSeconds: holdClock(jeonjuSeen, r.bidno ? id + "|" + r.bidno : null, int(r.rstop), int(r.rtime), now), rideSec: int(r.rtime), city: "35010",
       towards: str((r.brtvianame || "").split("->")[1]), atStop: str(r.viastopname) };
   }).filter((a) => a.routeNo && a.arrSeconds != null);
 }
@@ -1042,6 +1052,12 @@ function localArrivals(s) {
 }
 
 /**
+ * TAGO 를 아예 쓰지 않는 정류장: 전주시. TAGO 의 전주 도착은 크게 늦어 이미 지나간 버스가 "곧 도착"으로 남고 6분 뒤 버스가 20분으로 나왔음
+ * (같은 순간 비교, 사용자 신고 2026-12-23). 전주시 답이 늦으면 기다리고, 빈 목록이면 오는 버스가 없는 것 (앱 ArrivalMerge.localOnly 와 같음)
+ */
+export const localOnly = (id) => /^JUB\d{9}$/.test(id);
+
+/**
  * 정류장 도착. quickMs 를 주면(화면을 처음 열 때) 지역 도착이 그 안에 안 오는 정류장은 TAGO 도착을 먼저 쓰고,
  * 결과의 later(Promise) 가 지역 도착까지 받은 결과를 줌 — 전주시 서버가 가끔 6~7초 걸려 첫 화면이 10초쯤 비었음
  */
@@ -1055,12 +1071,13 @@ export async function arrivals(stop, { quickMs = null, reuse = null } = {}) {
     if (!t.tago.length && !t.metro.length && !locals.size) return { state: "unsupported", list: [], at: Date.now() };
     // 처음 열 때: quickMs 안에 안 오는 지역 도착은 "늦음"으로 보고 그 정류장은 TAGO 를 먼저 (지역 도착은 later 로)
     const SLOW = Symbol("slow"), slow = new Set(), shown = new Map();
-    for (const [id, p] of locals) shown.set(id, quickMs == null ? p : Promise.race([p, new Promise((r) => setTimeout(() => r(SLOW), quickMs))]).then((l) => { if (l === SLOW) slow.add(id); return l; }));
+    for (const [id, p] of locals) shown.set(id, quickMs == null || localOnly(id) ? p : Promise.race([p, new Promise((r) => setTimeout(() => r(SLOW), quickMs))]).then((l) => { if (l === SLOW) slow.add(id); return l; }));
     // 지역마다 한꺼번에 물음 (차례로 물으면 느린 지역들의 시간을 더한 만큼 늦음)
     const res = await Promise.allSettled([
       ...[...shown.values()].map((p) => p.then((l) => (l === SLOW ? [] : l))),
       ...t.tago.map(([c, id]) => {
         const p = shown.get(id);
+        if (p && localOnly(id)) return p.then(() => []);   // 못 받으면 이것도 실패 → 화면이 못 받았다고 알림
         return p ? p.then((l) => (l !== SLOW && l.length ? [] : tagoArrivals(c, id)), () => tagoArrivals(c, id)) : tagoArrivals(c, id);
       }),
       ...t.metro.map(async (p) => seoulArrivals(await getText(p))),
@@ -1780,12 +1797,15 @@ export function officialHeadline(name, list, elapsed, aways = null) {
   if (aways && !useApiAtFocus(live[0].prevStops, aways)) return null;
   const part = (a) => {
     const sec = Math.max(0, a.arrSeconds - elapsed);
-    if (a.waiting) return "출발 대기";
+    if (a.waiting) return a.departInSec != null ? departText(a.departInSec - elapsed) : "출발 대기";
+    // 기점에 아직 서 있는 버스를 달리는 버스처럼 보이지 않게 (전주 385, 사용자 신고 2026-12-23, 앱 RouteLive 와 같음)
+    const leaves = a.departing && a.departInSec != null ? a.departInSec - elapsed : null;
+    if (a.departing && leaves == null) return ["기점 출발 전", a.prevStops > 0 ? a.prevStops + "정류장 전" : null].filter(Boolean).join(" · ");
     if (a.prevStops === 0 && sec <= 30) return "도착";
-    return [a.prevStops > 0 ? a.prevStops + "정류장 전" : null, timeText(sec)].filter(Boolean).join(" · ");
+    return [a.prevStops > 0 ? a.prevStops + "정류장 전" : null, timeText(sec)].filter(Boolean).join(" · ") + (leaves != null ? originNote(leaves) : "");
   };
   const first = part(live[0]), rest = live.slice(1).map((a) => " / 다음 " + part(a)).join("");
-  return first === "도착" || first === "출발 대기" ? `${name} ${first}${rest}` : `${name}까지 · ${first}${rest}`;
+  return first === "도착" || live[0].waiting ? `${name} ${first}${rest}` : `${name}까지 · ${first}${rest}`;
 }
 /** 한 정류장에 이 초보다 덜 걸린다는 도착 시간은 믿지 않음 (앱 ArrivalText.MIN_SEC_PER_STOP) */
 export const MIN_SEC_PER_STOP = 20;
@@ -1811,7 +1831,7 @@ export function arrivalParts(a, elapsed = 0) {
   if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
   const sec = a.arrSeconds == null ? null : Math.max(0, a.arrSeconds - elapsed);
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
-  if (a.waiting) return ["출발 대기", low, a.crowd].filter(Boolean);
+  if (a.waiting) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "출발 대기", low, a.crowd].filter(Boolean);
   // 노선 기점에 아직 서 있는 버스: 출발 시각표로 "12분 후 출발", 모르면 "기점 출발 전" (앱 ArrivalText.kt 와 같음, 2026-12-01)
   if (a.departing) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "기점 출발 전", a.prevStops > 0 ? a.prevStops + "정류장 전" : null, low, a.crowd].filter(Boolean);
   if (a.prevStops === 0 && (sec == null || sec <= 30)) return ["정류장 도착", low, a.crowd].filter(Boolean);
@@ -1825,9 +1845,12 @@ export function departText(sec) {
   const m = Math.ceil(sec / 60);
   return m < 60 ? `${m}분 후 출발` : `${Math.floor(m / 60)}시간${m % 60 ? " " + (m % 60) + "분" : ""} 후 출발`;
 }
-/** 출발 시각(하루 중 분) 목록에서 지금(하루 중 초) 다음 출발까지 남은 초. 2분 안에 지난 출발은 0. 없으면 null (앱 OriginWait.nextDeparture) */
-export function nextDeparture(mins, nowSec) {
-  const m = [...(mins || [])].sort((x, y) => x - y).find((x) => x * 60 >= nowSec - 120);
+/** 머리줄에서 아직 기점에 서 있는 버스임을 함께: " (기점에서 5분 후 출발)" (앱 RouteLive 와 같음, 사용자 요청 2026-12-23) */
+export const originNote = (sec) => ` (기점에서 ${departText(sec)})`;
+/** skip: 기점에 여러 대가 서 있으면 앞에 선 버스 수만큼 건너뛴 출발.
+ *  출발 시각(하루 중 분) 목록에서 지금(하루 중 초) 다음 출발까지 남은 초. 2분 안에 지난 출발은 0. 없으면 null (앱 OriginWait.nextDeparture) */
+export function nextDeparture(mins, nowSec, skip = 0) {
+  const m = [...(mins || [])].sort((x, y) => x - y).filter((x) => x * 60 >= nowSec - 120)[skip];
   return m == null ? null : Math.max(0, m * 60 - nowSec);
 }
 /**
@@ -1839,17 +1862,20 @@ export function markDeparting(start, list) {
   if (!s) return list;
   return list.map((x) => (!x.waiting && !x.estimated && !x.scheduled && (x.prevStops ?? 0) > 0 && x.atStop && normName(x.atStop) === s ? { ...x, departing: true } : x));
 }
-/** 기점에 선 버스에 노선 출발 시각표(routeDeps)로 다음 출발까지 남은 초를 붙임. startOf(노선 id) → 기점 이름 */
-export async function withDepartures(list, startOf) {
+/** 기점에 선 버스에 노선 출발 시각표(routeDeps)로 다음 출발까지 남은 초를 붙임. startOf(노선 id) → 기점 이름, waitingAt(도착) → 이 정류장이 그 노선 기점이고 거기서 기다리는 버스인지 */
+export async function withDepartures(list, startOf, waitingAt = () => false) {
   if (!list.some((a) => a.atStop)) return list;
   const d = new Date(Date.now() + 9 * 3600 * 1000);
   const nowSec = d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds();
+  const standing = new Map();   // 노선마다 기점에 서 있는 버스 수: 둘째 버스는 그다음 출발
   return Promise.all(list.map(async (a) => {
-    const m = markDeparting(startOf(a.routeId), [a])[0];
-    if (!m.departing) return a;
+    const m = waitingAt(a) ? { ...a, waiting: true } : markDeparting(startOf(a.routeId), [a])[0];
+    if (!m.departing && !m.waiting) return a;
+    const skip = standing.get(a.routeId) || 0;
+    standing.set(a.routeId, skip + 1);
     const deps = await routeDeps(a.routeId, a.routeNo).catch(() => null);
-    const wait = nextDeparture(todayDeps(deps), nowSec);
-    return wait == null ? m : { ...m, departInSec: wait, arrSeconds: wait + (a.arrSeconds || 0) };
+    const wait = nextDeparture(todayDeps(deps), nowSec, skip);
+    return wait == null ? m : { ...m, departInSec: wait, arrSeconds: m.waiting ? wait : wait + (a.rideSec ?? a.arrSeconds ?? 0) };
   }));
 }
 /**

@@ -84,10 +84,11 @@ class JeonjuRepository(private val api: JeonjuApi) {
 
     suspend fun arrivals(stopTagoId: String) = run {
         val now = System.currentTimeMillis()
-        rows { api.arrivals(Jeonju.std(stopTagoId)) }.map { r ->
+        // 시간표·노선 요청이 줄을 서 있어도 도착은 기다리지 않게 [gate] 밖에서
+        JeonjuXml.parse(api.arrivals(Jeonju.std(stopTagoId))).map { r ->
             val a = JeonjuMappers.arrival(r)
             val bus = r.str("bidNo")
-            a.copy(arrSeconds = JeonjuClock.hold(if (bus == null) null else "$stopTagoId|$bus", a.prevStops, a.arrSeconds, now))
+            a.copy(rideSec = a.arrSeconds, arrSeconds = JeonjuClock.hold(if (bus == null) null else "$stopTagoId|$bus", a.prevStops, a.arrSeconds, now))
         }.sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
     }
 
@@ -144,7 +145,7 @@ class JeonjuRepository(private val api: JeonjuApi) {
             val client = Http.builder()
                 .protocols(listOf(Protocol.HTTP_1_1))
                 .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(10, TimeUnit.SECONDS)   // 보통 5초 안. 멈춘 요청을 오래 붙잡지 않고 다시 받게
                 .addInterceptor { chain ->
                     val req = chain.request()
                     chain.proceed(req.newBuilder().url(req.url.newBuilder().addEncodedQueryParameter("serviceKey", key).build()).build())

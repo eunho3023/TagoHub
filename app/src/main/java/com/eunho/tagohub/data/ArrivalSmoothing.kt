@@ -57,3 +57,10 @@ object ArrivalSmoothing {
         }
     }
 }
+
+/**
+ * TAGO 가 같은 버스를 똑같은 두 줄로 줄 때(전주 61 "4정류장 전 · 1203초" 두 번) 한 줄만. 노선·남은 정류장·남은 초가 모두 같으면 같은 버스로 봄
+ * (사용자 신고 2026-12-23: "4정류장 전 · 19분 / 다음 4정류장 전 · 19분"). 웹 busdata.js dropRepeated 와 같음
+ */
+internal fun dropRepeated(list: List<BusArrival>): List<BusArrival> =
+    list.distinctBy { if (it.arrSeconds == null || it.prevStops == null) it else Triple(it.routeId, it.prevStops, it.arrSeconds) }
