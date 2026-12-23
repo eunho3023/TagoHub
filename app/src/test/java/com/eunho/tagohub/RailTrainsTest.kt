@@ -22,6 +22,16 @@ class RailTrainsTest {
     )
     private val rail = RailTrains(trains, coords)
 
+    @Test fun coupledTrainsAreOnePinWhileTogether() {
+        val ts = TrainTimetable.parse("366\tKTX-산천\t실적월화수목금토일\t가@600;나@620;다@640\n390\tKTX-산천\t실적평일\t다@570;가@600;나@620;다@640")
+        val r = RailTrains(ts, coords)
+        val wed = r.positions(LocalDateTime.of(2026, 12, 23, 10, 10)).single()
+        assertEquals("366·390", wed.nos)
+        assertEquals("다", wed.dests)
+        assertEquals("366", r.positions(LocalDateTime.of(2026, 12, 26, 10, 10)).single().nos)   // 토요일엔 366 만
+        assertEquals("390", r.positions(LocalDateTime.of(2026, 12, 23, 9, 40)).single().nos)     // 붙기 전
+    }
+
     @Test fun nonStopHopFollowsTheStationsBetween() {
         assertEquals(listOf(coords["가"], coords["나"], coords["다"]), rail.hopPath("가", "다"))
         assertEquals(listOf(coords["가"], coords["나"]), rail.hopPath("가", "나"))

@@ -2293,12 +2293,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val no = id.removePrefix("r:")
         val (run, m) = rail.running(no, LocalDateTime.now()) ?: return null
         val t = run.train ?: return null
+        val pair = rail.positions(LocalDateTime.now()).firstOrNull { it.no == no && it.coupled.isNotEmpty() }   // 중련이면 두 번호를 함께
         val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
         val stops = t.stops.indices.map { k ->
             TimedStop(com.eunho.tagohub.data.RailTrains.display(t.stops[k].first), (if (k == 0) t.stops[k].second else t.arr(k)) * 60, t.stops[k].second * 60)
         }
         return TrainView(
-            lineId = "rail", lineName = run.kind, dest = run.destName, trainId = id, trainNo = no, status = null, path = emptyList(),
+            lineId = "rail", lineName = run.kind, dest = pair?.dests ?: run.destName, trainId = id, trainNo = pair?.let { "${it.nos} 중련" } ?: no, status = null, path = emptyList(),
             focusNorm = null, trainAtNorm = null,
             timed = TimedTrain(run.kind, railKindColor(run.kind), stops) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
         )
@@ -3395,7 +3396,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 endFrac = 1.0,
                 durationMs = p.toArriveSec * 1000L,
                 color = railKindColor(p.kind),
-                label = "${p.kind} ${p.no} ${p.destName}행",
+                label = "${p.kind} ${p.nos} ${p.dests}행",
                 glyph = "",
             )
         }
@@ -3937,6 +3938,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopFixClose() {
         stopFix.value = null
+        pushStations()
         canvas?.setTrip(emptyList(), emptyList())
         applyEdits()
     }
@@ -3958,6 +3960,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun pushStopFix() {
         val c = canvas ?: return
         val s = stopFix.value ?: return
+        pushStations()
         val segs = ArrayList<TripSegment>()
         val marks = ArrayList<TripMark>()
         s.moves.forEach { (_, m) ->
@@ -3977,6 +3980,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     // ───────────────────────── 지도에 그리기 ─────────────────────────
 
+    /** 지하철역 점은 평소엔 고른 역만 (역은 꾹 누르기 카드로 엶, 사용자 요청 2026-12-24). 지도 고치기 중엔 옮길 수 있게 모두 */
     private fun pushStations() {
         val c = canvas ?: return
         val idx = index
@@ -3984,7 +3988,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             c.setStations(emptyList())
             return
         }
-        c.setStations(idx.groups.map { g ->
+        c.setStations((if (stopFix.value != null) idx.groups else listOfNotNull(station.value?.group)).map { g ->
             StationPin(g.id, g.name, g.lat, g.lng, g.displayLines.map { subwayLineColor(it).toArgb() })
         })
     }
@@ -4011,6 +4015,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun pushSelectedStation() {
+        pushStations()
         canvas?.selectStation(station.value?.group?.id)
     }
 

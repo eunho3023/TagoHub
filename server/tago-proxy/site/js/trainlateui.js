@@ -16,7 +16,7 @@ function drawList(box) {
   const btn = (label, fn, cls = "", name = "") => `<button class="pillbtn${cls}"${name ? ` aria-label="${esc(name)}"` : ""} ${act(fn)}>${esc(label)}</button>`;
   const row = ({ r, state, at }) => {
     const plan = r.plan || r.stops, last = plan.length - 1, i = Math.min(st.sel[r.no] ?? at, last), name = plan[i][0], min = r.late ? r.late[i] : 0;
-    const user = r.lateSrc === "user", open = st.open === r.no, join = joinText(r);
+    const user = r.lateSrc === "user", open = st.open === r.no, join = joinText(r, clockKST().iso);
     const put = (v) => { st.sel[r.no] = i; putLate(r.no, name, v); };
     const stops = !open ? "" : `<ol class="trainstops">${plan.map(([s, d, a], k) => `<li class="${k === i ? "sel" : ""}" ${act(() => { st.sel[r.no] = k; redraw(); })}>` +
       `<span>${hhmm(k === last ? a : d)}${r.late && r.late[k] > 0 ? ` +${r.late[k]}분` : ""}</span>${esc(s)}</li>`).join("")}</ol>`;

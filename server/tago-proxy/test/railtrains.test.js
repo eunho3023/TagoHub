@@ -366,6 +366,17 @@ test("중련 시간표: 붙기 전은 열차마다, 함께 가는 구간은 하�
   assert.equal(dayRuns(net, 6).length, 0);
 });
 
+test("요일 표기가 달라도 함께 다니는 날이면 중련 (매일 366 + 평일 390, 2026-12-24)", () => {
+  const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.5", "N3\t다\t\t36.0\t128.0", "N4\t라\t\t36.3\t127.0"].join("\n");
+  const net = withDelays(railNet(["366\tKTX-산천\t실적월화수목금토일\t가@600;나@620;다@640", "390\tKTX-산천\t실적평일\t라@580;가@600;나@620;다@640", "392\tKTX-산천\t실적토\t라@570;가@600;나@620;다@640", "394\tKTX-산천\t실적일\t가@600;나@620;다@640"].join("\n"), st), { trains: { 366: { 가: 0, 나: 0, 다: 0 }, 390: { 라: 0, 가: 4, 나: 4, 다: 4 } } });
+  const at = (iso) => coupleTrains(net, railPositions(net, { iso, sec: 615 * 60 })).map((p) => [p.no, ...(p.coupled || []).map((c) => c.no)]);
+  assert.deepEqual([at(3), at(6), at(7)], [[["366", "390"]], [["366", "392"]], [["366", "394"]]]);
+  const run = net.runs.find((r) => r.no === "366");
+  assert.match(joinText(run, 3), /390/);
+  assert.doesNotMatch(joinText(run, 3), /392|394/);
+  assert.deepEqual(matesAt(net, "392"), ["366"]);   // 토요일만 다니는 392 와 평일만 다니는 390 은 짝이 아님
+});
+
 test("고친 지연을 되돌리면 짝 열차에 옮겨 간 값도 없어짐", () => {
   const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.5", "N3\t다\t\t36.0\t128.0", "N4\t라\t\t36.3\t127.0"].join("\n");
   const net = withDelays(railNet(["438\tKTX-산천\t실적평일\t가@600;나@620;다@640", "530\tKTX-산천\t실적평일\t라@580;가@600;나@620;다@640"].join("\n"), st), { trains: { 438: { 가: 0, 나: 1, 다: 2 }, 530: { 라: 0, 가: 2, 나: 2, 다: 3 } } });
