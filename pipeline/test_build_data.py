@@ -867,8 +867,8 @@ def test_static_city_times():
     rows = [r.strip().split(",") for r in list(open(bd.STATIC_TIMES / "cheongsong.csv", encoding="utf-8"))[1:]]
     assert len(rows) >= 100 and all("05:00" <= a <= b <= "23:59" for _, a, b in rows)
     assert len(list(open(bd.STATIC_TIMES / "changnyeong.csv", encoding="utf-8"))) > 100
-    gs = {r.split(",")[0]: r.strip().split(",")[1:] for r in list(open(bd.STATIC_TIMES / "gunsan.csv", encoding="utf-8"))[1:]}
-    assert len(gs) >= 45 and gs["1"] == ["06:17", "22:14"] and all("04:00" <= f <= l for f, l in gs.values())
+    # 공공누리 제4유형(변경 금지)인 군산시 시간표, 함평군 100번 표는 옮기지 않음 (2026-12-23)
+    assert not (bd.STATIC_TIMES / "gunsan.csv").exists()
     real = bd.static_city_info(db, "GYB", bd.STATIC_TIMES / "gyeongsan.csv")
     assert real["GYB1"] == ("07:02", "19:50", None) and real["GYB3"] == ("06:55", "22:35", None)
 
@@ -907,7 +907,7 @@ def test_county_bis_times():
     # 원주·영암·함평·제주(번호로)와 울산(노선 id 로) 옮겨 둔 시간표
     wj, ya, hp, je = (bd.static_times(bd.STATIC_TIMES / f) for f in ("wonju.csv", "yeongam.csv", "hampyeong.csv", "jeju.csv"))
     assert len(wj) >= 55 and wj["2"] == ("06:00", "20:45") and "7(공영)" in wj and not any("(" in k and "공영" not in k for k in wj)
-    assert len(ya) >= 60 and ya["101"] == ("05:40", "21:20") and set(hp) == {"100", "500"}
+    assert len(ya) >= 60 and ya["101"] == ("05:40", "21:20") and set(hp) == {"500"}
     assert je["3001"] == ("22:00", "00:25") and "900" in je   # 심야버스는 자정 넘어 막차
     my = bd.static_times(bd.STATIC_TIMES / "miryang.csv")   # 밀양 2026-11-01 개편 시간표 (평일)
     assert len(my) >= 50 and my["100"] == ("06:03", "22:43") and my["22.(직행)"] == ("11:40", "17:50") and my["부산대2"] == ("13:00", "22:40") and my["엄광1"] == my["엄광2"] == ("06:10", "19:10")

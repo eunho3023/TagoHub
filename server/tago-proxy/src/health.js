@@ -111,6 +111,8 @@ export const CHECKS = [
     name: "opinet", label: "오피넷 주유소 (한국석유공사)",
     url: (e) => e.OPINET_KEY && `https://www.opinet.co.kr/api/aroundAll.do?code=${encodeURIComponent(e.OPINET_KEY.trim())}&x=309251&y=550771&radius=1000&prodcd=B027&sort=2&out=json`,
     ok: (b) => /"OIL"\s*:\s*\[/.test(b),
+    // 무료 키는 하루 300번뿐인데 29분마다 물으면 점검만으로 약 50번을 씀 → 정상이면 3시간에 한 번 (2026-12-23)
+    everyMs: 3 * 3600 * 1000,
   },
 ];
 
@@ -164,8 +166,12 @@ export async function healthCron(env, fetcher = fetch, retryMs = 2000) {
   if (!env.DB) return { skip: "no db" };
   await ensure(env.DB);
   const at = Date.now();
+  // everyMs 가 있는 곳은 지난번이 정상이고 아직 그만큼 안 지났으면 건너뜀 (고장 중이면 매번 다시 봄)
+  let past = new Map();
+  try { past = new Map(((await env.DB.prepare("SELECT name, at, ok, fail_since FROM api_health").all()).results || []).map((r) => [r.name, r])); } catch { /* 기록을 못 읽으면 모두 확인 */ }
+  const rest = (c) => { const p = c.everyMs && past.get(c.name); return !!p && !!p.ok && p.fail_since == null && at - p.at < c.everyMs - 60000; };
   // 실패하면 2초 뒤 한 번 더 (공공데이터포털이 요청 절반을 HTTP_ERROR 로 끝내던 때 한 번 실패로 빨갛게 떴음, 2026-11-24)
-  const results = await Promise.all(CHECKS.map(async (c) => {
+  const results = await Promise.all(CHECKS.filter((c) => !rest(c)).map(async (c) => {
     let r = await checkOne(c, env, fetcher);
     if (r && !r.ok && retryMs >= 0) { await new Promise((ok) => setTimeout(ok, retryMs)); r = await checkOne(c, env, fetcher); }
     return [c, r];
