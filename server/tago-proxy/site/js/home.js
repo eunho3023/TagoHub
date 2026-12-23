@@ -333,7 +333,7 @@ export function render(root, _p, ctx) {
           remember(s);
           const got = st.first.get(s.id), a = got?.a;
           // 못 받은 것·실시간이 없는 곳을 "오는 버스 없음"과 다르게
-          const right = !got ? "..." : got.no === "failed" ? "받지 못했어요" : got.no === "unsupported" ? "실시간 없음" : !a ? "오는 버스 없음" : B.arrivalParts(a, Math.floor((Date.now() - got.at) / 1000))[0];
+          const right = !got ? "..." : got.no === "failed" ? "받지 못했어요" : got.no === "unsupported" ? "실시간 없음" : !a ? "오는 버스 없음" : B.homeEta(a, Math.floor((Date.now() - got.at) / 1000));
           return `<button class="crow" ${act(() => go("stop", s.id, { lat: s.lat, lng: s.lng }))}>
             <span class="badge" style="background:${a ? busColor(a.routeType) : "#2563EB"}">${a ? esc(a.routeNo) : icon("bus", 16)}</span>
             <b class="grow">${esc(s.name)}${s.often ? ` <small class="muted">이 시간 자주</small>` : ""}</b><span class="eta-s ${a && (a.arrSeconds ?? 999) <= 180 ? "soon" : ""}">${esc(right)}</span></button>`;
@@ -389,7 +389,7 @@ export function render(root, _p, ctx) {
         <button class="live-more" ${act(findNear)}>내 주변 정류장 보기</button>`;
     } else {
       rows = L.rows.map(({ stop, a, m }, i) => {
-        const text = B.arrivalParts(a, Math.floor((Date.now() - L.at) / 1000))[0];
+        const text = B.homeEta(a, Math.floor((Date.now() - L.at) / 1000));
         const soon = (a.arrSeconds ?? 999) <= 30;
         // 정류장 방면 (다음 정류장 이름): 길 건너 같은 이름 정류장을 구별 (사용자 요청 2026-12-17)
         const toward = liveToward.get(stop.id);
@@ -490,7 +490,7 @@ export function render(root, _p, ctx) {
     nodes.forEach((n) => {
       const r = L.rows[+n.dataset.live];
       if (!r) return;
-      const text = B.arrivalParts(r.a, el)[0];
+      const text = B.homeEta(r.a, el);
       rollText(n, text);   // 바뀐 숫자만 굴러 올라옴
       n.classList.toggle("soon", (r.a.arrSeconds ?? 1e9) - el <= 30);
     });

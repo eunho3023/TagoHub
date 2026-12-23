@@ -561,3 +561,13 @@ test("기점 정류장: '출발 대기' 대신 'N분 후 출발', 모르면 그�
   assert.equal(nextDeparture([605], 600 * 60, 1), null);
   assert.equal(kstSecond(Date.UTC(2026, 11, 23, 3, 0, 5)), 12 * 3600 + 5);
 });
+
+test("홈 한 줄: 기점에서 기다리는 버스는 출발이 아니라 올 때까지 남은 시간", async () => {
+  const { homeEta } = await import("../site/js/busdata.js");
+  const d = { departing: true, departInSec: 20, arrSeconds: 3000, prevStops: 40 };
+  assert.equal(homeEta(d), "50분");
+  assert.equal(homeEta(d, 600), "40분");
+  assert.equal(homeEta({ ...d, departInSec: null }), "기점 출발 전");
+  assert.equal(homeEta({ waiting: true, departInSec: 420, arrSeconds: 420 }, 120), "5분 후 출발");
+  assert.equal(homeEta({ arrSeconds: 420, prevStops: 3 }), "7분");
+});
