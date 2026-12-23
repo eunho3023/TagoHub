@@ -170,6 +170,8 @@ sealed class BusDest {
         val dir = MutableStateFlow(0)
         /** 처음 열 때 방향을 정했는지 (정류장에서 열었으면 그 정류장 방향) */
         internal var dirChosen = false
+        /** 도로 선을 받기 시작한 때의 정류장 자리 (같은 정류장으로 두 번 받지 않게) */
+        internal var shapeFor: List<LatLng>? = null
 
         /** 도로 선형 (OSRM). 없으면 정류소 직선 */
         val shape = MutableStateFlow<List<LatLng>?>(null)
