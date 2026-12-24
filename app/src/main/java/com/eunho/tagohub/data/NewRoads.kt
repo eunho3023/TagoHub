@@ -1,11 +1,10 @@
 package com.eunho.tagohub.data
 
+import com.eunho.tagohub.core.MiniJson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,13 +30,14 @@ object NewRoads {
     }
 
     fun parse(text: String?): List<Road> = runCatching {
-        val rs = JSONObject(text ?: return emptyList()).getJSONArray("roads")
-        fun lines(a: JSONArray?) = (0 until (a?.length() ?: 0)).map { Polyline.decode(a!!.getString(it), 5) }.filter { it.size > 1 }
-        (0 until rs.length()).map { i ->
-            val r = rs.getJSONObject(i)
-            val ic = r.optJSONArray("ic")
-            Road(r.optString("name"), r.optString("no"), lines(r.optJSONArray("main")), lines(r.optJSONArray("ramp")),
-                (0 until (ic?.length() ?: 0)).map { k -> ic!!.getJSONArray(k).let { Ic(it.getString(0), LatLng(it.getDouble(1), it.getDouble(2))) } })
+        fun list(v: Any?) = (v as? List<*>).orEmpty()
+        fun lines(v: Any?) = list(v).map { Polyline.decode(it as String, 5) }.filter { it.size > 1 }
+        list((MiniJson.parse(text ?: return emptyList()) as? Map<*, *>)?.get("roads")).map { e ->
+            val r = e as Map<*, *>
+            Road(r["name"].toString(), r["no"].toString(), lines(r["main"]), lines(r["ramp"]), list(r["ic"]).map { m ->
+                val (name, lat, lng) = m as List<*>
+                Ic(name as String, LatLng(lat.toString().toDouble(), lng.toString().toDouble()))
+            })
         }
     }.getOrDefault(emptyList())
 
