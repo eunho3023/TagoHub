@@ -40,6 +40,8 @@ import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polyline
 import org.osmdroid.views.overlay.TilesOverlay
 import org.osmdroid.events.MapEventsReceiver
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import kotlin.math.atan2
 import kotlin.math.roundToInt
 
@@ -91,6 +93,7 @@ class VWorldCanvas(
     private data class RouteArgs(val color: Int?, val stops: List<RoutePin>, val shape: List<LatLng>?, val parts: List<List<LatLng>>?, val strong: Int?)
 
     // ── 층 (아래 → 위) ──
+    private val newRoadLayer = FolderOverlay()  // 배경 지도 그림에 아직 없는 새 도로 (NewRoads)
     private val itsLineLayer = FolderOverlay()
     private val tripLineLayer = FolderOverlay()
     private val routeLineLayer = FolderOverlay()
@@ -248,7 +251,7 @@ class VWorldCanvas(
                 return true
             }
         }))
-        listOf(itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
+        listOf(newRoadLayer, itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
             markLayer, placeLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
         // 지도 출처 (브이월드 이용약관: 오픈플랫폼으로 만든 것임을 표기, 키가 없을 때 OpenStreetMap 도 출처 표시 필요). 지도 그림 출처를 오른쪽 아래에
         mapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
@@ -322,7 +325,7 @@ class VWorldCanvas(
         if (z != lastZoom) {
             lastZoom = z
             // 배율에 따라 보이는 글자·점이 달라지고, 노선 선을 오른쪽으로 비키는 거리(화면 dp → 실제 m)도 다시
-            drawStops(); drawStations(); drawRoute(); drawMarks()
+            drawNewRoads(); drawStops(); drawStations(); drawRoute(); drawMarks()
         }
         report()
     }
@@ -458,7 +461,42 @@ class VWorldCanvas(
         items.toList().forEach { remove(it); if (it is Marker) it.onDetach(mapView) }
     }
 
+    private var newRoads: List<com.eunho.tagohub.data.NewRoads.Road>? = null
+    private var newRoadsAsked = false
+
+    /** 배경 지도 그림에 아직 없는 새 도로 (웹 newroads.js 와 같은 색·굵기). 아직 못 받았으면 받고 나서 다시 그림 */
+    private fun drawNewRoads() {
+        val roads = newRoads
+        if (roads == null) {
+            if (newRoadsAsked) return
+            newRoadsAsked = true
+            vm.viewModelScope.launch {
+                newRoads = com.eunho.tagohub.data.NewRoads.load()
+                newRoadsAsked = false
+                if (newRoads != null) drawNewRoads()
+            }
+            return
+        }
+        newRoadLayer.clearAll()
+        val z = zoom()
+        val w = com.eunho.tagohub.data.NewRoads.mainWidth(z)
+        val edge = if (z > 10.5) 2f else 1f
+        roads.forEach { r ->
+            val ls = (if (z >= com.eunho.tagohub.data.NewRoads.RAMP_ZOOM) r.ramp.map { it to w * 0.6f } else emptyList()) + r.main.map { it to w }
+            // 테두리를 모두 먼저 그려야 만나는 곳이 매끈함
+            ls.forEach { (pts, ww) -> line(pts, NEW_ROAD_EDGE, ww + edge, casing = null).forEach(newRoadLayer::add) }
+            ls.forEach { (pts, ww) -> line(pts, NEW_ROAD, ww, casing = null).forEach(newRoadLayer::add) }
+            if (z >= com.eunho.tagohub.data.NewRoads.NAME_ZOOM) r.ics.forEach { ic ->
+                val (b, ay) = nameCache.getOrPut(ic.name) { withName(icons.letterBadge(if (ic.name.endsWith("JC")) NEW_ROAD_JC else NEW_ROAD_IC, if (ic.name.endsWith("JC")) "JC" else "IC"), ic.name.removeSuffix("IC").removeSuffix("JC")) }
+                newRoadLayer.add(marker(ic.at, BitmapDrawable(res, b), 0.5f, ay))
+            }
+        }
+        mapView.invalidate()
+    }
+    private val nameCache = HashMap<String, Pair<Bitmap, Float>>()
+
     private fun redrawAll() {
+        drawNewRoads()
         drawStops(); drawStations(); drawRoute(); drawTrip(); drawMe(); drawPin(); drawMarks()
         drawVehicles(busPins, buses, false, null)
         drawVehicles(klidBusPins, klidBuses, false, null)
@@ -962,6 +1000,11 @@ class VWorldCanvas(
     companion object {
         // 버스·열차 움직임 한 칸 (33ms ≈ 초당 30번: 66ms 일 때 끊겨 보였음, 사용자 보고 2026-12-20)
         private const val FRAME_MS = 33L
+        // 브이월드 고속도로 색에 맞춤 (웹 newroads.js)
+        private val NEW_ROAD = 0xFFF1C878.toInt()
+        private val NEW_ROAD_EDGE = 0xFFCF9538.toInt()
+        private val NEW_ROAD_IC = 0xFFB87514.toInt()
+        private val NEW_ROAD_JC = 0xFFC8502D.toInt()
         private const val GLIDE_MS = 1_200L
         private const val MIN_ZOOM = 6.0
         private const val MAX_ZOOM = 19.0

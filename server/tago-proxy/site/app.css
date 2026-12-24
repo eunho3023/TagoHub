@@ -143,6 +143,12 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 #side .map { position: absolute; inset: 0; }
 .mdot-wrap { position: relative; cursor: pointer; }
 .mdot { border-radius: 50%; border: 2.5px solid #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35); box-sizing: content-box; transform: translate(-50%, -50%); position: absolute; }
+/* 배경 지도 그림에 아직 없는 새 도로의 노선 번호·나들목 이름 (newroads.js) */
+.nr-no, .nr-ic { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; font-weight: 700; line-height: 1; }
+.nr-no { font-size: calc(10px * var(--fs)); color: #fff; background: #1f5fbf; border: 1.5px solid #fff; border-radius: 7px 7px 9px 9px; padding: 3px 5px; }
+.nr-ic { font-size: calc(11px * var(--fs)); color: #5a3b06; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff; }
+.nr-ic::before { content: "IC"; display: block; width: fit-content; margin: 0 auto 2px; padding: 2px 3px; font-size: calc(9px * var(--fs)); text-align: center; text-shadow: none; color: #fff; background: #e39a2d; border-radius: 3px; }
+.nr-ic.jc::before { content: "JC"; background: #c8502d; }
 /* 버스 정류장: 파란 둥근 네모 + 흰 버스 */
 .mdot.mbus { border-radius: 28%; border-width: 1.5px; display: flex; align-items: center; justify-content: center; }
 /* 지도 입체 버스 (map.js d.bus3d): 몸통 가운데가 점 자리 */
