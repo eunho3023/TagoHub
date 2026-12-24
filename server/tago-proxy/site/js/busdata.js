@@ -1840,9 +1840,10 @@ export function arrivalParts(a, elapsed = 0) {
   if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
   const sec = a.arrSeconds == null ? null : Math.max(0, a.arrSeconds - elapsed);
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
-  if (a.waiting) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "출발 대기", low, a.crowd].filter(Boolean);
+  const due = a.departInSec != null && a.departMin != null ? clockText(a.departMin) + " 예정" : null;   // 언제쯤 떠나는지 시각도 (사용자 요청 2026-12-24)
+  if (a.waiting) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "출발 대기", due, low, a.crowd].filter(Boolean);
   // 노선 기점에 아직 서 있는 버스: 출발 시각표로 "12분 후 출발", 모르면 "기점 출발 전" (앱 ArrivalText.kt 와 같음, 2026-12-01)
-  if (a.departing) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "기점 출발 전", a.prevStops > 0 ? a.prevStops + "정류장 전" : null, low, a.crowd].filter(Boolean);
+  if (a.departing) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "기점 출발 전", due, a.prevStops > 0 ? a.prevStops + "정류장 전" : null, low, a.crowd].filter(Boolean);
   if (a.prevStops === 0 && (sec == null || sec <= 30)) return ["정류장 도착", low, a.crowd].filter(Boolean);
   // 예상 시간이 다 줄었는데 아직 두 정류장 넘게 남음: "곧 도착" 대신 "잠시 후" (전주 "곧 도착 (2개 전)")
   const late = sec != null && sec <= 30 && (a.prevStops ?? 0) >= 2;
@@ -1861,12 +1862,29 @@ export function departText(sec) {
 }
 /** 머리줄에서 아직 기점에 서 있는 버스임을 함께: " (기점에서 5분 후 출발)" (앱 RouteLive 와 같음, 사용자 요청 2026-12-23) */
 export const originNote = (sec) => ` (기점에서 ${departText(sec)})`;
-/** skip: 기점에 여러 대가 서 있으면 앞에 선 버스 수만큼 건너뛴 출발.
- *  출발 시각(하루 중 분) 목록에서 지금(하루 중 초) 다음 출발까지 남은 초. 2분 안에 지난 출발은 0. 없으면 null (앱 OriginWait.nextDeparture) */
-export function nextDeparture(mins, nowSec, skip = 0) {
-  const m = [...(mins || [])].sort((x, y) => x - y).filter((x) => x * 60 >= nowSec - 120)[skip];
+/** 늦게 떠나는 버스를 기다려 보는 시간(초): 전주 기록 364번에서 5분 넘게 늦은 것은 0.3% (2026-12-24) */
+export const LATE_SEC = 300;
+/** 지난 출발 시각([age]초 전)의 버스가 이미 떠났는지: 그 사이 갈 만한 곳(기점 다음 정류장부터)에 이 노선 버스가 있음. ords = 지금 버스들의 정류장 순번(기점 1) */
+const hasLeft = (ords, age) => ords.some((o) => o >= 2 && o <= 3 + age / 30);
+/**
+ * 기점에 선 버스가 떠날 시각(하루 중 분). 출발 시각(하루 중 분) 목록에서 지금(하루 중 초) 다음 것. 없으면 null (앱 OriginWait.departMinute 와 같음)
+ * skip: 기점에 여러 대가 서 있으면 앞에 선 버스 수만큼 건너뜀.
+ * ords: 지금 이 노선 버스들의 정류장 순번 → 막 지난 출발 시각의 버스가 떠났으면 다음 시각, 5분 안이고 아직 안 떠났으면 그 시각(늦는 중).
+ * 위치를 모르면 2분 안에 지난 출발까지
+ */
+export function departMinute(mins, nowSec, skip = 0, ords = null) {
+  return [...(mins || [])].sort((x, y) => x - y).filter((x) => {
+    const age = nowSec - x * 60;
+    return age <= 0 || (ords ? age <= LATE_SEC && !hasLeft(ords, age) : age <= 120);
+  })[skip] ?? null;
+}
+/** departMinute 까지 남은 초. 이미 지난 시각이면 0 (곧 출발) */
+export function nextDeparture(mins, nowSec, skip = 0, ords = null) {
+  const m = departMinute(mins, nowSec, skip, ords);
   return m == null ? null : Math.max(0, m * 60 - nowSec);
 }
+/** 막 지난 출발 시각이 있어 버스가 떠났는지 위치로 봐야 하는지 */
+export const needsLeftCheck = (mins, nowSec) => (mins || []).some((x) => nowSec - x * 60 > 0 && nowSec - x * 60 <= LATE_SEC);
 /**
  * 버스가 있는 정류장(전주시 API)이 노선 기점이고 이 정류장보다 앞이면 아직 출발 전 (앱 OriginWait.markDeparting).
  * 전주시 API 는 기점에 서 있는 버스도 "5정류장 전 · 312초"처럼 바로 출발할 것처럼 줌
@@ -1894,6 +1912,11 @@ export async function cardArrivals(stop, opt) {
   const got = await arrivals(stop, opt), out = await fix(got);
   return got.later ? { ...out, later: got.later.then(fix) } : out;
 }
+/** 이 노선 버스들의 지금 정류장 순번. 못 받으면 null (방금 받은 위치가 있으면 그것으로) */
+async function busOrds(a) {
+  const got = recentPositions(a.routeId)?.got || await positions({ id: a.routeId, no: a.routeNo, city: a.city }, { background: true }).catch(() => null);
+  return got?.state === "ok" ? (got.buses || []).map((b) => b.ord).filter((o) => o != null) : null;
+}
 /** 기점에 선 버스에 노선 출발 시각표(routeDeps)로 다음 출발까지 남은 초를 붙임. startOf(노선 id) → 기점 이름, waitingAt(도착) → 이 정류장이 그 노선 기점이고 거기서 기다리는 버스인지 */
 export async function withDepartures(list, startOf, waitingAt = () => false) {
   if (!list.some((a) => a.atStop)) return list;
@@ -1906,8 +1929,10 @@ export async function withDepartures(list, startOf, waitingAt = () => false) {
     const skip = standing.get(a.routeId) || 0;
     standing.set(a.routeId, skip + 1);
     const deps = await routeDeps(a.routeId, a.routeNo).catch(() => null);
-    const wait = nextDeparture(todayDeps(deps), nowSec, skip);
-    return wait == null ? m : { ...m, departInSec: wait, arrSeconds: m.waiting ? wait : wait + (a.rideSec ?? a.arrSeconds ?? 0) };
+    const mins = todayDeps(deps);
+    const ords = needsLeftCheck(mins, nowSec) ? await busOrds(a) : null;
+    const wait = nextDeparture(mins, nowSec, skip, ords);
+    return wait == null ? m : { ...m, departInSec: wait, departMin: departMinute(mins, nowSec, skip, ords), arrSeconds: m.waiting ? wait : wait + (a.rideSec ?? a.arrSeconds ?? 0) };
   }));
 }
 /**

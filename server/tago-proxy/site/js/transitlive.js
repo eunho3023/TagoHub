@@ -28,15 +28,44 @@ export function applyLive(r, list, slack = 30) {
   const i = firstRide(r), s = r.steps[i];
   if (!s || s.type !== "BUS" || s.live) return false;
   const reach = accessSec(r);
-  const next = (list || []).filter((a) => a.arrSeconds != null && !(a.departing && a.departInSec == null) && sameRoute(a, s))   // 언제 떠날지 모르는 기점 버스는 뺌
-    .sort((a, b) => a.arrSeconds - b.arrSeconds)
-    .find((a) => a.arrSeconds >= reach - slack);
+  const next = nextBus(list, s, reach - slack);
   if (!next) return false;
   const wait = Math.max(0, next.arrSeconds - reach);
   r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
   s.wait = wait;
-  s.live = { sec: next.arrSeconds, prev: next.prevStops ?? null, at: Date.now(), depart: next.departInSec ?? null };   // at: 받은 때 (화면에 오래 두면 줄여 보여 줌)
+  s.live = liveOf(next);
+  s.reachAt = Date.now() + reach * 1000;   // 정류장에 닿을 때 (새로 받을 때 탈 수 있는 버스를 고르는 데 씀)
   return true;
+}
+/** at: 받은 때 (화면에 오래 두면 줄여 보여 줌), depart·due: 기점에 서 있으면 떠날 때까지 남은 초·떠날 시각(하루 중 분) */
+const liveOf = (a) => ({ sec: a.arrSeconds, prev: a.prevStops ?? null, at: Date.now(), depart: a.departInSec ?? null, due: a.departMin ?? null });
+/**
+ * 보고 있는 경로의 첫 버스를 새로 받은 도착으로 (글자만, 걸리는 시간·순서는 그대로). 고쳤으면 true.
+ * 예전엔 처음 받은 값을 줄여 세기만 해서, 기점 버스가 떠났는지·늦는지가 안 바뀌었음 (2026-12-24)
+ */
+export async function freshenLive(r, deps, slack = 30) {
+  const s = r?.steps[firstRide(r)];
+  if (!r?.pub || !s?.live || !s.stopIds?.[0] || !s.points?.[0]) return false;
+  try {
+    const stop = await deps.stopAt(s.stopIds[0], s.points[0][0], s.points[0][1]);
+    const got = stop && await deps.arrivals(stop);
+    if (!got || got.state !== "ok") return false;
+    const next = nextBus(got.list, s, Math.max(0, ((s.reachAt ?? 0) - Date.now()) / 1000) - slack);
+    if (!next) return false;
+    s.live = liveOf(next);
+    return true;
+  } catch (e) { return false; }
+}
+/** 이 단계의 노선 버스 중 from 초 뒤로 가장 먼저 오는 것. 언제 떠날지 모르는 기점 버스는 뺌 */
+const nextBus = (list, s, from) => (list || []).filter((a) => a.arrSeconds != null && !(a.departing && a.departInSec == null) && sameRoute(a, s))
+  .sort((a, b) => a.arrSeconds - b.arrSeconds)
+  .find((a) => a.arrSeconds >= from);
+/** 기점에서 언제 떠나는지: "13:12쯤 출발 (7분 후)", 때가 됐거나 지났는데 아직 서 있으면 "곧 출발 (13:12 예정)" (앱 OriginWait.departWhen) */
+export function departWhen(sec, due) {
+  const m = Math.ceil(sec / 60), at = due == null ? null : hhmm(due * 60);
+  if (sec <= 30) return "곧 출발" + (at ? ` (${at} 예정)` : "");
+  const left = m < 60 ? `${m}분 후` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""} 후`;
+  return at ? `${at}쯤 출발 (${left})` : `${left} 출발`;
 }
 
 const hhmm = (sec) => { const m = Math.floor(sec / 60) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
@@ -53,10 +82,7 @@ export function waitText(s, now = Date.now()) {
     const gone = s.live.at ? Math.max(0, Math.floor((now - s.live.at) / 1000)) : 0;
     const m = Math.floor((s.live.sec - gone) / 60);
     // 아직 기점에 서 있는 버스: 출발 시각표로 센 것 (출발 안 한 61번이 "5분 뒤 도착"이었음, 사용자 신고 2026-12-24)
-    if (s.live.depart != null) {
-      const d = Math.ceil((s.live.depart - gone) / 60);
-      return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` · 기점에서 ${s.live.depart - gone <= 30 ? "곧" : d + "분 후"} 출발 (시간표)`;
-    }
+    if (s.live.depart != null) return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` · 기점에서 ${departWhen(s.live.depart - gone, s.live.due)}`;
     if (gone > STALE_SEC) return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` (${Math.floor(gone / 60)}분 전 실시간 자료)`;
     return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
   }

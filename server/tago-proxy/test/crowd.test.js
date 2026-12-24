@@ -562,7 +562,22 @@ test("기점 정류장: '출발 대기' 대신 'N분 후 출발', 모르면 그�
   assert.equal(officialHeadline("전주대학교", [{ ...a, departInSec: null }], 0), "전주대학교 출발 대기");
   assert.equal(nextDeparture([605, 705], 600 * 60, 1), 6300);
   assert.equal(nextDeparture([605], 600 * 60, 1), null);
+  assert.deepEqual(arrivalParts({ ...a, departMin: 700 }, 120), ["5분 후 출발", "11:40 예정"]);
   assert.equal(kstSecond(Date.UTC(2026, 11, 23, 3, 0, 5)), 12 * 3600 + 5);
+});
+
+test("기점에 선 버스: 막 지난 출발 시각의 버스가 떠났으면 다음 시각, 아직이면 늦는 중 (앱과 같음, 2026-12-24)", async () => {
+  const { departMinute, nextDeparture, needsLeftCheck } = await import("../site/js/busdata.js");
+  const list = [600, 630], at = (m) => (600 + m) * 60;
+  assert.equal(departMinute(list, at(4), 0, [1]), 600);          // 4분 지났는데 달리는 버스가 없음: 늦는 중
+  assert.equal(nextDeparture(list, at(4), 0, [1]), 0);
+  assert.equal(departMinute(list, at(4), 0, [1, 7]), 630);       // 떠난 버스가 7번째 정류장에: 서 있는 것은 다음 차
+  assert.equal(departMinute(list, at(4), 0, [1, 25]), 600);      // 25번째는 앞 차
+  assert.equal(departMinute(list, at(1), 0, [1, 2]), 630);       // 방금 떠났으면 2분 안이어도 다음 시각
+  assert.equal(departMinute(list, at(6), 0, [1]), 630);          // 5분 넘으면 다음 시각
+  assert.equal(departMinute(list, at(4)), 630);                  // 위치를 모르면 2분까지
+  assert.equal(departMinute(list, at(4), 1, [1, 1]), 630);       // 두 대가 서 있으면 둘째는 다음 시각
+  assert.ok(needsLeftCheck(list, at(4)) && !needsLeftCheck(list, at(6)) && !needsLeftCheck(list, at(0)));
 });
 
 test("홈 한 줄: 기점에서 기다리는 버스는 출발이 아니라 올 때까지 남은 시간", async () => {

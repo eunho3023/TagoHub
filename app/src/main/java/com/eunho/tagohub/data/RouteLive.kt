@@ -218,11 +218,11 @@ object RouteLive {
     /**
      * 기점에서 다음 출발까지 남은 초. [deps] 는 오늘 기점 출발 시각(분), [firstOnly] 면 첫차 시각만 알아 첫차 전일 때만 셈.
      * 모르면 null (그 버스는 도착 계산에서 뺌).
-     * 2분 안에 지난 출발은 지금 출발하는 것(0) — 정류장 화면 [OriginWait.nextDeparture] 와 같음. [skip] 은 [originRank]
+     * 2분 안에 지난 출발은 지금 출발하는 것(0) — 정류장 화면 [OriginWait.nextDeparture] 와 같음. [skip] 은 [originRank], [ords] 는 버스들의 정류장 순번
      */
-    fun originWaitSec(deps: List<Int>?, firstOnly: Boolean, nowSec: Int, skip: Int = 0): Double? {
+    fun originWaitSec(deps: List<Int>?, firstOnly: Boolean, nowSec: Int, skip: Int = 0, ords: List<Int>? = null): Double? {
         val list = deps?.takeIf { it.isNotEmpty() } ?: return null
-        return OriginWait.nextDeparture(if (firstOnly) listOf(list.min()) else list, nowSec, skip)?.toDouble()
+        return OriginWait.nextDeparture(if (firstOnly) listOf(list.min()) else list, nowSec, skip, ords)?.toDouble()
     }
 
     /** 정류장 목록을 순번·정류장 ID 로 한 번만 찾도록 만든 색인 */

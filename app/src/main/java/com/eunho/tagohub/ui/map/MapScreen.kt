@@ -2063,7 +2063,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             val originWait: (com.eunho.tagohub.data.RouteLive.Motion) -> Double? = remember(originDeps, motions) {
                 { m ->
                     val rank = com.eunho.tagohub.data.RouteLive.originRank(m, motions, System.currentTimeMillis())
-                    com.eunho.tagohub.data.RouteLive.originWaitSec(originDeps?.first, originDeps?.second == true, LocalTime.now().toSecondOfDay(), rank)
+                    com.eunho.tagohub.data.RouteLive.originWaitSec(originDeps?.first, originDeps?.second == true, LocalTime.now().toSecondOfDay(), rank, motions.map { it.from + 1 })
                 }
             }
             // 고른 정류장 줄에 머리줄과 같은 도착 예정 글귀 (정류장 화면에서 연 그 정류장이고 도착 정보가 새것일 때)
@@ -3342,7 +3342,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             "${p.origin.name} 승차",
             p.legs.drop(1).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.boardName }?.let { "$it 환승" },
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
-            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now, p.firstAtOrigin) }
+            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now, p.firstAtOrigin, p.firstDepartMin) }
                 ?: p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { (if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
             p.fare?.let { "요금 " + fareText(p, it) },
             p.source,

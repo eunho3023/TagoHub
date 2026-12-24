@@ -1007,6 +1007,7 @@ private suspend fun jeonjuDepartures(stopName: String?, stopRoutes: List<BusRout
     if (list.none { com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) && it.atStop != null }) return list
     val routes = stopRoutes.associateBy { it.routeId }
     val standing = HashMap<String, Int>()   // 노선마다 기점에 서 있는 버스 수: 둘째 버스는 그다음 출발
+    val ordsOf = HashMap<String, List<Int>?>()   // 노선 버스들의 지금 정류장 순번 (한 번만 받음)
     val nowSec = LocalTime.now().toSecondOfDay()
     val day = com.eunho.tagohub.data.DayKind.today()
     return list.map { a ->
@@ -1018,8 +1019,13 @@ private suspend fun jeonjuDepartures(stopName: String?, stopRoutes: List<BusRout
         val courses = (Graph.jeonju.courses(a.routeId) as? TagoResult.Success)?.data.orEmpty()
         val schedule = if (day != com.eunho.tagohub.data.DayKind.Weekday) (Graph.jeonju.schedule(a.routeId) as? TagoResult.Success)?.data else null
         val mins = com.eunho.tagohub.data.JeonjuTimetable.startsFor(day, courses, schedule).map { it.minute }
-        val wait = com.eunho.tagohub.data.OriginWait.nextDeparture(mins, nowSec, skip) ?: return@map m
-        m.copy(departInSec = wait, arrSeconds = if (m.waiting) wait else wait + (a.rideSec ?: a.arrSeconds ?: 0))
+        // 막 지난 출발 시각이 있으면 그 버스가 떠났는지 지금 위치로 (안 떠났으면 늦는 중, 웹 withDepartures 와 같음 2026-12-24)
+        val ords = if (!com.eunho.tagohub.data.OriginWait.needsLeftCheck(mins, nowSec)) null else ordsOf.getOrPut(a.routeId) {
+            (Graph.jeonju.positions(a.routeId) as? TagoResult.Success)?.data?.let { rows -> com.eunho.tagohub.data.JeonjuMappers.buses(rows) { null }.mapNotNull { it.ord } }
+        }
+        val due = com.eunho.tagohub.data.OriginWait.departMinute(mins, nowSec, skip, ords) ?: return@map m
+        val wait = (due * 60 - nowSec).coerceAtLeast(0)
+        m.copy(departInSec = wait, departMin = due, arrSeconds = if (m.waiting) wait else wait + (a.rideSec ?: a.arrSeconds ?: 0))
     }
 }
 
