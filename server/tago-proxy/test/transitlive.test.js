@@ -37,17 +37,31 @@ test("실시간: 걸어서 닿은 뒤 오는 첫 버스로 기다림을 고침",
 test("실시간: 기점에 서 있는 버스는 출발 시각표로 센 시간, 모르면 어림 그대로", () => {
   // 전주 61번 (2026-12-24): 4정거장 앞 기점에 서 있고 7분 뒤 출발, 달리는 데 5분 37초
   const r = route();
-  assert.equal(L.applyLive(r, [{ routeId: "SEB100100409", arrSeconds: 746, prevStops: 4, departing: true, departInSec: 409 }]), true);
+  assert.equal(L.applyLive(r, [{ routeId: "SEB100100409", arrSeconds: 746, prevStops: 4, departing: true, departInSec: 409, departMin: 700 }]), true);
   assert.equal(r.steps[1].wait, 506);
   const at = r.steps[1].live.at;
-  assert.equal(L.waitText(r.steps[1], at), "12분 뒤 도착 · 기점에서 7분 후 출발 (시간표)");
-  assert.equal(L.waitText(r.steps[1], at + 400e3), "5분 뒤 도착 · 기점에서 곧 출발 (시간표)");
+  assert.equal(L.waitText(r.steps[1], at), "12분 뒤 도착 · 기점에서 11:40쯤 출발 (7분 후)");
+  assert.equal(L.waitText(r.steps[1], at + 400e3), "5분 뒤 도착 · 기점에서 곧 출발 (11:40 예정)");
   assert.match(L.timeNote(r), /첫 버스는 기점 출발 시각표로 맞췄어요/);
   // 언제 떠날지 모르면 그 버스는 빼고 다음에 달려오는 버스로, 없으면 어림 그대로
   const r2 = route(), r3 = route(), still = { routeId: "SEB100100409", arrSeconds: 337, prevStops: 4, departing: true };
   assert.equal(L.applyLive(r2, [still]), false);
   assert.equal(L.applyLive(r3, [still, { routeId: "SEB100100409", arrSeconds: 900, prevStops: 12 }]), true);
   assert.equal(r3.steps[1].live.sec, 900);
+});
+
+test("실시간: 보고 있는 경로는 새로 받은 도착으로 (기점 버스가 떠나면 정거장 수로), 걸리는 시간은 그대로", async () => {
+  const r = route(), id = "SEB100100409";
+  L.applyLive(r, [{ routeId: id, arrSeconds: 746, prevStops: 4, departing: true, departInSec: 409, departMin: 700 }]);
+  const total = r.totalTime, ask = (list, state = "ok") => ({ stopAt: async () => ({}), arrivals: async () => ({ state, list }) });
+  assert.equal(await L.freshenLive(r, ask([{ routeId: id, arrSeconds: 60, prevStops: 1 }, { routeId: id, arrSeconds: 330, prevStops: 3 }])), true);   // 1분 뒤 것은 걸어가면 못 탐
+  assert.equal(L.waitText(r.steps[1], r.steps[1].live.at), "5분 뒤 도착 · 3정거장 전 (실시간)");
+  assert.equal(r.totalTime, total);
+  assert.equal(await L.freshenLive(r, ask([], "failed")), false);
+  assert.equal(r.steps[1].live.sec, 330);
+  r.steps[1].reachAt = Date.now() - 1000;   // 이미 정류장에 닿았으면 바로 오는 버스도
+  assert.equal(await L.freshenLive(r, ask([{ routeId: id, arrSeconds: 60, prevStops: 1 }])), true);
+  assert.equal(L.departWhen(3900, 700), "11:40쯤 출발 (1시간 5분 후)");
 });
 
 test("실시간: 기다림이 늘거나 줄면 걸리는 시간도", () => {

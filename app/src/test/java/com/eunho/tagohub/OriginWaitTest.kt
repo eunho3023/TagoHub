@@ -69,6 +69,25 @@ class OriginWaitTest {
         assertEquals("1시간 5분 후 출발", OriginWait.departText(3900))
         val a = BusArrival("R2", "2001", null, "저상버스", 5, 1032, atStop = "평화동종점", departing = true, departInSec = 720)
         assertEquals("10분 후 출발 · 5정류장 전 · 저상", ArrivalText.line(a, elapsedSec = 120))
+        assertEquals("10분 후 출발 · 21:40 예정 · 5정류장 전 · 저상", ArrivalText.line(a.copy(departMin = 21 * 60 + 40), elapsedSec = 120))
+        assertEquals("곧 출발 (21:40 예정)", OriginWait.departWhen(0, 21 * 60 + 40))
+        assertEquals("21:40쯤 출발 (1시간 5분 후)", OriginWait.departWhen(3900, 21 * 60 + 40))
+    }
+
+    /** 막 지난 출발 시각의 버스가 떠났으면 다음 시각, 아직이면 늦는 중 (웹 crowd.test.js 와 같음, 2026-12-24) */
+    @Test fun lateOrLeft() {
+        val list = listOf(600, 630)
+        fun at(m: Int) = (600 + m) * 60
+        assertEquals(600, OriginWait.departMinute(list, at(4), 0, listOf(1)))
+        assertEquals(0, OriginWait.nextDeparture(list, at(4), 0, listOf(1)))
+        assertEquals(630, OriginWait.departMinute(list, at(4), 0, listOf(1, 7)))
+        assertEquals(600, OriginWait.departMinute(list, at(4), 0, listOf(1, 25)))
+        assertEquals(630, OriginWait.departMinute(list, at(1), 0, listOf(1, 2)))
+        assertEquals(630, OriginWait.departMinute(list, at(6), 0, listOf(1)))
+        assertEquals(630, OriginWait.departMinute(list, at(4)))
+        assertEquals(630, OriginWait.departMinute(list, at(4), 1, listOf(1, 1)))
+        assertTrue(OriginWait.needsLeftCheck(list, at(4)))
+        assertFalse(OriginWait.needsLeftCheck(list, at(6)))
     }
 
     /** 예상 시간이 다 줄었는데 두 정류장 넘게 남으면 "곧 도착" 이 아니라 "잠시 후" */

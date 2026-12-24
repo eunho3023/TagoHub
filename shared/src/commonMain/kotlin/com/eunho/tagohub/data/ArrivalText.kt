@@ -29,11 +29,13 @@ object ArrivalText {
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
         if (implausible(a)) return line(a.copy(arrSeconds = null), elapsedSec).replace("정보없음 · ", "")
         val sec = a.arrSeconds?.minus(elapsedSec)?.coerceAtLeast(0)
-        if (a.waiting) return listOfNotNull(a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "출발 대기", a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+        // 언제쯤 떠나는지 시각도 (사용자 요청 2026-12-24)
+        val due = a.departMin?.takeIf { a.departInSec != null }?.let { OriginWait.clock(it) + " 예정" }
+        if (a.waiting) return listOfNotNull(a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "출발 대기", due, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
         if (a.departing) {
             // 출발 시각을 알면 "12분 후 출발", 모르면 "기점 출발 전" (2026-12-01 사용자: 기점 출발 시간 보고 몇 분 후 출발이라고)
             val head = a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "기점 출발 전"
-            return listOfNotNull(head, a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
+            return listOfNotNull(head, due, a.prevStops?.takeIf { it > 0 }?.let { "${it}정류장 전" }, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
         }
         // 이번 정류장이면(0정류장 전) 이미 와 있는 것: "곧 도착 · 이번 정류장" 대신 한 마디로
         if (a.prevStops == 0 && (sec == null || sec <= 30)) {
@@ -50,13 +52,13 @@ object ArrivalText {
     }
 
     /**
-     * 길찾기 단계의 도착 한 줄: 기점에 서 있는 버스도 이 정류장에 올 때까지 남은 시간을 먼저 ("12분 · 기점에서 7분 후 출발 · 저상").
+     * 길찾기 단계의 도착 한 줄: 기점에 서 있는 버스도 이 정류장에 올 때까지 남은 시간을 먼저 ("12분 · 기점에서 11:40쯤 출발 (7분 후) · 저상").
      * 출발도 안 한 61번이 "5분 · 4정류장 전"으로 보였음 (사용자 신고 2026-12-24)
      */
     fun tripLine(a: BusArrival): String {
         val leaves = a.departInSec
         if (!a.departing || leaves == null || a.arrSeconds == null) return line(a)
-        return listOfNotNull(time(a.arrSeconds), "기점에서 " + OriginWait.departText(leaves), a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }).joinToString(" · ")
+        return listOfNotNull(time(a.arrSeconds), "기점에서 " + OriginWait.departWhen(leaves, a.departMin), a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }).joinToString(" · ")
     }
 }
 
@@ -151,10 +153,40 @@ object OriginWait {
         return if (m < 60) "${m}분 후 출발" else "${m / 60}시간${if (m % 60 > 0) " ${m % 60}분" else ""} 후 출발"
     }
 
-    /** 출발 시각(하루 중 분) 목록에서 지금([nowSec], 하루 중 초) 다음 출발까지 남은 초. 2분 안에 지난 출발은 지금 출발하는 것(0). 없으면 null.
-     *  [skip]: 기점에 여러 대가 서 있으면 앞에 선 버스 수만큼 건너뛴 출발 */
-    fun nextDeparture(startMinutes: List<Int>, nowSec: Int, skip: Int = 0): Int? =
-        startMinutes.sorted().filter { it * 60 >= nowSec - 120 }.getOrNull(skip)?.let { (it * 60 - nowSec).coerceAtLeast(0) }
+    /** 하루 중 분 → "13:12" */
+    fun clock(min: Int): String = "${(min / 60 % 24).toString().padStart(2, '0')}:${(min % 60).toString().padStart(2, '0')}"
+
+    /** 기점에서 언제 떠나는지: "13:12쯤 출발 (7분 후)", 때가 됐거나 지났는데 아직 서 있으면 "곧 출발 (13:12 예정)" (웹 transitlive.js departWhen) */
+    fun departWhen(sec: Int, due: Int?): String = when {
+        due == null -> departText(sec)
+        sec <= 30 -> "곧 출발 (${clock(due)} 예정)"
+        else -> "${clock(due)}쯤 출발 (${departText(sec).removeSuffix(" 출발")})"
+    }
+
+    /** 늦게 떠나는 버스를 기다려 보는 시간(초): 전주 기록 364번에서 5분 넘게 늦은 것은 0.3% (2026-12-24) */
+    private const val LATE_SEC = 300
+
+    /** 지난 출발 시각([age]초 전)의 버스가 이미 떠났는지: 그 사이 갈 만한 곳(기점 다음 정류장부터)에 이 노선 버스가 있음 */
+    private fun hasLeft(ords: List<Int>, age: Int): Boolean = ords.any { it >= 2 && it <= 3 + age / 30.0 }
+
+    /**
+     * 기점에 선 버스가 떠날 시각(하루 중 분): 출발 시각 목록에서 지금([nowSec], 하루 중 초) 다음 것. 없으면 null (웹 busdata.js departMinute 와 같음).
+     * [skip]: 기점에 여러 대가 서 있으면 앞에 선 버스 수만큼 건너뜀.
+     * [ords]: 지금 이 노선 버스들의 정류장 순번(기점 1) → 막 지난 출발 시각의 버스가 떠났으면 다음 시각, 5분 안이고 아직 안 떠났으면 그 시각(늦는 중).
+     * 위치를 모르면(null) 2분 안에 지난 출발까지
+     */
+    fun departMinute(startMinutes: List<Int>, nowSec: Int, skip: Int = 0, ords: List<Int>? = null): Int? =
+        startMinutes.sorted().filter {
+            val age = nowSec - it * 60
+            age <= 0 || (if (ords != null) age <= LATE_SEC && !hasLeft(ords, age) else age <= 120)
+        }.getOrNull(skip)
+
+    /** [departMinute] 까지 남은 초. 이미 지난 시각이면 0 (곧 출발) */
+    fun nextDeparture(startMinutes: List<Int>, nowSec: Int, skip: Int = 0, ords: List<Int>? = null): Int? =
+        departMinute(startMinutes, nowSec, skip, ords)?.let { (it * 60 - nowSec).coerceAtLeast(0) }
+
+    /** 막 지난 출발 시각이 있어 버스가 떠났는지 위치로 봐야 하는지 */
+    fun needsLeftCheck(startMinutes: List<Int>, nowSec: Int): Boolean = startMinutes.any { nowSec - it * 60 in 1..LATE_SEC }
 
     fun markDeparting(startName: String?, arrivals: List<BusArrival>): List<BusArrival> {
         val a = norm(startName)

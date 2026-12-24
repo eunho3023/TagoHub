@@ -898,7 +898,8 @@ export function routeScreen(root, p, ctx) {
         .map((i) => ({ n: fi - i, m: i === fi ? 0 : B.offsetMinutes(r.stops, ids, i) ?? 0, origin: i === 0 }));
       // 기점에 서 있는 버스는 출발할 때까지 남은 시간을 더함 (둘째 버스는 그다음 출발). 모르면 뺌 (앱 RouteLive.approachAt 과 같음)
       const deps = depList || (fl && nowMin < fl[0] ? [fl[0]] : []);
-      near.filter((a) => a.origin).forEach((a, k) => { a.dep = B.nextDeparture(deps, B.kstSecond(), k); if (a.dep != null && fi > 0) a.m += a.dep / 60; });
+      const ords = pos.state === "ok" ? pos.buses.map((b) => stopIdx(b) + 1) : null;   // 막 지난 출발 시각의 버스가 떠났는지
+      near.filter((a) => a.origin).forEach((a, k) => { a.dep = B.nextDeparture(deps, B.kstSecond(), k, ords); if (a.dep != null && fi > 0) a.m += a.dep / 60; });
       near = near.filter((a) => !a.origin || fi === 0 || a.dep != null)
         .sort((x, y) => x.m - y.m).slice(0, 2);
       // 기점(첫 정류장)에 서 있는 버스는 출발을 기다리는 중: "도착"이 아니라 "출발 대기"

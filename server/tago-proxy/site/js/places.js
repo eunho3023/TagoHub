@@ -14,7 +14,7 @@ import { rough, roughRange, sortPlaces } from "./rough.js";
 import { searchSpot, askSpot, baseHtml } from "./searchbase.js";
 import { parseStations } from "./stations.js";
 import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops } from "./busdata.js";
-import { refineWaits, waitText, timeNote, longWait } from "./transitlive.js";
+import { refineWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { basisOf, rangeOf, walkSec, orderOf, bestTags, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
@@ -415,8 +415,11 @@ export function directionsScreen(root, p, ctx) {
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
   const offReturn = onReturn(() => { if (alive && dir.status === "ERROR" && dir.routes && !dir.routes.length) { dir.routes = null; draw(); } });
   // 실시간 도착 문구는 화면을 다시 그리지 않고 30초마다 글자만 새로 (지난 만큼 줄이고, 오래되면 "n분 전 실시간 자료")
-  const waitTimer = setInterval(() => {
+  // 보고 있는 경로의 첫 버스는 그때마다 새로 받음: 기점에 선 버스가 떠났는지·늦는지 (앱은 20초마다)
+  const waitTimer = setInterval(async () => {
     if (!alive || document.hidden || !dir.routes) return;
+    if (dir.mode === "transit" && dir.picked != null) await freshenLive(dir.routes[dir.picked], { stopAt, arrivals: (s) => cardArrivals(s, { patience: 8000 }) });
+    if (!alive || !dir.routes) return;
     root.querySelectorAll("small[data-w]").forEach((el) => {
       const [ri, si] = el.dataset.w.split(":").map(Number), st = dir.routes[ri]?.steps[si];
       if (st?.live) { const t = waitText(st); if (el.textContent !== t) el.textContent = t; }
