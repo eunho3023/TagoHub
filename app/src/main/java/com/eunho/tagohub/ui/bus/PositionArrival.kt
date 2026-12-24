@@ -90,17 +90,25 @@ internal suspend fun positionArrivals(repo: TagoRepository, stop: BusStop, row: 
     val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
     if (!runsNow(row.firstTime, row.lastTime, nowMin, tripMinutes(line, stops), variantGraceMin(row.routeId))) return emptyList()
     refreshBusData(repo, d)
+    return arrivalsAt(d, stop.nodeId, row)
+}
+
+/** 이미 받은 노선 [d] 의 버스 위치로 낸 이 정류장 도착 (서버에 묻지 않음). [maxStops] 보다 먼 버스는 뺌 */
+internal fun arrivalsAt(d: BusDest.Route, nodeId: String, row: StopRouteRow, maxStops: Int = MAX_ESTIMATE_STOPS): List<BusArrival> {
+    val stops = d.stops.value.valueOrNull().orEmpty()
+    if (stops.isEmpty()) return emptyList()
+    val line = TripPlanner.Line(d.routeId, d.routeNo, stops)
     val buses = d.buses.value
     if (buses.isEmpty()) return emptyList()
     val pos = RouteLive.positions(buses, stops, timedAlong(d.routeId, stops, line))
     // 노선이 같은 정류장을 두 번 지나면(회차) 더 가까이 오는 쪽
-    val best = stops.indices.filter { stops[it].nodeId == stop.nodeId }
-        .mapNotNull { t -> RouteLive.stopsAway(t, pos.at, pos.left)?.takeIf { it <= MAX_ESTIMATE_STOPS }?.let { t to it } }
+    val best = stops.indices.filter { com.eunho.tagohub.data.TagoIds.current(stops[it].nodeId) == com.eunho.tagohub.data.TagoIds.current(nodeId) }
+        .mapNotNull { t -> RouteLive.stopsAway(t, pos.at, pos.left)?.takeIf { it <= maxStops }?.let { t to it } }
         .minByOrNull { it.second } ?: return emptyList()
     val target = best.first
-    // 기점(첫 정류장)에 서 있는 버스는 출발을 기다리는 중이라 "도착"으로 보이지 않게 뺌
-    val behind = RouteLive.allAway(target, pos.at, pos.left).filterNot { target == 0 && it == 0 }
-    return behind.filterIndexed { i, away -> away <= if (i == 0) MAX_ESTIMATE_STOPS else MAX_SECOND_STOPS }.take(2).map { away ->
+    // 기점(첫 정류장)에 서 있는 버스는 출발을 기다리는 중이라 "도착"으로 보이지 않게 뺌. 뒤 정류장에서도: 언제 떠날지 몰라 남은 시간을 낼 수 없음
+    val behind = RouteLive.allAway(target, pos.at, pos.left).filterNot { (target == 0 && it == 0) || (it == target && 0 in pos.at) }
+    return behind.filterIndexed { i, away -> away <= if (i == 0) maxStops else maxOf(maxStops, MAX_SECOND_STOPS) }.take(2).map { away ->
         val seconds = if (away == 0) 0 else {
             val sec = RouteTravel.travelSec(d.routeId, stops[target - away].ord, stops[target].ord) { a, b ->
                 TripPlanner.minutesBetween(line, a, b)

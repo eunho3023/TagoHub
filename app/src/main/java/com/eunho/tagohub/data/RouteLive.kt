@@ -61,11 +61,25 @@ object RouteLive {
      * 노선 화면 머리줄: 먼저 오는 버스가 그 정류장에 서 있으면 "효자현대아파트 도착 / 다음 24정류장 전 · 38분 후",
      * 기점에서 기다리면 "○○ 출발 대기 / …", 아니면 "○○까지 · 3정류장 전 · 4분 후 / 다음 …" (사용자 요청 2026-11-30: 정차 중인데 "까지"로 보였음)
      */
-    fun headline(name: String, coming: List<Approach>): String {
-        if (coming.isEmpty()) return "${name}까지 · 오는 버스 없음"
+    fun headline(name: String, coming: List<Approach>, none: String? = null): String {
+        if (coming.isEmpty()) return "${name}까지 · 오는 버스 없음" + (none?.let { " ($it)" } ?: "")
         val first = coming.first()
         val rest = coming.drop(1).joinToString("") { " / 다음 " + part(it) }
         return if (first.waiting || first.stops <= 0) "$name ${part(first)}$rest" else "${name}까지 · ${part(first)}$rest"
+    }
+
+    /**
+     * "운행 중 1대"인데 "오는 버스 없음"일 때 그 까닭. [focus] 번째 정류장 기준, [elsewhere] 는 이 목록(방향)에 없는 버스 수
+     * (사용자 신고 2026-12-24 "운행 중이라며 오는 버스가 없는데"). 버스가 없으면 null
+     */
+    fun noneWhy(motions: List<Motion>, nowMs: Long, focus: Int, elsewhere: Int): String? {
+        val waiting = motions.count { atOrigin(it, nowMs) && focus > 0 }
+        val passed = motions.count { it.fraction(nowMs) > focus + 0.001f }
+        return listOfNotNull(
+            waiting.takeIf { it > 0 }?.let { "기점에서 기다리는 버스 ${it}대" },
+            passed.takeIf { it > 0 }?.let { "${it}대는 이미 지나감" },
+            elsewhere.takeIf { it > 0 }?.let { "반대 방향 ${it}대" },
+        ).joinToString(" · ").ifEmpty { null }
     }
 
     /** 머리줄에서는 아직 기점에 서 있는 버스임을 함께: "7정류장 전 · 15분 후 (기점에서 5분 후 출발)" (사용자 요청 2026-12-23) */
@@ -298,7 +312,12 @@ object RouteLive {
         return timed(b, i)
     }
 
-    fun placement(buses: List<BusLocation>, stops: List<RouteStop>, timed: (BusLocation, Int) -> Double? = { _, _ -> null }): Placement {
+    fun placement(
+        buses: List<BusLocation>, stops: List<RouteStop>,
+        /** 자리를 정확히 아는 버스([Ride])가 정류장을 떠나 간 비율. 모르는 버스는 null */
+        exact: (BusLocation) -> Double? = { null },
+        timed: (BusLocation, Int) -> Double? = { _, _ -> null },
+    ): Placement {
         val at = HashMap<Int, MutableList<BusLocation>>()
         val between = HashMap<Int, MutableList<BusLocation>>()
         val fractions = ArrayList<Float>()
@@ -306,7 +325,8 @@ object RouteLive {
         for (b in buses) {
             val i = index.of(b)
             if (i < 0) continue
-            val t = along(b, stops, i, timed)
+            val e = exact(b)
+            val t = if (e != null) e.takeIf { it > 0 } else along(b, stops, i, timed)
             if (t != null) {
                 between.getOrPut(i) { ArrayList() } += b
                 fractions += i + t.coerceIn(0.15, 0.85).toFloat()
@@ -340,12 +360,14 @@ object RouteLive {
         stops: List<RouteStop>,
         since: (BusLocation, Int) -> Long?,
         travelSec: (Int, Int) -> Double?,
+        exact: (BusLocation) -> Double? = { null },
     ): List<Motion> {
         val index = Index(stops)
         return buses.mapNotNull { b ->
             val i = index.of(b)
             if (i < 0) return@mapNotNull null
             val here = stops[i]
+            exact(b)?.let { return@mapNotNull Motion(i, (i + it).toFloat().coerceAtMost(stops.lastIndex.toFloat()), 0, 0.0) }
             departedAlong(b, here, stops.getOrNull(i + 1))?.let { d ->
                 val f = (i + d).toFloat().coerceIn(i.toFloat(), (i + 1).toFloat())
                 return@mapNotNull Motion(i, f, 0, 0.0)

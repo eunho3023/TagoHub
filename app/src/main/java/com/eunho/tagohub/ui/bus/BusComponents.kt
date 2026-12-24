@@ -460,13 +460,13 @@ internal fun lastKnownLocation(ctx: Context): Location? {
 
 /** 내 위치 계속 받기 (GPS·네트워크, 2초 또는 3m 마다). 돌려주는 함수를 부르면 멈춤 */
 @SuppressLint("MissingPermission")
-internal fun startLocationUpdates(ctx: Context, onLocation: (Location) -> Unit): () -> Unit {
+internal fun startLocationUpdates(ctx: Context, minMeters: Float = 3f, onLocation: (Location) -> Unit): () -> Unit {
     if (!hasLocationPermission(ctx)) return {}
     val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     val listener = android.location.LocationListener { onLocation(it) }
     listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
-        .forEach { p -> runCatching { lm.requestLocationUpdates(p, 2000L, 3f, listener, android.os.Looper.getMainLooper()) } }
+        .forEach { p -> runCatching { lm.requestLocationUpdates(p, 2000L, minMeters, listener, android.os.Looper.getMainLooper()) } }
     return { runCatching { lm.removeUpdates(listener) } }
 }
 

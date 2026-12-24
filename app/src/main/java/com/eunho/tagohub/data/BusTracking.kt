@@ -220,6 +220,39 @@ object GpsTracker {
  * 서버가 나중 응답에 더 옛날 위치(한 정류장 전)를 주기도 해서, 순번이 줄면 직전 위치를 유지한다.
  * 3번 연속 줄어든 순번이 오면 실제로 보고 받아들이고, 노선 절반 넘게 줄면(새 운행 시작) 바로 받아들인다.
  */
+object StopFit {
+    /** 좌표로 맞출 때 정류장에서 이만큼 안 */
+    const val NEAR_M = 500.0
+
+    /**
+     * 버스가 알려 온 순번·정류장 id 를 이 노선 정류장 목록에 맞춤. 자료마다 순번을 세는 법이 달라(0부터·1부터·도로 지점까지)
+     * 순번만 믿으면 엉뚱한 자리에 놓이거나, 목록에 없는 순번이라 "운행 중 1대 · 오는 버스 없음"이 됨 (진안67, 사용자 신고 2026-12-24).
+     * 순번 자리의 정류장 id 가 맞으면 그대로, 아니면 같은 id 의 정류장(순번이 가까운 것), 그것도 없으면 좌표가 가장 가까운 정류장
+     */
+    fun fit(buses: List<BusLocation>, stops: List<RouteStop>): List<BusLocation> {
+        if (stops.isEmpty()) return buses
+        val byOrd = stops.associateBy { it.ord }
+        val byNode = stops.groupBy { TagoIds.current(it.nodeId) }
+        return buses.map { b ->
+            val node = b.nodeId?.takeIf { it.isNotBlank() }?.let(TagoIds::current)
+            val o = b.ord
+            val here = o?.let { byOrd[it] }
+            if (here != null && (node == null || TagoIds.current(here.nodeId) == node)) return@map b
+            byNode[node]?.let { same ->
+                val s = if (o == null) same.first() else same.minBy { kotlin.math.abs(it.ord - o) }
+                // 순번을 모르는 자료는 그대로 (정류장 id 로 찾음)
+                return@map if (o == null) b else b.copy(ord = s.ord)
+            }
+            val lat = b.lat ?: return@map b
+            val lng = b.lng ?: return@map b
+            fun far(s: RouteStop) = if (s.lat == null || s.lng == null) Double.MAX_VALUE else Geo.meters(lat, lng, s.lat!!, s.lng!!)
+            if (here != null && far(here) <= NEAR_M) return@map b
+            val near = stops.minBy { far(it) }
+            if (far(near) <= NEAR_M) b.copy(ord = near.ord, nodeId = near.nodeId, nodeName = near.name) else b
+        }
+    }
+}
+
 object StaleGuard {
     const val CONFIRM = 3
 

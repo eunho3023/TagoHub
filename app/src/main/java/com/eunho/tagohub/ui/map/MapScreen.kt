@@ -1906,6 +1906,64 @@ private fun arrivalAgeSeconds(updated: java.time.LocalTime?): Int {
     return normalized.toInt().coerceIn(0, 1_200)
 }
 
+/**
+ * "이 버스에 탔어요" (개발자 로그인일 때만): 누르면 이 폰의 GPS 로 탄 버스를 찾아 노선 위 실제 자리에 놓고, 고른 정류장까지 남은 시간도 그 자리에서 셈.
+ * 위치는 폰 안에서만 쓰고 보내지 않음. 노선 화면이 떠 있는 동안만 GPS 를 받음
+ */
+@Composable
+private fun RideRow(
+    vm: MapViewModel, d: BusDest.Route, ride: com.eunho.tagohub.data.Ride?, live: Boolean,
+    list: List<com.eunho.tagohub.data.RouteStop>, shown: List<com.eunho.tagohub.data.BusLocation>,
+    focusIdx: Int, nowMs: Long, segSec: (Int) -> Double,
+) {
+    val context = LocalContext.current
+    val launcher = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()) {
+        if (com.eunho.tagohub.ui.bus.hasLocationPermission(context)) vm.startRide(d)
+    }
+    if (ride == null) {
+        androidx.compose.material3.OutlinedButton(
+            onClick = {
+                if (com.eunho.tagohub.ui.bus.hasLocationPermission(context)) vm.startRide(d)
+                else launcher.launch(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION))
+            },
+            modifier = Modifier.padding(horizontal = 12.dp),
+        ) { Text("이 버스에 탔어요") }
+        return
+    }
+    androidx.lifecycle.compose.LifecycleResumeEffect(ride) {
+        val stop = startLocationUpdates(context, minMeters = 0f) { l ->
+            if (!com.eunho.tagohub.guidance.DriveGuidance.simulating.value) {
+                vm.onRideFix(d, l.latitude, l.longitude, if (l.hasAccuracy()) l.accuracy.toDouble() else 999.0,
+                    if (l.hasBearing()) l.bearing.toDouble() else null, if (l.hasSpeed()) l.speed.toDouble() else 0.0)
+            }
+        }
+        onPauseOrDispose { stop() }
+    }
+    // 찾는 동안 GPS 가 아예 안 오면 계속 기다리지 않게
+    LaunchedEffect(ride) {
+        delay(com.eunho.tagohub.data.Ride.FIND_MS + 10_000)
+        if (ride.vehicleNo == null) { vm.stopRide(); vm.banner.value = "위치 신호를 받지 못했어요. 창가에서 다시 눌러 주세요." }
+    }
+    val no = ride.vehicleNo
+    val text = when {
+        no == null -> "내 위치로 탄 버스를 찾는 중…"
+        !live -> "탄 버스 $no · 위치 신호가 약해 예상 위치로 보여요"
+        else -> {
+            val pos = shown.firstOrNull { it.vehicleNo == no }?.let { b -> list.indexOfFirst { it.ord == b.ord }.takeIf { it >= 0 }?.let { i -> i + (ride.along(b) ?: 0.0).toFloat() } }
+            val to = focusIdx.takeIf { pos != null && it > pos } ?: pos?.let { (it.toInt() + 1).takeIf { n -> n <= list.lastIndex } }
+            val left = if (pos != null && to != null) com.eunho.tagohub.data.RouteLive.approach(pos, to, segSec) else null
+            // 새 GPS 가 올 때까지는 지난 초만큼 줄여서
+            val sec = left?.let { (it.sec - ((nowMs - ride.atMs) / 1000.0).coerceAtLeast(0.0)).coerceAtLeast(0.0) }
+            "탄 버스 $no · 내 위치 기준" + (if (left != null && to != null && sec != null)
+                "\n${list[to].name}까지 " + (if (left.stops > 0) "${left.stops}정류장 · " else "") + com.eunho.tagohub.data.ArrivalText.time(sec.toInt()) else "")
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+        TextButton(onClick = vm::stopRide) { Text("내렸어요") }
+    }
+}
+
 @Composable
 private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     val favs by vm.favorites.collectAsStateWithLifecycle()
@@ -1983,10 +2041,17 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             // 목록의 "정류장 사이" 표시는 다음 버스 갱신 때 새 위치로 옮긴다.
             // 위치 자료가 그대로여도(전주처럼 다음 정류장에 닿을 때까지 같은 값) 정류장을 떠난 버스는 목록에서도 옮겨 그리게 5초마다 다시 셈
             // (사용자 신고 2026-12-04: 남은 시간 글자는 바뀌는데 버스 아이콘은 그 자리에 멈춰 있었음)
+            // 탄 버스("이 버스에 탔어요"): 내 GPS 자리로 바꿔 놓음. GPS 가 끊기면 버스 위치 자료 그대로
+            val developer by com.eunho.tagohub.data.IdAccount.developer.collectAsStateWithLifecycle()
+            val rideTick by vm.rideTick.collectAsStateWithLifecycle()
+            val ride = remember(rideTick, developer) { vm.rideOf(d) }
             val placeTick by produceState(System.currentTimeMillis(), buses) { while (true) { delay(5000); value = System.currentTimeMillis() } }
-            val placement = remember(buses, list, placeTick) {
+            val rideLive = remember(ride, rideTick, placeTick) { ride?.live(System.currentTimeMillis()) == true }
+            val shown = remember(buses, all, ride, rideTick, rideLive) { if (rideLive) ride!!.apply(buses, all) else buses }
+            val rideAlong: (com.eunho.tagohub.data.BusLocation) -> Double? = { b -> if (rideLive) ride?.along(b) else null }
+            val placement = remember(shown, list, placeTick) {
                 val now = System.currentTimeMillis()
-                com.eunho.tagohub.data.RouteLive.placement(buses, list) { b, i ->
+                com.eunho.tagohub.data.RouteLive.placement(shown, list, exact = rideAlong) { b, i ->
                     val from = list.getOrNull(i)
                     val to = list.getOrNull(i + 1)
                     val since = if (from != null) com.eunho.tagohub.data.BusSeen.since(d.routeId, b.vehicleNo, from.ord) else null
@@ -2000,10 +2065,10 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     }
                 }
             }
-            val motions = remember(buses, list) {
+            val motions = remember(shown, list) {
                 val line = com.eunho.tagohub.data.TripPlanner.Line(d.routeId, d.routeNo, list)
                 com.eunho.tagohub.data.RouteLive.motions(
-                    buses, list,
+                    shown, list, exact = rideAlong,
                     since = { b, i -> com.eunho.tagohub.data.BusSeen.since(d.routeId, b.vehicleNo, list[i].ord) },
                     travelSec = { i, j ->
                         com.eunho.tagohub.data.RouteTravel.travelSec(d.routeId, list[i].ord, list[j].ord) { a, z ->
@@ -2066,6 +2131,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     com.eunho.tagohub.data.RouteLive.originWaitSec(originDeps?.first, originDeps?.second == true, LocalTime.now().toSecondOfDay(), rank, motions.map { it.from + 1 })
                 }
             }
+            if (developer) RideRow(vm, d, ride, rideLive, list, shown, focusIdx, liveTick, segSec)
             // 고른 정류장 줄에 머리줄과 같은 도착 예정 글귀 (정류장 화면에서 연 그 정류장이고 도착 정보가 새것일 때)
             var focusOfficial: String? = null
             if (focusIdx >= 0) {
@@ -2090,7 +2156,10 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                 val coming = approaching.sortedBy { it.sec }.take(2)
                 Text(
                     // 정류장 화면에서 연 그 정류장이면 정류장 화면과 같은 도착 예정 정보로 (없거나 오래됐으면 버스 위치 어림)
-                    officialLine ?: com.eunho.tagohub.data.RouteLive.headline(list[focusIdx].name, coming),
+                    officialLine ?: com.eunho.tagohub.data.RouteLive.headline(
+                        list[focusIdx].name, coming,
+                        com.eunho.tagohub.data.RouteLive.noneWhy(motions, liveTick, focusIdx, if (labels != null) (shown.size - motions.size).coerceAtLeast(0) else 0),
+                    ),
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,

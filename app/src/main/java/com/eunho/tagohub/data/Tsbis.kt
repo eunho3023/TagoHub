@@ -45,15 +45,19 @@ object Tsbis {
             if (now - at > FRESH_MS) return@mapNotNull null
             val cur = m["curStationId"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
             var nodeId = cur?.let { PREFIX + it }
-            var ord = m["curPnodeRouteSeq"]?.toString()?.toDoubleOrNull()?.toInt()
+            // curPnodeRouteSeq 는 정류장 순번이 아니라 도로 지점까지 센 번호 (진안67: 14번째 정류장인데 52) → 정류장 id 로 찾음
+            var ord: Int? = null
             var name = m["curStationNm"]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
             if (nodeId == null) {
                 val near = stops.filter { it.lat != null && it.lng != null }
                     .map { it to Geo.meters(lat, lng, it.lat!!, it.lng!!) }
                     .filter { it.second < 300 }.minByOrNull { it.second }?.first
                 if (near != null) { nodeId = near.nodeId; ord = near.ord; name = near.name }
-            } else if (ord == null) {
-                ord = stops.firstOrNull { it.nodeId == nodeId }?.ord
+            } else {
+                // 같은 정류장을 두 번 지나는 노선은 다음 정류장까지 맞는 자리
+                val next = m["nextStationId"]?.toString()?.let { PREFIX + it }
+                val same = stops.indices.filter { stops[it].nodeId == nodeId }
+                ord = (same.firstOrNull { stops.getOrNull(it + 1)?.nodeId == next } ?: same.firstOrNull())?.let { stops[it].ord }
             }
             BusLocation(
                 nodeId = nodeId,

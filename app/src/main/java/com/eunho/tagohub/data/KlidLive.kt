@@ -26,6 +26,12 @@ object KlidLive {
         "4812000000" to "CWB", "4887000000" to "TSB", "5111000000" to "CCB",
     )
 
+    /** 최근에 위치를 보낸 차가 이보다 적으면 자료가 끊긴 지역으로 보고 노선마다 따로 물음 (양산·제천·함평, 웹 busdata.js KLID_QUIET_CARS 와 같음) */
+    const val QUIET_CARS = 10
+
+    fun quiet(list: List<KlidBusPosition>, now: Long, freshMs: Long): Boolean =
+        list.asSequence().filter { p -> p.atMs?.let { now - it <= freshMs } == true }.map { it.vehicleNo.ifBlank { it.id } }.distinct().count() < QUIET_CARS
+
     fun routeId(stdgCode: String, rteId: String): String? =
         if (rteId.isBlank() || !rteId.all { it.isDigit() }) null else PREFIX[stdgCode]?.let { it + rteId }
 

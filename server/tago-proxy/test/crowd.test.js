@@ -466,15 +466,49 @@ test("교통안전공단 버스정보시스템(tsbis): 최근 위치만, 지금 
   assert.equal(tsbisTime("2026"), null);
   const j = { success: true, data: [
     { vehId: "371000001", plateNo: "경북70자9508", lowYn: "N", coordsX: 128.7301, coordsY: 36.8931, eventTime: "20261208183353", curPnodeRouteSeq: null, curStationId: null },
-    { vehId: "371000002", plateNo: "경북70자9509", lowYn: "Y", coordsX: 128.75, coordsY: 36.9, eventTime: "20261208183400", curPnodeRouteSeq: 7, curStationId: "371000777" },
+    { vehId: "371000002", plateNo: "경북70자9509", lowYn: "Y", coordsX: 128.75, coordsY: 36.9, eventTime: "20261208183400", curPnodeRouteSeq: 52, curStationId: "371000777" },
     { vehId: "262000026", plateNo: "강원74자7107", lowYn: "N", coordsX: 127.21, coordsY: 38.2, eventTime: "20260421111223" },   // 4월에 멈춘 차
   ] };
-  const stops = [{ id: "TSB371000100", seq: 3, lat: 36.8932, lng: 128.7302 }];
+  const stops = [{ id: "TSB371000100", seq: 3, lat: 36.8932, lng: 128.7302 }, { id: "TSB371000777", seq: 7, lat: 36.9, lng: 128.75 }];
   const b = tsbisBuses(j, stops, now);
   assert.equal(b.length, 2);
   assert.deepEqual([b[0].nodeId, b[0].ord, b[0].vehicleNo, b[0].kind], ["TSB371000100", 3, "경북70자9508", "일반"]);
   assert.deepEqual([b[1].nodeId, b[1].ord, b[1].kind], ["TSB371000777", 7, "저상"]);
   assert.equal(tsbisBuses({ success: false, data: null }, stops, now), null);
+});
+
+test("한 시군만 못 받으면 그 시군 줄은 직전 것을 이어 셈 (전주역 진안 버스가 지워졌다 다시 뜨던 것, 2026-12-24)", async () => {
+  const { keepMissing, noneWhy } = await import("../site/js/busdata.js");
+  const prev = { state: "ok", at: 1000000, list: [{ routeId: "A", arrSeconds: 100 }, { routeId: "J", arrSeconds: 300 }] };
+  const got = { state: "ok", partial: true, at: 1015000, list: [{ routeId: "A", arrSeconds: 80 }] };
+  const k = keepMissing(prev, got);
+  assert.deepEqual(k.list.map((a) => [a.routeId, a.arrSeconds]), [["A", 80], ["J", 285]]);
+  // 계속 못 받으면 2분 뒤에는 뺌
+  assert.equal(keepMissing({ ...k, at: 1100000 }, { ...got, at: 1130000 }).list.length, 1);
+  // 다 받은 답이면 그대로 (정말 지나간 버스)
+  assert.equal(keepMissing(prev, { ...got, partial: false }).list.length, 1);
+  assert.equal(noneWhy([0, 9], 5), " (기점에서 기다리는 버스 1대 · 1대는 이미 지나감)");
+  assert.equal(noneWhy([], 5), "");
+});
+
+test("정류장 시군은 거기 서는 노선으로 (전주 안 진안 버스 정류장, 2026-12-24)", async () => {
+  const { tsbCities } = await import("../site/js/busdata.js");
+  assert.deepEqual(tsbCities(["TSB313000067", "TSB313000019", "JUB305000001"]), ["35320"]);
+  assert.deepEqual(tsbCities(["TSB313000067", "TSB315000001"]), ["35320", "35340"]);
+  assert.deepEqual(tsbCities([]), []);
+});
+
+test("막차가 떠난 뒤 달려오는 버스는 위치로 (진안67 13:40 하루 1번, 2026-12-24)", async () => {
+  const { lateRuns } = await import("../site/js/busdata.js");
+  const stops = [0, 1, 2, 3, 4].map((i) => ({ seq: i, id: "TSB31300000" + i, name: "정" + i, lat: 35.8 + i * 0.01, lng: 127.3 }));
+  const stop = { id: "TSB313000003", city: "TS306" }, sums = [{ id: "TSB313000067", no: "진안67", first: "13:40", last: "13:40" }];
+  const at = (i) => ({ nowMin: 14 * 60, load: async (id, city) => { assert.equal(city, "35320"); return { id, stops }; }, pos: async () => ({ state: "ok", buses: [{ nodeId: stops[i].id, ord: i }] }) });
+  const [a] = await lateRuns(stop, sums, [], at(1));
+  assert.equal(a.prevStops, 2); assert.equal(a.estimated, true); assert.ok(a.arrSeconds > 0);
+  assert.equal((await lateRuns(stop, sums, [], at(0))).length, 0);   // 기점에 서 있음
+  assert.equal((await lateRuns(stop, sums, [], at(4))).length, 0);   // 이미 지나감
+  assert.equal((await lateRuns(stop, sums, [], { ...at(1), nowMin: 13 * 60 })).length, 0);   // 아직 출발 전
+  assert.equal((await lateRuns(stop, sums, [{ routeId: "TSB313000067" }], at(1))).length, 0);   // 도착 정보가 있음
 });
 
 test("갈래 노선 버스가 지금 길 위에 있을 수 있는지 (전주 3-2 하루 1번 06:07 갈래에 밤 버스가 붙어 왔음, 앱 TagoTime.mayRun 과 같음)", () => {

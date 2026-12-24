@@ -159,6 +159,14 @@ export function stopScreen(root, p) {
     return `${tag0}<b class="eta ${soon ? "soon" : ""}">${esc(parts[0])}</b>${parts.length > 1 ? `<small>${esc(parts.slice(1).join(" · "))}</small>` : ""}` +
       (next ? `<small>${tag(1)}다음 ${esc(B.arrivalParts(next, elapsed).join(" · "))}</small>` : tag0.includes("막차") ? `<small>이후 운행 종료</small>` : "") + (last ? `<small class="eta soon">${esc(last)}</small>` : "") + (low ? `<small>${esc(low)}</small>` : "");
   };
+  // 막차가 떠난 뒤 아직 달려오는 버스 (버스 위치로): 도착 정보가 오면 그것을 씀
+  let lateBus = { at: 0, list: [] };
+  const withLate = () => {
+    const l = live?.list || [];
+    if (!lateBus.list.length || live?.state !== "ok" || Date.now() - lateBus.at > 60000) return l;
+    const have = new Set(l.map((a) => a.routeId)), d = Math.round((lateBus.at - live.at) / 1000);
+    return [...l, ...lateBus.list.filter((a) => !have.has(a.routeId)).map((a) => ({ ...a, arrSeconds: a.arrSeconds + d }))];
+  };
   const elapsedNow = () => (live ? Math.max(0, Math.floor((Date.now() - live.at) / 1000)) : 0);
   /** 기점 막차가 한 시간 안이면 "막차 22:30 · 40분 남음" (기점 출발 시각 기준) */
   const lastSoon = (r) => {
@@ -235,15 +243,16 @@ export function stopScreen(root, p) {
   const draw = () => {
     if (!alive || !stop) return;
     const elapsed = elapsedNow();
-    const arr = (live?.list || []).filter((a) => !B.passed(a, elapsed));
+    const cur = withLate();
+    const arr = cur.filter((a) => !B.passed(a, elapsed));
     // 도착이 먼저 오고 노선 목록이 늦으면 0.7초 뒤엔 도착만으로라도 그림 (나머지 노선은 목록이 오면 덧붙임).
     // 서울 정류장은 노선 목록을 경기도 자료에서 받아 3초 넘게 걸려, 예전 3초 기다림만큼 도착이 늦게 떴음 (2026-12-21)
     if (live && sums == null && !liveWait) liveWait = setTimeout(() => { waited = true; draw(); }, LIST_WAIT_MS);
     const both = waited || sums != null;
     // 저상버스만 보기: 차 종류를 주는 지역에서만 (아무 도착도 차 종류가 없으면 거르지 않음)
-    const knowsLow = (live?.list || []).some((a) => B.isLowArrival(a) != null);
+    const knowsLow = cur.some((a) => B.isLowArrival(a) != null);
     const lowOnly = B.LowFloor.on() && knowsLow;
-    const list0 = (live?.list || []).filter((a) => !lowOnly || B.isLowArrival(a));
+    const list0 = cur.filter((a) => !lowOnly || B.isLowArrival(a));
     rows = both ? mergeRows(sums || [], list0, stop.name, infos) : [];
     // 오는 버스가 없는 갈래 노선들이 번호·기점→종점·오른쪽 글(시간표 시각 등)까지 같으면 한 줄만
     // (제주공항 202번 갈래 여러 개가 "시간표 19:53 · 12분 후" 로 똑같이 여러 줄 나왔음, 2026-11-27. 제주 시간표는 노선 번호로 받음)
@@ -333,10 +342,11 @@ export function stopScreen(root, p) {
     };
     const prep = async (g) => (g && g.state === "ok" && g.list?.length
       ? { ...g, list: await B.withDepartures(B.carryArrivals(live, g.list, g.at), startOf, waitingAt).catch(() => B.carryArrivals(live, g.list, g.at)) } : g);
+    const askLate = (g) => B.lateRuns(stop, sums, g.list).then((l) => { if (!alive || (!l.length && !lateBus.list.length)) return; lateBus = { at: Date.now(), list: l }; draw(); }).catch(() => {});
     const tick = async ({ lastTry = true } = {}) => {
       const my = ++tickSeq;
       // 처음 열 때만: 지역 도착(전주시 등)이 3초 안에 안 오면 TAGO 를 먼저 보여 주고, 지역 도착이 오면 바꿈
-      let got = await prep(await B.arrivals(stop, { quickMs: live?.state === "ok" ? null : QUICK_LOCAL_MS }));
+      let got = B.keepMissing(live, await prep(await B.arrivals(stop, { quickMs: live?.state === "ok" ? null : QUICK_LOCAL_MS })));
       if (!alive) return;
       if (got.state !== "failed" || lastTry) explain(got);
       got.later?.then(async (g0) => {
@@ -365,10 +375,11 @@ export function stopScreen(root, p) {
       if (refine && live) {
         const fixed = await Promise.race([refine, new Promise((r) => setTimeout(() => r(null), 1500))]);
         if (!alive) return;
-        if (fixed) { live = { ...got, list: fixed }; draw(); return true; }
+        if (fixed) { live = { ...got, list: fixed }; draw(); askLate(got); return true; }
       }
       live = got; draw();
       if (got.state === "ok") STOP_LIVE.set(B.legacyId(stop.id), { stop, list: got.list, at: Date.now() });
+      if (got.state === "ok") askLate(got);
       if (refine) refine.then((fixed) => { if (alive && live === got && fixed !== got.list) { live = { ...got, list: fixed }; draw(); } });
       return got.state !== "failed";
     };
@@ -906,7 +917,7 @@ export function routeScreen(root, p, ctx) {
       const txt = (a) => (a.n === 0 ? (fi === 0 ? (a.dep != null ? B.departText(a.dep) : "출발 대기") : "도착") : `${a.n}정류장 전 · ${a.m < 1 ? "곧 도착" : Math.ceil(a.m) + "분 후"}${a.origin ? B.originNote(a.dep) : ""}`);
       // 먼저 오는 버스가 이 정류장에 서 있으면 "○○ 도착 / 다음 …" ("까지"가 아니라, 사용자 요청 2026-11-30)
       const rest = near.slice(1).map((a) => " / 다음 " + txt(a)).join("");
-      come = !near.length ? `${r.stops[fi].name}까지 · 오는 버스 없음` : near[0].n === 0 ? `${r.stops[fi].name} ${txt(near[0])}${rest}` : `${r.stops[fi].name}까지 · ${txt(near[0])}${rest}`;
+      come = !near.length ? `${r.stops[fi].name}까지 · 오는 버스 없음${B.noneWhy(pos.buses.map((b) => stopIdx(b)).filter((i) => i >= 0), fi)}` : near[0].n === 0 ? `${r.stops[fi].name} ${txt(near[0])}${rest}` : `${r.stops[fi].name}까지 · ${txt(near[0])}${rest}`;
     }
     // 정류장 화면에서 연 그 정류장이면 정류장 화면과 같은 도착 예정 시간으로 (없거나 2분 넘게 못 받았으면 위 버스 위치 어림)
     const saved = fi >= 0 && STOP_LIVE.get(B.legacyId(p.from));

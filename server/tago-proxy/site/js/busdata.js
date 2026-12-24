@@ -842,7 +842,16 @@ function tagoTwins(stop) {
 }
 
 /** TAGO 에 물을 도시코드 후보 (교통안전공단 TS… 시군은 대응표 → 근처 시군) */
+/** 교통안전공단 노선 id 앞번호(TSB 다음 3자리) → 그 노선을 운영하는 시군의 TAGO 코드 (노선 자료 7,035개에서 앞번호마다 시군이 하나뿐, 2026-12-24) */
+const TSB_CITY = { 254: "32050", 257: "32310", 259: "32330", 262: "32360", 277: "33340", 279: "33350", 280: "33360", 281: "33370", 282: "33380", 290: "34060", 294: "34330", 300: "34390", 309: "35040", 311: "35060", 313: "35320", 314: "35330", 315: "35340", 316: "35350", 317: "35360", 318: "35370", 319: "35380", 331: "36330", 332: "36350", 335: "36380", 337: "36400", 338: "36410", 342: "36450", 343: "36460", 344: "36470", 345: "36480", 356: "37060", 358: "37080", 359: "37090", 362: "37320", 366: "37360", 367: "37370", 368: "37380", 369: "37390", 371: "37410", 372: "37420", 373: "37430", 383: "38050", 389: "38310", 390: "38320", 391: "38330", 392: "38340", 393: "38350", 394: "38360", 395: "38370", 396: "38380", 397: "38390", 398: "38400" };
+/**
+ * 정류장에 서는 교통안전공단 노선들을 운영하는 시군. 정류장이 자리한 시군과 달라서(전주 안 진안 버스 정류장 등 전국 2,944곳)
+ * 자리한 시군으로만 물으면 도착이 안 왔고, 여러 시군이 서는 곳은 한 시군 버스만 보였음 (앱 StopDb.citiesAt 과 같음)
+ */
+export const tsbCities = (routes) => [...new Set((routes || []).map((id) => (/^TSB\d{9}$/.test(id) ? TSB_CITY[id.slice(3, 6)] : null)).filter(Boolean))];
 async function cityCandidates(stop) {
+  const real = stop.id.startsWith("TSB") ? tsbCities(stop.routes) : [];
+  if (real.length) return real;
   if (!stop.city.startsWith("TS")) return [stop.city];
   const out = new Set();
   const c = await cities();
@@ -1952,6 +1961,49 @@ export function carryArrivals(prev, list, now = Date.now()) {
   });
 }
 /**
+ * 여러 시군이 함께 서는 정류장에서 한 곳만 못 받았을 때(partial): 새 답에 없는 노선은 직전에 받은 것을 이어 셈 → 그 줄이 지워졌다 다시 뜨지 않게
+ * (앱 loadCompanions 와 같음, 사용자 신고 2026-12-24 전주역 진안 버스). [keepMs] 넘게 계속 못 받으면 뺌
+ */
+export function keepMissing(prev, got, keepMs = 120000) {
+  if (!got?.partial || got.state !== "ok" || prev?.state !== "ok" || !prev.list?.length) return got;
+  const have = new Set(got.list.map((a) => a.routeId)), el = Math.max(0, Math.floor((got.at - prev.at) / 1000));
+  const old = prev.list.filter((a) => !have.has(a.routeId) && got.at - (a.keptFrom ?? prev.at) < keepMs)
+    .map((a) => ({ ...a, keptFrom: a.keptFrom ?? prev.at, arrSeconds: a.arrSeconds == null ? null : a.arrSeconds - el }));
+  if (!old.length) return got;
+  return { ...got, list: [...got.list, ...old].sort((a, b) => (a.arrSeconds ?? 1e9) - (b.arrSeconds ?? 1e9)) };
+}
+/**
+ * 도착 정보가 없는데 아직 달리고 있을 수 있는 노선(막차·하루 한 번 버스가 기점을 떠난 뒤)을 버스 위치로: 도착 목록에 더할 줄.
+ * 13:40 에 떠난 진안67 이 달려오는데 정류장에는 "운행 종료 · 내일 13:40"으로 보였음 (앱 withPositions 와 같음, 2026-12-24).
+ * 기점에 서 있는 버스는 언제 떠날지 몰라 뺌. 노선은 [max]개까지만 물음
+ */
+export async function lateRuns(stop, sums, list, { max = 6, nowMin = kstMinute(), pos = positions, load = route } = {}) {
+  const have = new Set(list.flatMap((a) => [a.routeId, a.routeNo]));
+  const past = (s) => { const f = toMin(s.first); let l = toMin(s.last), n = nowMin; if (f == null || l == null) return false; if (l < f) { l += 1440; if (n < f) n += 1440; } return n > l; };
+  const due = (sums || []).filter((s) => !have.has(s.id) && !have.has(s.no) && past(s) && mayRun(s.first, s.last, 80, nowMin)).slice(0, max);
+  const got = await Promise.all(due.map(async (s) => {
+    try {
+      const city = tsbCities([s.id])[0] || s.city || stop.city;
+      const r = await load(s.id, city);
+      if (!r || !r.stops?.length || !mayRun(s.first, s.last, r.stops.length, nowMin)) return null;
+      const p = await pos(r);
+      if (p.state !== "ok") return null;
+      const fi = r.stops.findIndex((x) => x.id && currentId(x.id) === currentId(stop.id));
+      const at = [...busAtStops(r.stops, p.buses).keys()].filter((i) => i > 0 && i <= fi);
+      if (fi < 0 || !at.length) return null;
+      const i = Math.max(...at), m = i === fi ? 0 : offsetMinutes(r.stops, new Set([r.stops[fi].id]), i);
+      return m == null ? null : { routeId: s.id, routeNo: s.no, routeType: s.type ?? null, vehicleType: null, prevStops: fi - i, arrSeconds: Math.round(m * 60), city, estimated: true };
+    } catch { return null; }
+  }));
+  return got.filter(Boolean);
+}
+/** "운행 중 1대"인데 오는 버스가 없을 때 그 까닭 (앱 RouteLive.noneWhy). at: 버스들의 정류장 자리, fi: 고른 정류장 */
+export function noneWhy(at, fi) {
+  const w = at.filter((i) => i === 0 && fi > 0).length, p = at.filter((i) => i > fi).length;
+  const t = [w ? `기점에서 기다리는 버스 ${w}대` : "", p ? `${p}대는 이미 지나감` : ""].filter(Boolean).join(" · ");
+  return t ? ` (${t})` : "";
+}
+/**
  * 기점에서 출발을 기다리는 버스 (앱 ArrivalText.kt OriginWait): 도착정보는 기점에 서 있는 버스를 "0정류장 전 · 곧 도착"으로 줘서
  * 기점 정류장에 출발도 안 한 버스가 "정류장 도착"으로 보였음. 정류장 이름이 노선 기점과 같으면 "출발 대기".
  * 기점과 종점 이름이 같은 노선(회차)은 그 정류장에 닿는 버스일 수도 있어 그대로 둠
@@ -2203,8 +2255,14 @@ export function tsbisBuses(j, stops = [], now = Date.now(), id = "") {
   for (const v of j.data) {
     const lat = num(v.coordsY), lng = num(v.coordsX), at = tsbisTime(v.eventTime);
     if (lat == null || lng == null || at == null || now - at > TSBIS_FRESH_MS) continue;
-    let nodeId = v.curStationId ? "TSB" + v.curStationId : null, ord = int(v.curPnodeRouteSeq);
-    if (!nodeId) {
+    let nodeId = v.curStationId ? "TSB" + v.curStationId : null, ord = null;
+    if (nodeId) {
+      // curPnodeRouteSeq 는 정류장 순번이 아니라 도로 지점까지 센 번호 (진안67: 14번째 정류장인데 52) → 정류장 id 로.
+      // 같은 정류장을 두 번 지나는 노선은 다음 정류장까지 맞는 자리 (앱 Tsbis.kt 와 같음)
+      const same = stops.map((s, i) => (s.id === nodeId ? i : -1)).filter((i) => i >= 0);
+      const i = same.find((k) => stops[k + 1]?.id === "TSB" + v.nextStationId) ?? same[0];
+      ord = i == null ? null : stops[i].seq ?? null;
+    } else {
       const { stop } = placeOnStops(stops, lat, lng, null, lastOrd.get(ordKey(id, v.plateNo)), now);
       if (stop) { nodeId = stop.id; ord = stop.seq ?? null; }
     }
