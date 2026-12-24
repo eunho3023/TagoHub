@@ -104,7 +104,7 @@ def update_code(env):
     if any(busy(j) for j in JOBS if j != JOB):
         return
     if run(["git", "fetch", "-q", "--depth", "1", "origin", "main"], env, 300, check=False, quiet=True) == 0:
-        run(["git", "reset", "-q", "--hard", "origin/main"], env, 300, quiet=True)
+        run(["git", "reset", "-q", "--hard", "FETCH_HEAD"], env, 300, check=False, quiet=True)   # 못 맞추면 지금 코드로
 
 
 def fresh_dir(name):
