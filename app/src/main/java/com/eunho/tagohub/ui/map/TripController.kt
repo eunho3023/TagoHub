@@ -617,7 +617,7 @@ class TripController(
             ids.map { id ->
                 async {
                     val stop = withContext(Dispatchers.IO) { db.byId(id) } ?: return@async id to emptyList()
-                    id to ((com.eunho.tagohub.ui.bus.arrivalsFor(repo, stop) as? TagoResult.Success)?.data.orEmpty())
+                    id to ((com.eunho.tagohub.ui.bus.cardArrivalsFor(repo, stop, timesMs = 8_000) as? TagoResult.Success)?.data.orEmpty())
                 }
             }.awaitAll().toMap()
         }
@@ -705,20 +705,20 @@ class TripController(
         val db = StopDb.peek() ?: return emptyList()
         // 공공 자료 경로: 타는 정류장 TAGO ID 를 알아서 그 정류장 도착을 바로 (못 찾으면 아래 이름으로 찾기)
         leg.liveStopId?.let { id -> withContext(Dispatchers.IO) { db.byId(id) } }?.let { stop ->
-            val all = (com.eunho.tagohub.ui.bus.arrivalsFor(repo, stop) as? TagoResult.Success)?.data.orEmpty()
+            val all = (com.eunho.tagohub.ui.bus.cardArrivalsFor(repo, stop, timesMs = 8_000) as? TagoResult.Success)?.data.orEmpty()
             val mine = all.filter { com.eunho.tagohub.data.TransitLive.matches(it, leg) }.sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
             if (mine.isNotEmpty()) return mine
         }
         val planned = com.eunho.tagohub.data.TransitPlan.isPlanned(leg.routeId)
         if (!planned) {
             val stop = withContext(Dispatchers.IO) { db.byId(leg.boardStopId) } ?: return emptyList()
-            val all = (com.eunho.tagohub.ui.bus.arrivalsFor(repo, stop) as? TagoResult.Success)?.data.orEmpty()
+            val all = (com.eunho.tagohub.ui.bus.cardArrivalsFor(repo, stop, timesMs = 8_000) as? TagoResult.Success)?.data.orEmpty()
             return all.filter { it.routeId == leg.routeId }
         }
         val stops = boardStops.getOrPut(leg) { boardStopsNear(db, leg) }
         val nos = listOf(leg.routeNo) + leg.alternatives
         val all = coroutineScope {
-            stops.map { s -> async { (com.eunho.tagohub.ui.bus.arrivalsFor(repo, s) as? TagoResult.Success)?.data.orEmpty() } }.awaitAll().flatten()
+            stops.map { s -> async { (com.eunho.tagohub.ui.bus.cardArrivalsFor(repo, s, timesMs = 8_000) as? TagoResult.Success)?.data.orEmpty() } }.awaitAll().flatten()
         }
         return all.filter { a -> nos.any { com.eunho.tagohub.data.TransitPlan.sameRouteNo(it, a.routeNo) } }
             .distinctBy { Triple(it.routeNo, it.prevStops, it.arrSeconds) } // 같은 버스가 두 정류장 정보에 함께 올 때

@@ -1,11 +1,15 @@
 package com.eunho.tagohub
 
+import com.eunho.tagohub.data.ArrivalText
+import com.eunho.tagohub.data.BoardRule
 import com.eunho.tagohub.data.BusArrival
 import com.eunho.tagohub.data.BusStop
 import com.eunho.tagohub.data.TransitLive
+import com.eunho.tagohub.data.TransitPick
 import com.eunho.tagohub.data.TripLeg
 import com.eunho.tagohub.data.TripPlan
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -27,6 +31,24 @@ class TransitLiveTest {
         assertEquals(30, p.minutes)   // 걷기 4분 + 기다림 5분 + 나머지 21분
         assertNull(p.estWaitSec)
         assertNull(TransitLive.apply(p, listOf(arr("SEB100100409", "421", 260))))   // 두 번 고치지 않음
+    }
+
+    /** 전주 61번 (사용자 신고 2026-12-24): 4정류장 앞 기점에 서 있는데 "5분 · 4정류장 전 · 실시간 반영"이었음 */
+    @Test fun 기점에_선_버스는_출발_시각표로() {
+        val still = arr("SEB100100409", "421", 337, 4).copy(vehicleType = "저상버스", departing = true)
+        assertNull(TransitLive.apply(plan(), listOf(still)))   // 언제 떠날지 모르면 어림 그대로
+        assertEquals(900, TransitLive.apply(plan(), listOf(still, arr("SEB100100409", "421", 900, 12)))!!.firstWaitSec)
+        val a = still.copy(arrSeconds = 746, departInSec = 409)
+        val p = TransitLive.apply(plan(), listOf(a), 0L)!!
+        assertEquals(746, p.firstWaitSec)
+        assertEquals(TransitPick.Basis.Sched, TransitPick.basisOf(p))
+        assertEquals("첫 버스 12분 26초 (기점 출발 전, 시간표)", TransitLive.firstWaitText(746, 0L, 0L, p.firstAtOrigin))
+        assertEquals("12분 · 기점에서 7분 후 출발 · 저상", ArrivalText.tripLine(a))
+        assertEquals("기점 출발 전 · 4정류장 전 · 저상", ArrivalText.tripLine(still))
+        // 승차 알림: 출발 전이면 정류장 수로 울리지 않고, 다른 버스가 달려오면 그쪽을 봄
+        assertFalse(BoardRule(stops = 4).reached(a)); assertFalse(BoardRule(minutes = 10).reached(still)); assertFalse(BoardRule(minutes = 10).reached(a))
+        assertTrue(BoardRule(minutes = 10).reached(a.copy(arrSeconds = 580, departInSec = 243)))
+        assertEquals(900, BoardRule.next(listOf(still, arr("SEB100100409", "421", 900, 12)), "SEB100100409")!!.arrSeconds)
     }
 
     @Test fun 갈아탈_때_오래_기다리면_알림() {

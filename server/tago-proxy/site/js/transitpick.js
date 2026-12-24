@@ -17,7 +17,7 @@ export function basisOf(r) {
   const all = rides(r), ok = all.filter(known);
   if (!all.length || !ok.length) return "est";
   if (ok.length < all.length) return "mix";
-  return ok.some((s) => s.live) ? "live" : "sched";
+  return ok.some((s) => s.live && s.live.depart == null) ? "live" : "sched";
 }
 
 /**

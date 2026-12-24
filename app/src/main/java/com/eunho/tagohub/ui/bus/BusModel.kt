@@ -979,9 +979,6 @@ private fun mergeWithGrace(d: BusDest.Route, freshRaw: List<BusLocation>): List<
     return fresh + kept
 }
 
-/** 승차 알림용: 이 정류장의 도착 정보 (받은 그대로). 못 받으면 null */
-internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<BusArrival>? =
-    (arrivalsFor(repo, stop) as? TagoResult.Success)?.data
 /**
  * 전주: 노선 기점에 아직 서 있는 버스([com.eunho.tagohub.data.OriginWait.markDeparting])에 다음 기점 출발까지 남은 초를 붙임
  * (전주시 노선 운행별 출발 시각, 주말은 주말 시각표). 도착 예정은 출발 시각 + 전주시가 준 소요 시간으로 (목록 순서도 그대로 맞음).
@@ -990,14 +987,15 @@ internal suspend fun liveArrivalsFor(repo: TagoRepository, stop: BusStop): List<
 /**
  * 홈 카드·즐겨찾기·위젯의 도착: [arrivalsFor] 에 정류장 화면처럼 기점에서 기다리는 시간을 더함
  * (홈은 "6분", 정류장은 "3분 후 출발"로 서로 달랐음, 2026-12-23). 시간표가 늦으면 받은 그대로 먼저 보이고 다음 갱신 때 더함.
- * 웹 busdata.js cardArrivals 와 같음
+ * 웹 busdata.js cardArrivals 와 같음. 길찾기·승차 알림도 이것을 씀 (출발 안 한 버스가 "5분"으로 보였음, 2026-12-24).
+ * [timesMs]: 시간표를 기다릴 시간 — 길찾기는 처음 한 번만 기다림을 맞추므로 길게
  */
-internal suspend fun cardArrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null): TagoResult<List<BusArrival>> {
+internal suspend fun cardArrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null, timesMs: Long = 2_500): TagoResult<List<BusArrival>> {
     val r = arrivalsFor(repo, s, quickMs)
     if (r !is TagoResult.Success || r.data.none { it.atStop != null && com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) }) return r
     // 시간표를 못 받아도 받은 도착은 그대로 보임
     val fixed = runCatching {
-        kotlinx.coroutines.withTimeoutOrNull(2_500) {
+        kotlinx.coroutines.withTimeoutOrNull(timesMs) {
             val routes = (stopRoutesFor(repo, s) as? TagoResult.Success)?.data.orEmpty()
             jeonjuDepartures(s.name, routes, r.data)
         }

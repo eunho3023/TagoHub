@@ -8,8 +8,9 @@ data class BoardRule(val stops: Int? = null, val minutes: Int? = null) {
     val label: String get() = stops?.let { "${it}정류장 전" } ?: minutes?.let { "${it}분 전" } ?: ""
 
     fun reached(a: BusArrival?, elapsedSec: Int = 0): Boolean {
-        if (a == null || a.scheduled) return false
-        if (stops != null && a.prevStops != null && a.prevStops <= stops) return true
+        if (a == null || a.scheduled || a.departUnknown) return false
+        // 기점에 서 있는 버스는 가까워도 아직 출발 전이라 정류장 수로는 울리지 않음 (2026-12-24)
+        if (!a.departing && stops != null && a.prevStops != null && a.prevStops <= stops) return true
         val sec = a.arrSeconds?.minus(elapsedSec) ?: return false
         return minutes != null && sec <= minutes * 60
     }
@@ -27,6 +28,6 @@ data class BoardRule(val stops: Int? = null, val minutes: Int? = null) {
 
         /** 이 노선의 가장 빨리 오는 버스 (배차 기준 어림은 뺌) */
         fun next(list: List<BusArrival>, routeId: String): BusArrival? =
-            list.filter { it.routeId == routeId && !it.scheduled }.minByOrNull { it.arrSeconds ?: Int.MAX_VALUE }
+            list.filter { it.routeId == routeId && !it.scheduled }.minByOrNull { if (it.departUnknown) Int.MAX_VALUE else it.arrSeconds ?: Int.MAX_VALUE }
     }
 }

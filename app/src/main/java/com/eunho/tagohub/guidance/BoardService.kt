@@ -21,7 +21,7 @@ import com.eunho.tagohub.data.ArrivalText
 import com.eunho.tagohub.data.BoardRule
 import com.eunho.tagohub.data.BusArrival
 import com.eunho.tagohub.data.Graph
-import com.eunho.tagohub.ui.bus.liveArrivalsFor
+import com.eunho.tagohub.ui.bus.cardArrivalsFor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,7 +101,7 @@ class BoardService : Service() {
     /** 이 정류장(같은 자리의 다른 시군 정류장 포함)에서 이 노선의 가장 빨리 오는 버스 */
     private suspend fun nextBus(t: BoardAlert.Target): BusArrival? {
         val lists = kotlinx.coroutines.coroutineScope {
-            t.stops.map { s -> async(Dispatchers.IO) { liveArrivalsFor(Graph.repo, s).orEmpty() } }.awaitAll()
+            t.stops.map { s -> async(Dispatchers.IO) { (cardArrivalsFor(Graph.repo, s) as? com.eunho.tagohub.core.TagoResult.Success<List<BusArrival>>)?.data.orEmpty() } }.awaitAll()
         }
         return BoardRule.next(lists.flatten(), t.routeId)
     }

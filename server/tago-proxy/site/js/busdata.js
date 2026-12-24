@@ -1878,7 +1878,7 @@ export function markDeparting(start, list) {
 }
 /**
  * 홈 카드·노선 머리줄의 도착: arrivals 에 정류장 화면처럼 기점에서 기다리는 시간을 더함 (홈은 "6분", 정류장은 "3분 후 출발"로 달랐음, 2026-12-23).
- * 시간표가 2.5초 넘게 늦으면 받은 그대로 먼저. 앱 cardArrivalsFor 와 같음
+ * 시간표가 2.5초(opt.patience ms) 넘게 늦으면 받은 그대로 먼저. 길찾기·도착 알림도 이것을 씀 (2026-12-24). 앱 cardArrivalsFor 와 같음
  */
 export async function cardArrivals(stop, opt) {
   const fix = async (g) => {
@@ -1889,7 +1889,7 @@ export async function cardArrivals(stop, opt) {
       const list = await withDepartures(g.list, (id) => sums[id]?.start || null, at);
       return { ...g, list: [...list].sort((a, b) => (a.arrSeconds ?? 1e9) - (b.arrSeconds ?? 1e9)) };
     })().catch(() => g);
-    return Promise.race([work, new Promise((ok) => setTimeout(() => ok(g), 2500))]);
+    return Promise.race([work, new Promise((ok) => setTimeout(() => ok(g), opt?.patience ?? 2500))]);
   };
   const got = await arrivals(stop, opt), out = await fix(got);
   return got.later ? { ...out, later: got.later.then(fix) } : out;
@@ -2260,10 +2260,13 @@ export function nextLow(arr, elapsed = 0) {
   if (!live.length || isLowArrival(live[0]) !== false) return null;
   return live.find((a) => isLowArrival(a)) || false;
 }
+/** 줄 세울 때 쓰는 남은 초: 모르거나, 기점에서 언제 떠날지 모르는 버스는 맨 뒤 */
+export const sureSec = (a) => (a.departing && a.departInSec == null ? 1e9 : a.arrSeconds ?? 1e9);
 /** 도착 알림 단계: 2 = 곧 도착(90초·1정류장 안), 1 = 다가옴(5분·3정류장 안), 0 = 아직. 기점에서 출발 대기 중인 차는 0 */
 export function arriveStage(a, elapsed = 0) {
   if (!a || a.waiting) return 0;
-  const sec = a.arrSeconds != null ? a.arrSeconds - elapsed : null, n = a.prevStops;
+  if (a.departing && a.departInSec == null) return 0;
+  const sec = a.arrSeconds != null ? a.arrSeconds - elapsed : null, n = a.departing ? null : a.prevStops;   // 출발 전이면 정류장 수로는 가깝다고 안 봄
   if ((sec != null && sec <= 90) || (n != null && n <= 1)) return 2;
   if ((sec != null && sec <= 300) || (n != null && n <= 3)) return 1;
   return 0;

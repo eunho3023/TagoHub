@@ -251,7 +251,7 @@ def display_name(info, kind):
     short = (info[0] if info else "") or ""
     if kind == KIND_SUBWAY:
         return short
-    return re.sub(r"\(.*\)$", "", short).strip() or short
+    return re.sub(r"\(.*\)$|\[.*\]$", "", short).strip() or short
 
 
 def route_cates():
@@ -334,6 +334,7 @@ def refresh(ps, st, now, cates):
     """GTFS 묶음을 지금 노선표로 고침 → (묶음, 정류장, 분류, 센 것).
     - 뺌: 지금 노선표가 있는 지역인데 거기 없는 노선. 번호가 없는(TAGO 아닌) 노선은 같은 번호의 지금 노선이 그 정류장들을 지날 때만
     - 넣음: GTFS 에 없는 지금 노선, 정류장이 10% 넘게 바뀐 노선
+    - 번호만 바뀐 노선은 지금 번호로
     정류장 사이 시간은 GTFS 의 같은 두 정류장 값(가운데 값), 없으면 거리 (길은 직선의 1.3배, 시속 20km, 2km 넘으면 시속 40km + 멈춤 15초)"""
     old_st, st, cates = st, dict(st), dict(cates)
     have, count, heads = defaultdict(set), defaultdict(int), {}
@@ -371,7 +372,7 @@ def refresh(ps, st, now, cates):
             if hit >= len(cs) * 0.7:
                 return True
         return False
-    out, dropped, replaced = [], set(), set()
+    out, dropped, replaced, renamed = [], set(), set(), set()
     for p in ps:
         kind, rid = kind_of(p["route"], p["info"]), live_route(p["route"])
         if kind == KIND_BUS and p["route"].startswith("BR_"):
@@ -383,6 +384,11 @@ def refresh(ps, st, now, cates):
                 continue
         elif rid in moved or rid in new:
             moved.discard(rid)   # 고속·공항버스는 GTFS 것을 그대로
+        # 정류장은 그대로인데 번호만 바뀐 노선 (전주 535 → 530, 사용자 신고 2026-12-24 "535번이 없는데")
+        no = display_name((now[rid]["no"],), KIND_BUS) if kind == KIND_BUS and rid in now else ""
+        if no and no != display_name(p["info"], KIND_BUS):
+            p = {**p, "info": (now[rid]["no"], *p["info"][1:])}
+            renamed.add(rid)
         out.append(p)
     kinds = defaultdict(lambda: defaultdict(int))
     for p in ps:
@@ -424,7 +430,7 @@ def refresh(ps, st, now, cates):
         ks = kinds.get((rid[:3], r["type"])) or kinds.get(rid[:3])
         if ks and route not in cates:
             cates[route] = max(ks, key=ks.get)
-    return out, st, cates, {"뺀 노선": len(dropped), "바꾼 GTFS 노선": len(replaced), "새 노선": len(new), "정류장이 바뀐 노선": len(moved)}
+    return out, st, cates, {"뺀 노선": len(dropped), "바꾼 GTFS 노선": len(replaced), "새 노선": len(new), "정류장이 바뀐 노선": len(moved), "번호가 바뀐 노선": len(renamed)}
 
 
 def tile_of(lat, lng):

@@ -28,14 +28,14 @@ export function applyLive(r, list, slack = 30) {
   const i = firstRide(r), s = r.steps[i];
   if (!s || s.type !== "BUS" || s.live) return false;
   const reach = accessSec(r);
-  const next = (list || []).filter((a) => a.arrSeconds != null && sameRoute(a, s))
+  const next = (list || []).filter((a) => a.arrSeconds != null && !(a.departing && a.departInSec == null) && sameRoute(a, s))   // 언제 떠날지 모르는 기점 버스는 뺌
     .sort((a, b) => a.arrSeconds - b.arrSeconds)
     .find((a) => a.arrSeconds >= reach - slack);
   if (!next) return false;
   const wait = Math.max(0, next.arrSeconds - reach);
   r.totalTime = Math.max(1, Math.round(r.totalTime + wait - (s.wait || 0)));
   s.wait = wait;
-  s.live = { sec: next.arrSeconds, prev: next.prevStops ?? null, at: Date.now() };   // at: 받은 때 (화면에 오래 두면 줄여 보여 줌)
+  s.live = { sec: next.arrSeconds, prev: next.prevStops ?? null, at: Date.now(), depart: next.departInSec ?? null };   // at: 받은 때 (화면에 오래 두면 줄여 보여 줌)
   return true;
 }
 
@@ -52,6 +52,11 @@ export function waitText(s, now = Date.now()) {
     // 지난 시간은 초 단위로 내림 (받자마자 그리면 몇 밀리초 지나 9분이 8분으로 보이던 것)
     const gone = s.live.at ? Math.max(0, Math.floor((now - s.live.at) / 1000)) : 0;
     const m = Math.floor((s.live.sec - gone) / 60);
+    // 아직 기점에 서 있는 버스: 출발 시각표로 센 것 (출발 안 한 61번이 "5분 뒤 도착"이었음, 사용자 신고 2026-12-24)
+    if (s.live.depart != null) {
+      const d = Math.ceil((s.live.depart - gone) / 60);
+      return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` · 기점에서 ${s.live.depart - gone <= 30 ? "곧" : d + "분 후"} 출발 (시간표)`;
+    }
     if (gone > STALE_SEC) return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + ` (${Math.floor(gone / 60)}분 전 실시간 자료)`;
     return (m < 1 ? "곧 도착" : `${m}분 뒤 도착`) + (s.live.prev ? ` · ${s.live.prev}정거장 전` : "") + " (실시간)";
   }
@@ -114,10 +119,10 @@ export function longWait(r) {
 
 /** 경로 아래 안내: 시간을 무엇으로 맞췄는지 */
 export function timeNote(r) {
-  const live = r.steps.some((s) => s.live), sched = r.steps.some((s) => s.type === "SUBWAY" && s.sched != null), bus = r.steps.some((s) => s.type === "BUS" && s.sched != null);
+  const live = r.steps.some((s) => s.live && s.live.depart == null), origin = r.steps.some((s) => s.live?.depart != null), sched = r.steps.some((s) => s.type === "SUBWAY" && s.sched != null), bus = r.steps.some((s) => s.type === "BUS" && s.sched != null);
   const guess = r.steps.some((s) => (s.type === "BUS" && !s.live && s.sched == null) || (s.type === "SUBWAY" && s.sched == null));
-  const ro = live && !bus && !sched ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
-  const done = [live ? "첫 버스는 실시간 도착" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
+  const ro = live && !origin && !bus && !sched ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
+  const done = [live ? "첫 버스는 실시간 도착" : "", origin ? "첫 버스는 기점 출발 시각표" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
   return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
     (done ? (guess ? `${done}${ro} 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}${ro} 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요");
 }
