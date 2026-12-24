@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import com.eunho.tagohub.ui.common.pressScale
 import com.eunho.tagohub.ui.common.riseIn
 import com.eunho.tagohub.ui.map.MapMode
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -516,11 +517,12 @@ private fun RecentChips(onGoTo: (SavedPlace) -> Unit, modifier: Modifier = Modif
     if (items.isEmpty()) return
     Column(modifier.padding(top = 18.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("최근 검색", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+        Text("최근 목적지", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
         Text("지우기", Modifier.clickable { com.eunho.tagohub.data.RecentDestinations.clear() }.padding(vertical = 8.dp), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
     }
-    Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.take(3).forEach { r ->
+    // 6곳까지, 한 줄에 다 안 들어가면 옆으로 밀어 봄
+    Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEach { r ->
             val src = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             Surface(
                 onClick = { onGoTo(SavedPlace(r.name, r.lat, r.lng)) },

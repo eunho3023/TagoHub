@@ -38,6 +38,21 @@ class RoughSpotTest {
     }
 
     @Test
+    fun tripBase() {
+        val me = RoughSpot.Base(37.5, 127.0, true)
+        val mid = RoughSpot.Base(36.0, 127.0, false)
+        val jeonju = "전주역" to LatLng(35.8497, 127.1617)
+        assertEquals("출발 「전주역」", RoughSpot.trip(me, false, false, jeonju, null)?.name)
+        assertEquals(me, RoughSpot.trip(me, true, false, jeonju, null))                              // 지도 중심을 고르면 그대로
+        assertEquals(me, RoughSpot.trip(me, false, false, "내 위치" to jeonju.second, null))
+        assertEquals(me, RoughSpot.trip(me, false, false, null, null))
+        assertEquals(me, RoughSpot.trip(me, false, true, null, jeonju))                              // 출발은 내 위치부터
+        assertEquals("도착 「전주역」", RoughSpot.trip(mid, false, true, null, jeonju)?.name)
+        val uni = listOf(Place2("전북대학교", "익산", 35.967, 126.957), Place2("전북대학교", "전주", 35.8468, 127.1294))
+        assertEquals("전주", RoughSpot.sortPlaces(uni, "전북대학교", jeonju.second).first().address)
+    }
+
+    @Test
     fun sorts() {
         val l = listOf(Place2("하이마트 군산점", null, 35.97, 126.7), Place2("롯데하이마트 나", null, 35.83, 127.15),
             Place2("롯데하이마트 가", null, 35.8242, 127.148), Place2("하이마트", null, 37.5, 127.0))

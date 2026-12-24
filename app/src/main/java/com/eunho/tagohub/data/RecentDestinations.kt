@@ -6,13 +6,13 @@ import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** 최근 길찾기한 목적지 (기기에 3개까지 저장). 내비게이션 탭 "최근 목적지"에 보임 */
+/** 최근 길찾기한 목적지 (기기에 6개까지 저장). 내비게이션 탭 "최근 목적지"에 보임 */
 object RecentDestinations {
     data class Item(val name: String, val sub: String?, val lat: Double, val lng: Double)
 
     private const val PREFS = "recent_destinations"
     private const val KEY = "items"
-    private const val MAX = 3
+    private const val MAX = 6
 
     private var prefs: android.content.SharedPreferences? = null
     private val _items = MutableStateFlow<List<Item>>(emptyList())

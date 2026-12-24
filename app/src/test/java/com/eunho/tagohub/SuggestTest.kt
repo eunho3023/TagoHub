@@ -23,6 +23,14 @@ class SuggestTest {
         assertEquals(0, Suggest.distance("abc", "abcdefgh", 1, true))
     }
 
+    @Test fun 결과가_시원찮으면_비슷한_이름도_권함() {
+        assertEquals(true, Suggest.weak("전주욕", listOf("전주욕실타일")))
+        assertEquals(true, Suggest.weak("전주욕", emptyList()))
+        assertFalse(Suggest.weak("전주 역", listOf("전주역")))
+        assertFalse(Suggest.weak("전주욕", listOf("가"), 1))
+        assertFalse(Suggest.weak("스타벅스", listOf("가", "나", "다", "라")))
+    }
+
     @Test fun 비슷한_이름() {
         val names = listOf("강남", "강남역", "강동", "신도림", "서울시청", "전북대학교정문", "사당", "이수")
         assertEquals("강남역", Suggest.similar("강남억", names).first())

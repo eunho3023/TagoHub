@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKorean, jamo, distance, similar } from "../site/js/suggest.js";
+import { toKorean, jamo, distance, similar, weak } from "../site/js/suggest.js";
 
 test("영어 자판으로 친 한글", () => {
   assert.equal(toKorean("rkdska"), "강남");
@@ -20,6 +20,14 @@ test("낱자와 고칠 수", () => {
   assert.equal(distance("abc", "xyz", 1), 2);
   assert.equal(distance("abc", "abcdefgh", 1), 2);
   assert.equal(distance("abc", "abcdefgh", 1, true), 0);
+});
+
+test("결과가 시원찮으면 비슷한 이름도 권함", () => {
+  assert.equal(weak("전주욕", ["전주욕실타일"]), true);
+  assert.equal(weak("전주욕", []), true);
+  assert.equal(weak("전주 역", ["전주역"]), false);          // 꼭 맞는 곳이 있음
+  assert.equal(weak("전주욕", ["가"], 1), false);            // 역·정류장·노선을 찾음
+  assert.equal(weak("스타벅스", ["가", "나", "다", "라"]), false);
 });
 
 test("비슷한 이름", () => {

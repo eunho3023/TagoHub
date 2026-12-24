@@ -30,7 +30,10 @@ object RoughSpot {
             .map { it.copy(distance = Geo.meters(lat, lng, it.lat, it.lng).toInt()) }.sortedBy { it.distance }
 
     /** 가까운 순의 기준 자리. [mine] 내 위치인지 (아니면 지도 가운데) */
-    data class Base(val lat: Double, val lng: Double, val mine: Boolean)
+    data class Base(val lat: Double, val lng: Double, val mine: Boolean, val label: String? = null) {
+        /** "○○에서 가까운 순" 의 ○○ */
+        val name: String get() = label ?: if (mine) "내 위치" else "지도 가운데"
+    }
 
     /**
      * 검색 결과를 가까운 순으로 세울 자리: 「내 위치 중심」이면 내 위치(모르면 지도 가운데), 「지도 중심」([map])이면 지도 가운데(모르면 내 위치).
@@ -40,6 +43,22 @@ object RoughSpot {
         val mine = me?.let { Base(it.lat, it.lng, true) }
         val mid = center?.let { Base(it.lat, it.lng, false) }
         return if (map) mid ?: mine else mine ?: mid
+    }
+
+    /**
+     * 길찾기에서 곳을 고를 때 가까운 순의 기준: 도착·경유([pickingOrigin] 아님)는 정해 둔 출발에서 가까운 순
+     * (전주역에서 떠나며 "전북대학교"를 찾으면 익산 캠퍼스가 먼저 나왔음, 2026-12-24). 「지도 중심」([map])을 골랐으면 그대로.
+     * 출발을 고를 때는 내 위치, 모르면 정해 둔 도착. 웹 rough.js tripSpot 과 같음. 기기 안에서 줄 세우기에만 쓰고 서버로 보내지 않음
+     */
+    fun trip(base: Base?, map: Boolean, pickingOrigin: Boolean, from: Pair<String, LatLng>?, to: Pair<String, LatLng>?): Base? {
+        fun named(p: Pair<String, LatLng>?, what: String) =
+            p?.takeIf { it.first != "내 위치" }?.let { Base(it.second.lat, it.second.lng, false, "$what 「${it.first}」") }
+        return when {
+            map -> base
+            !pickingOrigin -> named(from, "출발") ?: base
+            base?.mine == true -> base
+            else -> named(to, "도착") ?: base
+        }
     }
 
     /** 흔한 말: 이름이 꼭 "약국"인 210km 밖 가게가 가까운 약국보다 먼저 나오지 않게 (2026-12-23) */

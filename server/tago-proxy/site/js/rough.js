@@ -45,6 +45,18 @@ export function baseSpot(me, c, mode = "me") {
   return (mode === "map" ? mid || m : m || mid) || null;
 }
 
+/**
+ * 길찾기에서 곳을 고를 때 가까운 순의 기준 {lat, lng, mine, label?}. 도착·경유는 정해 둔 출발에서 가까운 순
+ * (전주역에서 떠나며 "전북대학교"를 찾으면 익산 캠퍼스가 먼저 나왔음, 2026-12-24). 「지도 중심」을 골랐으면 그대로.
+ * 출발을 고를 때는 내 위치, 모르면 정해 둔 도착. 앱 RoughSpot.trip 과 같음. 이 자리는 기기 안에서 줄 세우기에만 쓰고 서버로 보내지 않음
+ */
+export function tripSpot(base, mode, editing, from, to) {
+  const named = (p, what) => (p && Number.isFinite(p.lat) && p.name !== "내 위치" ? { lat: p.lat, lng: p.lng, mine: false, label: `${what} 「${p.name}」` } : null);
+  if (mode === "map") return base;
+  if (editing !== "from") return named(from, "출발") || base;
+  return base?.mine ? base : named(to, "도착") || base;
+}
+
 /** 흔한 말: 이름이 꼭 "약국"인 210km 밖 가게가 가까운 약국보다 먼저 나오지 않게 (2026-12-23) */
 const COMMON = /^(약국|병원|의원|치과|한의원|내과|카페|편의점|은행|마트|식당|음식점|주유소|주차장|미용실|빵집|학교|도서관|공원|화장실|호텔|모텔)$/;
 const TRANSIT = /철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사/;

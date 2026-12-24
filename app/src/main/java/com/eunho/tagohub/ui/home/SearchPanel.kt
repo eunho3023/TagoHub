@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Place
@@ -157,7 +158,10 @@ fun SearchPanel(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: SearchActions, onQuery: (String) -> Unit) {
-    val busResult by vm.busResult.collectAsStateWithLifecycle()
+    val busLatest by vm.busResult.collectAsStateWithLifecycle()
+    // 숫자가 든 말은 눌러야 찾아서, 검색어를 고치면 앞 검색어의 노선이 새 검색어의 결과처럼 남아 있었음 → 지금 검색어 것만 (2026-12-24)
+    val asked = vm.busQuery == query.trim()
+    val busResult = if (asked || !query.any(Char::isDigit)) busLatest else Load.Idle
     val progress by vm.busProgress.collectAsStateWithLifecycle()
     val names by vm.cityNames.collectAsStateWithLifecycle()
     var settled by remember { mutableStateOf("") }
@@ -209,6 +213,15 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
             )
         }
 
+        // 버스 번호: 전국 여러 지역에 물어야 해서 누를 때만 찾음. 예전엔 아무 안내가 없어 노선이 없는 줄 알았음 (2026-12-24)
+        if (scope != SearchScope.Subway && !asked && query.any(Char::isDigit)) Row(
+            Modifier.fillMaxWidth().clickable { vm.searchBus(query) }.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.DirectionsBus, contentDescription = null, tint = ModeColor.Bus, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("「${query.trim()}」 버스 노선·정류장 번호 찾기", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
+        }
         if (scope == SearchScope.All && query.trim().length >= 2) AiPlaceSearch(vm, query.trim(), actions)
         if (places.isNotEmpty()) {
             SectionHeader("장소 ${places.size}")
@@ -279,7 +292,11 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
             (scope == SearchScope.Subway || (busResult as? Load.Ok)?.value?.let { it.stops.isEmpty() && it.routes.isEmpty() } == true)
         // 영어 자판으로 친 말이나 한두 글자 틀린 이름이면 비슷한 이름 추천 (휴대폰 안에서만 찾음)
         val korean = remember(query) { com.eunho.tagohub.data.Suggest.toKorean(query) }
-        val near by produceState(emptyList<String>(), query, nothing) { value = if (nothing && korean == null) vm.similarNames(query) else emptyList() }
+        // 엉뚱한 장소가 한두 곳만 잡혀도 추천 (역·정류장·노선이 하나도 없을 때)
+        val found = (busResult as? Load.Ok)?.value
+        val weak = settled == query && progress == null && (scope == SearchScope.Subway || found != null) &&
+            com.eunho.tagohub.data.Suggest.weak(query, places.map { it.name }, stations.size + (found?.let { it.stops.size + it.routes.size } ?: 0))
+        val near by produceState(emptyList<String>(), query, weak) { value = if (weak && korean == null) vm.similarNames(query) else emptyList() }
         val hints = listOfNotNull(korean) + near
         if (hints.isNotEmpty()) FlowRow(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -289,7 +306,8 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
             hints.forEach { h -> com.eunho.tagohub.ui.common.PillChip(h, false, { onQuery(h) }) }
         }
         // 서버가 장소를 못 찾아 온 것이면 "없다"고 하지 않고 다시 해 보라고 (역·정류장은 앱 안 자료로 찾음)
-        if (nothing) MessageBox(if (placesDown) "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 보세요. (역·정류장 이름은 찾을 수 있어요)" else "검색 결과가 없어요.")
+        if (nothing) MessageBox(if (placesDown) "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 보세요. (역·정류장 이름은 찾을 수 있어요)" else "검색 결과가 없어요. " + com.eunho.tagohub.data.Suggest.TIP)
+        else if (placesDown && places.isEmpty()) Text("장소는 지금 찾지 못했어요. 역·정류장·노선만 보여요.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

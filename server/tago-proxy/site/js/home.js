@@ -1,23 +1,22 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { bottomSheet } from "./sheet.js";
 import { dataBadge, liveKind } from "./databadge.js";
-import { esc, busColor, subwayColor, meters, distText, livePoll, getText, cachedText } from "./core.js";
+import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead, rollText, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { rough, sortPlaces } from "./rough.js";
 import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
 import { Favorites, FavOrder, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
-import { toKorean, similar } from "./suggest.js";
+import { toKorean, weak, TIP } from "./suggest.js";
 import { syncState } from "./favs.js";
 import * as B from "./busdata.js";
 import * as Sync from "./sync.js";
 import { remember } from "./bus.js";
-import { startDirections, searchPlaces, pickPlace } from "./places.js";
+import { startDirections, searchPlaces, pickPlace, similarNames } from "./places.js";
 import { latestNotice, noticesReady } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
 import { stopsMap } from "./app.js";
 import { searchLines } from "./subway.js";
-import { parseStations } from "./stations.js";
 import { MapView } from "./map.js";
 import { ChipResults, SearchPins } from "./chips.js";
 import { tbnNear, tbnAppUrl, tbnWebUrl, fmText } from "./radio.js";
@@ -36,9 +35,6 @@ const st = {
   live: { state: "idle", rows: null, at: 0, note: null },
 };
 
-let stNamesP = null;
-/** 전국 지하철·기차역 이름들 (비슷한 이름 추천용) */
-const stationNameList = () => (stNamesP ||= cachedText("data/files/subway_stations.tsv").then((t) => [...new Set(parseStations(t).map((g) => g.name + "역"))]).catch((e) => { stNamesP = null; return []; }));
 
 /** 홈 정류장: 즐겨찾기 + 최근 본 정류장 중 이 시간대에 자주 연 것(3번 넘게, 2곳까지)을 지금 시간대에 자주 연 순서로 */
 function homeStops(now = Date.now()) {
@@ -182,11 +178,11 @@ export function render(root, _p, ctx) {
   };
   /** 비슷한 이름 단추 줄 (f.say: 추천 말들). 처음 부르면 찾기 시작하고, 찾으면 다시 그림 */
   const sayRow = (f) => {
-    const none = f.places != null && !f.places.length && !f.stops.length && !f.lines.length && !f.routes.length;
+    const none = f.places != null && weak(f.q, f.places.map((p) => p.name), f.stops.length + f.lines.length + f.routes.length);
     if (f.say === undefined && (none || f.ko)) {
       f.say = f.ko ? [f.ko] : [];
-      if (none) Promise.all([stationNameList(), B.stopNamesNear(f.q).catch(() => [])]).then(([a, b]) => {
-        f.say = [...new Set([...f.say, ...similar(f.ko || f.q, [...a, ...b])])].slice(0, 5);
+      if (none) similarNames(f.ko || f.q).then((l) => {
+        f.say = [...new Set([...f.say, ...l])].slice(0, 5);
         if (f.say.length && found === f && alive && st.q.trim() === f.q) draw();
       }).catch(() => {});
     }
@@ -204,7 +200,8 @@ export function render(root, _p, ctx) {
         (f.places == null ? note("장소 찾는 중...") : ps.length ? sectionHead("장소") + `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : "") +
         (ss.length ? sectionHead("정류장") + `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : "") +
         (ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "") +
-        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요") + (f.placesFailed ? `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>` : "") : "") +
+        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요. " + TIP) + (f.placesFailed ? `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>` : "")
+          : f.placesFailed ? note("장소는 지금 찾지 못했어요. 역·정류장·노선만 보여요") + `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 장소 다시 찾기</b></button></div>` : "") +
         `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(q)}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
       body.querySelector("#seeall").addEventListener("click", () => { st.done = true; draw(); });
       body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(q, my));
@@ -225,10 +222,10 @@ export function render(root, _p, ctx) {
       pins = ps.map((pl, i) => ({ id: "sp:p:" + i, lat: pl.lat, lng: pl.lng, color: PIN, ring: "#fff", r: 9, label: i < 10 ? pl.name : null, labelColor: PIN }));
     } else if (st.tab === "stop") {
       const ss = f.stops.slice(0, 60);
-      list = ss.length ? `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : note("찾은 정류장이 없어요");
+      list = ss.length ? `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : note("찾은 정류장이 없어요. 정류장 안내판의 번호로도 찾을 수 있어요");
       pins = ss.slice(0, 30).map((s, i) => ({ id: "sp:s:" + i, lat: s.lat, lng: s.lng, color: PIN, ring: "#fff", r: 10, bus: true, label: i < 10 ? s.name : null, labelColor: PIN }));
     } else {
-      list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` : note("찾은 노선이 없어요");
+      list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` : note("찾은 노선이 없어요. 버스 번호나 「2호선」처럼 찾아보세요");
     }
     body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장", f.stops.length)}</div>` +
       (st.tab !== "route" ? baseHtml(() => { found = null; draw(); }) : "") + (f.at && st.tab !== "route" ? `<p class="muted chipnote">${orderText(f)}</p>` : "") + sayRow(f) + list;

@@ -10,15 +10,15 @@ import { EXFLOW_COLORS, exflowNow, freshHighway, flowFresh, roadTileNow, townTil
 import { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwalk.js";
 import { findTransit, kstDaySec } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
-import { rough, roughRange, sortPlaces } from "./rough.js";
-import { searchSpot, askSpot, baseHtml } from "./searchbase.js";
+import { rough, roughRange, sortPlaces, tripSpot, meters } from "./rough.js";
+import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
 import { parseStations } from "./stations.js";
-import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops } from "./busdata.js";
+import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops, stopNamesNear } from "./busdata.js";
 import { refineWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { basisOf, rangeOf, walkSec, orderOf, bestTags, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
-import { toKorean } from "./suggest.js";
+import { toKorean, similar, weak, TIP } from "./suggest.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
@@ -50,6 +50,13 @@ async function fallbackPlaces(q, near) {
   return localPlaces(q, groups, stops, near);
 }
 
+/** 한두 글자 틀린 말과 비슷한 역·정류장 이름 (기기 안 자료로만, 검색어를 보내지 않음) */
+export async function similarNames(q) {
+  const [groups, stops, trains] = await Promise.all([stationGroups().catch(() => []), stopNamesNear(q).catch(() => []),
+    cachedText("data/files/train_stations.tsv").then((t) => t.split("\n").map((l) => l.trim().split("\t")).filter((f) => f[1] && f[5] !== "0").map((f) => f[1])).catch(() => [])]);
+  return similar(q, [...new Set([...groups.map((g) => g.name), ...trains].map((n) => (n.endsWith("역") ? n : n + "역"))), ...stops]);
+}
+
 export async function searchPlaces(q, near, r = null) {
   // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)
   // 자리는 뭉뚱그려 보내고(rough.js), 거리로 거르고 줄 세우는 것은 여기서 정확한 자리로
@@ -64,7 +71,8 @@ export async function searchPlaces(q, near, r = null) {
   let fb = await fallbackPlaces(q, near).catch(() => []);
   if (r) fb = withinKm(fb, near, Number(r));
   // 브이월드가 답을 못 했는데 이 사이트 자료에도 없음 = "없다"가 아니라 "지금 못 찾았다" (화면이 다르게 안내, 2026-12-20)
-  if (!fb.length && body.vwerr) fb.failed = true;
+  // (이 사이트의 정류장만 찾았을 때도 표시: 홈 검색은 정류장을 장소에서 빼서, 못 받은 것을 "장소 없음"으로 보였음, 2026-12-24)
+  if (body.vwerr) fb.failed = true;
   return fb;
 }
 
@@ -403,13 +411,21 @@ export function directionsScreen(root, p, ctx) {
     // 내 위치나 지도 가운데 가운데 고른 쪽에서 가까운 순 (searchbase.js, 2026-12-23 사용자)
     const got = await searchPlaces(q, askSpot()).catch(() => []);
     if (my !== seq || !alive) return;
-    const r = sortPlaces(got, q, searchSpot());
+    // 도착·경유는 정해 둔 출발에서 가까운 순. 줄마다 거리도 (이름이 같은 다른 도시의 곳을 고르지 않게)
+    const spot = tripSpot(searchSpot(), baseMode(), dir.editing, dir.from, dir.to);
+    const far = (pl) => (spot ? distText(meters(spot.lat, spot.lng, pl.lat, pl.lng)) : null);
+    const r = sortPlaces(got, q, spot);
     r.failed = got.failed;
-    out.innerHTML = baseHtml(() => draw()) + (!r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc(pl.address || "")}</small></button>
-      ${pl.category ? `<small class="cat">${esc(pl.category)}</small>` : ""}<button class="mini" ${act((e, t) => { HomeWork.saveHome(pl); t.textContent = "집 ✓"; })}>집</button><button class="mini" ${act((e, t) => { HomeWork.saveWork(pl); t.textContent = "회사 ✓"; })}>회사</button><button class="mini" ${act((e, t) => { HomeWork.saveSchool(pl); t.textContent = "학교 ✓"; })}>학교</button></div>`).join("")}</div>` : note("찾는 장소가 없어요"));
+    out.innerHTML = baseHtml(() => draw()) + (spot && r.length ? `<p class="muted chipnote">${esc(spot.label || (spot.mine ? "내 위치" : "지도 가운데"))}에서 가까운 순</p>` : "") + `<div id="plsay"></div>` + (!r.length && r.failed ? note("장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 눌러 주세요 (역·정류장 이름은 찾을 수 있어요)") : r.length ? `<div class="list">${r.map((pl) => `<div class="row"><button class="grow plain" ${act(() => use(pl))}><b>${esc(pl.name)}</b><small>${esc([far(pl), pl.address].filter(Boolean).join(" · "))}</small></button>
+      ${pl.category ? `<small class="cat">${esc(pl.category)}</small>` : ""}<button class="mini" ${act((e, t) => { HomeWork.saveHome(pl); t.textContent = "집 ✓"; })}>집</button><button class="mini" ${act((e, t) => { HomeWork.saveWork(pl); t.textContent = "회사 ✓"; })}>회사</button><button class="mini" ${act((e, t) => { HomeWork.saveSchool(pl); t.textContent = "학교 ✓"; })}>학교</button></div>`).join("")}</div>` : note("찾는 장소가 없어요. " + TIP));
     // 영어 자판으로 친 한글이면 그 말로 찾게
     const ko = toKorean(q);
     if (ko) out.insertAdjacentHTML("afterbegin", `<div class="didyou">혹시 <button class="pillbtn" ${act(() => { dir.q = ko; draw(); })}>${esc(ko)}</button></div>`);
+    // 한두 글자 틀린 이름이면 비슷한 역·정류장 이름 추천 (홈 검색과 같음)
+    else if (weak(q, r.map((p) => p.name))) similarNames(q).then((l) => {
+      const say = out.querySelector("#plsay");
+      if (say && l.length && alive && my === seq) say.innerHTML = `<div class="didyou">혹시 ${l.map((w) => `<button class="pillbtn" ${act(() => { dir.q = w; draw(); })}>${esc(w)}</button>`).join("")} 을(를) 찾으세요?</div>`;
+    }).catch(() => {});
   }
   draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)

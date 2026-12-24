@@ -78,6 +78,18 @@ object Suggest {
         return min(limit + 1, if (prefix) row.min() else row[n])
     }
 
+    /**
+     * 비슷한 이름을 권할 만큼 결과가 시원찮은지: 역·정류장·노선([others])이 없고 장소도 세 곳 이하인데 이름이 꼭 맞는 곳이 없음.
+     * "전주욕"(전주역)에 「전주욕실타일」 하나가 잡혀 추천이 안 나오던 것 (2026-12-24)
+     */
+    fun weak(query: String, places: List<String>, others: Int = 0): Boolean {
+        fun bare(s: String) = s.filterNot { it.isWhitespace() }.lowercase()
+        return others == 0 && places.size <= 3 && places.none { bare(it) == bare(query) }
+    }
+
+    /** 아무것도 못 찾았을 때 */
+    const val TIP = "이름을 짧게 줄이거나, 정류장 번호·버스 번호·도로명 주소로도 찾아보세요."
+
     /** 이름들 중 검색어와 비슷한 것 (많아야 n개): 낱자 5개까지는 하나, 더 길면 둘까지 틀린 것. 이미 든 이름(부분 일치)은 뺌 */
     fun similar(query: String, names: Iterable<String>, n: Int = 4): List<String> {
         val q = jamo(query)

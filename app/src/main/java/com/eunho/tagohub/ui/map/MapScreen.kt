@@ -2367,7 +2367,7 @@ private fun BusSearchBar(vm: MapViewModel, withStations: Boolean = false) {
                         result,
                         onRetry = { vm.searchBus(query) },
                         isEmpty = { it.stops.isEmpty() && it.routes.isEmpty() && stations.isEmpty() && progress == null },
-                        emptyText = "전국에서 검색 결과가 없어요.",
+                        emptyText = "전국에서 검색 결과가 없어요. " + com.eunho.tagohub.data.Suggest.TIP,
                     ) { r ->
                         LazyColumn {
                             r.warning?.let { w ->
@@ -2877,6 +2877,7 @@ private fun PlanPointField(
 private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = true, onPickOnMap: (() -> Unit)? = null) {
     val results by t.results.collectAsStateWithLifecycle()
     val saving by t.saving.collectAsStateWithLifecycle()
+    val near by t.resultsBase.collectAsStateWithLifecycle()
     var q by rememberSaveable(field) { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         if (showBox) SearchBox(
@@ -2904,10 +2905,13 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
             when (val r = results) {
                 is Load.Loading -> item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(16.dp), color = ModeColor.Bus) }
                 is Load.Ok -> {
-                    if (r.value.isEmpty()) item { MessageText("검색 결과가 없어요.") }
+                    if (r.value.isEmpty()) item { MessageText("검색 결과가 없어요. " + com.eunho.tagohub.data.Suggest.TIP) }
+                    else near?.let { b -> item { Text("${b.name}에서 가까운 순", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
                     items(r.value) { p ->
                         PlanResultRow(
-                            if (p.stopId != null) Icons.Filled.DirectionsBus else Icons.Filled.Place, p.name, p.sub,
+                            if (p.stopId != null) Icons.Filled.DirectionsBus else Icons.Filled.Place, p.name,
+                            // 거리를 앞에: 이름이 같은 다른 도시의 곳을 고르지 않게
+                            listOfNotNull(near?.let { b -> com.eunho.tagohub.core.Geo.meters(b.lat, b.lng, p.lat, p.lng).toInt().let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" } }, p.sub).joinToString(" · "),
                             onSetOrigin = if (saving == null && field != PlanField.Via) ({ t.pickAs(p, PlanField.Origin) }) else null,
                             onSetDest = if (saving == null && field != PlanField.Via) ({ t.pickAs(p, PlanField.Dest) }) else null,
                         ) { t.pick(p) }
