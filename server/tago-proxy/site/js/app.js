@@ -298,7 +298,9 @@ export function stopsMap(host, focus) {
           live: { key: k.key, routeId: k.routeId, city: k.city, no: k.no } }));
         // 초정밀 버스가 없는 지역(서울 빼고), 줌 15부터: 화면 안 정류장에 서는 노선마다 버스 위치 (가운데 정류장 노선부터 VIEW_ROUTES 개).
         // 노선마다 답이 오는 대로 그림. 그 사이 지난번에 그린 이 화면 안 버스는 그 노선 답이 올 때까지 그대로 둠 (옮길 때마다 비었다 다시 뜨지 않게)
-        if (z >= VIEW_BUS_ZOOM && !klidCovers(b) && !inSeoulView(b)) {
+        const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, far = (s) => Math.hypot(s.lat - cla, s.lng - clo);
+        const mid = stops.reduce((m, s) => (s.city && s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e && (!m || far(s) < far(m)) ? s : m), null);
+        if (z >= VIEW_BUS_ZOOM && !klidCovers(b, mid?.city) && !inSeoulView(b)) {
           const inView = (d) => d.lat >= b.s && d.lat <= b.n && d.lng >= b.w && d.lng <= b.e;
           const byRoute = new Map();
           for (const d of busDots) if (d.id.startsWith("vb:") && inView(d)) { if (!byRoute.has(d.go.id)) byRoute.set(d.go.id, []); byRoute.get(d.go.id).push(d); }
