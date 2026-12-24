@@ -186,6 +186,9 @@ test("노트북 중계: 공공데이터포털이 늦으면 하나 더 물어 먼
   assert.equal(flaky(200, Buffer.from(BAD)), true);
   assert.equal(flaky(200, Buffer.from('{"response":{"header":{"resultCode":"00"}}}')), false);
   assert.equal(flaky(502, Buffer.from("x")), true);
+  assert.equal(flaky(200, Buffer.from('{"response":{"header":{"resultCode":99,"resultMsg":"가용한 세션이 존재하지 않습니다. (30/30)"}}}')), true);
+  assert.equal(flaky(200, Buffer.from("<header><resultCode>99</resultCode>")), true);
+  assert.equal(flaky(200, Buffer.from("<header><resultCode>00</resultCode>")), false);
 
   // 첫 요청은 늦게 HTTP_ERROR, 둘째는 빨리 정상 → 둘째 답
   let seen = [];
@@ -471,4 +474,15 @@ test("초당 한도 답인지", () => {
   assert.equal(limited(200, Buffer.from("<returnReasonCode>23</returnReasonCode>")), true);
   assert.equal(limited(429, Buffer.from("")), true);
   assert.equal(limited(200, Buffer.from("<resultCode>00</resultCode>")), false);
+});
+
+test("버스 위치 겹쳐 묻기도 간격을 지킴", async () => {
+  const sent = [], u = "https://apis.data.go.kr/1613000/BusLcInfoInqireService/x?routeId=";
+  const slow = slowUpstream([[400, "늦음"]], []);
+  const fetcher = (t, i) => { sent.push(Date.now()); return slow(t, i); };
+  const req = (id) => ({ method: "GET", url: "/f?u=" + encodeURIComponent(u + id), headers: { "x-relay-key": KEY } });
+  const rs = await Promise.all(["1", "2", "3"].map((id) => handle(req(id), KEY, fetcher, { hedgeMs: 50, tries: 2, totalMs: 5000 })));
+  assert.deepEqual(rs.map((r) => r.status), [200, 200, 200]);
+  assert.ok(sent.length > 3);
+  for (let i = 1; i < sent.length; i++) assert.ok(sent[i] - sent[i - 1] >= 270, `${sent[i] - sent[i - 1]}ms`);
 });

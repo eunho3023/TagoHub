@@ -44,7 +44,8 @@ export const HEDGE_MS = 1200, HEDGE_TRIES = 3;
 // 도착 정보는 첫 요청 셋 중 둘이 매달려 늘 1.2초를 기다렸다 다시 물었음 (되는 답은 가운데 값 0.33초). 화면에서 바로 기다리는 자료라 더 일찍 (2026-12-23)
 export const HEDGE_ARVL_MS = 600;
 const hedgeFor = (u) => (/\/ArvlInfoInqireService\//.test(u) ? HEDGE_ARVL_MS : HEDGE_MS);
-const FLAKY = /HTTP_ERROR|SERVICETIMEOUT_ERROR|SERVICE_TIMEOUT/;
+// resultCode 99: 국토부 서버가 붐벼 "가용한 세션이 존재하지 않습니다. (30/30)" (2026-12-24 아침, 바로 다시 물으면 받아짐)
+const FLAKY = /HTTP_ERROR|SERVICETIMEOUT_ERROR|SERVICE_TIMEOUT|resultCode(?:>|"\s*:\s*"?)99\b/;
 const BEAT_MS = 5 * 60 * 1000;
 // 터널 스스로 확인: 1분마다 바깥 주소로 /health 를 물어 2번 잇달아 안 되면 cloudflared 를 다시 띄움 (새 주소로 다시 알림).
 // 2026-11-22 12:3x UTC 에 중계는 살아 있는데 터널만 530(연결 끊김)을 내서, 그동안 타볼까가 느린 바로 묻기로 갔음
@@ -330,9 +331,10 @@ export function pack(acceptEncoding, out) {
  * 두세 사람이 같이 보면 넘으므로, 모든 요청이 지나는 여기서 [gapMs] 마다 하나씩만 보냄.
  * - 같은 주소를 묻는 중이면 그 답을 같이 씀
  * - 줄이 [maxWaitMs] 보다 길면 기다리지 않고 busy (타볼까가 13초에 끊기 전에 답하게)
+ * - 답이 늦어 겹쳐 묻는 것도 줄을 섬: [hedgeMs] 뒤 한 번만 (예전처럼 1.2초마다 바로 보내면 노선 하나에 2~3번씩 나가 한도를 넘겼음)
  * - 429 를 받으면 1초 쉬고 한 번 더. 또 429 면 처음 거절된 때부터 [blockMs] 동안 묻지 않고 busy
  */
-export const PACE = { path: /\/BusLcInfoInqireService\//, gapMs: 300, maxWaitMs: 6000, retryMs: 1000, blockMs: 60000 };
+export const PACE = { path: /\/BusLcInfoInqireService\//, gapMs: 300, maxWaitMs: 6000, retryMs: 1000, blockMs: 60000, hedgeMs: 3000, tries: 2 };
 const BUSY = { status: 429, type: "text/plain", body: Buffer.from("relay busy"), tries: 0 };
 const PER_SECOND = /REQUESTS_PER_SECOND|<returnReasonCode>\s*23\s*</;
 export const limited = (status, body) => status === 429 || PER_SECOND.test(Buffer.from(body).subarray(0, 3000).toString("latin1"));
@@ -348,14 +350,12 @@ export function pacer({ gapMs, maxWaitMs, retryMs, blockMs } = PACE, { now = Dat
     return now() >= blockedUntil;
   };
   const run = async (ask) => {
-    // 답이 늦어 겹쳐 묻는 것도 한 몫으로 셈
-    const extra = () => { nextAt = Math.max(now(), nextAt) + gapMs; };
     if (!await turn()) return BUSY;
-    let r = await ask(extra);
+    let r = await ask(turn);
     if (!limited(r.status, r.body)) return r;
     const from = now();
     if (!await turn(retryMs)) return BUSY;
-    r = await ask(extra);
+    r = await ask(turn);
     if (!limited(r.status, r.body)) return r;
     if (now() >= blockedUntil) { blockedUntil = from + blockMs; log(`버스 위치 초당 한도: ${Math.round((blockedUntil - now()) / 1000)}초 쉼`); }
     return BUSY;
@@ -405,9 +405,13 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
   try {
     const headers = { Accept: req.headers.accept || "*/*", "User-Agent": req.headers["user-agent"] || "TagoHub-relay" };
     const r = !PACE.path.test(new URL(target).pathname) ? await askUpstream(target, headers, fetcher, hedge)
-      : await positions(target, (extra) => {
+      : await positions(target, (turn) => {
         let n = 0;
-        return askUpstream(target, headers, (u, i) => { if (n++) extra(); return fetcher(u, i); }, hedge);
+        const paced = async (u, i) => {
+          if (n++ && !await turn()) throw new Error("줄이 길어 겹쳐 묻지 않음");
+          return fetcher(u, i);
+        };
+        return askUpstream(target, headers, paced, { hedgeMs: PACE.hedgeMs, tries: PACE.tries, ...hedge });
       });
     log(`${new URL(target).pathname.split("/").slice(0, 3).join("/")} ${r.status}${flaky(r.status, r.body) ? " 탈남" : ""} ${Date.now() - t0}ms ${r.tries}번`);
     return { status: r.status, headers: { "Content-Type": r.type || "application/octet-stream", "X-Relay-Upstream": String(r.status), "X-Relay-Tries": String(r.tries) }, body: r.body };
