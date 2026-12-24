@@ -509,6 +509,15 @@ test("막차가 떠난 뒤 달려오는 버스는 위치로 (진안67 13:40 하�
   assert.equal((await lateRuns(stop, sums, [], at(4))).length, 0);   // 이미 지나감
   assert.equal((await lateRuns(stop, sums, [], { ...at(1), nowMin: 13 * 60 })).length, 0);   // 아직 출발 전
   assert.equal((await lateRuns(stop, sums, [{ routeId: "TSB313000067" }], at(1))).length, 0);   // 도착 정보가 있음
+  // 운행 시간 안인데 도착 정보가 늘 비는 지역(홍성·보령): 위치로 채움. 도착을 빠짐없이 주는 지역(경기 등)은 묻지 않음
+  const day = [{ id: "TSB313000099", no: "120", first: "06:00", last: "20:00" }], parts = [];
+  assert.equal((await lateRuns(stop, day, [], { ...at(1), onPart: (l) => parts.push(l.length) }))[0].prevStops, 2);
+  assert.deepEqual(parts, [1]);
+  assert.equal((await lateRuns(stop, [{ ...day[0], id: "GGB200000001" }], [], at(1))).length, 0);
+  // 버스가 없던 노선은 잠깐 쉬었다가
+  let asked = 0; const none = { ...at(1), pos: async () => { asked++; return { state: "ok", buses: [] }; } };
+  await lateRuns(stop, [{ ...day[0], id: "TSB313000098" }], [], none); await lateRuns(stop, [{ ...day[0], id: "TSB313000098" }], [], none);
+  assert.equal(asked, 1);
 });
 
 test("갈래 노선 버스가 지금 길 위에 있을 수 있는지 (전주 3-2 하루 1번 06:07 갈래에 밤 버스가 붙어 왔음, 앱 TagoTime.mayRun 과 같음)", () => {

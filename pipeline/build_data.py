@@ -696,18 +696,34 @@ def static_city_info(db, prefix, path, city=None):
     import csv
     try:
         with open(path, encoding="utf-8") as f:
-            by_no = {r["노선번호"].strip(): (r["평일첫차"].strip(), r["평일막차"].strip()) for r in csv.DictReader(f) if r.get("평일첫차")}
+            by_no = {r["노선번호"].strip(): (r["평일첫차"].strip(), r["평일막차"].strip(), to_int(r.get("배차")) or None) for r in csv.DictReader(f) if r.get("평일첫차")}
     except OSError:
         return {}
     q, args = "SELECT id, no FROM routes WHERE id LIKE ?", [prefix + "%"]
     if city:
         q, args = q + " AND city = ?", args + [city]
-    return {rid: (*by_no[no], None) for rid, no in db.execute(q, args) if no in by_no}
+    return {rid: by_no[no] for rid, no in db.execute(q, args) if no in by_no}
+
+
+def clean_times(db):
+    """TAGO 가 잘못 준 첫차·막차·배차를 비움 (2026-12-24 전국 점검). 비운 자리는 뒤이어 fill_city_times 가 지자체 시간표로 채움. {무엇: 고친 수}
+    - 첫차·막차가 둘 다 00:00 (원주 51개): 모른다는 뜻인데 화면에는 늘 "운행 종료"로 보였음
+    - 익산: 막차 칸에 회차지 첫차가 들어 있음 (4번 10:04 / 07:40, 편도 노선은 00:00). 막차는 모두 비우고, 시 누리집 시간표에 있는 노선은 첫차·배차도 그것으로
+    - 첫차보다 이른 막차 (정읍 232번 14:55 / 14:05, 심야 노선의 새벽 막차는 뺌): 서로 바뀐 것
+    - 배차가 음수이거나 하루보다 긴 것 (춘천 -1265분)"""
+    n = {"00:00": db.execute("UPDATE route_info SET first = NULL, last = NULL WHERE first = '00:00' AND last = '00:00'").rowcount}
+    iksan = [(r,) for r in static_city_info(db, "ISB", STATIC_TIMES / "iksan.csv", "35030")]
+    db.executemany("UPDATE route_info SET first = NULL, interval = NULL, int_sat = NULL, int_sun = NULL WHERE id = ?", iksan)
+    n["익산 막차"] = db.execute("UPDATE route_info SET last = NULL WHERE last IS NOT NULL AND id IN (SELECT id FROM routes WHERE city = '35030' AND id LIKE 'ISB%')").rowcount
+    n["뒤바뀜"] = db.execute("UPDATE route_info SET first = last, last = first WHERE last < first AND last > '04:30'").rowcount
+    n["배차"] = sum(db.execute(f"UPDATE route_info SET {c} = NULL WHERE {c} < 0 OR {c} > 1440").rowcount for c in ("interval", "int_sat", "int_sun"))
+    return n
 
 
 def fill_city_times(db_path):
     """안동·거제·나주 시청, 담양·화순 군 버스정보 자료와 옮겨 둔 경산·창녕·영양·사천·청송·곡성·무안·원주·영암·함평·제주·밀양·울산 시간표로 비어 있는 첫차·막차·배차를 채움. {도시: 채운 수}"""
     db = sqlite3.connect(db_path)
+    print("잘못 온 첫차·막차·배차 정리: " + ", ".join(f"{k} {v}개" for k, v in clean_times(db).items()), flush=True)
     geoje_ids = [rid[3:] for (rid,) in db.execute("SELECT r.id FROM routes r LEFT JOIN route_info i ON i.id = r.id WHERE r.id LIKE 'GJB%' AND r.city = '38090' "
                                                      "AND (i.id IS NULL OR (i.first IS NULL AND i.last IS NULL))")]
     got = {
@@ -731,6 +747,8 @@ def fill_city_times(db_path):
         # 원주시 교통정보센터 시간표(평일), 영암군 누리집 농어촌버스 운행계통, 함평군 버스정보 500번,
         # 제주 버스정보 누리집 노선별 시간표 (static_times/README.md)
         "원주": fill_route_info(db, static_city_info(db, "WJB", STATIC_TIMES / "wonju.csv", "32020")),
+        # 익산시 누리집 시내버스 노선 및 시간표 (2026-11-01 판). TAGO 막차 칸이 틀려 clean_times 가 비운 자리에
+        "익산": fill_route_info(db, static_city_info(db, "ISB", STATIC_TIMES / "iksan.csv", "35030")),
         "영암": fill_route_info(db, static_city_info(db, "MPB", STATIC_TIMES / "yeongam.csv", "36410")),
         "함평": fill_route_info(db, static_city_info(db, "HPB", STATIC_TIMES / "hampyeong.csv", "36430")),
         "제주": fill_route_info(db, static_city_info(db, "JEB", STATIC_TIMES / "jeju.csv", "39")),
@@ -1731,6 +1749,72 @@ def write_incheon_bis_stops(db, bis, known):
     return n
 
 
+def smooth_stops(stops):
+    """같은 순번에 두 정류장이 온 노선: 앞뒤와 가장 짧게 이어지는 쪽 하나씩만. (청양 17개 노선: 정류장 번호 하나를 두 정류장이 함께 써서
+    TAGO 가 900하 1번째로 '(구)대천역'과 20km 떨어진 '추광마을회관'을 다 줌, 2026-12-24). 겹친 것이 없으면 그대로"""
+    import stop_spots
+    by = {}
+    for s in stops:
+        by.setdefault(to_int(s.get("nodeord")) or 0, []).append(s)
+    if len(by) == len(stops):
+        return stops
+    def gap(a, b):
+        p = [to_float(x.get(k)) for x in (a, b) for k in ("gpslati", "gpslong")]
+        return stop_spots.meters(*p) if all(p) else 0
+    path = None   # [(거리 합, 고른 정류장들)] 지금 순번의 후보마다
+    for o in sorted(by):
+        path = [min(((d + gap(way[-1], s), way + [s]) for d, way in path), key=lambda x: x[0]) for s in by[o]] if path else [(0, [s]) for s in by[o]]
+    return min(path, key=lambda x: x[0])[1]
+
+
+SHARED_ID_M = 300      # 정류장 표의 자리와 이만큼 넘게 다르면 다른 정류장
+STRAY_M = 25000        # 앞뒤 정류장 모두와 이만큼 넘게 떨어져 혼자 튀는 정류장은 번호가 잘못 이어진 것
+
+
+def settle_shared_ids(db, tago):
+    """정류장 번호의 뜻이 바뀌었거나(정류장 표는 옛 자료) 두 정류장이 함께 쓰는 곳(청양)을 바로잡음 → (자리 고친 정류장, 이름·자리를 따로 적은 순서 줄, 뺀 줄).
+    정류장 표에는 가장 많은 노선이 쓰는 뜻을, 다른 뜻으로 쓰는 노선 줄에는 그 이름·자리를 따로 적음 (앱·웹은 줄에 적힌 것을 먼저 씀)"""
+    import stop_spots
+    routes, mean = {}, {}
+    for c in tago.values():
+        for rid, r in c["routes"].items():
+            seq = smooth_stops(sorted(r["stops"], key=lambda s: to_int(s.get("nodeord")) or 0))
+            routes[rid] = seq
+            for s in seq:
+                la, ln, sid = to_float(s.get("gpslati")), to_float(s.get("gpslong")), str(s.get("nodeid", "")).strip()
+                if sid and la and ln:
+                    k = (str(s.get("nodenm", "") or "").strip(), round(la, 6), round(ln, 6))
+                    m = mean.setdefault(sid, {})
+                    m[k] = m.get(k, 0) + 1
+    main = {sid: max(sorted(m), key=lambda k: m[k]) for sid, m in mean.items()}
+    have = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, lat, lng FROM stops")}
+    moved = [(nm or None, la, ln, sid) for sid, (nm, la, ln) in main.items() if sid in have and stop_spots.meters(*have[sid], la, ln) > SHARED_ID_M]
+    db.executemany("UPDATE stops SET name = COALESCE(?, name), lat = ?, lng = ? WHERE id = ?", moved)
+    own = 0
+    for rid, seq in routes.items():
+        for s in seq:
+            sid, la, ln = str(s.get("nodeid", "")).strip(), to_float(s.get("gpslati")), to_float(s.get("gpslong"))
+            if sid in have and la and ln:
+                far = stop_spots.meters(*main[sid][1:], la, ln) > SHARED_ID_M
+                if far:
+                    own += db.execute("UPDATE route_stops SET name = ?, lat = ?, lng = ? WHERE route_id = ? AND seq = ? AND stop_id = ?",
+                                      (str(s.get("nodenm", "") or "").strip(), round(la, 6), round(ln, 6), rid, to_int(s.get("nodeord")) or 0, sid)).rowcount
+    # 혼자 멀리 튀는 정류장 (충주 246번 수안보 다음에 41km 떨어진 '상평2리')
+    stray, prev = [], []
+    for rid, seq, la, ln in db.execute("SELECT rs.route_id, rs.seq, COALESCE(rs.lat, s.lat), COALESCE(rs.lng, s.lng) FROM route_stops rs LEFT JOIN stops s ON s.id = rs.stop_id ORDER BY 1, 2").fetchall():
+        if la is None:
+            continue
+        prev = [p for p in prev if p[0] == rid][-2:] + [(rid, seq, la, ln)]
+        if len(prev) == 3:
+            a, b, c = (p[2:] for p in prev)
+            near = min(stop_spots.meters(*a, *b), stop_spots.meters(*b, *c))
+            if near > STRAY_M and 300 < stop_spots.meters(*a, *c) < near * 0.35:
+                stray.append((rid, prev[1][1]))
+    db.executemany("DELETE FROM route_stops WHERE route_id = ? AND seq = ?", stray)
+    print(f"정류장 번호 바로잡기: 자리 고친 정류장 {len(moved)}곳, 노선 줄에 따로 적음 {own}줄, 혼자 튀어 뺀 줄 {len(stray)}", flush=True)
+    return len(moved), own, len(stray)
+
+
 def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=None, complete=False, served_api=None, tago_cities=(),
              gbis_stops=None, jeju=None, tsb_info=None, unserved_check=None, incheon_info=None, prev_db=None, incheon_bis=None,
              seoul=None, gbis_complete=False):
@@ -1854,6 +1938,7 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
     db.executemany("UPDATE stops SET name = ? WHERE id = ? AND name <> ?", [(nm, sid, nm) for sid, nm in renames.items()])
     if renames:
         print(f"정류장 이름 최신화: 노선 자료에 있는 {len(renames)}곳의 이름을 지금 이름으로", flush=True)
+    settle_shared_ids(db, tago)
     t_counts, t_trusted = unserved_check or ({}, set())
     prune_unserved(db, complete, api_served, api_ok, t_counts, t_trusted)
     drop_empty_routes(db, complete)

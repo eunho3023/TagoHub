@@ -2224,7 +2224,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 com.eunho.tagohub.core.AppState.awaitMapVisible()
                 val rows = (d.rows.value as? Load.Ok)?.value.orEmpty()
-                if (rows.none { !it.ended }) {
+                // 첫차·막차가 같은(하루 한 번) 노선만 서는 정류장은 모든 줄이 "운행 종료"라도 버스가 달려오는 중일 수 있음 (보령·홍성, 2026-12-24)
+                val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+                if (rows.none { !it.ended || com.eunho.tagohub.ui.bus.runsNow(it.firstTime, it.lastTime, nowMin, LATE_TRIP_MIN, com.eunho.tagohub.ui.bus.variantGraceMin(it.routeId)) }) {
                     delay(1_000)
                     continue
                 }
@@ -4435,6 +4437,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val PLANNED_REFRESH_MS = 15_000L
         /** 지도 버스 위치를 다시 받는 간격 (노선 버스·정류장 노선 버스·지도 범위 버스 모두). 그 사이는 늦은 만큼 앞으로 움직여 그림 */
         const val MAP_BUS_REFRESH_MS = 5_000L
+        /** 막차가 기점을 떠난 뒤 버스 위치를 물어볼지 먼저 거를 때의 한 바퀴 시간(분). 노선 정류장을 받으면 실제 길이로 다시 봄 */
+        const val LATE_TRIP_MIN = 180
         const val KLID_BUS_REFRESH_MS = MAP_BUS_REFRESH_MS
         /** 지도 범위 버스(초정밀 버스): 이보다 오래전에 보낸 위치는 지금 안 다니는 차의 마지막 위치라 안 그림 (2026-11-24 울산 2,675대 중 1분 안 321대, 하루 넘은 1,554대) */
         const val KLID_FRESH_MS = 3 * 60_000L
