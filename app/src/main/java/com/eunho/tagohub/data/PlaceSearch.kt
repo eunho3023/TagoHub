@@ -94,6 +94,7 @@ object GeoLookup {
     suspend fun category(code: String, lat: Double, lng: Double, rough: Boolean): List<Place2> = when (code) {
         "OL7" -> (if (AdTerms.GAS_STATIONS && PublicGeo.on()) (if (rough) PublicGeo.gasRough(lat, lng) else PublicGeo.gas(lat, lng)) else null).orEmpty()
         "PK6" -> if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
+        "TOILET" -> Amenity.toilets(lat, lng)
         in PublicGeo.STORE_CODES -> (if (PublicGeo.on()) (if (rough) PublicGeo.storesRough(code, lat, lng) else PublicGeo.stores(code, lat, lng)) else null).orEmpty()
         else -> emptyList()
     }

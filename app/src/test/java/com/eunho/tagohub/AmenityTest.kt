@@ -22,6 +22,9 @@ class AmenityTest {
         assertEquals("amenity_toilet:187_634:0", f.id)
         assertEquals("amenity_toilet", f.layer)
         assertTrue(Amenity.parseTile("amenity_toilet", "x", "oops").isEmpty())
-        assertTrue("amenity_toilet" in Amenity.LAYERS)
+        // 화장실은 레이어가 아니라 고른 곳 카드에 (2026-12-24)
+        assertTrue("amenity_toilet" !in Amenity.LAYERS && "amenity_toilet" in Amenity.CARD)
+        val near = Amenity.nearOf(listOf("amenity_toilet" to list[0], "parking" to list[0].copy(id = "p", name = "주차장")), 37.5338, 126.9731)
+        assertEquals(listOf("amenity_toilet", "parking"), near.map { it.layer })
     }
 }

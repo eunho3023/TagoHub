@@ -42,7 +42,7 @@ test("축소한 지도에서 역 아이콘을 누르면 멀어도 가장 가까�
   const at = (kind, name, m) => ({ kind, name, lat: 36 + m / 110540, lng: 127, lines: [] });
   const list = [at("drowsy", "가", 500), at("drowsy", "나", 600), at("repair", "다", 300), at("transfer", "라", 150), at("transfer", "마", 400)];
   assert.deepEqual(nearOf(list, 36, 127).map((x) => x.name), ["라"]);
-  assert.deepEqual([...CARD_ONLY].sort(), ["drowsy", "mobility", "repair", "transfer", "wheel"], "주소 카드에 띄우는 것은 레이어에서 뺌");
+  assert.deepEqual([...CARD_ONLY].sort(), ["drowsy", "ibk", "mobility", "repair", "toilet", "transfer", "wheel"], "주소 카드에 띄우는 것은 레이어에서 뺌");
   assert.deepEqual(stationsAt([at("", "강남", 400), at("", "역삼", 500)], 36, 127, "", { slack: 700 }).map((v) => v.x.name), ["강남"]);
   assert.equal(stationsAt([at("", "강남", 400)], 36, 127, "").length, 0);
   assert.equal(tapSlack(null), 0); assert.equal(tapSlack(30), 660); assert.equal(tapSlack(9999), 3000);

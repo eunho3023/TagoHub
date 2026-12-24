@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocalPharmacy
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
+import androidx.compose.material.icons.filled.Wc
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +66,8 @@ private val MAP_CHIPS = listOf(
     MapChip("주차장", "PK6", Icons.Filled.LocalParking, "P"),
     MapChip("약국", "PM9", Icons.Filled.LocalPharmacy, "약"),
     MapChip("병원", "HP8", Icons.Filled.LocalHospital, "병"),
+    // 레이어에서 옮김 (웹 chips.js 처럼, 2026-12-24 사용자)
+    MapChip("화장실", "TOILET", Icons.Filled.Wc, "화"),
 ).filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.code) }
 
 private fun chipOf(code: String?) = MAP_CHIPS.firstOrNull { it.code == code }

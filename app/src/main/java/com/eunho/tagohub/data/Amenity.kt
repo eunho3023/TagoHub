@@ -38,13 +38,14 @@ object Amenity {
      * 지도 층에서 빼고 지도에서 고른 곳 카드에만 보이는 종류 (2026-12-20 사용자 "휠체어나 정비소도 주소에 보여주고 레이어 지워줘", 웹 amenity.js CARD_KINDS 와 같음).
      * 예전에 켜 둔 저장값도 LAYERS 에 없어서 그려지지 않음
      */
-    val CARD = setOf("amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer")
+    // 화장실·기업은행도 (2026-12-24 사용자). 주차장은 [cardNear] 가 Parking 자료로 함께
+    val CARD = setOf("amenity_toilet", "amenity_ibk", "amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer")
     /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터도 (2026-12-23 사용자) */
     val CARD_ONLY = CARD
-    val CARD_NAMES = mapOf("amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비",
+    val CARD_NAMES = mapOf(Parking.LAYER to "주차장", "amenity_toilet" to "화장실", "amenity_ibk" to "은행", "amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비",
         "amenity_drowsy" to "졸음쉼터", "amenity_mobility" to "교통약자 이동지원센터", "amenity_transfer" to "환승센터")
     /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자, 웹 amenity.js CARD_FAR) */
-    val CARD_FAR = mapOf("amenity_drowsy" to 250, "amenity_mobility" to 100, "amenity_transfer" to 200)
+    val CARD_FAR = mapOf(Parking.LAYER to 80, "amenity_toilet" to 100, "amenity_drowsy" to 250, "amenity_mobility" to 100, "amenity_transfer" to 200)
     const val CARD_NEAR_M = 60
     const val CARD_PER_KIND = 3
     val LAYERS: Set<String> get() = KINDS.keys - CARD_ONLY
@@ -74,7 +75,9 @@ object Amenity {
     suspend fun cardNear(lat: Double, lng: Double): List<Near> = coroutineScope {
         val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max()) / 110540.0
         val got = CARD.map { layer -> async { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3).map { layer to it } } }.awaitAll().flatten()
-        nearOf(got, lat, lng)
+        val lots = runCatching { Parking.features(lat - d, lng - d * 1.3, lat + d, lng + d * 1.3) }.getOrDefault(emptyList())
+            .map { Parking.LAYER to Place(it.id, it.title, it.lat, it.lng, listOf(it.details)) }
+        nearOf(got + lots, lat, lng)
     }
 
     /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
@@ -119,6 +122,16 @@ object Amenity {
         runCatching {
             client.newCall(Request.Builder().url("$base/$path").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
         }.getOrNull()
+    }
+
+    /** 둘레 1.5km 공중화장실 (지도 위 「화장실」 단추, 웹 chips.js pl:toilet), 가까운 순 */
+    suspend fun toilets(lat: Double, lng: Double): List<Place2> {
+        val d = 1500 / 110540.0
+        val cos = kotlin.math.cos(Math.toRadians(lat))
+        return places("amenity_toilet", lat - d, lng - d / cos, lat + d, lng + d / cos).map { p ->
+            Place2(p.name, null, p.lat, p.lng, category = p.lines.joinToString(" · ").ifBlank { null },
+                distance = hypot((p.lat - lat) * 110540, (p.lng - lng) * 111320 * cos).toInt())
+        }.filter { (it.distance ?: 0) <= 1500 }.sortedBy { it.distance }
     }
 
     /** 화면 범위의 한 종류 점 */

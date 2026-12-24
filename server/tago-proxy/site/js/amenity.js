@@ -1,5 +1,6 @@
 // 편의시설 점 (공공데이터포털 표준데이터: 공중화장실·전동휠체어 급속충전기·졸음쉼터·교통약자 이동지원센터·환승센터·자동차 정비소·버스전용차로 시작점·일방통행 시작점·횡단보도).
 // 자료는 amenity/<종류>/<칸>.json (pipeline/build_amenities.mjs, 위도·경도 0.2도 칸, 적은 종류는 all.json 하나), 그리기는 topis.js 교통 층
+import { parkingIn, parkingLines } from "./parking.js";
 /** 종류마다 글자·색·보이기 시작하는 확대 */
 export const PLACE_KINDS = {
   toilet: { label: "화", color: "#00838f", zoom: 16 },
@@ -21,12 +22,13 @@ export const PLACE_NAMES = { toilet: "공중화장실", wheel: "전동휠체어 
  * 지도 레이어 대신 지도에서 고른 곳 카드에만 보이는 종류 (2026-12-20 사용자 "휠체어나 정비소도 주소에 보여주고 레이어 지워줘").
  * 카드에는 누른 자리에서 [CARD_NEAR_M] 안의 것을 가까운 순으로 종류마다 [CARD_PER_KIND] 곳까지
  */
-export const CARD_KINDS = ["wheel", "repair", "drowsy", "mobility", "transfer"];
+// 화장실·기업은행도 (2026-12-24 사용자 "화장실 주차장 이런거 지워주고 눌렀을 때 나오게"). 주차장은 parking.js 자료로 함께
+export const CARD_KINDS = ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk"];
 export const CARD_NEAR_M = 60, CARD_PER_KIND = 3;
 /** 카드에 쓰는 짧은 이름 */
-export const CARD_NAMES = { wheel: "전동휠체어 충전", repair: "자동차 정비", drowsy: "졸음쉼터", mobility: "교통약자 이동지원센터", transfer: "환승센터" };
+export const CARD_NAMES = { park: "주차장", toilet: "화장실", ibk: "은행", wheel: "전동휠체어 충전", repair: "자동차 정비", drowsy: "졸음쉼터", mobility: "교통약자 이동지원센터", transfer: "환승센터" };
 /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자 "졸음쉼터, 교통약자 이동지원센터, 환승센터도 주소에") */
-export const CARD_FAR = { drowsy: 250, mobility: 100, transfer: 200 };
+export const CARD_FAR = { park: 80, toilet: 100, drowsy: 250, mobility: 100, transfer: 200 };
 /** 지도 층에서 뺀 종류 (주소 카드에만 보임) */
 export const CARD_ONLY = CARD_KINDS;
 /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
@@ -86,11 +88,12 @@ export function nearOf(list, lat, lng, maxM = CARD_NEAR_M, per = CARD_PER_KIND) 
     .filter((v) => (count[v.x.kind] = (count[v.x.kind] || 0) + 1) <= per)
     .map(({ x, m }) => ({ kind: x.kind, name: x.name, lines: x.lines, m }));
 }
-/** 지도에서 고른 곳 둘레의 카드 종류(전동휠체어 충전기·정비소) */
+/** 지도에서 고른 곳 둘레의 카드 종류 (화장실·주차장·졸음쉼터·전동휠체어 충전기·정비소 등) */
 export async function cardPlacesNear(lat, lng) {
   const d = Math.max(CARD_NEAR_M, ...Object.values(CARD_FAR)) / 110540, b = { s: lat - d, n: lat + d, w: lng - d * 1.3, e: lng + d * 1.3 };
   const lists = await Promise.all(CARD_KINDS.map((k) => placesIn(k, b).catch(() => [])));
-  return nearOf(lists.flat(), lat, lng);
+  const parks = (await parkingIn(b).catch(() => [])).map((x) => ({ kind: "park", name: x.name, lat: x.lat, lng: x.lng, lines: [parkingLines(x).join(" · ")] }));
+  return nearOf([...lists.flat(), ...parks], lat, lng);
 }
 /**
  * 지도에서 고른 곳이 휴게소면 그 휴게소 (없으면 null). 2026-12-22 사용자 "주소 누를 때 휴게소 주소 뜨면 나오게".

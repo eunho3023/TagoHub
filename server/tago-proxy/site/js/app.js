@@ -578,6 +578,11 @@ MapView.onContext((ll) => {
       place.address = here.address;
       if (here.building) place.name = here.building; else if (!named) place.name = here.address;
     }
+    // 주소뿐인 자리가 졸음쉼터면 쉼터 이름을 제목으로 (2026-12-24 사용자 "졸음쉼터인데 주소만 나와")
+    // 브이월드는 건물이 없는 자리면 지번 주소를 이름으로도 줌
+    const stopBy = !lots && !rest ? near.find((x) => x.kind === "drowsy" && x.m <= 150) : null;
+    const nap = stopBy && (!named || [place.address, lot, stopBy.name].includes(place.name)) ? stopBy : null;
+    if (nap) place.name = nap.name;
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
     // 도로명 · (지번) · (우) 를 한 줄로 (예전엔 도로명 줄과 지번 줄이 따로, 2026-12-20 사용자)
     const line = lots ? "" : addrLine(place.name, place.address, lot, zip);
@@ -594,7 +599,7 @@ MapView.onContext((ll) => {
     // 휠체어 충전기는 자리 설명(예: 1층 현관 · 동시 2대), 정비소는 전화. 15m 넘으면 거리
     // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
     const desc = (x) => String((x.kind === "repair" ? x.lines[1] : x.lines[0]) || "").split(" · ").filter((s) => s && s !== x.name).join(" · ");
-    const nearHtml = near.map((x) => `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}</small>`).join("");
+    const nearHtml = near.map((x) => x === nap && !desc(x) ? "" : `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}</small>`).join("");
     pickCard.innerHTML = `<div class="pickbody"><b>${esc(road || place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}${lotHtml}${stHtml}` +
       (rest ? `<div class="restin">${restHtml}</div>` : "") + nearHtml + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
