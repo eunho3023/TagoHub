@@ -63,6 +63,25 @@ class MapEditsTest {
         assertEquals(m / 300.0 + 0.3, RouteTravel.timetableFn(stops2)(1, 2), 1e-9)
     }
 
+    /** 세종 예상 시간표만 세종 어림 (웹 test/crowd.test.js 와 같은 숫자) */
+    @Test fun timetableTravelSejong() {
+        val stops = listOf(
+            RouteStop("S1", "S1", null, 1, null, 36.5, 127.25),
+            RouteStop("S2", "S2", null, 2, null, 36.505, 127.25),
+            RouteStop("S3", "S3", null, 3, null, 36.523, 127.25),
+            RouteStop("S4", "S4", null, 4, null, null, null),
+        )
+        val f = RouteTravel.timetableFn(stops, emptyMap(), "SJB293000024")
+        assertEquals(1.4362, f(1, 2), 1e-6)
+        assertEquals(0.668 * (18 + 160 + 1198 / 12.0) / 60, f(2, 3), 1e-6)
+        assertEquals(0.2004, f(3, 4), 1e-6)
+        assertEquals(f(1, 4), RouteTravel.timetableFn(stops, emptyMap(), "DJB30300128")(1, 4), 1e-9)
+        listOf("SJB293000345", "SJB293000315", "SJB293000347", "DJB30300063", "CJB270004900", null).forEach {
+            assertEquals((555 + 1998) / 300.0 + 0.9, RouteTravel.timetableFn(stops, emptyMap(), it)(1, 4), 1e-6)
+        }
+        assertEquals(1.5, RouteTravel.timetableFn(stops, mapOf("S1|S2" to 90.0), "SJB293000024")(1, 2), 1e-9)
+    }
+
     /** 서버가 실제 운행 기록으로 잰 정류장 사이 시간이 있으면 그 구간만 그것으로 (웹 busdata.js segMinutes 와 같음) */
     @Test fun timetableTravelUsesMeasuredSegments() {
         val stops = listOf(
