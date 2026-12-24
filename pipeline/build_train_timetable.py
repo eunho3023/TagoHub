@@ -3,6 +3,7 @@
 
   python pipeline/build_train_timetable.py            # app/src/main/assets/train_timetable.tsv 를 새로 씀
   python pipeline/build_train_timetable.py --out x.tsv
+  python pipeline/build_train_timetable.py --bydays   # 매주 쓰는 것: 시각은 그대로 두고, 요일마다 최근 두 번의 기록에 맞춰 다니는 날만 고침
   python pipeline/build_train_timetable.py --widen    # 시각은 그대로 두고 운행요일만 최근 기록에 맞춤 (plan_train_times 결과 유지)
 
 - 이 API 는 '지난 운행 실적'이라 어제까지만 있다. 최근 2주 안에서 평일(화~목)·토·일 하루씩 골라 받는다.
@@ -225,14 +226,93 @@ def widen(lines, days, tol=10):
     return out, changed, missing
 
 
+def by_weekday(lines, runs, tol=10):
+    """이미 있는 시간표 줄들의 운행요일을 요일마다 따로 맞춘다. runs: [(날짜, 행들)] 최근 2주 (요일마다 두 번).
+    수요일 하루를 평일로 쳤더니 금요일에만 다니는 열차 80편이 빠지고 금요일에 안 다니는 46편이 나왔음 (2026-12-24 전국 점검).
+    - 그 요일 두 번 모두 다녔는데 그 요일 줄이 없음 → 넣음. 정차역이 같고 [tol]분 안인 줄이 있으면 그 줄에 (계획 시각이 있는 줄 먼저),
+      없으면 기록 시각으로 새 줄 (늦은 날이 섞이지 않게 두 번 중 이른 시각)
+    - 두 번 모두 안 다녔는데 그 요일 줄이 있음 → 뺌. 한 번만 다닌 것(명절·임시)은 그대로
+    → (새 줄들, {요일: [넣은 수, 뺀 수]}, 새로 만든 줄 수)"""
+    rows = [l.split("\t") for l in lines]
+    ds = [days_of(f[2]) for f in rows]
+    by_no = defaultdict(list)
+    for i, f in enumerate(rows):
+        by_no[f[0].strip()].append(i)
+    seen = defaultdict(list)
+    for day, rs in runs:
+        if rs:
+            seen[WEEK[day.weekday()]].append(train_stops(rs, day))
+    count, new = {}, 0
+    for c in WEEK:
+        if len(seen[c]) < 2:
+            continue
+        a, b = seen[c][-2:]
+        count[c] = [0, 0]
+        for no, items in by_no.items():
+            if no not in a and no not in b:
+                for i in items:
+                    if c in ds[i]:
+                        ds[i].discard(c)
+                        count[c][1] += 1
+        for no in a.keys() & b.keys():
+            if any(c in ds[i] for i in by_no[no]):
+                continue
+            stops = b[no]
+            if [n for n, _ in a[no]] == [n for n, _ in stops]:
+                stops = [(n, min(m, k)) for (n, m), (_, k) in zip(stops, a[no])]
+            best = None
+            for i in by_no[no]:
+                at = [s.rsplit("@", 1) for s in rows[i][3].split(";")]
+                if [n for n, _ in at] != [n for n, _ in stops]:
+                    continue
+                d = max(abs(int(m) - k) for (_, m), (_, k) in zip(at, stops))
+                k = (len(rows[i]) < 5, d)
+                if d <= tol and (best is None or k < best[0]):
+                    best = (k, i)
+            if best:
+                ds[best[1]].add(c)
+            else:
+                kind = next((rows[i][1] for i in by_no[no] if rows[i][1]), "")
+                rows.append([no, kind, "", ";".join(f"{n}@{m}" for n, m in stops)])
+                ds.append({c})
+                by_no[no].append(len(rows) - 1)
+                new += 1
+            count[c][0] += 1
+    order = sorted(range(len(rows)), key=lambda i: (int(rows[i][0]) if rows[i][0].isdigit() else 10**9, rows[i][0], i))
+    out = []
+    for i in order:
+        if ds[i]:
+            f = rows[i]
+            out.append("\t".join(f[:2] + [remark_from_days(ds[i]) if ds[i] != days_of(f[2]) else f[2]] + f[3:]))
+    return out, count, new
+
+
+def write_lines(path, lines):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"{len(lines)}줄 ({len({l.split(chr(9))[0] for l in lines})}개 열차번호) → {path}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--widen", action="store_true", help="시각은 그대로, 운행요일만 최근 기록에 맞춤")
+    ap.add_argument("--bydays", action="store_true", help="시각은 그대로, 요일마다 최근 두 번의 기록에 맞춰 다니는 날만 고침")
     args = ap.parse_args(argv)
     key = read_key()
     if not key:
         raise SystemExit("TAGO_SERVICE_KEY 가 없습니다 (환경변수 또는 local.properties).")
+    if args.bydays:
+        today = dt.date.today()
+        runs = [(d, fetch_day(key, d)) for d in (today - dt.timedelta(days=n) for n in range(14, 0, -1))]
+        print("하루 열차 수:", ", ".join(f"{d:%m-%d}({WEEK[d.weekday()]}) {len({r['trn_no'] for r in rs})}" for d, rs in runs))
+        old = [l for l in open(args.out, encoding="utf-8").read().splitlines() if l.strip()]
+        lines, count, new = by_weekday(old, runs)
+        if not count:
+            raise SystemExit("요일마다 두 번씩 받은 기록이 없어 파일을 바꾸지 않았습니다.")
+        print("요일별 [넣음, 뺌]:", count, f"새 줄 {new}")
+        write_lines(args.out, lines)
+        return
     days = []
     for day, tag in pick_days(dt.date.today()):
         rows = fetch_day(key, day)
@@ -247,9 +327,7 @@ def main(argv=None):
         print(f"운행요일을 바꾸거나 지운 줄 {changed}/{len(old)} → {len(lines)}줄, 새로 더한 줄 {missing}")
     else:
         lines = build_lines(days)
-    with open(args.out, "w", encoding="utf-8", newline="\n") as f:
-        f.write("\n".join(lines) + "\n")
-    print(f"{len(lines)}줄 ({len({l.split(chr(9))[0] for l in lines})}개 열차번호) → {args.out}")
+    write_lines(args.out, lines)
 
 
 if __name__ == "__main__":

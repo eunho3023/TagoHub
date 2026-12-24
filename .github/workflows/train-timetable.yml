@@ -15,6 +15,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write   # PR 을 만들 수 없는 설정이면 이슈로 알림
 
 jobs:
   update:
@@ -30,10 +31,14 @@ jobs:
       - name: 만드는 프로그램 시험 (인터넷 없이)
         run: python pipeline/test_train_timetable.py
 
-      - name: 운행기록으로 시간표 만들기
+      # 계획 시각·종류는 그대로 두고 요일마다 다니는 날만 맞춤. 예전엔 통째로 다시 만들어 계획 시각과 종류가 사라진 시간표였음 (2026-12-24)
+      - name: 운행기록에 맞춰 다니는 요일 고치기 (새 열차는 종류·계획 시각을 채움)
         env:
           TAGO_SERVICE_KEY: ${{ secrets.TAGO_SERVICE_KEY }}
-        run: python pipeline/build_train_timetable.py
+        run: |
+          python pipeline/build_train_timetable.py --bydays
+          node pipeline/fill_train_kinds.mjs
+          node pipeline/plan_train_times.mjs --new || echo "::warning::새 열차의 계획 시각을 다 채우지 못함"
 
       # 항공 시간표도 같이 (한국공항공사 운항 스케줄 API, 공공데이터포털 15158949). 실패해도 열차 시간표는 올림
       - name: 항공 시간표 만들기
@@ -62,4 +67,6 @@ jobs:
           git push origin "$branch"
           gh pr create --base main --head "$branch" \
             --title "열차·항공 시간표 갱신 (자동)" \
-            --body "한국철도공사 여객열차 운행정보의 최근 평일·토·일 운행기록으로 \`train_timetable.tsv\` 를, 한국공항공사 운항 스케줄 API 로 \`air_schedule.tsv\` 를 다시 만들었습니다. 머지한 뒤 앱을 다시 설치하면 반영됩니다. (\`pipeline/build_train_timetable.py\`)"
+            --body "한국철도공사 여객열차 운행정보의 최근 2주 운행기록에 맞춰 \`train_timetable.tsv\` 의 운행요일을 고치고, 한국공항공사 운항 스케줄 API 로 \`air_schedule.tsv\` 를 다시 만들었습니다. 머지한 뒤 웹 배포와 앱 새 설치로 반영됩니다. (\`pipeline/build_train_timetable.py --bydays\`)" \
+          || gh issue create --title "열차·항공 시간표가 바뀌었어요: 합칠지 봐 주세요" \
+            --body "새 시간표를 가지 \`$branch\` 에 올렸습니다. 이 저장소는 GitHub Actions 가 PR 을 만들지 못하게 되어 있어 이슈로 알립니다 (예전엔 여기서 실패로 끝나 3주 동안 아무도 몰랐음). https://github.com/$GITHUB_REPOSITORY/compare/main...$branch"

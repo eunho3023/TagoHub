@@ -2022,7 +2022,18 @@ export const KLID_REGIONS = [
 ];
 const overlaps = (r, b) => b.n > r.s && b.s < r.n && b.e > r.w && b.w < r.e;
 /** 지도 가운데가 초정밀 버스 지역 안인지 (그 지역은 화면 안 노선마다 따로 묻지 않음) */
-export const klidCovers = (b) => { const la = (b.s + b.n) / 2, lo = (b.w + b.e) / 2; return KLID_REGIONS.some((r) => la >= r.s && la <= r.n && lo >= r.w && lo <= r.e); };
+export const klidCovers = (b) => { const la = (b.s + b.n) / 2, lo = (b.w + b.e) / 2; return KLID_REGIONS.some((r) => la >= r.s && la <= r.n && lo >= r.w && lo <= r.e && !klidQuiet(r.code)); };
+/**
+ * 자료를 주다가 멈춘 지역: 지금 다니는 차가 이보다 적게 오면 화면 안 노선마다 따로 물음. 받아 보기 전에는 false.
+ * 제천은 11월 26일부터, 양산·함평은 자료가 끊겼는데도 초정밀 지역이라며 묻지 않아 지도에 버스가 한 대도 없었음 (2026-12-24 전국 점검, 함양은 3대뿐)
+ */
+export const KLID_QUIET_CARS = 10;
+const klidCars = new Map();
+export const klidQuiet = (code) => klidCars.has(code) && klidCars.get(code) < KLID_QUIET_CARS;
+/** 위치 줄 중 지금 다니는 차 수를 적어 둠 (받지 못했으면 rows 없이 → 0대) */
+export function noteKlidCars(code, rows = [], now = Date.now()) {
+  klidCars.set(code, new Set(rows.filter((x) => { const at = klidTime(x.gthrDt); return at != null && now - at <= KLID_FRESH_MS; }).map((x) => x.vhclNo)).size);
+}
 /** 서울 (서울 버스는 하루 한도 때문에 화면 안 노선마다 묻지 않음 — 사용자 결정 2026-11-25) */
 const SEOUL_BOX = { s: 37.41, n: 37.72, w: 126.76, e: 127.19 };
 export const inSeoulView = (b) => { const la = (b.s + b.n) / 2, lo = (b.w + b.e) / 2; return la >= SEOUL_BOX.s && la <= SEOUL_BOX.n && lo >= SEOUL_BOX.w && lo <= SEOUL_BOX.e; };
@@ -2071,10 +2082,11 @@ function klidRegionRows(reg) {
     // 지난 위치가 섞여 있어 새 위치가 모든 쪽에 흩어져 있음: 30쪽까지 다 받음 (충주 19쪽, 2026-11-25)
     const pages = Math.min(KLID_MAX_PAGES, Math.ceil((+first?.body?.totalCount || 0) / 1000));
     for (const more of await Promise.all(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => getText(`w/klid/pos/${reg.code}/${i + 2}`).then((t) => klidItems(JSON.parse(t))).catch(() => [])))) rows.push(...more);
+    noteKlidCars(reg.code, rows);
     return rows;
   })();
   klidRowsMemo.set(reg.code, { at: Date.now(), p });
-  p.catch(() => klidRowsMemo.delete(reg.code));
+  p.catch(() => { klidRowsMemo.delete(reg.code); noteKlidCars(reg.code); });
   return p;
 }
 /**

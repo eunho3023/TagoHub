@@ -677,8 +677,10 @@ async function uticRiskWeb(env, ctx) {
     const res = await upstreamFetch(u.url, {}, env);
     const items = res.ok ? uticRisks(await res.text()) : null;
     // 빈 목록도 실패로 (저장하지 않음): 중계를 못 거치면 UTIC 가 "허용된 IP 아님"을 결과 없음처럼 줘서 30분 동안 빈 레이어였음 (2026-12-10)
-    if (!items || !items.length) throw new Error(items ? "empty" : "HTTP " + res.status);
-    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + u.ttl } });
+    // 국내 중계(등록한 IP)로 물어서 빈 것은 정말 위험한 곳이 없는 것 (맑은 날, 2026-12-24): 예전엔 맑은 날마다 "받지 못함"이었음. 10분만 저장
+    const none = items && !items.length;
+    if (!items || (none && res.headers.get("X-Via") !== "kr-relay")) throw new Error(items ? "empty" : "HTTP " + res.status);
+    const out = new Response(JSON.stringify({ at: Date.now(), items }), { status: 200, headers: { ...headers, "Cache-Control": "public, max-age=" + (none ? 600 : u.ttl) } });
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {

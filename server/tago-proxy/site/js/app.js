@@ -303,11 +303,13 @@ export function stopsMap(host, focus) {
           const byRoute = new Map();
           for (const d of busDots) if (d.id.startsWith("vb:") && inView(d)) { if (!byRoute.has(d.go.id)) byRoute.set(d.go.id, []); byRoute.get(d.go.id).push(d); }
           const klid = out;
+          // 초정밀 자료가 조금만 오는 지역: 따로 물어 버스가 나온 노선은 그것만 (같은 버스가 두 번 보이지 않게)
+          const both = () => [...klid.filter((k) => !byRoute.get(k.go.id)?.length), ...[...byRoute.values()].flat()];
           let drawT = null;
           const publish = () => {
             drawT = null;
             if (my !== busSeq || !alive || picked !== p0) return;
-            busDots = [...klid, ...[...byRoute.values()].flat()];
+            busDots = both();
             draw();
           };
           if (klid.length || byRoute.size) publish();
@@ -316,7 +318,7 @@ export function stopsMap(host, focus) {
           const keep = new Set(asked);
           for (const id of [...byRoute.keys()]) if (!keep.has(id)) byRoute.delete(id);
           clearTimeout(drawT);
-          out = [...klid, ...[...byRoute.values()].flat()];
+          out = both();
         }
       }
     } catch (e) { return false; }

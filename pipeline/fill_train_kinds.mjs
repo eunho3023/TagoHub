@@ -9,18 +9,24 @@
 // 실행: node pipeline/fill_train_kinds.mjs   (local.properties 의 TAGO_SERVICE_KEY)
 import fs from "node:fs";
 
-const KEY = fs.readFileSync("local.properties", "utf8").match(/^TAGO_SERVICE_KEY=(.*)$/m)?.[1]?.trim();
-if (!KEY) throw new Error("local.properties 에 TAGO_SERVICE_KEY 가 없어요");
+// 환경변수 먼저 (GitHub Actions 매주 갱신), 없으면 local.properties. 인코딩된 키·안 된 키 모두 됨
+const rawKey = process.env.TAGO_SERVICE_KEY?.trim() || fs.readFileSync("local.properties", "utf8").match(/^TAGO_SERVICE_KEY=(.*)$/m)?.[1]?.replace(/\\(.)/g, "$1").trim();
+if (!rawKey) throw new Error("TAGO_SERVICE_KEY 가 없어요 (환경변수 또는 local.properties)");
+const KEY = encodeURIComponent(decodeURIComponent(rawKey));
 const A = "app/src/main/assets/";
 const FILE = A + "train_timetable.tsv";
 
-/** 다음 3주 평일(화~목 하루씩)·토·일 → {평일: [YYYYMMDD…], 토: […], 일: […]} */
-function days() {
-  const out = { 평일: [], 토: [], 일: [] }, d = new Date(Date.now() + 9 * 3600e3);
-  for (let i = 1; i <= 21; i++) {
-    const t = new Date(d.getTime() + i * 86400e3), w = t.getUTCDay();
-    const k = w === 0 ? "일" : w === 6 ? "토" : w === 3 ? "평일" : null;
-    if (k) out[k].push(t.toISOString().slice(0, 10).replace(/-/g, ""));
+/**
+ * 운행요일 표기 → 조회할 날짜들 (다음 4주 안, 가까운 날부터). 수요일에 다니면 수요일, 아니면 그 열차가 다니는 첫 요일.
+ * 예전엔 평일을 모두 수요일로 물어서 금요일에만 다니는 열차를 찾지 못했음 (2026-12-24). 양력 공휴일은 운행이 달라 건너뜀
+ */
+const HOLIDAYS = new Set(["0101", "0301", "0505", "0606", "0815", "1003", "1009", "1225"]);
+function datesFor(remark) {
+  const r = remark.replace(/^실적/, ""), set = r === "평일" ? "월화수목금" : r, c = set.includes("수") ? "수" : [..."월화목금토일"].find((x) => set.includes(x)) || "수";
+  const out = [], now = Date.now() + 9 * 3600e3;
+  for (let i = 1; i <= 28; i++) {
+    const t = new Date(now + i * 86400e3), s = t.toISOString().slice(0, 10).replace(/-/g, "");
+    if ("일월화수목금토"[t.getUTCDay()] === c && !HOLIDAYS.has(s.slice(4))) out.push(s);
   }
   return out;
 }
@@ -42,14 +48,12 @@ for (const r of rows) {
   if (!want.has(k)) want.set(k, new Set());
   want.get(k).add(r[2].replace(/^실적/, ""));
 }
-const D = days();
 const kinds = new Map();
 let calls = 0, failed = 0;
 for (const [k, remarks] of want) {
   const [a, b] = k.split(">");
   if (!ids.has(a) || !ids.has(b)) continue;
-  const dayKeys = [...remarks].map((r) => (r === "토" || r === "일" ? r : "평일"));
-  for (const day of [...new Set(dayKeys)].flatMap((dk) => D[dk])) {
+  for (const day of new Set([...remarks].flatMap(datesFor))) {
     const u = `https://apis.data.go.kr/1613000/TrainInfo/GetStrtpntAlocFndTrainInfo?serviceKey=${KEY}&depPlaceId=${ids.get(a)}&arrPlaceId=${ids.get(b)}&depPlandTime=${day}&numOfRows=300&pageNo=1`;
     calls++;
     try {
