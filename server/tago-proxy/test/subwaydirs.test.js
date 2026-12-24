@@ -24,3 +24,10 @@ test("보통 노선(방향마다 행선지가 다름)·짧게 도는 열차·순
   // 한 행선지가 대부분이면 섞였다고 보지 않음
   assert.ok(!mixedDirs([t(1, "A"), t(2, "A"), t(3, "A"), t(4, "A"), t(5, "B")], [t(1, "A"), t(2, "B")]));
 });
+
+import { parseOfficial } from "../site/js/subwayofficial.js";
+test("공식 시각표 글 읽기: 36진수 분, 대문자는 종착", () => {
+  const m = parseOfficial("T\tG1\t01\tU\tG2~성수|G3~신설동\t9ca 14bB\r\nS\tx\nT\tG1\t03\n");
+  assert.deepEqual(m.get("G1|01|U"), [{ min: 336, end: "성수", arrivalOnly: false }, { min: 1451, end: "신설동", arrivalOnly: true }]);
+  assert.equal(m.size, 1);
+});

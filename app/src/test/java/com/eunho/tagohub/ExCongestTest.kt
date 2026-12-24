@@ -24,6 +24,15 @@ class ExCongestTest {
     }
 
     @Test
+    fun oldCongestionIsDropped() {
+        val now = com.eunho.tagohub.data.FlowAge.time("202612241755")!!
+        val old = mapOf("stdDate" to "20261224", "stdHour" to "1606")
+        val fresh = mapOf("stdDate" to "20261224", "stdHour" to "1750")
+        val noTime = mapOf("vdsId" to "x")
+        assertEquals(listOf(fresh, noTime), ExMapLayers.freshCongest(listOf(old, fresh, noTime), now))
+    }
+
+    @Test
     fun congestionBecomesMarkersAndSkipsUnknownPositions() {
         val coords = mapOf("0010VDE26500" to (36.8 to 127.15))
         val rows = listOf(

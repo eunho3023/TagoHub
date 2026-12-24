@@ -1,10 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { adjacency, placeTrain, routeAhead, sideOf } from "../site/js/trainpos.js";
+import { ASK_NAMES, askNames, adjacency, placeTrain, routeAhead, sideOf } from "../site/js/trainpos.js";
 
 const lines = JSON.parse(readFileSync(new URL("../../../app/src/main/assets/subway_lines.json", import.meta.url), "utf8"));
 
+test("서울시가 다른 이름을 쓰는 역: 그 이름부터 묻고, 앱과 같은 목록", () => {
+  assert.deepEqual(askNames("서울역", "1032"), ["서울역", "서울"]);
+  assert.deepEqual(askNames("서울역", "1001"), ["서울"]);
+  assert.deepEqual(askNames("신촌", "1063"), ["신촌(경의중앙선)", "신촌"]);
+  assert.deepEqual(askNames("자양(뚝섬한강공원)", "1007"), ["뚝섬유원지", "자양(뚝섬한강공원)", "자양"]);
+  assert.deepEqual(askNames("군자(능동)", "1005"), ["군자(능동)", "군자"]);
+  const kt = readFileSync(new URL("../../../app/src/main/java/com/eunho/tagohub/data/SeoulSubway.kt", import.meta.url), "utf8");
+  for (const [k, v] of Object.entries(ASK_NAMES)) assert.ok(kt.includes(`"${k}" to "${v}"`), k);
+});
 test("지하철 노선 모양: 서울 실시간 노선 19개, 이음이 이어짐 (GTX-A 는 따로 운영되는 두 구간)", () => {
   assert.ok(Object.keys(lines).length >= 19);
   for (const [id, l] of Object.entries(lines)) {

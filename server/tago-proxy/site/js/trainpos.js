@@ -16,6 +16,22 @@ const apiName = (s, dest = false) => {
   return ALIASES[n] || n;
 };
 
+/**
+ * 도착을 물을 때 서울시가 쓰는 역 이름이 우리 이름과 다른 곳 ("노선 ID|우리 이름" → 서울시 이름).
+ * 2026-12-24 realtimeStationArrival/ALL 응답으로 19개 노선 모든 역을 맞대어 찾음. 앱 SeoulStationNames 와 같은 목록
+ */
+export const ASK_NAMES = {
+  "1032|서울": "서울역", "1001|평택지제": "지제", "1063|신촌": "신촌(경의중앙선)", "1081|세종대왕릉": "세종왕릉", "1006|응암": "응암순환(상선)",
+  "1007|공릉": "공릉(서울산업대입구)", "1007|자양": "뚝섬유원지", "1007|상도": "상도(중앙대앞)", "1008|남한산성입구": "남한산성입구(성남법원,검찰청)",
+  "1009|올림픽공원": "올림픽공원", "1092|4.19민주묘지": "4.19 민주묘지", "1007|이수": "총신대입구(이수)", "1007|총신대입구": "총신대입구(이수)",
+  "1004|총신대입구": "총신대입구(이수)", "1001|쌍용": "쌍용(나사렛대)",
+};
+/** 역 [name]·노선 [line] 의 도착을 물어볼 이름들 (앞에서부터, 그 노선 열차가 나올 때까지) */
+export function askNames(name, line) {
+  const t = String(name || "").trim(), full = t.length > 2 ? t.replace(/역$/, "") : t;
+  return [...new Set([ASK_NAMES[line + "|" + norm(t)], full, full.split("(")[0]])].filter(Boolean);
+}
+
 export function adjacency(line) {
   const adj = line.stations.map(() => []);
   for (const [i, j] of line.edges) { adj[i].push(j); adj[j].push(i); }

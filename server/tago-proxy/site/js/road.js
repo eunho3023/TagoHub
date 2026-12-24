@@ -1,5 +1,6 @@
 // 도로 자료: 한국도로공사 돌발·정체·휴게소 주유 가격(서버 /w/ex/), 실시간 신호등(서울·울산, /w/signal/). 지도 층(topis.js)과 휴게소 카드(roadlayers.js)가 씀
 import { getText, esc, cachedText } from "./core.js";
+import { flowFresh } from "./flowage.js";
 
 const RED = "#D7262E";
 const dist = (m) => (m >= 1000 ? `${Math.floor(m / 1000)}.${Math.floor((m % 1000) / 100)}km` : m + "m");
@@ -30,9 +31,15 @@ export async function incidents() {
   }).filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => (b.time || "").localeCompare(a.time || ""));
 }
 let vdsP = null;
+/** 측정한 지 오래된 정체는 뺌. 모두 오래됐으면(도로공사 자료가 멈춤, 2026-12-24 두 시간 전 정체가 지금 것처럼 남아 있었음) 못 받은 것으로 */
+export function freshJams(rows, now = Date.now()) {
+  const ok = rows.filter((r) => flowFresh((r.stdDate || "") + (r.stdHour || ""), now, now));
+  if (rows.length && !ok.length) throw new Error("old");
+  return ok;
+}
 export async function jams() {
   if (!vdsP) vdsP = cachedText("data/files/ex_vds.json").then(JSON.parse).catch(() => ({}));
-  const [rows, vds] = await Promise.all([allRows("odtraffic/trafficAmountByCongest"), vdsP]);
+  const [rows, vds] = await Promise.all([allRows("odtraffic/trafficAmountByCongest").then((v) => freshJams(v)), vdsP]);
   const groups = new Map();
   for (const r of rows) { const k = (r.conzoneId || r.vdsId) + ":" + (r.updownTypeCode || ""); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   return [...groups].map(([k, g]) => {

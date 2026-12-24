@@ -146,6 +146,8 @@ import { seoulWebRequest, seoulArrivalUrl } from "../src/proxy.js";
 
 test("웹 서울 지하철: 역 이름만", () => {
   assert.deepEqual(seoulWebRequest("/w/seoul/arrival/" + encodeURIComponent("총신대입구(이수)")), { name: "총신대입구(이수)", ttl: 10 });
+  for (const n of ["4.19 민주묘지", "남한산성입구(성남법원,검찰청)"]) assert.equal(seoulWebRequest("/w/seoul/arrival/" + encodeURIComponent(n)).name, n);
+  assert.equal(seoulWebRequest("/w/seoul/arrival/" + encodeURIComponent(" 서울")), null);
   assert.equal(seoulWebRequest("/w/seoul/arrival/" + encodeURIComponent("a/b")), null);
   assert.equal(seoulWebRequest("/w/seoul/arrival/%E0%A4%A"), null);
   assert.equal(seoulWebRequest("/w/seoul/position/1호선"), null);

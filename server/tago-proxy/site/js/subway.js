@@ -5,11 +5,12 @@ import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
-import { adjacency, placeTrains, advanceTrain, followTrack, TRAIN_STATUS, edgePath } from "./trainpos.js";
+import { askNames, adjacency, placeTrains, advanceTrain, followTrack, TRAIN_STATUS, edgePath } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
 import { pickSearchRow, parseStations, lineMatches, stationNorm as groupNorm } from "./stations.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { directions } from "./subwaydirs.js";
+import { parseOfficial } from "./subwayofficial.js";
 import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
 
 /** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 대구·대전·광주·부산김해경전철 */
@@ -38,6 +39,8 @@ export async function searchLines(q) {
   return [...seoul, ...metro];
 }
 
+const plainName = (s) => String(s || "").replace(/[^가-힣A-Za-z0-9]/g, "");
+const longestPart = (s) => s.split(/[^가-힣A-Za-z0-9]+/).sort((a, b) => b.length - a.length)[0];
 export async function searchStations(q) {
   const name = q.trim().replace(/(.{2,})역$/, "$1");
   if (!name) return [];
@@ -47,7 +50,13 @@ export async function searchStations(q) {
     return (await Promise.all((await stationNamesByInitials(name)).map((n) => searchStations(n).catch(() => [])))).flat()
       .filter((s) => !seen.has(s.id) && seen.add(s.id));
   }
-  const rows = xmlRows(await getText("w/dg/1613000/SubwayInfo/GetKwrdFndSubwaySttnList", { subwayStationName: name }));
+  const ask = async (q) => xmlRows(await getText("w/dg/1613000/SubwayInfo/GetKwrdFndSubwaySttnList", { subwayStationName: q }));
+  let rows = await ask(name);
+  // 이름 속 점을 빼고 찾아도 나오게: "전대에버랜드" → 국토교통부는 "전대.에버랜드" 라야 찾음 (2026-12-24)
+  if (!rows.length) {
+    const g = (await stationGroupsAll().catch(() => [])).find((x) => /[^가-힣A-Za-z0-9]/.test(x.name) && plainName(x.name).includes(plainName(name)));
+    if (g) rows = (await ask(longestPart(g.name))).filter((r) => plainName(r.subwaystationname || r.subwaystationnm).startsWith(plainName(g.name)));
+  }
   const seen = new Set();
   // 이름이 똑같은 역 → 검색어로 시작하는 역 → 나머지 ("시청" 에 김해시청이 서울 시청보다 먼저 나왔음, 2026-12-02)
   const rank = (s) => { const n = s.name.replace(/역$/, ""); return n === name ? 0 : n.startsWith(name) ? 1 : 2; };
@@ -64,9 +73,14 @@ function serviceMinute(s) {
   return h < 3 ? h * 60 + m + 1440 : h * 60 + m;
 }
 const schedules = new Map();
+// 국토교통부 시간표가 비었거나 틀린 역은 서울교통공사 공식 시각표로 (pipeline/build_subway_official.py). 못 받으면 예전처럼 국토교통부만
+let officialP = null;
+const official = () => (officialP ||= cachedText("data/files/subway_official.tsv").then(parseOfficial).catch(() => { officialP = null; return new Map(); }));
 async function schedule(id, day, ud) {
   const k = `${id}|${day}|${ud}`;
   if (!schedules.has(k)) {
+    const own = (await official()).get(k);
+    if (own) { schedules.set(k, own); return own; }
     const rows = xmlRows(await getText("w/dg/1613000/SubwayInfo/GetSubwaySttnAcctoSchdulList", { subwayStationId: id, dailyTypeCode: day, upDownTypeCode: ud }));
     const seen = new Set();
     const list = rows.map((r) => {
@@ -101,18 +115,19 @@ function mainText(m, code) {
 async function seoulLive(s) {
   const line = lineIdOf(s);
   if (!line) return null;
-  const n = s.name.trim().length > 2 ? s.name.trim().replace(/역$/, "") : s.name.trim();
   let rows = [];
-  for (const q of [...new Set([n, n.split("(")[0]])].filter(Boolean)) {
+  // 같은 이름으로 다른 노선만 올 때가 있어 (서울 → 1·4호선만, GTX-A 는 "서울역") 이 노선 열차가 나올 때까지 물음
+  for (const q of askNames(s.name, line)) {
     const b = JSON.parse(await getText("w/seoul/arrival/" + encodeURIComponent(q)));
     rows = (b.realtimeArrivalList || []).map((r) => ({
       lineId: String(r.subwayId || ""), upDown: r.updnLine || "", dest: r.bstatnNm || null, text: mainText(r.arvlMsg2, parseInt(r.arvlCd, 10)),
       seconds: parseInt(r.barvlDt, 10) > 0 ? parseInt(r.barvlDt, 10) : null, lineText: r.trainLineNm || "",
       express: !!r.btrainSttus && r.btrainSttus !== "일반", last: r.lstcarAt === "1", order: r.ordkey || "",
     }));
+    rows = rows.filter((r) => r.lineId === line);
     if (rows.length) break;
   }
-  return rows.filter((r) => r.lineId === line).sort((a, b) => a.upDown.localeCompare(b.upDown) || a.order.localeCompare(b.order) || (a.seconds ?? 1e9) - (b.seconds ?? 1e9));
+  return rows.sort((a, b) => a.upDown.localeCompare(b.upDown) || a.order.localeCompare(b.order) || (a.seconds ?? 1e9) - (b.seconds ?? 1e9));
 }
 
 // 혼잡도·시설 (서버에 올린 앱 자료 파일)
