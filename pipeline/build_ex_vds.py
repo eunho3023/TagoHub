@@ -6,6 +6,9 @@
 형식: {"VDS ID": [위도, 경도, "노선명"], ...}   (소수 5자리)
 좌표: API 의 grs80x/grs80y 는 GRS80 타원체의 TM(중부원점: 경도 127°, 위도 38°, 가산 200000 / 600000, 축척 1) — EPSG:5186 과 같음
 키: 환경변수 EX_API_KEY 또는 local.properties
+
+갓 개통한 고속도로(강진광주선 2550, 2026-12-24)는 좌표가 비어 있어, 같이 주는 이정(shift, km)을 표준노드링크 본선 위에 놓아 자리를 냄:
+  python pipeline/build_ex_vds.py --nodelink <NODELINKDATA.zip>
 """
 import json
 import math
@@ -55,6 +58,55 @@ def tm_to_wgs84(x: float, y: float):
     return math.degrees(lat), math.degrees(lon)
 
 
+# 좌표가 없는 노선: 노선 번호 → (표준노드링크 도로 이름, 0km 에서 멀어지는 쪽이 북인지 남인지)
+BY_SHIFT = {"2550": ("강진광주고속도로", "북")}
+
+
+def along(pts, part):
+    """꺾은선 위에서 길이의 part(0~1) 만큼 간 점"""
+    seg = [math.dist(a, b) for a, b in zip(pts, pts[1:])]
+    left = sum(seg) * min(1.0, max(0.0, part))
+    for a, b, n in zip(pts, pts[1:], seg):
+        if n and left <= n:
+            return a[0] + (b[0] - a[0]) * left / n, a[1] + (b[1] - a[1]) * left / n
+        left -= n
+    return pts[-1]
+
+
+def place_by_shift(rows, links, roads=BY_SHIFT):
+    """좌표 없는 검지기 {번호: [위도, 경도, 노선명]}. 번호 일곱째 글자 E 는 이정이 커지는 쪽 차로, S 는 반대 차로"""
+    from build_ex_links import through
+    km = lambda s: float(str(s).replace("km", ""))  # noqa: E731
+    out = {}
+    for no, (name, up) in roads.items():
+        mine = [r for r in rows if r.get("routeNo") == no]
+        if not mine:
+            continue
+        end = max(km(r[k]) for r in mine for k in ("vdsStartShift", "vdsEndShift"))
+        fast = through(links)
+        ls = [v for k, v in links.items() if v[5] == name and (not v[4] or k in fast)]
+        nxt, into = {v[0]: v for v in ls}, {v[1] for v in ls}
+        lines = {}
+        for v in ls:
+            if v[0] in into:
+                continue
+            pts, n = [], v[0]
+            while n in nxt:
+                w = nxt.pop(n)
+                pts += list(zip(w[6], w[7]))
+                n = w[1]
+            side = "E" if (pts[-1][1] > pts[0][1]) == (up == "북") else "S"
+            if len(pts) > len(lines.get(side, ())):
+                lines[side] = pts
+        for r in mine:
+            side = r["vdsId"][6]
+            if side in lines:
+                part = km(r["shift"]) / end
+                la, ln = tm_to_wgs84(*along(lines[side], part if side == "E" else 1 - part))
+                out[r["vdsId"]] = [round(la, 5), round(ln, 5), r.get("routeName") or ""]
+    return out
+
+
 def get_key() -> str:
     key = os.environ.get("EX_API_KEY", "")
     if not key:
@@ -99,6 +151,14 @@ def main() -> int:
             skipped += 1
             continue
         out[r["vdsId"]] = [round(lat, 5), round(lon, 5), r.get("routeName") or ""]
+    if "--nodelink" in sys.argv:
+        from build_car_tiles import read_links
+        more = place_by_shift(rows, read_links(sys.argv[sys.argv.index("--nodelink") + 1])[0])
+        out.update({k: v for k, v in more.items() if k not in out})
+        print(f"이정으로 자리를 낸 검지기 {len(more)}개")
+    else:   # 표준노드링크 없이 돌리면 지난번에 낸 자리를 그대로
+        old = json.load(open(OUT_FILES[0], encoding="utf-8")) if os.path.exists(OUT_FILES[0]) else {}
+        out.update({k: v for k, v in old.items() if k[:4] in BY_SHIFT and k not in out})
     text = json.dumps(out, ensure_ascii=False, separators=(",", ":"))
     for p in OUT_FILES:
         with open(p, "w", encoding="utf-8") as f:

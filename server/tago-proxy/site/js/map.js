@@ -5,6 +5,7 @@
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { follow } from "./geo.js";
 import { flowCanvas } from "./flowcanvas.js";
+import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
 
@@ -354,13 +355,14 @@ async function leafletImpl() {
   // 넓은 화면에서 처음 열면 전국의 왼쪽 절반이 목록(440px) 뒤에 있었음 → 보이는 자리 가운데로 (2026-12-23)
   if (START_ZOOM === 7 && el.closest("#side") && matchMedia("(min-width: 860px)").matches) map.panBy([-220, 0], { animate: false });
   const tiles = tileSet(L);
-  let base = null, type = "normal";
+  let base = null, type = "normal", paintNew = null;
   /** 지금 지도 종류·밝기에 맞는 그림 층 (브이월드 그림이 안 오면 OpenStreetMap 으로 바꿈) */
   const paint = () => {
     const want = type === "sky" ? tiles.sky : dark() ? tiles.night : tiles.day;
     if (want === base) return;
     if (base) map.removeLayer(base);
     base = want.addTo(map);
+    paintNew?.();
   };
   // 처음 8초 동안 브이월드 그림이 하나도 안 오고 실패만 있으면(키·서비스 주소 문제, 브이월드 고장) OpenStreetMap 으로.
   // 바다·나라 밖 칸은 원래 그림이 없어 실패하므로 하나라도 오면 그대로 둠
@@ -395,6 +397,8 @@ async function leafletImpl() {
   const lineLayer = L.layerGroup().addTo(map), dotLayer = L.layerGroup().addTo(map), meLayer = L.layerGroup().addTo(map);
   paint();
   const flow = flowCanvas(L, map);
+  // 브이월드 배경 그림에 아직 없는 새 도로 (OpenStreetMap 그림에는 있을 수 있어 브이월드일 때만)
+  if (tiles.vworld) paintNew = newRoads(L, map, () => type !== "sky" && dark());
   let meMark = null, meCircle = null, lineObjs = new Map(), dotObjs = new Map();
   return {
     view(lat, lng, z) {

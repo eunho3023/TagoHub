@@ -85,9 +85,18 @@ def main():
 
     with ThreadPoolExecutor(6) as ex:
         got = merge([r for rows in ex.map(zone, ZONES) for r in rows])
+    got = got + [o for o in BY_HAND if all(o[0] != g[0] for g in got)]
     with open(os.path.join(HERE, "drowsy_extra.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write("[\n" + ",\n".join(json.dumps(o, ensure_ascii=False) for o in got) + "\n]\n")
     print(f"쉼터 {len(got)}곳")
+
+
+# 2026-12-24 개통한 강진광주선의 쉼터 (표준노드링크 2026-12-17 판의 노드 이름·자리. 작천 말고는 이름이 "졸음쉼터"뿐)
+BY_HAND = [
+    ["작천 졸음쉼터", 34.7221, 126.7544, "강진광주고속도로", ""],
+    ["강진광주선 졸음쉼터(나주 봉황)", 34.95345, 126.76845, "강진광주고속도로", ""],
+    ["강진광주선 졸음쉼터(나주 남평)", 35.05925, 126.82742, "강진광주고속도로", ""],
+]
 
 
 if __name__ == "__main__":

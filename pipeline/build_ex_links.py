@@ -27,6 +27,7 @@ RANKS = {"101", "102"}
 VDS_NEAR_M = 1500.0
 VDS_COS = 0.5
 VDS_GAP_M = 6000.0
+THROUGH_KMH = 90
 
 
 def _xy(lat, lng, lat0=36.5):
@@ -76,13 +77,39 @@ def nearest_vds(pts, heads, grid, cell=VDS_NEAR_M):
     return best
 
 
+def through(links):
+    """나들목 안쪽 본선인데 연결로(CONNECT 1)로 표시된 링크 (2026-12-25: 강진광주선이 나들목마다 끊겨 보임, 새만금포항선·함양울산선도).
+    같은 이름·같은 등급에 제한속도 90 이상인 연결로만 따라가, 앞뒤로 본선에 닿는 것만"""
+    main_from, main_to, out, back = set(), set(), {}, {}
+    for l, v in links.items():
+        if v[3] not in RANKS or not v[5]:
+            continue
+        if not v[4]:
+            main_from.add((v[5], v[0]))
+            main_to.add((v[5], v[1]))
+        elif v[2] >= THROUGH_KMH:
+            out.setdefault((v[5], v[0]), []).append(l)
+            back.setdefault((v[5], v[1]), []).append(l)
+
+    def spread(seeds, adj, end):
+        got, line = set(), [k for k in adj if k in seeds]
+        while line:
+            for l in adj.get(line.pop(), ()):
+                if l not in got:
+                    got.add(l)
+                    line.append((links[l][5], links[l][end]))
+        return got
+    return spread(main_to, out, 1) & spread(main_from, back, 0)
+
+
 def build(links, vds=None, lanes=None):
     heads = vds_heading(vds) if vds else {}
     grid = {}
     for k, (x, y, _, _) in heads.items():
         grid.setdefault((int(x // VDS_NEAR_M), int(y // VDS_NEAR_M)), []).append(k)
     out = []
-    use = [k for k, v in links.items() if v[3] in RANKS and not v[4]]
+    fast = through(links)
+    use = [k for k, v in links.items() if v[3] in RANKS and (not v[4] or k in fast)]
     side = LaneSide(links, use, lanes or {})
     for lid in use:
         pts = [ic.grs80_to_wgs84(x, y) for x, y in zip(*side.shape(lid))]

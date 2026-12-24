@@ -46,6 +46,7 @@ LAYERS = [  # (칸 크기°, 넣을 등급, 단순화 m)
     (0.05, None, 2.5),
 ]
 FORBID = {"002", "003", "101", "102", "103"}   # 버스만 회전, 회전 금지, 좌회전·직진·우회전 금지
+JOIN_M = 100.0
 UTURN = {"011"}                                 # 유턴 허용
 
 
@@ -95,6 +96,27 @@ def read_links(zpath):
     return out, turns
 
 
+def short_joins(links, keep, most=JOIN_M):
+    """큰길만 넣는 층에서 큰길이 끊기는 자리를 메우는 짧은 작은 길.
+    (2026-12-25: 새 교차로가 생기며 지방도 가운데 44m 가 이름 없는 시군도로 바뀌어, 먼 길 찾기에서 그 지방도를 못 지나감)
+    두 끝이 모두 큰길에 닿고, 한쪽 끝에서 큰길이 끊기는 것만"""
+    near, outs, ins = collections.defaultdict(set), set(), set()
+    for k in keep:
+        a, b = links[k][:2]
+        outs.add(a)
+        ins.add(b)
+        near[a].add(b)
+        near[b].add(a)
+    got = set()
+    for k, v in links.items():
+        a, b = v[0], v[1]
+        if k in keep or a not in ins or b not in outs or not (a not in outs or b not in ins or len(near[a]) < 2 or len(near[b]) < 2):
+            continue
+        if sum(math.dist(p, q) for p, q in zip(zip(v[6], v[7]), list(zip(v[6], v[7]))[1:])) <= most:
+            got.add(k)
+    return got
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodelink", required=True)
@@ -128,14 +150,20 @@ def main():
     tolls, lost = car_tolls.find_tolls(links, geo, car_tolls.read_node_names(a.nodelink), ngi + ex)
     print(f"유료 링크 {len(tolls):,} · 길에 못 붙인 요금소 {len(lost)} {lost} ({time.time() - t0:.0f}초)", flush=True)
 
+    # 나들목 안쪽 본선이 연결로로 표시된 곳: 그대로 두면 지나가기만 해도 "고속도로 출구"라고 안내함 (2026-12-25 강진광주선)
+    from build_ex_links import through
+    fast = through(links)
+    print(f"연결로로 표시된 본선 {len(fast)}개를 본선으로", flush=True)
+
     out = pathlib.Path(a.out)
     for li, (deg, ranks, tol) in enumerate(LAYERS):
         cells = collections.defaultdict(list)
-        inlayer = set()
+        inlayer = {lid for lid, v in links.items() if ranks is None or v[3] in ranks or v[4]}
+        if ranks is not None:
+            inlayer |= short_joins(links, inlayer)
         for lid, (fn, tn, spd, rank, conn, name, xs, ys) in links.items():
-            if ranks is not None and rank not in ranks and not conn:
+            if lid not in inlayer:
                 continue
-            inlayer.add(lid)
             la, ln = node_xy[fn]
             cells[(math.floor(la / 1e5 / deg), math.floor(ln / 1e5 / deg))].append(lid)
         tcell = collections.defaultdict(list)
@@ -172,7 +200,7 @@ def main():
                     name_ix[name] = len(names); names.append(name)
                 _uv(nix[fn], lbody); _uv(nix[tn], lbody)
                 lbody.append(spd)
-                lbody.append((int(rank) - 100 if rank.isdigit() and 101 <= int(rank) <= 107 else 7) | (8 if conn else 0)
+                lbody.append((int(rank) - 100 if rank.isdigit() and 101 <= int(rank) <= 107 else 7) | (8 if conn and lid not in fast else 0)
                              | (16 if lid in tolls else 0) | 32)
                 _uv(name_ix[name] + 1 if name else 0, lbody)
                 mid = pts[1:-1]

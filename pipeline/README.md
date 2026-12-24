@@ -38,6 +38,19 @@ Python·Git·GitHub CLI(로그인)와 저장소 루트의 `local.properties`(키
   https://www.its.go.kr/nodelink/nodelinkRef 의 최신 파일을 받아 줌 (없으면 교차로 사이 직선)
 - 웹 자료(`build_web_data.py`)가 이 파일을 shapes/ 에 넣고, 앱·웹·서버는 정류장과 맞을 때만 씀
 
+## 새 고속도로가 열렸을 때
+
+국가교통정보센터 표준노드링크 새 판(https://www.its.go.kr/opendata/opendataList?service=nodelink)에 그 길이 들어왔는지 보고, 들어왔으면:
+
+    python pipeline/build_car_tiles.py --nodelink NODELINKDATA.zip --ngi 연속수치지도폴더 --out pipeline/cache/car    # 자동차 길찾기 (약 5분)
+    python pipeline/build_ex_vds.py --nodelink NODELINKDATA.zip     # 도로공사 검지기 자리. 좌표가 비어 있는 새 노선은 BY_SHIFT 에 넣음
+    python pipeline/build_ex_links.py --nodelink NODELINKDATA.zip --out pipeline/cache/ex_links.json    # 고속도로 소통 선
+    python pipeline/build_new_roads.py --nodelink NODELINKDATA.zip  # 브이월드 배경 그림에 아직 없는 길을 직접 그림 (ROADS)
+    python pipeline/test_new_roads.py
+
+- 휴게소는 `rest_extra.tsv`, 졸음쉼터는 `build_drowsy_extra.py` 의 `BY_HAND`
+- 브이월드 그림에 그 길이 나오면 `ROADS` 에서 빼고 다시 만듦. 웹과 앱이 같은 `new_roads.json` 을 받아 앱을 새로 낼 필요 없음
+
 ## 전국 노선 길 (자료 새로고침 때 자동)
 
     python pipeline/build_national_shapes.py --nodelink NODELINKDATA.zip --db pipeline/out/bus_stops.db --out bus_route_shapes_kr.tsv --centerlines 도로중심선폴더
