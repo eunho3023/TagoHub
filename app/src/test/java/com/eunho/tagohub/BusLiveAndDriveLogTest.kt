@@ -39,7 +39,7 @@ class BusLiveAndDriveLogTest {
     @Test
     fun placementPutsATimedBusBetweenStopsButNotAtTheTerminus() {
         val timed: (BusLocation, Int) -> Double? = { _, _ -> 0.5 }
-        val p = RouteLive.placement(listOf(bus(1, "a"), bus(3, "b")), stops, timed)
+        val p = RouteLive.placement(listOf(bus(1, "a"), bus(3, "b")), stops, timed = timed)
         assertEquals(listOf(0), p.at.keys.toList())          // 기점(첫 정류장)은 출발 대기라 그대로
         assertEquals(listOf(2), p.between.keys.toList())     // 셋째 정류장을 떠나 넷째로 가는 중
         val pos = RouteLive.positions(listOf(bus(3)), stops, timed)

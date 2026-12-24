@@ -308,6 +308,16 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         arrayOf(lat - 0.14, lat + 0.14, lng - 0.17, lng + 0.17, lat, lat, lng, lng).map { it.toString() }.toTypedArray(),
     ) { it.getString(0) }
 
+    /**
+     * 이 정류장에 서는 노선을 운영하는 시군 코드, 노선이 많은 순. 교통안전공단 정류장은 자리한 시군과 버스를 운영하는 시군이 달라
+     * (전주 안 진안 버스 정류장 등 전국 2,944곳) 자리·가까운 시군으로 물으면 도착이 하나도 안 왔음 (2026-12-24)
+     */
+    fun citiesAt(stopId: String): List<String> = query(
+        """SELECT ro.city, COUNT(DISTINCT ro.id) n FROM route_stops r JOIN routes ro ON ro.id = r.route_id
+           WHERE r.stop_id = ? AND ro.city NOT LIKE 'TS%' AND ro.city <> '' GROUP BY ro.city ORDER BY n DESC, ro.city""",
+        arrayOf(TagoIds.legacy(stopId)),
+    ) { it.getString(0) }
+
     /** 별도 코드(TS…) 정류장 → TAGO 도시코드 (이름으로 맞춘 대응표, 없으면 null) */
     fun tagoCity(code: String): String? =
         query("SELECT tago FROM city_alias WHERE code = ?", arrayOf(code)) { it.getString(0) }.firstOrNull()

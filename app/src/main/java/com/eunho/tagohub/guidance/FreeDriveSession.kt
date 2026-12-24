@@ -84,7 +84,7 @@ object FreeDriveSession {
                 if (fg) {
                     compass?.start()
                     stopUpdates()
-                    stopUpdates = startLocationUpdates(app, ::onLocation)
+                    stopUpdates = startLocationUpdates(app, onLocation = ::onLocation)
                 } else {
                     stopUpdates(); stopUpdates = {}
                     compass?.stop()

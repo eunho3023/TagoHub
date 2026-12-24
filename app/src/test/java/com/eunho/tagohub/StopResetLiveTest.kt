@@ -25,7 +25,8 @@ class StopResetLiveTest {
 
         assertNull(d.lastArrivals)
         assertEquals(0, d.emptyStreak)
-        assertEquals(true, d.compArrivals.isEmpty())
+        // 다른 시군 도착은 새로 받을 때까지 남김 (비우면 새로고침마다 진안 버스 줄이 지워졌다 다시 뜸)
+        assertEquals(setOf("k"), d.compArrivals.keys)
         assertNull(d.entries)
         assertEquals(preset, d.companions)
         assertEquals(emptyList<Any>(), d.lastRoutes)   // 경유노선은 안 바뀌어서 그대로

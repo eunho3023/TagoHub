@@ -2051,6 +2051,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             klidBusJob = null
             klidBusCityCode = null
             klidBusPositions = emptyList()
+            viewBuses.clear()
+            viewBusAt = 0L
             canvas?.setKlidBuses(emptyList())
             return
         }
@@ -2062,6 +2064,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         klidBusJob?.cancel()
         klidBusCityCode = city.code
         klidBusPositions = emptyList()
+        viewBuses.clear()
+        viewBusAt = 0L
         pushKlidBuses()
         klidBusJob = viewModelScope.launch {
             val repository = Graph.klidBus
@@ -2082,7 +2086,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     region = activeRegion
                     klidBusPositions = withContext(Dispatchers.IO) { repository.positions(activeRegion.stdgCode) }
                     clearKlidBusError()
+                    if (!com.eunho.tagohub.data.KlidLive.quiet(klidBusPositions, System.currentTimeMillis(), KLID_FRESH_MS)) viewBuses.clear()
                     pushKlidBuses()
+                    if (com.eunho.tagohub.data.KlidLive.quiet(klidBusPositions, System.currentTimeMillis(), KLID_FRESH_MS)) refreshViewBuses(city.code)
                 } catch (e: IOException) {
                     banner.value = "초정밀 버스 위치를 불러오지 못했어요: ${e.message}"
                 }
@@ -2117,7 +2123,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val now = System.currentTimeMillis()
         val routeVehicles = route.value?.buses?.value.orEmpty().mapNotNull { it.vehicleNo }.toSet()
+        // 노선마다 물어 버스가 나온 노선은 그것만 (초정밀 자료의 같은 버스가 두 번 보이지 않게)
+        val asked = viewBuses.values.filter { it.buses.isNotEmpty() }
+        val askedNos = asked.mapTo(HashSet()) { plainRouteNo(it.route.routeNo) }
+        val viewPins = if (route.value != null) emptyList() else asked.flatMap { vb ->
+            vb.buses.filter { inView(it.lat!!, it.lng!!) }.mapIndexed { n, b ->
+                val p = roadLinks?.snap(b.lat!!, b.lng!!) ?: LatLng(b.lat!!, b.lng!!)
+                VehiclePin("vb:${vb.route.routeId}|${b.vehicleNo ?: n}", listOf(p), 1.0, 1.0, 0L,
+                    busRouteColor(vb.route.routeType).toArgb(), "", "", vb.route.routeNo, busCaption(b))
+            }
+        }.take(MAX_KLID_BUS_PINS)
         val pins = klidBusPositions.asSequence()
+            .filter { plainRouteNo(it.routeNo.substringBefore('(')) !in askedNos }
             .filter { it.vehicleNo !in routeVehicles }
             // 며칠 전 마지막 위치(지금 안 다니는 차)는 빼고 최근에 보낸 위치만
             .filter { it.atMs == null || now - it.atMs <= KLID_FRESH_MS }
@@ -2145,7 +2162,47 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
             .toList()
         klidLive.keep(pins.mapTo(HashSet()) { it.id.removePrefix("klid:") })
-        canvas?.setKlidBuses(pins)
+        canvas?.setKlidBuses(pins + viewPins)
+    }
+
+    /** 초정밀 자료가 끊긴 지역에서 노선마다 물어 받은 화면 안 버스 (노선 id → 버스) */
+    private class ViewBuses(val route: BusDest.Route, val buses: List<com.eunho.tagohub.data.BusLocation>)
+    private val viewBuses = HashMap<String, ViewBuses>()
+    private var viewBusAt = 0L
+    private var viewBusCenter: LatLng? = null
+    private val viewBusGate = kotlinx.coroutines.sync.Semaphore(4)
+
+    /**
+     * 화면 안 정류장에 서는 노선의 버스 위치 (가운데 정류장부터 [VIEW_STOPS]곳·[VIEW_ROUTES]개, 15초마다 또는 300m 넘게 옮겼을 때).
+     * 양산·제천·함평은 초정밀 자료가 끊겨 지도에 버스가 하나도 없었음 (웹 app.js viewBuses 와 같은 방법, 2026-12-24)
+     */
+    private suspend fun refreshViewBuses(city: String) {
+        val v = lastView ?: return
+        val box = lastBox ?: return
+        if (v.third < VIEW_BUS_ZOOM || route.value != null || selected.value != null) return
+        val now = System.currentTimeMillis()
+        val moved = viewBusCenter?.let { Geo.meters(it.lat, it.lng, v.first, v.second) > 300 } ?: true
+        if (now - viewBusAt < if (moved) 3_000 else VIEW_BUS_MS) return
+        viewBusAt = now
+        viewBusCenter = LatLng(v.first, v.second)
+        val near = (stops.values + stops.keys.flatMap { merged[it]?.others.orEmpty() })
+            .filter { s -> s.cityCode == city && s.lat != null && s.lng != null && s.lat!! in box[0]..box[2] && s.lng!! in box[1]..box[3] }
+            .distinctBy { it.nodeId }.sortedBy { Geo.meters(v.first, v.second, it.lat!!, it.lng!!) }.take(VIEW_STOPS)
+        val routes = coroutineScope {
+            near.map { s -> async { viewBusGate.withPermit { (com.eunho.tagohub.ui.bus.stopRoutesFor(repo, s) as? TagoResult.Success)?.data.orEmpty() } } }.awaitAll()
+        }.flatten().distinctBy { it.routeId }.take(VIEW_ROUTES)
+        viewBuses.keys.retainAll(routes.mapTo(HashSet()) { it.routeId })
+        coroutineScope {
+            routes.forEach { r ->
+                launch {
+                    val c = r.cityCode.ifBlank { city }
+                    val got = viewBusGate.withPermit { repo.busLocations(c, r.routeId) }
+                    // 못 받으면 직전 위치 유지
+                    if (got is TagoResult.Success) viewBuses[r.routeId] = ViewBuses(BusDest.Route(c, r.routeId, r.routeNo, r.routeType, null), got.data.filter { it.lat != null && it.lng != null })
+                }
+            }
+        }
+        pushKlidBuses()
     }
 
     /** 정류장 노선 버스 한 대 (그 노선 줄과 위치) */
@@ -2166,8 +2223,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         try {
             while (true) {
                 com.eunho.tagohub.core.AppState.awaitMapVisible()
-                val rows = (d.rows.value as? Load.Ok)?.value.orEmpty().filter { !it.ended }
-                if (rows.isEmpty()) {
+                val rows = (d.rows.value as? Load.Ok)?.value.orEmpty()
+                if (rows.none { !it.ended }) {
                     delay(1_000)
                     continue
                 }
@@ -2178,6 +2235,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     if (selected.value === d) {
                         stopBuses = d to got
                         pushKlidBuses()
+                        // 도착 정보가 없는 노선은 방금 받은 위치로 채움
+                        if (d.lastArrivals != null) com.eunho.tagohub.ui.bus.publishBoard(d, stopDb)
                     }
                 }
                 com.eunho.tagohub.core.AppState.pause(MAP_BUS_REFRESH_MS, map = true)
@@ -2193,7 +2252,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (rd.stops.value is Load.Loading) {
             try { loadRouteData(repo, rd) } finally { rd.stopsReady.complete(Unit) }
         }
+        val stops = (rd.stops.value as? Load.Ok)?.value.orEmpty()
+        val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
+        // 막차가 떠난 지 오래여도 노선이 길면 아직 오는 중일 수 있음 → 끝까지 달리는 시간 안이면 위치를 봄
+        val runs = com.eunho.tagohub.ui.bus.runsNow(r.firstTime, r.lastTime, nowMin,
+            com.eunho.tagohub.ui.bus.tripMinutes(TripPlanner.Line(r.routeId, r.routeNo, stops), stops), com.eunho.tagohub.ui.bus.variantGraceMin(r.routeId))
+        if (r.ended && !runs) return emptyList()
         refreshBusData(repo, rd)
+        if (runs && r.arrivals.all { it.estimated }) {
+            d.posArrivals[r.routeId] = System.currentTimeMillis() to com.eunho.tagohub.ui.bus.arrivalsAt(rd, d.stop.nodeId, r, maxStops = Int.MAX_VALUE)
+        } else d.posArrivals.remove(r.routeId)
         return rd.buses.value.filter { it.lat != null && it.lng != null }.map { StopBus(r, it) }
     }
 
@@ -2205,6 +2273,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val s = selected.value as? BusDest.Stop ?: return
                 val row = (s.rows.value as? Load.Ok)?.value?.firstOrNull { it.routeId == rid } ?: return
                 showRoute(row)
+            }
+            id.startsWith("vb:") -> viewBuses[id.removePrefix("vb:").substringBefore('|')]?.route?.let { r ->
+                route.value = BusDest.Route(r.cityCode, r.routeId, r.routeNo, r.routeType, null)
+                panel.value = MapPanel.Route
             }
             id.startsWith("klid:") -> klidBusPositions.firstOrNull { "klid:${it.id}" == id }?.let(::openKlidRoute)
         }
@@ -4193,6 +4265,44 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * 노선 선을 따라가게 하지 않음 (노선 모양이 실제와 다른 곳에서 버스가 엉뚱한 길로 가 보였음). 도로가 30m 안에 없으면 받은 좌표 그대로.
      * 그대로면 멈춤, 뒤로 오는 늦은 좌표는 GpsTracker 가 거름.
      */
+    /** 탄 버스 ("이 버스에 탔어요", 개발자 로그인일 때만). 위치는 이 폰 안에서만 쓰고 서버로 보내지 않음 */
+    private var ride: com.eunho.tagohub.data.Ride? = null
+    private var rideTrack: Triple<Any?, Any?, com.eunho.tagohub.data.RideTrack>? = null
+    /** 탄 버스가 바뀔 때마다 1씩 (화면이 다시 읽게) */
+    val rideTick = MutableStateFlow(0)
+
+    fun rideOf(d: BusDest.Route) = ride?.takeIf { it.routeId == d.routeId && it.ended == null && com.eunho.tagohub.data.IdAccount.developer.value }
+
+    fun startRide(d: BusDest.Route) {
+        ride = com.eunho.tagohub.data.Ride(d.routeId, System.currentTimeMillis())
+        rideTick.value++
+    }
+
+    fun stopRide() {
+        ride = null
+        rideTick.value++
+        pushBuses()
+    }
+
+    /** 타고 있는 동안 받은 GPS 하나 */
+    fun onRideFix(d: BusDest.Route, lat: Double, lng: Double, accM: Double, headingDeg: Double?, speedMps: Double) {
+        val r = rideOf(d) ?: return
+        val stops = d.stops.value.valueOrNull() ?: return
+        val shape = d.shape.value
+        val track = rideTrack?.takeIf { it.first === stops && it.second === shape }?.third
+            ?: com.eunho.tagohub.data.RideTrack(stops, shape).also { rideTrack = Triple(stops, shape, it) }
+        val busAt = d.buses.value.mapNotNull { b ->
+            // 차량 번호가 없는 버스(임시 번호 "#…")는 정류장마다 번호가 바뀌어 따라갈 수 없음
+            val no = b.vehicleNo?.takeIf { !it.startsWith("#") } ?: return@mapNotNull null
+            val i = stops.indexOfFirst { if (b.ord != null) it.ord == b.ord else it.nodeId == b.nodeId }
+            if (i < 0) null else no to i
+        }
+        r.fix(track, LatLng(lat, lng), accM, headingDeg, speedMps, System.currentTimeMillis(), busAt)
+        r.ended?.let { banner.value = it; ride = null }
+        rideTick.value++
+        pushBuses()
+    }
+
     private fun pushBuses() {
         if (mapEdit.value != null) return // 지도 고치기 중엔 고치는 선만
         val d = route.value
@@ -4206,6 +4316,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         canvas?.setBuses(d.buses.value.mapIndexedNotNull { n, b ->
             val id = b.vehicleNo ?: "bus$n"
             val label = busTag(b).orEmpty()
+            val mine = rideOf(d)?.takeIf { it.vehicleNo == b.vehicleNo && it.live(now) }
+            mine?.spot?.let { s ->
+                val from = mine.prevPoint ?: s.point
+                return@mapIndexedNotNull VehiclePin(id, listOf(from, s.point), 0.0, 1.0, if (from == s.point) 0L else 2_000L, color, label, "", d.routeNo, busCaption(b))
+            }
             val state = b.vehicleNo?.let { d.gps[it] }
             val g = state?.track
             // GPS 좌표가 없는 버스(정류장 순번만 주는 지역, TAGO 가 정류장 좌표만 주는 버스)는 지도에 그리지 않는다.
@@ -4324,6 +4439,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         /** 지도 범위 버스(초정밀 버스): 이보다 오래전에 보낸 위치는 지금 안 다니는 차의 마지막 위치라 안 그림 (2026-11-24 울산 2,675대 중 1분 안 321대, 하루 넘은 1,554대) */
         const val KLID_FRESH_MS = 3 * 60_000L
         const val MAX_KLID_BUS_PINS = 300
+        /** 초정밀 자료가 끊긴 지역에서 노선마다 물을 때 (웹 app.js VIEW_BUS_ZOOM·MAP_BUS_MS 와 같은 배율·주기, 폰 화면이 작아 노선은 20개까지) */
+        const val VIEW_BUS_ZOOM = 15.0
+        const val VIEW_BUS_MS = 15_000L
+        const val VIEW_STOPS = 12
+        const val VIEW_ROUTES = 20
         const val KLID_BUS_COLOR = 0xFF008577.toInt()
         const val MAX_STOPS = 400
         const val UTIC_INCIDENTS_OVERLAY = "utic_incidents"
