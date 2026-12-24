@@ -838,6 +838,44 @@ def test_city_times():
     assert bd.span(["08:10", "20:30", "21:20"])[2] is None                # 배차 세 시간 넘으면 비움
 
 
+def test_shared_stop_ids():
+    """한 번호를 두 정류장이 함께 쓰는 노선(청양): 이어지는 쪽을 고르고, 정류장 표 자리와 노선 줄을 바로잡음. 혼자 멀리 튀는 정류장은 뺌"""
+    def s(o, sid, nm, la, ln):
+        return {"nodeord": o, "nodeid": sid, "nodenm": nm, "gpslati": la, "gpslong": ln}
+    A = [s(i, f"C{i}", f"가{i}", 36.35 + i / 1000, 126.6) for i in range(1, 5)]
+    mixed = [A[0], s(1, "C1", "나1", 36.55, 126.87), s(2, "C2", "나2", 36.51, 126.84), A[1], A[2], A[3]]
+    assert [x["nodenm"] for x in bd.smooth_stops(mixed)] == ["가1", "가2", "가3", "가4"]
+    assert bd.smooth_stops(A) is A
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE stops(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, no TEXT, city TEXT)")
+    db.execute("CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT, name TEXT, lat REAL, lng REAL, updown TEXT, PRIMARY KEY(route_id, seq))")
+    db.executemany("INSERT INTO stops VALUES(?,?,?,?,NULL,'34350')", [("C1", "옛이름", 36.9, 126.9), *[(f"C{i}", f"가{i}", 36.35 + i / 1000, 126.6) for i in (2, 3, 4)], ("X", "먼곳", 37.07, 127.6)])
+    B = [s(1, "C1", "나1", 36.55, 126.87), s(2, "C9", "나9", 36.551, 126.87)]
+    for rid, seq in (("R1", ["C1", "C2", "X", "C3", "C4"]), ("R2", ["C1", "C2", "C3"]), ("R3", ["C1"])):
+        db.executemany("INSERT INTO route_stops VALUES(?,?,?,'',NULL,NULL,NULL)", [(rid, i, x) for i, x in enumerate(seq, 1)])
+    tago = {"34350": {"routes": {"R1": {"stops": A[:2]}, "R2": {"stops": A[:3]}, "R3": {"stops": B}}}}
+    assert bd.settle_shared_ids(db, tago) == (1, 1, 0)   # X 는 25km 넘게 떨어져야 뺌
+    assert db.execute("SELECT name, lat FROM stops WHERE id = 'C1'").fetchone() == ("가1", 36.351)
+    assert db.execute("SELECT name, lat FROM route_stops WHERE route_id = 'R3'").fetchone() == ("나1", 36.55)
+    db.execute("UPDATE stops SET lat = 36.8 WHERE id = 'X'")
+    assert bd.settle_shared_ids(db, tago)[2] == 1 and db.execute("SELECT count(*) FROM route_stops WHERE stop_id = 'X'").fetchone() == (0,)
+
+
+def test_clean_times():
+    """TAGO 가 잘못 준 첫차·막차·배차 정리 (원주 00:00, 익산 막차 칸, 뒤바뀐 첫차·막차, 음수 배차)"""
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE routes(id TEXT PRIMARY KEY, no TEXT, city TEXT)")
+    db.execute("CREATE TABLE route_info(id TEXT PRIMARY KEY, first TEXT, last TEXT, interval INTEGER, int_sat INTEGER, int_sun INTEGER)")
+    db.executemany("INSERT INTO routes VALUES(?,?,?)", [("WJB1", "31", "32020"), ("ISB1", "4", "35030"), ("ISB2", "없는번호", "35030"), ("TSB1", "232", "35040"), ("SEB1", "N61", "11"), ("CCB1", "1", "32010")])
+    db.executemany("INSERT INTO route_info VALUES(?,?,?,?,?,?)", [("WJB1", "00:00", "00:00", None, None, None), ("ISB1", "10:04", "07:40", 230, 401, 401), ("ISB2", "07:00", "00:00", None, None, None),
+                                                               ("TSB1", "14:55", "14:05", None, None, None), ("SEB1", "23:40", "04:10", 30, None, None), ("CCB1", None, "21:05", -1265, None, None)])
+    assert bd.clean_times(db) == {"00:00": 1, "익산 막차": 2, "뒤바뀜": 1, "배차": 1}
+    bd.fill_route_info(db, bd.static_city_info(db, "ISB", bd.STATIC_TIMES / "iksan.csv", "35030"))
+    got = {r[0]: r[1:4] for r in db.execute("SELECT * FROM route_info")}
+    assert got == {"WJB1": (None, None, None), "ISB1": ("07:40", "20:27", got["ISB1"][2]), "ISB2": ("07:00", None, None), "TSB1": ("14:05", "14:55", None), "SEB1": ("23:40", "04:10", 30), "CCB1": (None, "21:05", None)}
+    assert got["ISB1"][2] and got["ISB1"][2] > 0
+
+
 def test_static_city_times():
     """옮겨 둔 경산 첫차·막차: 같은 번호 갈래 모두, 이미 있는 첫차·막차는 그대로, 실제 파일도 읽힘"""
     import sqlite3, tempfile, os

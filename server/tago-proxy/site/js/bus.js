@@ -318,6 +318,7 @@ export function stopScreen(root, p) {
     // 저장해 둔 노선 목록은 바로, 서버에서 달라진 목록이 오면 바꿔 그림
     B.stopRoutes(stop, { onNewer: (s) => { if (alive) { sums = s; draw(); } } }).then((s) => {
       sums = s; draw();
+      if (alive && live?.state === "ok") askLate(live);   // 도착 정보가 노선 목록보다 먼저 온 때: 다음 새로고침까지 기다리지 않음
       // 어느 방면인지: 지나는 노선의 다음 정류장
       B.towardOf(stop, s).then((t) => { if (t && alive) { toward = t; draw(); } }).catch(() => {});
     }).catch(() => { sums = []; draw(); });
@@ -342,7 +343,14 @@ export function stopScreen(root, p) {
     };
     const prep = async (g) => (g && g.state === "ok" && g.list?.length
       ? { ...g, list: await B.withDepartures(B.carryArrivals(live, g.list, g.at), startOf, waitingAt).catch(() => B.carryArrivals(live, g.list, g.at)) } : g);
-    const askLate = (g) => B.lateRuns(stop, sums, g.list).then((l) => { if (!alive || (!l.length && !lateBus.list.length)) return; lateBus = { at: Date.now(), list: l }; draw(); }).catch(() => {});
+    const setLate = (l) => { if (!alive || (!l.length && !lateBus.list.length)) return; lateBus = { at: Date.now(), list: l }; draw(); };
+    let lateBusy = false;
+    const askLate = (g) => {
+      if (lateBusy) return;   // 노선이 많은 정류장: 앞의 것이 끝나기 전에 또 묻지 않음
+      lateBusy = true;
+      // 처음엔 찾는 대로 보여 주고, 새로고침 때는 다 모아 한 번에 (줄이 지워졌다 다시 뜨지 않게)
+      B.lateRuns(stop, sums, g.list, lateBus.list.length ? {} : { onPart: setLate }).then(setLate).catch(() => {}).finally(() => { lateBusy = false; });
+    };
     const tick = async ({ lastTry = true } = {}) => {
       const my = ++tickSeq;
       // 처음 열 때만: 지역 도착(전주시 등)이 3초 안에 안 오면 TAGO 를 먼저 보여 주고, 지역 도착이 오면 바꿈

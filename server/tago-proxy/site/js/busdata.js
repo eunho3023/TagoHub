@@ -1975,12 +1975,19 @@ export function keepMissing(prev, got, keepMs = 120000) {
 /**
  * 도착 정보가 없는데 아직 달리고 있을 수 있는 노선(막차·하루 한 번 버스가 기점을 떠난 뒤)을 버스 위치로: 도착 목록에 더할 줄.
  * 13:40 에 떠난 진안67 이 달려오는데 정류장에는 "운행 종료 · 내일 13:40"으로 보였음 (앱 withPositions 와 같음, 2026-12-24).
- * 기점에 서 있는 버스는 언제 떠날지 몰라 뺌. 노선은 [max]개까지만 물음
+ * 기점에 서 있는 버스는 언제 떠날지 몰라 뺌. 노선은 [max]개까지만 물음 (막차가 떠난 것 먼저).
+ * 운행 시간 안인 노선도 봄: 홍성·보령·서천·청양은 버스 위치는 오는데 도착 정보는 늘 0건이라 달려오는 버스가 하나도 안 보였음
+ * (2026-12-24 전국 점검). 도착을 빠짐없이 주는 지역(LOCAL_FEED)은 뺌. 버스가 없던 노선은 1분 쉬었다 다시 물음. [onPart]: 찾는 대로 알림
  */
-export async function lateRuns(stop, sums, list, { max = 6, nowMin = kstMinute(), pos = positions, load = route } = {}) {
+const LOCAL_FEED = /^(SEB|GGB|JUB|JEB|USB|BSB|DJB|KJB|DGB|ICB)/;
+const lateIdle = new Map(), LATE_IDLE_MS = 60000;
+export async function lateRuns(stop, sums, list, { max = 24, nowMin = kstMinute(), pos = (r) => positions(r, { background: true }), load = route, onPart = null } = {}) {
   const have = new Set(list.flatMap((a) => [a.routeId, a.routeNo]));
   const past = (s) => { const f = toMin(s.first); let l = toMin(s.last), n = nowMin; if (f == null || l == null) return false; if (l < f) { l += 1440; if (n < f) n += 1440; } return n > l; };
-  const due = (sums || []).filter((s) => !have.has(s.id) && !have.has(s.no) && past(s) && mayRun(s.first, s.last, 80, nowMin)).slice(0, max);
+  const now = Date.now();
+  const due = (sums || []).filter((s) => !have.has(s.id) && !have.has(s.no) && (past(s) || !LOCAL_FEED.test(s.id)) && mayRun(s.first, s.last, 80, nowMin) && !(now - lateIdle.get(s.id) < LATE_IDLE_MS))
+    .sort((a, b) => past(b) - past(a)).slice(0, max);
+  const found = [];
   const got = await Promise.all(due.map(async (s) => {
     try {
       const city = tsbCities([s.id])[0] || s.city || stop.city;
@@ -1988,11 +1995,15 @@ export async function lateRuns(stop, sums, list, { max = 6, nowMin = kstMinute()
       if (!r || !r.stops?.length || !mayRun(s.first, s.last, r.stops.length, nowMin)) return null;
       const p = await pos(r);
       if (p.state !== "ok") return null;
+      if (!p.buses.length) { lateIdle.set(s.id, Date.now()); return null; }
       const fi = r.stops.findIndex((x) => x.id && currentId(x.id) === currentId(stop.id));
       const at = [...busAtStops(r.stops, p.buses).keys()].filter((i) => i > 0 && i <= fi);
       if (fi < 0 || !at.length) return null;
       const i = Math.max(...at), m = i === fi ? 0 : offsetMinutes(r.stops, new Set([r.stops[fi].id]), i);
-      return m == null ? null : { routeId: s.id, routeNo: s.no, routeType: s.type ?? null, vehicleType: null, prevStops: fi - i, arrSeconds: Math.round(m * 60), city, estimated: true };
+      if (m == null) return null;
+      const a = { routeId: s.id, routeNo: s.no, routeType: s.type ?? null, vehicleType: null, prevStops: fi - i, arrSeconds: Math.round(m * 60), city, estimated: true };
+      found.push(a); onPart?.([...found]);
+      return a;
     } catch { return null; }
   }));
   return got.filter(Boolean);
