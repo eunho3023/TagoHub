@@ -17,6 +17,16 @@ test("편의시설 점·카드: 종류마다 글자·색, 화면 안 것만", ()
   for (const k of Object.keys(KINDS)) assert.ok(PLACE_KINDS[k], k);
 });
 
+test("졸음쉼터: 표준데이터에 없는 국도 쉼터를 더하고, 전미졸음쉼터가 카드에 나옴 (2026-12-24)", async () => {
+  const { addMissing } = await import("../../../pipeline/build_amenities.mjs");
+  const base = [["완주 졸음쉼터", 35.92803, 127.101174, "", ""]];
+  assert.deepEqual(addMissing(base, [["완주 졸음쉼터", 35.9281, 127.1012, "", ""], ["전미 졸음쉼터", 35.89905, 127.117547, "", ""]]).map((x) => x[0]), ["완주 졸음쉼터", "전미 졸음쉼터"]);
+  const { readFileSync } = await import("node:fs");
+  const all = placeList("drowsy", "all", JSON.parse(readFileSync(new URL("../site/amenity/drowsy/all.json", import.meta.url), "utf8")));
+  assert.ok(all.length > 290, String(all.length));
+  assert.equal(nearOf(all, 35.8990, 127.1165)[0].name, "전미 졸음쉼터");
+});
+
 test("표준데이터 한 줄 → 카드 두 줄", () => {
   assert.equal(span("0000", "2359"), "24시간");
   assert.equal(span("00:00", "00:00"), "");
@@ -58,7 +68,7 @@ test("카드 종류(전동휠체어 충전기·정비소): 60m 안, 종류마다
   const at = (kind, name, dm) => ({ kind, name, lat: 37.5 + dm / 110540, lng: 127, lines: ["1층 현관", "02-000-0000"] });
   const list = [at("wheel", "먼 곳", 80), at("wheel", "가", 10), at("repair", "정비", 30), at("wheel", "나", 20), at("wheel", "다", 40), at("wheel", "라", 50)];
   assert.deepEqual(nearOf(list, 37.5, 127).map((x) => [x.kind, x.name, x.m]), [["wheel", "가", 10], ["wheel", "나", 20], ["repair", "정비", 30], ["wheel", "다", 40]]);
-  assert.deepEqual(CARD_KINDS, ["wheel", "repair", "drowsy", "mobility", "transfer"]);
+  assert.deepEqual(CARD_KINDS, ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk"]);
   // 터가 넓은 졸음쉼터·환승센터는 더 멀리까지
   assert.deepEqual(nearOf([at("drowsy", "쉼터", 200), at("transfer", "환승", 190), at("mobility", "센터", 150)], 37.5, 127).map((x) => x.name), ["환승", "쉼터"]);
 });

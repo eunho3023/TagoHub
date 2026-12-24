@@ -201,6 +201,32 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
         else com.eunho.tagohub.core.Geo.meters(base.lat, base.lng, lat, lng).toInt()
     fun farText(m: Int?): String? = m?.let { if (it >= 1000) "%.1fkm".format(it / 1000.0) else "${it}m" }
 
+    val busResults: @Composable () -> Unit = {
+        if (scope != SearchScope.Subway) {
+            when (val r = busResult) {
+                is Load.Ok -> {
+                    if (r.value.routes.isNotEmpty()) {
+                        SectionHeader("노선 ${r.value.routes.size}")
+                        r.value.routes.take(30).forEach { route -> RouteListRow(route, names[route.cityCode]) { actions.onRoute(route) } }
+                    }
+                    if (r.value.stops.isNotEmpty()) {
+                        SectionHeader("정류장 ${r.value.stops.size}")
+                        val near = remember(r.value.stops, byMap) { r.value.stops.sortedBy { order(it.lat, it.lng) } }
+                        near.take(30).forEach { st ->
+                            val dir by produceState<String?>(null, st.nodeId) { value = vm.stopDirection(st.nodeId)?.let { "$it 방면" } }
+                            Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) } }; EndButtons(actions, st.name, null, st.lat, st.lng) }
+                        }
+                    }
+                    r.value.warning?.let { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                }
+                is Load.Fail -> MessageBox(r.message, isError = true, onRetry = { vm.searchBus(query) })
+                else -> Unit
+            }
+        }
+    }
+    // 번호로 찾았으면 노선이 먼저: 장소 아래에 두니 눌러도 아무 일이 없는 것처럼 보였음 (2026-12-24)
+    val byNumber = asked && query.any(Char::isDigit)
+
     Column(Modifier.fillMaxWidth()) {
         if (scope != SearchScope.Subway && query.isNotBlank()) SearchBasePicker()
         progress?.let { (done, total) ->
@@ -222,6 +248,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
             Spacer(Modifier.width(10.dp))
             Text("「${query.trim()}」 버스 노선·정류장 번호 찾기", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary)
         }
+        if (byNumber) busResults()
         if (scope == SearchScope.All && query.trim().length >= 2) AiPlaceSearch(vm, query.trim(), actions)
         if (places.isNotEmpty()) {
             SectionHeader("장소 ${places.size}")
@@ -267,27 +294,7 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                 }
             }
         }
-        if (scope != SearchScope.Subway) {
-            when (val r = busResult) {
-                is Load.Ok -> {
-                    if (r.value.routes.isNotEmpty()) {
-                        SectionHeader("노선 ${r.value.routes.size}")
-                        r.value.routes.take(30).forEach { route -> RouteListRow(route, names[route.cityCode]) { actions.onRoute(route) } }
-                    }
-                    if (r.value.stops.isNotEmpty()) {
-                        SectionHeader("정류장 ${r.value.stops.size}")
-                        val near = remember(r.value.stops, byMap) { r.value.stops.sortedBy { order(it.lat, it.lng) } }
-                        near.take(30).forEach { st ->
-                            val dir by produceState<String?>(null, st.nodeId) { value = vm.stopDirection(st.nodeId)?.let { "$it 방면" } }
-                            Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.weight(1f)) { StopListRow(st, farText(far(st.lat, st.lng)), listOfNotNull(names[st.cityCode], dir).joinToString(" · ").ifEmpty { null }, vm.stopNumbers(st)) { actions.onStop(st) } }; EndButtons(actions, st.name, null, st.lat, st.lng) }
-                        }
-                    }
-                    r.value.warning?.let { Text(it, Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-                is Load.Fail -> MessageBox(r.message, isError = true, onRetry = { vm.searchBus(query) })
-                else -> Unit
-            }
-        }
+        if (!byNumber) busResults()
         val nothing = settled == query && progress == null && places.isEmpty() && stations.isEmpty() &&
             (scope == SearchScope.Subway || (busResult as? Load.Ok)?.value?.let { it.stops.isEmpty() && it.routes.isEmpty() } == true)
         // 영어 자판으로 친 말이나 한두 글자 틀린 이름이면 비슷한 이름 추천 (휴대폰 안에서만 찾음)

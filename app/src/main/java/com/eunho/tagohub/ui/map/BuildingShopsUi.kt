@@ -136,7 +136,9 @@ fun PlaceNearAmenity(lat: Double, lng: Double) {
             val kind = com.eunho.tagohub.data.Amenity.CARD_NAMES[x.layer] ?: ""
             Text(
                 listOfNotNull(kind, x.name + if (x.m >= 15) " ${x.m}m" else "", x.desc.ifBlank { null }).joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                // 졸음쉼터는 주소만 있는 자리라 크게 (2026-12-24 사용자 "졸음쉼터인데 주소만 나와")
+                style = if (x.layer == "amenity_drowsy") MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelSmall,
+                color = if (x.layer == "amenity_drowsy") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

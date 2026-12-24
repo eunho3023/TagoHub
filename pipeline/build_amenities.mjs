@@ -6,7 +6,7 @@
 //
 //     node pipeline/build_amenities.mjs            (전부)
 //     node pipeline/build_amenities.mjs toilet     (하나만)
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const BASE = "https://www.data.go.kr";
 const UA = { "User-Agent": "Mozilla/5.0" };
@@ -175,6 +175,12 @@ async function download(pk) {
   return rows;
 }
 
+/** 표준데이터에 없는 곳만 더함 ([m] 안에 이미 있으면 뺌). 졸음쉼터: 표준데이터가 고속도로뿐이라 국도 쉼터를 build_drowsy_extra.py 에서 */
+export function addMissing(list, extra, m = 400) {
+  const far = (a, b) => Math.hypot((a[1] - b[1]) * 110540, (a[2] - b[2]) * 111320 * Math.cos((a[1] * Math.PI) / 180)) > m;
+  return list.concat(extra.filter((x) => list.every((y) => far(x, y))));
+}
+
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("build_amenities.mjs")) {
   const pick = process.argv.slice(2);
   for (const kind of Object.keys(KINDS).filter((k) => !pick.length || pick.includes(k))) {
@@ -192,6 +198,12 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("build_amenities.mjs")) {
       tiles.get(tile).push(p);
       const d = t(r.REFERENCE_DATE);
       if (d > ref) ref = d;
+    }
+    if (kind === "drowsy") {
+      const all = addMissing(tiles.get("all") || [], JSON.parse(readFileSync(new URL("drowsy_extra.json", import.meta.url), "utf8")));
+      console.log(`국도 등 표준데이터에 없는 쉼터 ${all.length - (tiles.get("all") || []).length}곳 더함`);
+      tiles.set("all", all);
+      all.forEach((p) => seen.add(`${p[0]}|${p[1]}|${p[2]}`));
     }
     const dir = new URL(`${kind}/`, ROOT);
     rmSync(dir, { recursive: true, force: true });

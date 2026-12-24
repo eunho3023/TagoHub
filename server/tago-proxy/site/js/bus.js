@@ -703,6 +703,8 @@ export function routeScreen(root, p, ctx) {
     if (d.id.startsWith("os:")) {
       const st = near.stops.find((x) => "os:" + x.id === d.id);
       if (!st) return false;
+      // 바로 그 정류장 화면으로 (2026-12-24 사용자 "누르면 넘어가게". 예전엔 카드의 「도착 정보」를 한 번 더 눌러야 했음)
+      if (!Edits.editing()) { go("stop", st.id, { lat: st.lat, lng: st.lng }); return true; }
       h = `<div><b>${esc(st.name)}</b><small>${st.no ? "정류장 번호 " + esc(st.no) : ""}</small></div><button class="btn" data-go="1">도착 정보</button>`;
       onBtn = () => go("stop", st.id, { lat: st.lat, lng: st.lng });
     } else return false;
@@ -874,9 +876,14 @@ export function routeScreen(root, p, ctx) {
         show(traffic.card(d.id, show));
         return;
       }
+      // 열차는 그 열차·지하철 노선 화면으로 (지도 탭과 같음)
+      if (d.id.startsWith("tr:")) { traffic?.openTrain(d.id); return; }
       if (nearCard(d)) return;
       if (layerCard) layerCard.style.display = "none";
       const seq = d.id.startsWith("s:") ? +d.id.slice(2) : null;
+      // 이 노선의 정류장을 누르면 목록만 움직이지 않고 그 정류장 화면으로 (2026-12-24 사용자)
+      const st = seq != null && !Edits.editing() ? r.stops.find((s) => s.seq === seq) : null;
+      if (st && st.id && st.lat != null) { openStop(st); return; }
       const idx = seq != null ? r.stops.findIndex((s) => s.seq === seq) : [...B.busAtStops(r.stops, pos?.buses || []).entries()].find(([, l]) => l.some((b) => "b:" + b.vehicleNo === d.id))?.[0];
       root.querySelector(`[data-i="${idx}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
       // 노선 정류장 점을 누르면 그 정류장 이름을 지도에 (사용자 요청 2026-12-21 "노선 누르면 정류장 이름 표시". 크게 확대하면(16~) 모든 정류장 이름)
@@ -887,6 +894,7 @@ export function routeScreen(root, p, ctx) {
   };
   /** 정류장을 자료 조각에서 찾고, 없으면 노선 자료로 만듦 (전주 등) */
   const stopOf = async (st) => (await B.stopAt(st.id, st.lat, st.lng).catch(() => null)) || { id: st.id, name: st.name, lat: st.lat, lng: st.lng, no: st.no || null, city: r.city, routes: [] };
+  const openStop = async (st) => { const s2 = await stopOf(st); if (!alive) return; remember(s2); go("stop", s2.id, stopParams(s2)); };
   const favOn = (st) => !!st.id && Favorites.stops.items.some((x) => B.legacyId(x.id) === B.legacyId(st.id));
   const drawList = () => {
     if (!r || !alive) return;
@@ -960,8 +968,7 @@ export function routeScreen(root, p, ctx) {
           <span class="rdot ${buses.length ? "bus" : ""}" style="--c:${color}"></span></button>
         <button class="grow rinfo" ${act(async () => {
           if (!st.id || st.lat == null) return;
-          const s2 = await stopOf(st);
-          remember(s2); go("stop", s2.id, stopParams(s2));
+          await openStop(st);
         })}><span class="rname ${here ? "here" : ""}">${esc(st.name)}</span>${(() => {
           const x = rowInfo[i], sub = [st.no ? esc(st.no) : "", x.times ? `${icon("clock", 12)} ${x.times}` : ""].filter(Boolean).join(" · ");
           return (sub ? `<small class="rsub">${sub}</small>` : "") +

@@ -700,21 +700,17 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("seoul_acc"), "서울 돌발", Icons.Filled.Warning),
         // 공영자전거 대여소(서울 따릉이·대전 타슈·세종 어울링·창원 누비자 등): 빌릴 수 있는 대수
         MapLayerOption(listOf("seoul_bike"), "공영자전거", Icons.AutoMirrored.Filled.DirectionsBike),
-        // 주차장(전국주차장정보표준데이터): 면 수·요금·운영시간
-        MapLayerOption(listOf("parking"), "주차장", Icons.Filled.LocalParking),
         // 전기차 충전소(한국전력): 지금 충전 가능한 대수
         MapLayerOption(listOf("ev"), "전기차 충전", Icons.Filled.EvStation),
         // 「건물 가게」 레이어는 뺌 (2026-12-17): 위치를 누르면 나오는 「이 건물 가게」 목록과 겹침
         // 편의시설 (표준데이터, data/Amenity.kt): 공중화장실, 교통약자(전동휠체어 충전기·이동지원센터 예약 전화), 졸음쉼터, 환승센터
-        MapLayerOption(listOf("amenity_toilet"), "화장실", Icons.Filled.Wc),
+        // 주차장·화장실·기업은행은 레이어에서 빼고 지도 위 분류 단추와 고른 곳 카드에 (웹처럼, 2026-12-24 사용자)
         // 전동휠체어 충전기·정비소는 층에서 빼고 지도에서 고른 곳 카드에 (data/Amenity.kt CARD, 2026-12-20 사용자)
         // 자동차 정비소(영업 중), 버스전용차로(시작점·운영시간) — 표준데이터
         MapLayerOption(listOf("amenity_buslane"), "버스전용차로", Icons.Filled.DirectionsBus),
         // 일방통행(시작점·가는 방향), 횡단보도(신호등·음향신호기 등) — 표준데이터
         MapLayerOption(listOf("amenity_oneway"), "일방통행", Icons.Filled.Warning),
         MapLayerOption(listOf("amenity_crosswalk"), "횡단보도", Icons.AutoMirrored.Filled.DirectionsWalk),
-        // 기업은행 지점 (기업은행_영업점 정보조회, data/Amenity.kt)
-        MapLayerOption(listOf("amenity_ibk"), "기업은행", Icons.Filled.AccountBalance),
         MapLayerOption(listOf("ex_flow"), "고속도로 소통", Icons.Filled.Traffic),
         // 국도·지방도 소통 (국가교통정보센터, data/RoadFlow.kt, 2026-12-21 사용자 "앱에도 넣어줘")
         MapLayerOption(listOf("road_flow"), "일반도로 소통", Icons.Filled.Traffic),   // 국도·지방도 + 광역시 큰길 (서울 시내는 서울 도로 소통)

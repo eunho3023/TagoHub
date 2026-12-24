@@ -244,6 +244,15 @@ async function openNeighbor(s, name) {
   if (hit) go("subway", hit.id, { name: hit.name, line: hit.line });
 }
 
+/** 노선 화면에서 역(지도 점·목록 이름)을 누르면 그 역 화면으로 (2026-12-24 사용자 "누르면 넘어가게"). 못 찾으면 지도만 그 역으로 */
+async function openStationAt(L, i) {
+  const s = L.stations[i], from = location.hash;
+  if (!s) return;
+  const row = pickSearchRow(await searchStations(s[0]).catch(() => []), s[0], L.lineName || L.name);
+  if (location.hash !== from) return;   // 그사이 다른 화면으로 감
+  if (row) go("subway", row.id, { name: row.name, line: row.line }); else MapView.view(s[1], s[2], 15);
+}
+
 /** 여러 노선이 서는 역: 같은 역의 다른 노선 화면으로 (지도에서 역을 눌러 바로 연 경우) */
 async function openLine(s, lines, line) {
   const row = pickSearchRow(await searchStations(s.name).catch(() => []), s.name, line);
@@ -487,7 +496,8 @@ export function lineScreen(root, p, ctx) {
     const mv = moved();
     mv.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, caption: z >= 13 ? trainText(t) : null } }));
     MapView.dots(dots, (d) => {
-      const i = d.id.startsWith("s:") ? +d.id.slice(2) : mv.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
+      if (d.id.startsWith("s:")) { openStationAt(L, +d.id.slice(2)); return; }
+      const i = mv.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
     if (!fitted) {
@@ -509,7 +519,7 @@ export function lineScreen(root, p, ctx) {
       const here = by.get(i) || [];
       return `<div class="rstop" data-i="${i}">
         <button class="dotbtn" ${act(() => { MapView.view(s[1], s[2], 15); drawMap(); })}><span class="rdot ${here.length ? "bus" : ""}" style="--c:${L.color}"></span></button>
-        <button class="grow rname ${s[0] === focus ? "here" : ""}" ${act(() => { MapView.view(s[1], s[2], 15); drawMap(); })}>${esc(s[0])}</button>
+        <button class="grow rname ${s[0] === focus ? "here" : ""}" ${act(() => openStationAt(L, i))}>${esc(s[0])}</button>
         ${here.length ? `<span class="plate" style="background:${L.color}">${esc(here.map(trainText).join(" · "))}</span>` : ""}
       </div>`;
     }).join("");
@@ -567,7 +577,8 @@ function metroLineScreen(root, p, ctx) {
       labelColor: stationNorm(s[0]) === focus ? "#D7262E" : L.color, label: stationNorm(s[0]) === focus || z >= 15 ? s[0] : null }));
     trains.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.lineName || L.name, caption: z >= 13 ? trainText(t) : null, dir: t.dir } }));
     MapView.dots(dots, (d) => {
-      const i = d.id.startsWith("s:") ? +d.id.slice(2) : trains.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
+      if (d.id.startsWith("s:")) { openStationAt(L, +d.id.slice(2)); return; }
+      const i = trains.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
       if (i != null) root.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
     });
     if (!fitted) {
@@ -588,7 +599,7 @@ function metroLineScreen(root, p, ctx) {
       const here = by.get(i) || [];
       return `<div class="rstop" data-i="${i}">
         <button class="dotbtn" ${act(() => { MapView.view(s[1], s[2], 15); drawMap(); })}><span class="rdot ${here.length ? "bus" : ""}" style="--c:${L.color}"></span></button>
-        <button class="grow rname ${stationNorm(s[0]) === focus ? "here" : ""}" ${act(() => { MapView.view(s[1], s[2], 15); drawMap(); })}>${esc(s[0])}</button>
+        <button class="grow rname ${stationNorm(s[0]) === focus ? "here" : ""}" ${act(() => openStationAt(L, i))}>${esc(s[0])}</button>
         ${here.length ? `<span class="plate" style="background:${L.color}">${esc(here.map(trainText).join(" · "))}</span>` : ""}
       </div>`;
     }).join("");
