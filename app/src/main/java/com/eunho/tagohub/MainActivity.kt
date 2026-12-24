@@ -19,6 +19,8 @@ class MainActivity : ComponentActivity() {
         com.eunho.tagohub.data.CloudSync.resume()
         // 지난번에 데이터를 받다 실패했으면 앱으로 돌아왔을 때도 다시 해 봄 (때가 안 됐으면 아무것도 안 함)
         lifecycleScope.launch { if (StopDb.get(applicationContext) != null) com.eunho.tagohub.data.DataUpdater.check(applicationContext) }
+        // 새 앱이 있는지 (공개용 앱만, 하루 한 번)
+        lifecycleScope.launch { com.eunho.tagohub.data.AppUpdate.auto(applicationContext) }
     }
 
     override fun onStop() {

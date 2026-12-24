@@ -57,8 +57,8 @@ android {
         applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.0"
+        versionCode = 12
+        versionName = "1.1"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
@@ -99,6 +99,8 @@ android {
         buildConfigField("String", "VWORLD_KEY", "\"${localProps.getProperty("VWORLD_KEY", "")}\"")
         // 정류장·노선 데이터 저장소 안내 파일 (GitHub Release data-latest 의 manifest.json, pipeline/README.md). local.properties 로 바꿀 수 있음
         buildConfigField("String", "DATA_MANIFEST_URL", "\"${localProps.getProperty("DATA_MANIFEST_URL", "https://github.com/eunho3023/TagoHub/releases/download/data-latest/manifest.json")}\"")
+        // 앱 업데이트 안내 파일 (data/AppUpdate.kt). 공개용(release)만: 시험용은 서명이 달라 공개용으로 덮어쓸 수 없음
+        buildConfigField("String", "APP_UPDATE_URL", "\"\"")
         // 같은 자리 타 시·군 정류장 표(stop_companions.tsv)를 Firebase Storage·Hosting 등에 올렸을 때의 주소.
         // 비우면 앱에 넣은 표(assets)만 쓰고, 있으면 하루 한 번·와이파이에서 바뀐 것만 받아 씀
         buildConfigField("String", "STOP_COMPANIONS_URL", "\"${localProps.getProperty("STOP_COMPANIONS_URL", "")}\"")
@@ -127,6 +129,7 @@ android {
                 buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
             }
             buildConfigField("boolean", "NAVI", "false")
+            buildConfigField("String", "APP_UPDATE_URL", "\"https://github.com/eunho3023/TagoHub/releases/download/app-latest/app.json\"")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             if (keystoreProps.isNotEmpty()) signingConfig = signingConfigs.getByName("release")
         }
@@ -137,6 +140,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
             isDebuggable = false
+            buildConfigField("String", "APP_UPDATE_URL", "\"\"")
             buildConfigField("boolean", "NAVI", (!store).toString())
             // 내 폰에 깔아 볼 APK 라 64비트 ARM(요즘 폰 전부)만.
             // 스토어용 release 는 그대로 두 가지 모두 (AAB 로 올리면 플레이가 폰에 맞는 것만 내려줌)

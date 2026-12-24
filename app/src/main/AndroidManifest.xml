@@ -18,6 +18,9 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 앱 업데이트 (data/AppUpdate.kt): 웹에서 받은 공개용 앱이 새 버전을 받아 설치. 플레이스토어에 올릴 때는 빼야 함 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
     <!-- 광고 ID·광고 측정 권한: 광고가 켜진 빌드만 (광고 라이브러리가 넣음). 광고가 꺼진 빌드는 src/noads/AndroidManifest.xml 이 뺌. 사용 통계는 광고 ID 를 모으지 않음 -->
 
     <!-- 안드로이드 11 이상에서 기기의 음성 합성(TTS) 엔진(삼성·구글 등)을 찾으려면 필요 -->
@@ -88,6 +91,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- 앱 업데이트 설치 결과 -->
+        <receiver
+            android:name=".data.AppUpdateReceiver"
+            android:exported="false" />
 
         <!-- 홈 화면 위젯: 즐겨찾기 정류장의 버스 도착 -->
         <receiver
