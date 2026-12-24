@@ -567,6 +567,25 @@ test("시간표 걸리는 분: 실제 운행 기록으로 잰 구간은 그 시�
   assert.equal(segMap({ segs: [["a", "b", null], "x"] }).size, 0);
 });
 
+test("세종 예상 시간표만 세종 어림: 기록이 먼저, 뺀 노선·다른 도시·실시간 남은 시간은 그대로 (앱 MapEditsTest 와 같은 숫자)", async () => {
+  const { offsetMinutes, segMinutes, planMinutes, cumMinutes, segMap, sejongPlan } = await import("../site/js/busdata.js");
+  const stops = [{ id: "S1", lat: 36.5, lng: 127.25 }, { id: "S2", lat: 36.505, lng: 127.25 }, { id: "S3", lat: 36.523, lng: 127.25 }, { id: "S4", lat: null, lng: null }];
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`), ids = new Set(["S4"]);
+  // 555m, 1998m, 좌표 없음
+  near(planMinutes(stops, 0, "SJB293000024"), 1.4362);
+  near(planMinutes(stops, 1, "SJB293000024"), 0.668 * (18 + 160 + 1198 / 12) / 60);
+  near(planMinutes(stops, 2, "SJB293000024"), 0.2004);
+  near(offsetMinutes(stops, ids, 0, "DJB30300128"), cumMinutes(stops, "DJB30300128")[3]);
+  for (const id of ["SJB293000345", "SJB293000315", "SJB293000347", "DJB30300063", "CJB270004900", null]) {
+    assert.equal(sejongPlan(id), false);
+    assert.equal(offsetMinutes(stops, ids, 0, id), offsetMinutes(stops, ids));
+  }
+  near(offsetMinutes(stops, ids), (555 + 1998) / 300 + 0.9);   // 노선을 안 주면(실시간 남은 시간) 예전 그대로
+  Object.defineProperty(stops, "segs", { value: segMap({ segs: [["S1", "S2", 90, 5]] }), enumerable: false });
+  assert.equal(planMinutes(stops, 0, "SJB293000024"), 1.5);
+  assert.equal(segMinutes(stops, 0), 1.5);
+});
+
 test("전주 도착: 같은 버스가 같은 값이면 처음 본 때부터 이어 셈, 값이 바뀌면 새로", async () => {
   const { holdClock } = await import("../site/js/busdata.js");
   const seen = new Map(), t0 = 1_000_000;
