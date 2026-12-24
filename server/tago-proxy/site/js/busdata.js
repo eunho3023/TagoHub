@@ -2046,8 +2046,15 @@ export const KLID_REGIONS = [
   { code: "5111000000", name: "춘천", city: "32010", prefix: "CCB", s: 37.67, w: 127.52, n: 38.06, e: 127.90 },
 ];
 const overlaps = (r, b) => b.n > r.s && b.s < r.n && b.e > r.w && b.w < r.e;
-/** 지도 가운데가 초정밀 버스 지역 안인지 (그 지역은 화면 안 노선마다 따로 묻지 않음) */
-export const klidCovers = (b) => { const la = (b.s + b.n) / 2, lo = (b.w + b.e) / 2; return KLID_REGIONS.some((r) => la >= r.s && la <= r.n && lo >= r.w && lo <= r.e && !klidQuiet(r.code)); };
+/**
+ * 지도 가운데가 초정밀 버스 지역 안인지 (그 지역은 화면 안 노선마다 따로 묻지 않음).
+ * city: 가운데에서 가장 가까운 정류장의 시군 코드. 알면 네모 범위 대신 이것으로 — 양산 시내는 울산, 함평읍은 무안 범위와도 겹쳐서
+ * 자료가 끊긴 곳인데 옆 지역이 살아 있다고 버스를 묻지 않았음 (2026-12-24)
+ */
+export const klidCovers = (b, city = null) => {
+  if (city) return KLID_REGIONS.some((r) => r.city === String(city) && !klidQuiet(r.code));
+  const la = (b.s + b.n) / 2, lo = (b.w + b.e) / 2; return KLID_REGIONS.some((r) => la >= r.s && la <= r.n && lo >= r.w && lo <= r.e && !klidQuiet(r.code));
+};
 /**
  * 자료를 주다가 멈춘 지역: 지금 다니는 차가 이보다 적게 오면 화면 안 노선마다 따로 물음. 받아 보기 전에는 false.
  * 제천은 11월 26일부터, 양산·함평은 자료가 끊겼는데도 초정밀 지역이라며 묻지 않아 지도에 버스가 한 대도 없었음 (2026-12-24 전국 점검, 함양은 3대뿐)

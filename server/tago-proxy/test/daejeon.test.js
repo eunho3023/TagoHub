@@ -174,6 +174,13 @@ test("초정밀 자료가 끊긴 지역은 화면 안 노선마다 묻게", asyn
   const now = Date.parse("2026-12-24T09:10:00+09:00"), rows = (n, t) => Array.from({ length: n }, (_, i) => ({ vhclNo: "차" + i, gthrDt: t }));
   noteKlidCars(code, rows(70, "2026-12-24 09:09:30.1"), now);
   assert.equal(klidCovers(jecheon), true);
+  // 양산 시내는 울산 네모 범위에도 들어감: 가운데 정류장의 시군으로 가림 (2026-12-24)
+  const yangsan = { s: 35.32, n: 35.35, w: 129.02, e: 129.055 };
+  assert.equal(klidCovers(yangsan, "38100"), true);
+  noteKlidCars("4833000000");
+  assert.equal(klidCovers(yangsan), true);
+  assert.equal(klidCovers(yangsan, "38100"), false);
+  assert.equal(klidCovers(yangsan, "26"), true);
   noteKlidCars(code, rows(74, "2026-11-26 15:50:25"), now);   // 모두 옛 위치
   assert.equal(klidCovers(jecheon), false);
   noteKlidCars(code);                                         // 받지 못함
