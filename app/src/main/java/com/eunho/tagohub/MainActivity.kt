@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         com.eunho.tagohub.data.RouteHistory.load(applicationContext)
         com.eunho.tagohub.data.VisitLog.load(applicationContext)
         com.eunho.tagohub.data.NightSettings.load(applicationContext)
-        // 다른 기기에서 바꾼 최근 기록·화면 모드 등을 받으면 바로 다시 읽음
+        // 다른 기기에서 바꿨거나 로그인한 계정의 최근 기록·화면 모드 등을 받으면 바로 다시 읽음
         lifecycleScope.launch {
             com.eunho.tagohub.data.CloudSync.applied.collect { n ->
                 if (n == 0) return@collect
@@ -106,6 +106,9 @@ class MainActivity : ComponentActivity() {
                 com.eunho.tagohub.data.SearchHistory.load(applicationContext)
                 com.eunho.tagohub.data.RecentItems.load(applicationContext)
                 com.eunho.tagohub.data.RouteHistory.load(applicationContext)
+                com.eunho.tagohub.data.NightSettings.load(applicationContext)
+                com.eunho.tagohub.data.VehicleSettings.load(applicationContext)
+                com.eunho.tagohub.guidance.DriveGuidance.loadPrefs(applicationContext)
             }
         }
         com.eunho.tagohub.data.VehicleSettings.load(applicationContext)

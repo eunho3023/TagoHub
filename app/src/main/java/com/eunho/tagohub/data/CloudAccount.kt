@@ -91,6 +91,7 @@ object CloudAccount {
         }
         CloudSync.stop(app)
         for ((file, key) in CloudSyncSpec.items) app.getSharedPreferences(file, android.content.Context.MODE_PRIVATE).edit().remove(key).apply()
+        CloudSync.applied.value++   // 화면에 남은 즐겨찾기·설정도 바로 비움 (예전엔 앱을 다시 켜야 사라졌음, 2026-12-24)
         var note: String? = null
         try {
             user?.delete()?.await()
@@ -168,7 +169,7 @@ object CloudAccount {
         else -> null
     }
 
-    private const val SWITCHED = "다른 계정의 데이터를 받아 왔어요. 앱을 다시 켜면 반영돼요"
+    private const val SWITCHED = "로그인했어요. 이 계정에 저장된 즐겨찾기와 설정을 불러올게요"
 
     /** 로그인 방법을 추가하려는데 그 방법이 이미 다른 계정에 붙어 있을 때 돌려주는 안내 (화면은 계정을 바꿀지 묻는 창을 띄움) */
     const val IN_USE = "이 로그인 방법은 이미 다른 계정에서 쓰고 있어요"
@@ -215,7 +216,7 @@ object CloudAccount {
                 .onFailure { Log.w(TAG, "합친 뒤 로그인 방법 붙이기 실패", it) }.isSuccess
             refresh()
             buildString {
-                append("두 계정을 하나로 합쳤어요. 앱을 다시 켜면 반영돼요")
+                append("두 계정을 하나로 합쳤어요")
                 if (!linked) append(". ${LoginMethods.label(credential.provider)} 로그인은 '로그인 방법 추가'에서 한 번 더 인증해 주세요")
                 if (dropped.isNotEmpty()) append(". 합쳐진 계정의 ${dropped.joinToString("·") { LoginMethods.label(it) }} 로그인은 '로그인 방법 추가'에서 다시 붙여 주세요")
             }
