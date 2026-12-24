@@ -410,7 +410,7 @@ private fun AccountRow() {
                     scope.launch {
                         val msg = com.eunho.tagohub.data.CloudAccount.deleteMyData(a)
                         busy = false
-                        android.widget.Toast.makeText(a, msg ?: "삭제했어요. 앱을 다시 켜면 깨끗한 상태로 시작해요", android.widget.Toast.LENGTH_LONG).show()
+                        android.widget.Toast.makeText(a, msg ?: "삭제했어요", android.widget.Toast.LENGTH_LONG).show()
                     }
                 }) { Text("삭제") }
             },

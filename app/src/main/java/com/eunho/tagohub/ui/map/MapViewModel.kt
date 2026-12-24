@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -286,7 +287,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     // ───────── 지도: 겹쳐 보기, POI 누르기, 꾹 누르기 → 출발·도착 ─────────
 
     /** 지도 겹쳐 보기 (레이어 버튼에서 켠 것) — 저장해 두고 다음에도 */
-    private val savedOverlays = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let { s ->
+    private val savedOverlays = readOverlays()
+    private fun readOverlays() = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let { s ->
         // 예전의 「실시간 신호」·「신호 계획」 레이어는 「신호등」 하나로 합쳐짐: 켜 두었으면 신호등을 켬
         if (s.any { it in LEGACY_SIGNAL_OVERLAYS }) s + TRAFFIC_LIGHT_OVERLAY else s
     }
@@ -1630,6 +1632,19 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     /** 사용자가 고른 지도 종류. null 이면 자동 (다크모드 → 야간지도, 아니면 기본지도) */
     val baseMap = MutableStateFlow(prefs.getString("baseMap", null)?.let { n -> BaseMap.entries.firstOrNull { it.name == n } })
     private var dark = false
+
+    /** 로그인·연동으로 받은 레이어·지도 종류·지역도 앱을 다시 켜지 않고 바로 (처음 값은 위에서 이미 읽음, 2026-12-24) */
+    init {
+        viewModelScope.launch {
+            com.eunho.tagohub.data.CloudSync.applied.drop(1).collect {
+                val want = readOverlays() - removedOverlays
+                ((want - overlays.value) + (overlays.value - want)).forEach { toggleOverlay(it) }
+                baseMap.value = prefs.getString("baseMap", null)?.let { n -> BaseMap.entries.firstOrNull { it.name == n } }
+                canvas?.setBase(effectiveBase())
+                busCity.value = prefs.getString("cityCode", null)?.let { City(it, prefs.getString("cityName", null).orEmpty()) }
+            }
+        }
+    }
     val busResult = MutableStateFlow<Load<BusSearch>>(Load.Idle)
     /** 전국 검색 진행 (끝낸 지역 수, 전체 지역 수). 끝나면 null */
     val busProgress = MutableStateFlow<Pair<Int, Int>?>(null)
