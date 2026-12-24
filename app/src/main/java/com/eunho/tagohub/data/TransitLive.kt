@@ -36,12 +36,12 @@ object TransitLive {
         if (!eligible(p)) return null
         val leg = p.legs.first()
         val reach = (p.walkStartM / WALK_MPS).toInt()
-        val next = arrivals.filter { it.arrSeconds != null && matches(it, leg) }
+        val next = arrivals.filter { it.arrSeconds != null && !it.departUnknown && matches(it, leg) }
             .sortedBy { it.arrSeconds }
             .firstOrNull { it.arrSeconds!! >= reach - SLACK_S } ?: return null
         val arr = max(next.arrSeconds!!, reach)
         val rest = p.fixedMinutes!! * 60 - p.estWaitSec!! - reach
-        return p.copy(fixedMinutes = max(1, ceil(rest / 60.0).toInt()), firstWaitSec = arr, firstWaitAt = nowMs, estWaitSec = null)
+        return p.copy(fixedMinutes = max(1, ceil(rest / 60.0).toInt()), firstWaitSec = arr, firstWaitAt = nowMs, firstAtOrigin = next.departInSec != null, estWaitSec = null)
     }
 
     /** 실제 길로 찾은 걷기 하나 */
@@ -152,9 +152,9 @@ object TransitLive {
      * 경로 카드의 첫 버스 문구 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 값 그대로 멈춰 있었음).
      * 받은 뒤 지난 만큼 줄이고, 2분 넘게 지났으면 "(n분 전 자료)"
      */
-    fun firstWaitText(sec: Int, at: Long?, nowMs: Long = System.currentTimeMillis()): String {
+    fun firstWaitText(sec: Int, at: Long?, nowMs: Long = System.currentTimeMillis(), atOrigin: Boolean = false): String {
         val gone = if (at == null) 0L else max(0L, (nowMs - at) / 1000)
         val left = max(0L, sec - gone).toInt()
-        return "첫 버스 " + com.eunho.tagohub.core.Fmt.arrival(left) + if (gone > STALE_S) " (${gone / 60}분 전 자료)" else ""
+        return "첫 버스 " + com.eunho.tagohub.core.Fmt.arrival(left) + if (atOrigin) " (기점 출발 전, 시간표)" else if (gone > STALE_S) " (${gone / 60}분 전 자료)" else ""
     }
 }

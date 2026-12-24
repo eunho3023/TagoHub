@@ -29,10 +29,10 @@ async function tick() {
   const j = job;
   if (!j) return;
   if (j.doneAt && Date.now() - j.doneAt > DONE_AFTER_MS) { Arrive.stop(); return; }
-  const got = await B.arrivals(j.stop).catch(() => null);
+  const got = await B.cardArrivals(j.stop).catch(() => null);
   if (job !== j) return;
   if (!got || got.state !== "ok") { j.msg = "도착 정보를 다시 받는 중..."; draw(); return; }
-  const a = got.list.filter((x) => sameRoute(x, j.route) && !x.waiting).sort((x, y) => (x.arrSeconds ?? 1e9) - (y.arrSeconds ?? 1e9))[0];
+  const a = got.list.filter((x) => sameRoute(x, j.route) && !x.waiting).sort((x, y) => B.sureSec(x) - B.sureSec(y))[0];
   const stage = B.arriveStage(a);
   if (stage > j.stage) {
     j.stage = stage;

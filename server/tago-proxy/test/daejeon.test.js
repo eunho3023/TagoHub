@@ -89,6 +89,10 @@ test("다음 저상버스·도착 알림 단계·버스 몰림·막차 뒤·시�
   assert.equal(arriveStage({ arrSeconds: 900, prevStops: 3 }), 1);
   assert.equal(arriveStage({ arrSeconds: 80, prevStops: 2 }), 2);
   assert.equal(arriveStage({ arrSeconds: 30, prevStops: 0, waiting: true }), 0);
+  // 기점에 선 버스: 2정류장 앞이어도 출발 전이면 안 울리고, 언제 떠날지 모르면 울리지 않음 (2026-12-24)
+  assert.equal(arriveStage({ arrSeconds: 746, prevStops: 2, departing: true, departInSec: 409 }), 0);
+  assert.equal(arriveStage({ arrSeconds: 60, prevStops: 1, departing: true }), 0);
+  assert.equal(arriveStage({ arrSeconds: 280, prevStops: 4, departing: true, departInSec: 60 }), 1);
   assert.equal(arriveStage({ arrSeconds: 200, prevStops: null }, 120), 2);   // 받은 뒤 2분 지남
   // 정류장 300m 간격 → 한 칸 1.3분
   const stops = Array.from({ length: 40 }, (_, i) => ({ lat: 37.5 + i * 0.0027, lng: 127 }));

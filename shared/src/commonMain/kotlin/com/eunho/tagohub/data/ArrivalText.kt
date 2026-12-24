@@ -48,6 +48,16 @@ object ArrivalText {
             a.crowd,
         ).joinToString(" · ")
     }
+
+    /**
+     * 길찾기 단계의 도착 한 줄: 기점에 서 있는 버스도 이 정류장에 올 때까지 남은 시간을 먼저 ("12분 · 기점에서 7분 후 출발 · 저상").
+     * 출발도 안 한 61번이 "5분 · 4정류장 전"으로 보였음 (사용자 신고 2026-12-24)
+     */
+    fun tripLine(a: BusArrival): String {
+        val leaves = a.departInSec
+        if (!a.departing || leaves == null || a.arrSeconds == null) return line(a)
+        return listOfNotNull(time(a.arrSeconds), "기점에서 " + OriginWait.departText(leaves), a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }).joinToString(" · ")
+    }
 }
 
 /**

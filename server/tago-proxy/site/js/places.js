@@ -13,7 +13,7 @@ import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { rough, roughRange, sortPlaces } from "./rough.js";
 import { searchSpot, askSpot, baseHtml } from "./searchbase.js";
 import { parseStations } from "./stations.js";
-import { shape as routeShape, stopAt, arrivals, officialTimes, searchStops } from "./busdata.js";
+import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops } from "./busdata.js";
 import { refineWaits, waitText, timeNote, longWait } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -234,7 +234,7 @@ export function directionsScreen(root, p, ctx) {
         const list = r.routes;
         // 걷는 시간을 실제 길로 먼저 고쳐야 어느 버스를 탈 수 있는지 맞음
         Promise.all(list.map((x) => walkSteps(x, BASE))).then(async (w) => {
-          const ch = await refineWaits(list, { stopAt, arrivals, timesAt: officialTimes }, r.lookup, kstDaySec());
+          const ch = await refineWaits(list, { stopAt, arrivals: (s) => cardArrivals(s, { patience: 8000 }), timesAt: officialTimes }, r.lookup, kstDaySec());
           return ch || w.some(Boolean);
         }).then((ch) => {
           if (!ch || my !== seq || dir.routes !== list) return;

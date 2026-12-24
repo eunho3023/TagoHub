@@ -34,6 +34,22 @@ test("실시간: 걸어서 닿은 뒤 오는 첫 버스로 기다림을 고침",
   assert.equal(L.applyLive(r, [{ routeId: "SEB100100409", arrSeconds: 260 }]), false);
 });
 
+test("실시간: 기점에 서 있는 버스는 출발 시각표로 센 시간, 모르면 어림 그대로", () => {
+  // 전주 61번 (2026-12-24): 4정거장 앞 기점에 서 있고 7분 뒤 출발, 달리는 데 5분 37초
+  const r = route();
+  assert.equal(L.applyLive(r, [{ routeId: "SEB100100409", arrSeconds: 746, prevStops: 4, departing: true, departInSec: 409 }]), true);
+  assert.equal(r.steps[1].wait, 506);
+  const at = r.steps[1].live.at;
+  assert.equal(L.waitText(r.steps[1], at), "12분 뒤 도착 · 기점에서 7분 후 출발 (시간표)");
+  assert.equal(L.waitText(r.steps[1], at + 400e3), "5분 뒤 도착 · 기점에서 곧 출발 (시간표)");
+  assert.match(L.timeNote(r), /첫 버스는 기점 출발 시각표로 맞췄어요/);
+  // 언제 떠날지 모르면 그 버스는 빼고 다음에 달려오는 버스로, 없으면 어림 그대로
+  const r2 = route(), r3 = route(), still = { routeId: "SEB100100409", arrSeconds: 337, prevStops: 4, departing: true };
+  assert.equal(L.applyLive(r2, [still]), false);
+  assert.equal(L.applyLive(r3, [still, { routeId: "SEB100100409", arrSeconds: 900, prevStops: 12 }]), true);
+  assert.equal(r3.steps[1].live.sec, 900);
+});
+
 test("실시간: 기다림이 늘거나 줄면 걸리는 시간도", () => {
   const r = route();
   L.applyLive(r, [{ routeNo: "421", arrSeconds: 1500 }]);   // ID 없이 번호로, 21분 뒤 도착 → 기다림 1260초

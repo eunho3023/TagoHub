@@ -75,7 +75,10 @@ data class BusArrival(
     val departInSec: Int? = null,
     /** 전주시가 준 소요 시간 그대로(초). [arrSeconds] 는 처음 본 때부터 줄여 세는 값이라, 기점에서 기다리는 버스는 이것에 출발까지 남은 초를 더함 */
     val rideSec: Int? = null,
-)
+) {
+    /** 기점에 서 있는데 언제 떠날지 모름: [arrSeconds] 는 바로 떠날 때의 값이라 기다림·알림에 쓰면 안 됨 */
+    val departUnknown: Boolean get() = departing && departInSec == null
+}
 
 data class RouteStop(
     val nodeId: String,

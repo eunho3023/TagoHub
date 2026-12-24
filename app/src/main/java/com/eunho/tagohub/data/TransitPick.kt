@@ -22,7 +22,7 @@ object TransitPick {
         return when {
             ok == 0 -> Basis.Guess
             ok < p.legs.size -> Basis.Mix
-            p.firstWaitSec != null -> Basis.Live
+            p.firstWaitSec != null && !p.firstAtOrigin -> Basis.Live
             else -> Basis.Sched
         }
     }

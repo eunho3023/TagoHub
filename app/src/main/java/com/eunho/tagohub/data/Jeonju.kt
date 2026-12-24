@@ -189,6 +189,8 @@ data class TripPlan(
     val firstWaitSec: Int? = null,
     /** [firstWaitSec] 를 받은 때 (밀리초). 화면에 오래 두면 지난 만큼 줄여 보여 줌 (TransitLive.firstWaitText) */
     val firstWaitAt: Long? = null,
+    /** 첫 버스가 아직 기점에 서 있어 [firstWaitSec] 를 출발 시각표로 셈 (실시간 위치로 센 것이 아님) */
+    val firstAtOrigin: Boolean = false,
     /** 환승할 때 내린 정류장에서 탈 정류장까지 걷는 거리 (같은 정류장이면 0) */
     val transferWalkM: Double = 0.0,
     /** 경로검색 API 가 준 소요시간(분). 있으면 이걸 쓴다 (서울시 경로검색) */

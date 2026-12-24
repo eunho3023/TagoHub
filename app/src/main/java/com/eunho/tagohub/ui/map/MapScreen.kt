@@ -3342,7 +3342,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             "${p.origin.name} 승차",
             p.legs.drop(1).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.boardName }?.let { "$it 환승" },
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
-            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now) }
+            p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now, p.firstAtOrigin) }
                 ?: p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { (if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
             p.fare?.let { "요금 " + fareText(p, it) },
             p.source,
@@ -3432,7 +3432,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                         live == null -> "도착 정보 확인 중"
                         arrivals.isNullOrEmpty() -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "지금 오는 버스 정보가 없어요"
                         else -> arrivals.take(2).joinToString("   ") { a ->
-                            com.eunho.tagohub.data.ArrivalText.line(a)
+                            com.eunho.tagohub.data.ArrivalText.tripLine(a)
                         }
                     },
                     highlight = !arrivals.isNullOrEmpty(),
