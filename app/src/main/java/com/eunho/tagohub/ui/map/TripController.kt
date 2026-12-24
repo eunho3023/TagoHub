@@ -651,7 +651,7 @@ class TripController(
         // 노선 맨 끝에만 있는 정류장은 내리는 곳
         if (seqs.isEmpty() || seqs.all { it == stops.last().ord }) return null
         val end = com.eunho.tagohub.ui.bus.routeInfoFor(repo, route, stop.cityCode)?.endName
-        val mins = com.eunho.tagohub.data.RouteTravel.timetableFn(stops, com.eunho.tagohub.data.SharedSegTimes.fetch(route))
+        val mins = com.eunho.tagohub.data.RouteTravel.timetableFn(stops, com.eunho.tagohub.data.SharedSegTimes.fetch(route), route)
         return com.eunho.tagohub.data.CityTimetable.stopTimes(deps, com.eunho.tagohub.data.DayKind.today(), stops, seqs, end, mins)
     }
 

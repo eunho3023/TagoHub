@@ -897,7 +897,7 @@ export function routeScreen(root, p, ctx) {
     // 기점에 서 있는 버스가 출발할 때까지 남은 분: 배차시간표의 다음 출발, 없으면 첫차 전일 때만 첫차까지 (모르면 null: 그 버스는 도착 계산에서 뺌)
     const nowMin = B.kstMinute();
     const nextDep = depList ? depList.find((t) => t >= nowMin - 2) : fl && nowMin < fl[0] ? fl[0] : null;
-    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl, nextDep != null ? Math.max(0, nextDep - nowMin) : null, edges, r.sum ? B.intervalOn(r.sum, scheduleDay()) : null);
+    const rowInfo = stopRowInfo(B.cumMinutes(r.stops), pos && pos.state === "ok" && !pos.stale ? (pos.buses || []).map((b) => stopIdx(b)) : [], fl, nextDep != null ? Math.max(0, nextDep - nowMin) : null, edges, r.sum ? B.intervalOn(r.sum, scheduleDay()) : null, B.cumMinutes(r.stops, r.id || p.id));
     const at = B.busAtStops(r.stops, pos?.buses || []);
     const status = !pos ? "버스 위치를 받는 중..." : pos.stale ? `연결이 불안정해요 · ${Math.max(1, Math.round((Date.now() - pos.at) / 60000))}분 전에 받은 위치예요 (다시 받는 중)` : refreshing && pos.state !== "ok" ? "버스 위치를 다시 받는 중..." : pos.state === "unsupported" ? "이 노선의 실시간 버스 위치는 웹 버전에서 볼 수 없어요" :
       pos.state === "failed" ? "버스 위치를 받지 못했어요" : pos.buses.length ? `운행 중 ${pos.buses.length}대 · 15초마다 새로` :

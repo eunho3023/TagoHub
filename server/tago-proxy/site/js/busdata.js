@@ -1246,18 +1246,35 @@ export function nextPlanned(plan, day, nowMin) {
   const at = ts.find((t) => t >= nowMin);
   return at == null ? null : { at, wait: at - nowMin };
 }
+/** k 번째 정류장 → 다음 정류장의 실제 운행 기록 평균(초). 없으면 null */
+function segMeasured(stops, k) {
+  const a = stops[k], b = stops[k + 1], segs = stops.segs;
+  if (!segs || !a.id || !b.id) return null;
+  return segs.get(a.id + "|" + b.id) ?? segs.get(currentId(a.id) + "|" + currentId(b.id)) ?? segs.get(legacyId(a.id) + "|" + legacyId(b.id)) ?? null;
+}
 /**
  * k 번째 정류장 → 다음 정류장까지 걸리는 분: 실제 운행 기록으로 잰 평균(stops.segs, 서버 /w/log/segs)이 있으면 그것,
  * 없으면 거리 ÷ 시속 18km + 정류장마다 18초 (앱 RouteTravel.timetableFn 과 같음, 2026-12-17)
  */
 export function segMinutes(stops, k) {
-  const a = stops[k], b = stops[k + 1];
-  const segs = stops.segs;
-  if (segs && a.id && b.id) {
-    const sec = segs.get(a.id + "|" + b.id) ?? segs.get(currentId(a.id) + "|" + currentId(b.id)) ?? segs.get(legacyId(a.id) + "|" + legacyId(b.id));
-    if (sec != null) return sec / 60;
-  }
+  const a = stops[k], b = stops[k + 1], sec = segMeasured(stops, k);
+  if (sec != null) return sec / 60;
   return (a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) / EST_M_PER_MIN : 0) + EST_STOP_MIN;
+}
+/**
+ * 세종 예상 시간표만 다르게 어림 (앱 RouteTravel.SEJONG_* 와 같은 값). 정류장 사이가 멀고 전용차로가 많아 위 어림이 실제의 두 배 가까이 나왔음.
+ * 배수 × (18초 + 800m 까지 초속 5m + 그 뒤 초속 12m). 배수는 2026-12-22 저녁·12-24 낮에 잰 버스 자취 97개로 맞춤. 출퇴근 시간은 재지 못함.
+ * 세종을 다니지만 ID 앞 글자가 다른 B1(대전)·B7(청주)도 넣고, 재 보니 오히려 나빠진 205·273·M1(대전 구간)은 뺌
+ */
+const SEJONG_FACTOR = 0.668, SEJONG_ALSO = new Set(["DJB30300128", "CJB270029300"]), SEJONG_NOT = new Set(["SJB293000315", "SJB293000345", "SJB293000347"]);
+export const sejongPlan = (routeId) => { const id = String(routeId || ""); return SEJONG_ALSO.has(id) || (id.startsWith("SJB") && !SEJONG_NOT.has(id)); };
+/** 예상 시간표용 걸리는 분: 실제 기록이 있으면 그것, 세종 노선은 세종 어림, 나머지는 segMinutes 그대로. 실시간 남은 시간에는 쓰지 않음 */
+export function planMinutes(stops, k, routeId) {
+  if (!sejongPlan(routeId)) return segMinutes(stops, k);
+  const sec = segMeasured(stops, k);
+  if (sec != null) return sec / 60;
+  const a = stops[k], b = stops[k + 1], m = a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) : 0;
+  return (SEJONG_FACTOR * (18 + Math.min(m, 800) / 5 + Math.max(0, m - 800) / 12)) / 60;
 }
 /** 서버가 모은 정류장 사이 실제 소요시간 → "정류장a|정류장b" → 초 */
 export function segMap(body) {
@@ -1277,12 +1294,12 @@ export async function routeEdges(stops, routeId, day = scheduleDay()) {
   const body = await remembered("edges|" + routeId, 3600000, () => getJson("w/log/edges", { route: routeId })).catch(() => null);
   return body && body.nodes ? edgesOf(stops, body.nodes, day, (id) => [currentId(id), legacyId(id)]) : null;
 }
-/** 노선 정류장 목록에서 from 번째 정류장부터 이 정류장(ids 중 하나)까지 걸리는 분 (정류장 사이마다 segMinutes). 못 찾으면 null */
-export function offsetMinutes(stops, ids, from = 0) {
+/** 노선 정류장 목록에서 from 번째 정류장부터 이 정류장(ids 중 하나)까지 걸리는 분 (정류장 사이마다 segMinutes, 예상 시간표는 planRoute 에 노선 ID 를 줘서 planMinutes). 못 찾으면 null */
+export function offsetMinutes(stops, ids, from = 0, planRoute = null) {
   const i = stops.findIndex((s, k) => k >= from && (ids.has(s.id) || ids.has(currentId(s.id || ""))));
   if (i < 0) return null;
   let m = 0;
-  for (let k = from; k < i; k++) m += segMinutes(stops, k);
+  for (let k = from; k < i; k++) m += planMinutes(stops, k, planRoute);
   return m;
 }
 /** 노선 ID 앞 글자 → 공식 배차시간표를 주는 지역 (서버 src/timetable.js) */
@@ -1455,8 +1472,8 @@ export async function plannedFor(stop, rt) {
     sum = { ...(sum || {}), first: all.length ? fmt(all[0]) : (sum && sum.first) || null, last: all.length ? fmt(all[all.length - 1]) : (sum && sum.last) || null, deps: { ...keepDown, ...fix, source: "고친 시간표" }, source: "고친 시간표", fixed: true };
   }
   if (!sum || !sum.first) return alightOnly ? { alightOnly: true, sum: null, offset: null, downOffset: null } : null;
-  if (alightOnly) return { alightOnly: true, sum, offset: offsetMinutes(r.stops, own), baseOffset: offsetMinutes(r.stops, own), downOffset: null };
-  const offset = offsetMinutes(r.stops, ids);
+  if (alightOnly) return { alightOnly: true, sum, offset: offsetMinutes(r.stops, own, 0, rt.id), baseOffset: offsetMinutes(r.stops, own, 0, rt.id), downOffset: null };
+  const offset = offsetMinutes(r.stops, ids, 0, rt.id);
   if (offset == null) return null;
   // 주요 정류장 통과 시각표가 있으면 (대구·제주) 이 정류장 시각을 바로 계산. 방향별 표 여러 개면 정류장 순서가 맞는 표만
   if (!sum.fixed && sum.deps && Array.isArray(sum.deps.tables) && sum.deps.tables.length) {
@@ -1471,7 +1488,7 @@ export async function plannedFor(stop, rt) {
     // 회차점 찾기는 앱 CityTimetable.stopTimes 와 같게 (이름 다듬어 맞춤)
     const endName = normName(r.end || sum.end || "");
     const turn = endName ? r.stops.findIndex((s, k) => k > 0 && sameName(normName(s.name), endName)) : -1;
-    if (turn > 0) downOffset = offsetMinutes(r.stops, ids, turn);
+    if (turn > 0) downOffset = offsetMinutes(r.stops, ids, turn, rt.id);
   }
   return { sum, offset, baseOffset: offset, downOffset };
 }
@@ -2372,10 +2389,10 @@ export function arriveStage(a, elapsed = 0) {
   if ((sec != null && sec <= 300) || (n != null && n <= 3)) return 1;
   return 0;
 }
-/** 노선 첫 정류장부터 각 정류장까지 걸리는 분 (offsetMinutes 와 같은 계산) */
-export function cumMinutes(stops) {
+/** 노선 첫 정류장부터 각 정류장까지 걸리는 분 (offsetMinutes 와 같은 계산, 예상 시각에 쓸 때는 planRoute 에 노선 ID) */
+export function cumMinutes(stops, planRoute = null) {
   const out = [0];
-  for (let k = 0; k < stops.length - 1; k++) out.push(out[k] + segMinutes(stops, k));
+  for (let k = 0; k < stops.length - 1; k++) out.push(out[k] + planMinutes(stops, k, planRoute));
   return out;
 }
 /**
