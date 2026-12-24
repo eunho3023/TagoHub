@@ -1,0 +1,486 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TagoHub 전면 개편 시안 10종</title>
+<style>
+  :root{
+    --bg:#0B0E13; --surface:#141922; --surface2:#1B2230; --line:#2A3342;
+    --on:#EDF1F7; --muted:#8C97A8; --accent:#3B82F6; --accent-soft:#1D2B45;
+    --live:#F2564B; --ok:#22C55E; --warn:#F5A524;
+    --bus:#14A0A8; --loop:#C9940A; --subway:#4B5563; --train:#1B3E8A; --air:#B86A12;
+    --r:14px; --pad:14px;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:#07090D;color:var(--on);
+    font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased}
+  header{padding:40px 32px 8px;max-width:1600px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:-.02em}
+  .sub{color:var(--muted);font-size:14px;line-height:1.6;max-width:900px}
+  .legend{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
+  .lg{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);
+    border:1px solid var(--line);border-radius:999px;padding:5px 10px}
+  .dot{width:10px;height:10px;border-radius:3px}
+  main{max-width:1600px;margin:0 auto;padding:24px 32px 80px;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:36px 28px}
+  .item{display:flex;flex-direction:column;gap:10px}
+  .cap{display:flex;align-items:baseline;gap:10px}
+  .cap b{font-size:15px}
+  .cap span{font-size:12px;color:var(--muted)}
+  .ph{width:100%;max-width:392px;aspect-ratio:392/812;background:var(--bg);
+    border:1px solid var(--line);border-radius:26px;overflow:hidden;
+    display:flex;flex-direction:column;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+  .status{display:flex;justify-content:space-between;padding:9px 18px 4px;
+    font-size:11px;color:var(--muted);letter-spacing:.02em}
+  .appbar{display:flex;align-items:center;gap:10px;padding:8px 16px 12px}
+  .appbar .t{font-size:17px;font-weight:800;letter-spacing:-.02em}
+  .appbar .ico{width:26px;height:26px;border-radius:8px;background:var(--surface2);
+    display:grid;place-items:center;font-size:12px;color:var(--muted)}
+  .spacer{flex:1}
+  .body{flex:1;display:flex;flex-direction:column;gap:10px;padding:0 14px 10px;overflow:hidden}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:12px}
+  .rowline{display:flex;align-items:center;gap:8px}
+  .badge{font-size:10px;font-weight:800;color:#fff;border-radius:4px;padding:2px 5px;letter-spacing:.02em}
+  .b-bus{background:var(--bus)} .b-loop{background:var(--loop)} .b-sub{background:var(--subway)}
+  .b-train{background:var(--train)} .b-air{background:var(--air)} .b-ok{background:var(--ok);color:#06240F}
+  .no{font-size:19px;font-weight:900;letter-spacing:-.02em}
+  .ends{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:clip}
+  .dir{font-size:11px;color:var(--muted);margin-top:3px}
+  .live{color:var(--live);font-weight:900;font-size:15px;letter-spacing:-.02em}
+  .live small{font-weight:700;font-size:10px;color:var(--muted);display:block;text-align:right}
+  .ghost{color:var(--muted);font-size:12px}
+  .btn{flex:1;text-align:center;padding:11px;border-radius:999px;font-size:13px;font-weight:800}
+  .btn.ghost{border:1px solid var(--line);color:var(--on)}
+  .btn.accent{background:var(--accent);color:#fff}
+  .btn.soft{background:var(--accent-soft);color:#9CC3FF;border:1px solid #29406B}
+  .bar{display:flex;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+  .tabbar{display:flex;justify-content:space-around;padding:10px 8px 14px;border-top:1px solid var(--line);background:#0D1117}
+  .tab{font-size:10px;color:var(--muted);text-align:center;display:flex;flex-direction:column;gap:3px;align-items:center}
+  .tab.on{color:var(--accent)} .tab i{font-size:14px;font-style:normal}
+  .chips{display:flex;gap:6px;overflow:hidden}
+  .chip{font-size:11px;padding:6px 10px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+  .chip.on{background:var(--accent-soft);color:#9CC3FF;border-color:#29406B;font-weight:800}
+  .chip.blue{background:#1D4ED8;border-color:#1D4ED8;color:#fff;font-weight:800}
+  .h3{font-size:12px;font-weight:800;color:var(--on);margin:2px 0 0}
+  .h3 span{font-weight:600;color:var(--muted);font-size:10px;margin-left:6px}
+  .tbl{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  .thead,.trow{display:flex;text-align:center;font-size:12px}
+  .thead{background:var(--surface2);color:var(--muted);font-weight:700;padding:9px 0;font-size:11px}
+  .trow{border-top:1px solid var(--line);padding:9px 0;align-items:center}
+  .tc{flex:1;display:flex;align-items:center;justify-content:center;gap:4px}
+  .tc b{font-size:13px;font-weight:900;letter-spacing:-.01em}
+  .tc span.mut{color:var(--muted);font-size:12px}
+  .tiny{font-size:9px;border:1px solid #3A4A66;color:#9CC3FF;border-radius:3px;padding:0 3px;font-weight:800}
+  .map{flex:1;border-radius:12px;border:1px solid var(--line);position:relative;overflow:hidden;
+    background:
+      radial-gradient(circle at 30% 20%, #1A2740, transparent 55%),
+      radial-gradient(circle at 75% 70%, #16233A, transparent 50%),
+      linear-gradient(160deg,#0F1622,#0B111A)}
+  .map .road{position:absolute;background:#243246;border-radius:2px}
+  .map .pin{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 6px rgba(59,130,246,.18)}
+  .sheet{background:var(--surface);border:1px solid var(--line);border-radius:18px 18px 0 0;padding:12px 12px 6px;margin-top:auto}
+  .handle{width:38px;height:4px;border-radius:2px;background:#334054;margin:0 auto 10px}
+  .stat{display:flex;gap:8px}
+  .statbox{flex:1;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center}
+  .statbox b{display:block;font-size:14px;font-weight:900}
+  .statbox span{font-size:10px;color:var(--muted)}
+  .tile{flex:1;background:linear-gradient(150deg,#1E2A3D,#16202F);border:1px solid var(--line);border-radius:12px;padding:12px;font-size:13px;font-weight:800}
+  .tile small{display:block;font-weight:600;color:var(--muted);font-size:10px;margin-top:4px}
+  .favrow{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+  .favrow:last-child{border-bottom:0}
+  .pill{font-size:10px;color:#9CC3FF;background:var(--accent-soft);border:1px solid #29406B;border-radius:999px;padding:2px 7px;font-weight:800}
+  .timeline{position:relative;padding-left:20px}
+  .timeline:before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:4px;border-radius:2px;background:var(--bus)}
+  .stop{position:relative;padding:7px 0;font-size:12px;display:flex;justify-content:space-between}
+  .stop:before{content:"";position:absolute;left:-19px;top:12px;width:8px;height:8px;border-radius:50%;
+    background:var(--bg);border:2px solid var(--bus)}
+  .stop.now:before{background:var(--warn);border-color:var(--warn)}
+  .stop .t{color:var(--muted);font-size:11px}
+  footer{max-width:1600px;margin:0 auto;padding:0 32px 60px;color:var(--muted);font-size:12px;line-height:1.7}
+  code{background:var(--surface2);border:1px solid var(--line);border-radius:5px;padding:1px 5px;font-size:11px}
+</style>
+</head>
+<body>
+<header>
+  <h1>TagoHub 전면 개편 시안 — 10종</h1>
+  <p class="sub">참고 화면(정류장·과거 시간표·예상 시간표)의 구성을 기준으로 앱 전체 화면을 같은 규칙으로 다시 그린 시안입니다.
+  모든 화면은 같은 토큰(색·간격·모서리)과 같은 부품(라벨 배지·빨간 도착 분·전광판·7요일 칩·첫·막 배지)을 씁니다.
+  화면마다 진입 경로가 겹치는 부분은 <b>화면 중복 정리표</b>에서 따로 정리했습니다.</p>
+  <div class="legend">
+    <span class="lg"><i class="dot" style="background:var(--accent)"></i>강조·선택</span>
+    <span class="lg"><i class="dot" style="background:var(--live)"></i>실시간 도착</span>
+    <span class="lg"><i class="dot" style="background:var(--bus)"></i>일반 노선</span>
+    <span class="lg"><i class="dot" style="background:var(--loop)"></i>순환 노선</span>
+    <span class="lg"><i class="dot" style="background:var(--train)"></i>기차</span>
+    <span class="lg"><i class="dot" style="background:var(--air)"></i>항공</span>
+  </div>
+</header>
+
+<main>
+
+  <!-- 1 홈 -->
+  <section class="item">
+    <div class="cap"><b>01 홈</b><span>검색 · 타일 · 지도 미리보기 · 즐겨찾기</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="t">어디로 가시나요?</div><div class="spacer"></div><div class="ico">≡</div></div>
+      <div class="body">
+        <div class="card" style="padding:10px 12px;color:var(--muted);font-size:13px">정류장 · 노선 · 역 · 공항 검색</div>
+        <div class="rowline" style="gap:10px">
+          <div class="tile">길찾기<small>출발·도착·환승</small></div>
+          <div class="tile">지도<small>주변 정류장</small></div>
+        </div>
+        <div class="h3">내 주변 <span>실시간</span></div>
+        <div class="card" style="display:flex;flex-direction:column;gap:10px">
+          <div class="rowline">
+            <span class="badge b-bus">일반</span><span class="no">104</span>
+            <span class="ends">(평화동종점-송천동종점)</span><div class="spacer"></div>
+            <span class="live">3분<small>7개 전</small></span>
+          </div>
+          <div class="dir">품남중 · 상산고 방면</div>
+          <div class="rowline">
+            <span class="badge b-loop">순환</span><span class="no">2</span>
+            <span class="ends">(평화동종점-평화동종점)</span><div class="spacer"></div>
+            <span class="live">11분<small>9개 전</small></span>
+          </div>
+          <div class="dir">품남중 · 상산고 방면</div>
+        </div>
+        <div class="h3">지도 미리보기</div>
+        <div class="map" style="min-height:120px">
+          <div class="pin" style="left:46%;top:44%"></div>
+          <div class="road" style="left:0;right:0;top:58%;height:6px"></div>
+          <div class="road" style="top:0;bottom:0;left:56%;width:6px"></div>
+        </div>
+        <div class="card" style="padding:10px 12px">
+          <div class="favrow"><span class="pill">집</span> 전북대학교 <div class="spacer"></div><span class="ghost">12분</span></div>
+          <div class="favrow"><span class="pill">회사</span> 전주역 <div class="spacer"></div><span class="ghost">23분</span></div>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div class="tab on"><i>●</i>홈</div><div class="tab"><i>◍</i>대중교통</div>
+        <div class="tab"><i>◎</i>지도</div><div class="tab"><i>↗</i>길찾기</div><div class="tab"><i>≡</i>더보기</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 지도 -->
+  <section class="item">
+    <div class="cap"><b>02 지도</b><span>지도 + 접힌 패널 + 하단 3버튼</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="t">지도</div><div class="spacer"></div>
+        <div class="ico">버스</div><div class="ico">지하철</div><div class="ico">기차</div></div>
+      <div class="body" style="padding-bottom:0">
+        <div class="map" style="flex:1">
+          <div class="road" style="left:0;right:0;top:30%;height:7px"></div>
+          <div class="road" style="top:0;bottom:0;left:38%;width:7px"></div>
+          <div class="road" style="left:0;right:0;top:66%;height:5px"></div>
+          <div class="pin" style="left:41%;top:34%"></div>
+          <div class="pin" style="left:62%;top:52%;background:var(--ok)"></div>
+          <div class="pin" style="left:24%;top:60%;background:var(--warn)"></div>
+        </div>
+        <div class="sheet">
+          <div class="handle"></div>
+          <div class="rowline" style="justify-content:space-between">
+            <div><div style="font-weight:800;font-size:14px">품남중</div>
+              <div class="ghost">375m · 정류장 30426</div></div>
+            <span class="pill">과거 시간표</span>
+          </div>
+          <div class="rowline" style="margin-top:10px">
+            <div class="btn soft">시간표</div>
+            <div class="btn accent">출발</div>
+            <div class="btn accent" style="background:#2563EB">도착</div>
+          </div>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div class="tab"><i>●</i>홈</div><div class="tab"><i>◍</i>대중교통</div>
+        <div class="tab on"><i>◎</i>지도</div><div class="tab"><i>↗</i>길찾기</div><div class="tab"><i>≡</i>더보기</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 정류장 -->
+  <section class="item">
+    <div class="cap"><b>03 정류장</b><span>라벨 배지 · 빨간 도착 · 예상 구역</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">품남중</div><div class="spacer"></div><div class="ico">☆</div><div class="ico">✕</div></div>
+      <div class="body">
+        <div class="rowline"><span class="badge b-loop">순환</span><span class="ghost">375m · 30426 (상산고 방면)</span></div>
+        <div class="chips">
+          <div class="chip">출발</div><div class="chip on">도착</div>
+          <div class="chip">과거 시간표</div><div class="chip">공유</div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:9px">
+          <div class="rowline"><span class="badge b-bus">일반</span><span class="no">104</span>
+            <span class="ends">(송천동종점-평화동종점)</span><div class="spacer"></div>
+            <span class="live">12분<small>11개 전</small></span></div>
+          <div class="dir">삼천흥건2차아파트 방향 · 🔔</div>
+          <div class="rowline" style="border-top:1px solid var(--line);padding-top:9px">
+            <span class="badge b-bus">일반</span><span class="no">165</span>
+            <span class="ends">(이서회차지-전주동…)</span><div class="spacer"></div>
+            <span class="live">7분<small>5개 전</small></span></div>
+          <div class="dir">삼천흥건2차아파트 방향 · 🔔</div>
+        </div>
+        <div class="h3">예상 시간표 <span>과거 운행정보 기반</span></div>
+        <div class="card" style="display:flex;flex-direction:column;gap:8px">
+          <div class="rowline"><span class="badge b-bus">일반</span><span class="no" style="font-size:15px">165</span>
+            <span class="ends">(이서회차지-호남고속)</span><div class="spacer"></div>
+            <span class="ghost">3시간 45분</span></div>
+          <div class="rowline"><span class="badge b-bus">일반</span><span class="no" style="font-size:15px">2</span>
+            <span class="ends">(전북은행본점-평화동종점)</span><div class="spacer"></div>
+            <span class="ghost">11시간</span></div>
+        </div>
+      </div>
+      <div class="bar">
+        <div class="btn soft">시간표</div><div class="spacer"></div>
+        <div class="btn accent" style="flex:0 0 84px">출발</div>
+        <div class="btn accent" style="flex:0 0 84px;background:#2563EB">도착</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 과거 시간표 -->
+  <section class="item">
+    <div class="cap"><b>04 과거 시간표</b><span>1·2·3주 전 3열 · 7요일 · 첫·막</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">과거 시간표</div><div class="spacer"></div></div>
+      <div class="body">
+        <div style="text-align:center">
+          <div style="font-weight:900;font-size:16px">품남중</div>
+          <div class="ghost">30426 · 상산고 방면</div>
+        </div>
+        <div class="card rowline" style="padding:10px 12px">
+          <span class="badge b-bus">일반</span><span class="no" style="font-size:15px">104</span>
+          <span class="ends">(평화동종점-송천동종점)</span><div class="spacer"></div><span class="ghost">▾</span>
+        </div>
+        <div class="chips">
+          <div class="chip">월</div><div class="chip on">화</div><div class="chip">수</div>
+          <div class="chip">목</div><div class="chip">금</div><div class="chip">토</div><div class="chip">휴일</div>
+        </div>
+        <div class="chips">
+          <div class="chip">16시</div><div class="chip">17시</div><div class="chip">18시</div>
+          <div class="chip blue">19시</div><div class="chip">20시</div><div class="chip">21시</div>
+        </div>
+        <div class="tbl">
+          <div class="thead"><div class="tc">1주 전<div class="ghost" style="font-size:9px;margin-left:4px">11.3.(화)</div></div>
+            <div class="tc">2주 전<div class="ghost" style="font-size:9px;margin-left:4px">10.27.(화)</div></div>
+            <div class="tc">3주 전<div class="ghost" style="font-size:9px;margin-left:4px">10.20.(화)</div></div></div>
+          <div class="trow"><div class="tc"><span class="tiny">첫</span><b>06:22</b></div><div class="tc"><span class="tiny">첫</span><b>06:22</b></div><div class="tc"><span class="tiny">첫</span><b>06:21</b></div></div>
+          <div class="trow"><div class="tc"><b>06:50</b></div><div class="tc"><b>06:50</b></div><div class="tc"><b>06:47</b></div></div>
+          <div class="trow"><div class="tc"><b>07:19</b></div><div class="tc"><b>07:14</b></div><div class="tc"><b>07:16</b></div></div>
+          <div class="trow"><div class="tc"><b>07:41</b></div><div class="tc"><b>07:41</b></div><div class="tc"><b>07:44</b></div></div>
+          <div class="trow"><div class="tc"><b>08:09</b></div><div class="tc"><b>08:10</b></div><div class="tc"><b>08:10</b></div></div>
+          <div class="trow"><div class="tc"><b>08:42</b></div><div class="tc"><b>08:38</b></div><div class="tc"><b>08:37</b></div></div>
+          <div class="trow"><div class="tc"><span class="tiny">막</span><b>22:37</b></div><div class="tc"><span class="tiny">막</span><b>22:37</b></div><div class="tc"><span class="tiny">막</span><b>22:37</b></div></div>
+        </div>
+        <div class="ghost" style="font-size:10px;line-height:1.5">지난 운행 기록으로 만든 표예요. 오늘 도착 시각과 차이가 날 수 있어요.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 예상 시간표 -->
+  <section class="item">
+    <div class="cap"><b>05 예상 시간표</b><span>예상 · 가장 빠른 · 가장 늦은</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">품남중 예상시간표</div><div class="spacer"></div></div>
+      <div class="body">
+        <div class="ghost" style="font-size:11px">과거 운행 기록으로 만든 예상 시간표예요. 실제와 다를 수 있어요.</div>
+        <div class="card rowline" style="padding:10px 12px">
+          <span class="badge b-bus">일반</span><span class="no" style="font-size:15px">104</span>
+          <span class="ends">(평화동종점-송천동종점)</span><div class="spacer"></div><span class="ghost">▾</span>
+        </div>
+        <div class="chips">
+          <div class="chip">월</div><div class="chip on">화</div><div class="chip">수</div>
+          <div class="chip">목</div><div class="chip">금</div><div class="chip">토</div><div class="chip">휴일</div>
+        </div>
+        <div class="tbl" style="flex:1">
+          <div class="thead"><div class="tc">예상 시간표</div><div class="tc">가장 빠른</div><div class="tc">가장 늦은</div></div>
+          <div class="trow"><div class="tc"><span class="tiny">첫</span><b>06:22</b><span class="ghost">›</span></div><div class="tc"><span class="mut">06:21</span></div><div class="tc"><span class="mut">06:23</span></div></div>
+          <div class="trow"><div class="tc"><b>06:47</b><span class="ghost">›</span></div><div class="tc"><span class="mut">06:47</span></div><div class="tc"><span class="mut">06:49</span></div></div>
+          <div class="trow"><div class="tc"><b>07:16</b><span class="ghost">›</span></div><div class="tc"><span class="mut">07:14</span></div><div class="tc"><span class="mut">07:19</span></div></div>
+          <div class="trow"><div class="tc"><b>07:45</b><span class="ghost">›</span></div><div class="tc"><span class="mut">07:41</span></div><div class="tc"><span class="mut">07:51</span></div></div>
+          <div class="trow"><div class="tc"><b>08:10</b><span class="ghost">›</span></div><div class="tc"><span class="mut">08:09</span></div><div class="tc"><span class="mut">08:15</span></div></div>
+          <div class="trow"><div class="tc"><b>08:41</b><span class="ghost">›</span></div><div class="tc"><span class="mut">08:37</span></div><div class="tc"><span class="mut">08:45</span></div></div>
+          <div class="trow"><div class="tc"><b>09:04</b><span class="ghost">›</span></div><div class="tc"><span class="mut">09:03</span></div><div class="tc"><span class="mut">09:06</span></div></div>
+          <div class="trow"><div class="tc"><b>09:31</b><span class="ghost">›</span></div><div class="tc"><span class="mut">09:28</span></div><div class="tc"><span class="mut">09:31</span></div></div>
+          <div class="trow"><div class="tc"><span class="tiny">막</span><b>22:38</b><span class="ghost">›</span></div><div class="tc"><span class="mut">22:35</span></div><div class="tc"><span class="mut">22:39</span></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 노선 상세 -->
+  <section class="item">
+    <div class="cap"><b>06 노선 상세</b><span>타임라인 · 실시간 버스 위치</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">104번</div><div class="spacer"></div><div class="ico">☆</div></div>
+      <div class="body">
+        <div class="card">
+          <div class="rowline"><span class="badge b-bus">일반</span><span class="ghost">평화동종점 ↔ 송천동종점</span></div>
+          <div class="dir" style="margin-top:6px">첫차 06:00 · 막차 22:40 · 배차 12분</div>
+        </div>
+        <div class="stat">
+          <div class="statbox"><b>3</b><span>운행 중</span></div>
+          <div class="statbox"><b>12분</b><span>다음 도착</span></div>
+          <div class="statbox"><b>38</b><span>정류장</span></div>
+        </div>
+        <div class="card" style="flex:1;overflow:hidden">
+          <div class="timeline">
+            <div class="stop"><span>평화동종점</span><span class="t">기점</span></div>
+            <div class="stop"><span>품남중</span><span class="t">3분</span></div>
+            <div class="stop now"><span>삼천흥건2차아파트</span><span class="t">지금</span></div>
+            <div class="stop"><span>전주역</span><span class="t">9분</span></div>
+            <div class="stop"><span>송천동종점</span><span class="t">종점</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="bar"><div class="btn soft">시간표</div><div class="btn ghost">과거 시간표</div><div class="btn accent">이 노선 길찾기</div></div>
+    </div>
+  </section>
+
+  <!-- 7 지하철 역 -->
+  <section class="item">
+    <div class="cap"><b>07 지하철 역</b><span>밑줄 탭 · 도착 · 시간표 · 혼잡</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">전주역</div><div class="spacer"></div><div class="ico">☆</div></div>
+      <div class="body">
+        <div class="rowline"><span class="badge b-sub">1호선</span><span class="ghost">전라선 · 상행/하행</span></div>
+        <div class="chips">
+          <div class="chip on">도착</div><div class="chip">시간표</div><div class="chip">혼잡</div><div class="chip">주변</div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:10px">
+          <div class="rowline"><span class="live">2분</span><span class="ghost">익산 방면 · 4량</span><div class="spacer"></div><span class="ghost">지금</span></div>
+          <div class="rowline"><span class="live">9분</span><span class="ghost">여수EXPO 방면 · 4량</span><div class="spacer"></div><span class="ghost">9:52</span></div>
+          <div class="rowline"><span class="live">17분</span><span class="ghost">익산 방면 · 6량</span><div class="spacer"></div><span class="ghost">10:00</span></div>
+        </div>
+        <div class="h3">혼잡도 <span>이번 주 같은 시각</span></div>
+        <div class="card">
+          <div class="rowline" style="gap:6px">
+            <div style="flex:2;height:10px;border-radius:6px;background:#22C55E"></div>
+            <div style="flex:3;height:10px;border-radius:6px;background:#F5A524"></div>
+            <div style="flex:4;height:10px;border-radius:6px;background:#F2564B"></div>
+            <div style="flex:1;height:10px;border-radius:6px;background:#2A3342"></div>
+          </div>
+          <div class="ghost" style="margin-top:8px;font-size:10px">08:00–09:00 가장 붐빔 · 지금은 보통</div>
+        </div>
+      </div>
+      <div class="bar"><div class="btn soft">시간표</div><div class="spacer"></div><div class="btn accent" style="flex:0 0 90px">출발</div><div class="btn accent" style="flex:0 0 90px;background:#2563EB">도착</div></div>
+    </div>
+  </section>
+
+  <!-- 8 기차 -->
+  <section class="item">
+    <div class="cap"><b>08 기차 시간표</b><span>출발·도착 카드 · 좌석 등급</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">전주 → 서울</div><div class="spacer"></div><div class="ico">⇄</div></div>
+      <div class="body">
+        <div class="chips"><div class="chip">오늘</div><div class="chip">내일</div><div class="chip on">11.11(수)</div></div>
+        <div class="card" style="display:flex;flex-direction:column;gap:10px">
+          <div class="rowline"><span class="badge b-train">KTX</span><span class="ghost">101</span><div class="spacer"></div><span class="ghost">1시간 52분</span></div>
+          <div class="rowline"><span class="no">07:12</span><span class="ghost">전주</span>
+            <div style="flex:1;height:2px;background:var(--line);margin:0 8px"></div>
+            <span class="ghost">서울</span><span class="no">09:04</span></div>
+          <div class="rowline"><span class="ghost">일반실 23,400원</span><div class="spacer"></div><span class="pill">매진 임박</span></div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:10px">
+          <div class="rowline"><span class="badge b-train" style="background:#0F766E">ITX</span><span class="ghost">1021</span><div class="spacer"></div><span class="ghost">2시간 31분</span></div>
+          <div class="rowline"><span class="no">08:05</span><span class="ghost">전주</span>
+            <div style="flex:1;height:2px;background:var(--line);margin:0 8px"></div>
+            <span class="ghost">용산</span><span class="no">10:36</span></div>
+          <div class="rowline"><span class="ghost">일반실 19,800원</span><div class="spacer"></div><span class="ghost">여유</span></div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:10px">
+          <div class="rowline"><span class="badge b-train">KTX</span><span class="ghost">103</span><div class="spacer"></div><span class="ghost">1시간 49분</span></div>
+          <div class="rowline"><span class="no">09:00</span><span class="ghost">전주</span>
+            <div style="flex:1;height:2px;background:var(--line);margin:0 8px"></div>
+            <span class="ghost">서울</span><span class="no">10:49</span></div>
+          <div class="rowline"><span class="ghost">일반실 23,400원</span><div class="spacer"></div><span class="ghost">여유</span></div>
+        </div>
+      </div>
+      <div class="bar"><div class="btn ghost">출발역</div><div class="btn ghost">도착역</div><div class="btn accent">날짜</div></div>
+    </div>
+  </section>
+
+  <!-- 9 항공 -->
+  <section class="item">
+    <div class="cap"><b>09 항공</b><span>공항·터미널 · 실시간 출도착</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">군산공항</div><div class="spacer"></div><div class="ico">⇄</div></div>
+      <div class="body">
+        <div class="chips"><div class="chip">출발</div><div class="chip on">도착</div><div class="chip">결항</div></div>
+        <div class="card" style="display:flex;flex-direction:column;gap:8px">
+          <div class="rowline"><span class="badge b-air">KE</span><span class="ghost">KE1234 · 제주</span><div class="spacer"></div><span class="live">10:20</span></div>
+          <div class="rowline"><span class="ghost">예정 10:15</span><div class="spacer"></div><span class="pill">탑승구 3</span></div>
+        </div>
+        <div class="card" style="display:flex;flex-direction:column;gap:8px">
+          <div class="rowline"><span class="badge b-air" style="background:#2F6FB5">OZ</span><span class="ghost">OZ8123 · 김포</span><div class="spacer"></div><span class="ghost">11:05</span></div>
+          <div class="rowline"><span class="ghost">예정 11:05</span><div class="spacer"></div><span class="ghost">탑승구 1</span></div>
+        </div>
+        <div class="h3">공항 안내 <span>터미널 · 주차</span></div>
+        <div class="card" style="display:flex;flex-direction:column;gap:8px">
+          <div class="favrow"><span class="pill">주차</span> 제1주차장 <div class="spacer"></div><span class="ghost">만차</span></div>
+          <div class="favrow"><span class="pill">셔틀</span> 5분 간격 <div class="spacer"></div><span class="ghost">운행 중</span></div>
+        </div>
+      </div>
+      <div class="bar"><div class="btn ghost">공항 선택</div><div class="btn soft">날짜</div><div class="btn accent">새로고침</div></div>
+    </div>
+  </section>
+
+  <!-- 10 설정 -->
+  <section class="item">
+    <div class="cap"><b>10 더보기·설정</b><span>그룹형 설정 · 기록 · 안내</span></div>
+    <div class="ph">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="t">더보기</div><div class="spacer"></div><div class="ico">⌕</div></div>
+      <div class="body">
+        <div class="h3">표시</div>
+        <div class="card" style="padding:4px 12px">
+          <div class="favrow">테마 <div class="spacer"></div><span class="ghost">시스템</span><span class="ghost">›</span></div>
+          <div class="favrow">글자 크기 <div class="spacer"></div><span class="ghost">보통</span><span class="ghost">›</span></div>
+          <div class="favrow">전광판(긴 글자 흐르기) <div class="spacer"></div><span class="pill">켜짐</span></div>
+        </div>
+        <div class="h3">알림</div>
+        <div class="card" style="padding:4px 12px">
+          <div class="favrow">승차 알림 <div class="spacer"></div><span class="pill">켜짐</span></div>
+          <div class="favrow">막차 임박 알림 <div class="spacer"></div><span class="ghost">꺼짐</span></div>
+        </div>
+        <div class="h3">기록</div>
+        <div class="card" style="padding:4px 12px">
+          <div class="favrow">방문 장소 <div class="spacer"></div><span class="ghost">24</span><span class="ghost">›</span></div>
+          <div class="favrow">검색 기록 <div class="spacer"></div><span class="ghost">정리</span></div>
+          <div class="favrow">운행 기록 지우기 <div class="spacer"></div><span class="ghost">›</span></div>
+        </div>
+        <div class="h3">안내</div>
+        <div class="card" style="padding:4px 12px">
+          <div class="favrow">데이터 출처 <div class="spacer"></div><span class="ghost">›</span></div>
+          <div class="favrow">오류 제보 <div class="spacer"></div><span class="ghost">›</span></div>
+          <div class="favrow">버전 <div class="spacer"></div><span class="ghost">2.0.0</span></div>
+        </div>
+      </div>
+      <div class="tabbar">
+        <div class="tab"><i>●</i>홈</div><div class="tab"><i>◍</i>대중교통</div>
+        <div class="tab"><i>◎</i>지도</div><div class="tab"><i>↗</i>길찾기</div><div class="tab on"><i>≡</i>더보기</div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <p>공통 규칙: 모든 화면이 <code>--accent</code>(선택), <code>--live</code>(실시간 도착), <code>--bus</code>/<code>--loop</code>(노선 종류)
+  토큰만 쓰고, 라벨 배지·전광판·7요일 칩·첫·막 배지는 한 벌의 컴포넌트로 만든다. 시간표·과거 시간표·예상 시간표는 같은
+  노선 선택 박스와 같은 요일 칩을 공유한다.</p>
+  <p>진입 경로가 겹치는 항목은 별도 문서 <b>화면중복-정리표.md</b> 참고.</p>
+</footer>
+</body>
+</html>

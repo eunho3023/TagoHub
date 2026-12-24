@@ -65,3 +65,9 @@ server/tago-proxy/site/config.js
 
 # PC판 결과물 (tools/pc/build_pc.ps1)
 /TagoHub-pc/
+
+# 이 PC에만 두는 것: 앱 파일 모음, 서비스 열쇠 파일, 홍보 영상, 옛 발표 자료
+/TagoHub-apk/
+app/google-services.json
+/활용사례/영상/
+/manus-slides/
