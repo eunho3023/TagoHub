@@ -2,12 +2,11 @@
 # 웹 지도는 서버 /w/ov/train/delays 로 읽어 시간표 열차 자리를 그만큼 미루고 카드에 "최근 2주 평균 N분 늦음" 을 보여 줌.
 # 한국철도공사 운행정보는 어제 것까지만 있어서 하루 한 번이면 충분. 날짜별 실적은 러너 홈(~/tagohub-cache/train_runs)에
 # 두어 다음 날에는 하루치(11쪽 남짓)만 받음 (작업 폴더는 checkout 때 지워짐).
+# 2026-12-24 부터 매일 만들기는 집 PC 의 예약 작업이 함 (pipeline/pc/data_job.py delays). 이 작업은 손으로 돌리는 예비.
 # 실행 위치: 집 노트북(Ubuntu) 러너. 필요한 비밀값: TAGO_SERVICE_KEY
 name: 기차 평균 지연 갱신
 
 on:
-  schedule:
-    - cron: "30 20 * * *"   # 매일 05:30 (한국 시간)
   workflow_dispatch:
 
 permissions:

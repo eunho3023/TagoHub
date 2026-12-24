@@ -1,7 +1,7 @@
-# 집 노트북 감시: 국내 중계·자료 갱신(자체 러너)이 멈추면 GitHub 이슈로 알림, 돌아오면 이슈를 닫음 (.github/scripts/home-pc-watch.sh)
-# 실행 위치: GitHub 서버 (노트북이 꺼져도 돎). 비밀값 필요 없음 (기본 GITHUB_TOKEN 으로 실행 기록 읽기·이슈 쓰기)
+# 집 PC 감시: 국내 중계·자료 만들기가 멈추면 GitHub 이슈로 알림, 돌아오면 이슈를 닫음 (.github/scripts/home-pc-watch.sh)
+# 실행 위치: GitHub 서버 (PC 가 꺼져도 돎). 비밀값 필요 없음 (기본 GITHUB_TOKEN 으로 실행 기록 읽기·이슈 쓰기)
 # 알림 받는 법: 저장소 주인은 새 이슈를 이메일·GitHub 앱으로 받음 (github.com/settings/notifications 의 Watching)
-name: 집 노트북 감시
+name: 집 PC 감시
 
 on:
   schedule:
