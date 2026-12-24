@@ -84,6 +84,24 @@ class BuildLines(unittest.TestCase):
         self.assertEqual(out, ["1\tKTX\t실적평일\t서울@314;광명@332;부산@473", "1\tKTX\t실적일\t서울@540;부산@700"])
         self.assertEqual(added, {"일": 1})
 
+    def test_by_weekday_fixes_only_the_days_that_two_recent_runs_agree_on(self):
+        def run(no, d, start=5 * 60 + 15):
+            at = lambda m: f"{d} {m // 60:02d}:{m % 60:02d}:00.0"
+            return [row(no, 1, "서울", None, at(start)), row(no, 2, "부산", at(start + 160), None)]
+        fri1, fri2, wed1, wed2 = (dt.date(2026, 12, n) for n in (11, 18, 16, 23))
+        runs = [(fri1, run("00001", fri1) + run("00151", fri1, 900) + run("00009", fri1)),
+                (wed1, run("00001", wed1) + run("00010", wed1)),
+                (fri2, run("00001", fri2, 318) + run("00151", fri2, 897)),
+                (wed2, run("00001", wed2) + run("00010", wed2))]
+        lines = ["1\tKTX\t실적월화수목\t서울@315;부산@475", "1\tKTX\t실적토\t서울@314;부산@474\t314;474",
+                 "10\tKTX\t실적평일\t서울@315;부산@475"]
+        out, count, new = b.by_weekday(lines, runs)
+        self.assertEqual(out, ["1\tKTX\t실적월화수목\t서울@315;부산@475",
+                               "1\tKTX\t실적금토\t서울@314;부산@474\t314;474",        # 금요일: 계획 시각이 있는 줄에
+                               "10\tKTX\t실적월화수목\t서울@315;부산@475",             # 두 금요일 모두 안 다님
+                               "151\t\t실적금\t서울@897;부산@1057"])                    # 금요일에만: 이른 시각으로. 9번은 한 번뿐이라 안 넣음
+        self.assertEqual((count, new), ({"수": [0, 0], "금": [2, 1]}, 1))
+
     def test_fetch_day_reads_every_page_until_the_total(self):
         pages = {1: [{"trn_no": "1"}] * 2, 2: [{"trn_no": "2"}]}
 

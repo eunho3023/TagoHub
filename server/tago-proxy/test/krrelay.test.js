@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { upstreamFetch, handleRelay, relayUrl, _reset } from "../src/krrelay.js";
-import { handle, allowedTarget, cronOnce, askUpstream, flaky, pack, retry } from "../../relay/relay.mjs";
+import { handle, allowedTarget, cronOnce, askUpstream, flaky, pack, retry, pacer, limited } from "../../relay/relay.mjs";
 import { gunzipSync } from "node:zlib";
 
 /** kr_relay 표 하나만 흉내 내는 D1 */
@@ -429,4 +429,46 @@ test("새 터널 주소가 DNS 에 늦게 올라와도 다시 띄우지 않고 �
   t = 0;
   assert.equal(await waitOpen("a", { ...o, resolves: async () => false, maxMs: 60000 }), false);
   assert.equal(await waitOpen("a", { ...o, stop: () => true }), false);
+});
+
+// 2026-12-24 전국 점검: 버스 위치는 초당 한도를 한 번 넘기면 60초 동안 전국이 막힘
+test("버스 위치 한 줄로 세우기: 간격을 지키고, 같은 주소는 나눠 쓰고, 막히면 쉼", async () => {
+  let t = 0;
+  const sent = [], opts = { gapMs: 300, maxWaitMs: 1000, retryMs: 1000, blockMs: 60000 };
+  // 시계는 기다린 만큼만 감 (기다림이 짧은 것부터 깨움)
+  const sleepers = [];
+  const io = { now: () => t, wait: (ms) => new Promise((r) => { sleepers.push([t + ms, r]); }) };
+  const settle = () => new Promise((r) => setImmediate(r));
+  const run = async () => { for (;;) { await settle(); if (!sleepers.length) return; sleepers.sort((a, b) => a[0] - b[0]); const [at, r] = sleepers.shift(); t = Math.max(t, at); r(); } };
+  const good = { status: 200, body: Buffer.from("ok") }, bad = { status: 429, body: Buffer.from("x") };
+  let reply = () => good;
+  const p = pacer(opts, io), ask = (k) => p(k, async () => { sent.push([k, t]); return reply(); });
+
+  let got = Promise.all(["a", "b", "a", "c", "d", "e"].map(ask));
+  await run();
+  assert.deepEqual(sent, [["a", 0], ["b", 300], ["c", 600], ["d", 900]]);   // a 는 한 번만, e 는 줄이 1초보다 길어 바로 busy
+  assert.deepEqual((await got).map((r) => r.status), [200, 200, 200, 200, 200, 429]);
+
+  // 한 번만 거절되면 1초 뒤 다시 물어 받음
+  t = 5000; sent.length = 0;
+  let n = 0; reply = () => (n++ ? good : bad);
+  got = ask("a"); await run();
+  assert.equal((await got).status, 200);
+  assert.deepEqual(sent, [["a", 5000], ["a", 6000]]);
+
+  // 또 거절되면 처음 거절된 때부터 60초 동안 묻지 않음
+  t = 10000; sent.length = 0; reply = () => bad;
+  got = ask("a"); await run();
+  assert.equal((await got).status, 429);
+  t = 69000; got = ask("b"); await run();
+  assert.equal((await got).status, 429);
+  assert.equal(sent.length, 2);
+  reply = () => good; t = 70001; got = ask("b"); await run();
+  assert.equal((await got).status, 200);
+});
+
+test("초당 한도 답인지", () => {
+  assert.equal(limited(200, Buffer.from("<returnReasonCode>23</returnReasonCode>")), true);
+  assert.equal(limited(429, Buffer.from("")), true);
+  assert.equal(limited(200, Buffer.from("<resultCode>00</resultCode>")), false);
 });

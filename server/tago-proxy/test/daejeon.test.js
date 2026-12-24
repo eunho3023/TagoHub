@@ -163,3 +163,15 @@ test("교통안전공단 버스정보시스템 노선 버스 주소: 9자리 노
   assert.equal(tsbisWebRequest("/w/tsbis/vehicles/371000011/../x"), null);
   assert.equal(tsbisWebRequest("/w/tsbis/stations/371000011"), null);
 });
+
+test("초정밀 자료가 끊긴 지역은 화면 안 노선마다 묻게", async () => {
+  const { klidCovers, noteKlidCars } = await import("../site/js/busdata.js");
+  const box = (la, lo) => ({ s: la - 0.01, n: la + 0.01, w: lo - 0.01, e: lo + 0.01 }), jecheon = box(37.13, 128.21), code = "4315000000";
+  const now = Date.parse("2026-12-24T09:10:00+09:00"), rows = (n, t) => Array.from({ length: n }, (_, i) => ({ vhclNo: "차" + i, gthrDt: t }));
+  noteKlidCars(code, rows(70, "2026-12-24 09:09:30.1"), now);
+  assert.equal(klidCovers(jecheon), true);
+  noteKlidCars(code, rows(74, "2026-11-26 15:50:25"), now);   // 모두 옛 위치
+  assert.equal(klidCovers(jecheon), false);
+  noteKlidCars(code);                                         // 받지 못함
+  assert.equal(klidCovers(jecheon), false);
+});

@@ -4,31 +4,38 @@
 // 지도 점이 역에 서지 않았고 카드의 "다음 정차" 도 도착이 아닌 출발 시각이었음.
 // 국토교통부(TAGO) 출발·도착역 기차 조회(GetStrtpntAlocFndTrainInfo)를 이웃한 두 정차역마다 불러, 같은 번호 열차의
 // 앞 역 계획 출발·뒤 역 계획 도착을 적는다 (한 번 부르면 그 두 역을 지나는 모든 열차가 옴).
-// 평일(다음 수요일)·토·일 하루씩. 받은 것은 pipeline/cache/train_plan_cache.json 에 두어, 하루 호출 한도에 걸려 멈추면 다음에 이어 받음.
+// 그 열차가 다니는 요일 하루씩 (datesFor). 받은 것은 pipeline/cache/train_plan_cache.json 에 두어, 하루 호출 한도에 걸려 멈추면 다음에 이어 받음.
 // 줄 형식: 번호 \t 종류 \t 운행요일 \t 역@출발분;… \t 역마다 도착분(첫 역은 출발분과 같음, ;로 구분)
 //   다섯째 칸이 없으면 예전처럼 도착 = 출발. 계획 시각을 다 찾지 못한 열차는 예전 시각 그대로 (다섯째 칸 없음).
-// 실행: node pipeline/plan_train_times.mjs   (local.properties 의 TAGO_SERVICE_KEY)
+// 실행: node pipeline/plan_train_times.mjs   (local.properties 의 TAGO_SERVICE_KEY). --new: 계획 시각이 없는 줄만
 import fs from "node:fs";
 
-const KEY = fs.readFileSync("local.properties", "utf8").match(/^TAGO_SERVICE_KEY=(.*)$/m)?.[1]?.trim();
-if (!KEY) throw new Error("local.properties 에 TAGO_SERVICE_KEY 가 없어요");
+// 환경변수 먼저 (GitHub Actions 매주 갱신), 없으면 local.properties. 인코딩된 키·안 된 키 모두 됨
+const rawKey = process.env.TAGO_SERVICE_KEY?.trim() || fs.readFileSync("local.properties", "utf8").match(/^TAGO_SERVICE_KEY=(.*)$/m)?.[1]?.replace(/\\(.)/g, "$1").trim();
+if (!rawKey) throw new Error("TAGO_SERVICE_KEY 가 없어요 (환경변수 또는 local.properties)");
+const KEY = encodeURIComponent(decodeURIComponent(rawKey));
 const A = "app/src/main/assets/";
 const FILE = A + "train_timetable.tsv";
 const CACHE = "pipeline/cache/train_plan_cache.json";
 const cache = fs.existsSync(CACHE) ? JSON.parse(fs.readFileSync(CACHE, "utf8")) : {};
 const save = () => { fs.mkdirSync("pipeline/cache", { recursive: true }); fs.writeFileSync(CACHE, JSON.stringify(cache)); };
 
-/** 다음 수요일·토요일·일요일 (YYYYMMDD) */
-function days() {
-  const out = {}, d = new Date(Date.now() + 9 * 3600e3);
-  for (let i = 1; i <= 8; i++) {
-    const t = new Date(d.getTime() + i * 86400e3), w = t.getUTCDay();
-    const k = w === 0 ? "일" : w === 6 ? "토" : w === 3 ? "평일" : null;
-    if (k) out[k] ||= t.toISOString().slice(0, 10).replace(/-/g, "");
+/**
+ * 운행요일 표기 → 조회할 날짜들 (다음 4주 안, 가까운 날부터). 수요일에 다니면 수요일, 아니면 그 열차가 다니는 첫 요일.
+ * 예전엔 평일을 모두 수요일로 물어서 금요일에만 다니는 열차를 찾지 못했음 (2026-12-24). 양력 공휴일은 운행이 달라 건너뜀
+ */
+const HOLIDAYS = new Set(["0101", "0301", "0505", "0606", "0815", "1003", "1009", "1225"]);
+function datesFor(remark) {
+  const r = remark.replace(/^실적/, ""), set = r === "평일" ? "월화수목금" : r, c = set.includes("수") ? "수" : [..."월화목금토일"].find((x) => set.includes(x)) || "수";
+  const out = [], now = Date.now() + 9 * 3600e3;
+  for (let i = 1; i <= 28; i++) {
+    const t = new Date(now + i * 86400e3), s = t.toISOString().slice(0, 10).replace(/-/g, "");
+    if ("일월화수목금토"[t.getUTCDay()] === c && !HOLIDAYS.has(s.slice(4))) out.push(s);
   }
   return out;
 }
-const D = days();
+// --new: 계획 시각(다섯째 칸)이 아직 없는 줄만 (매주 운행요일을 맞춘 뒤 새 줄 채우기)
+const ONLY_NEW = process.argv.includes("--new");
 const plain = (n) => { const t = n.replace(/^S(?=[^A-Z])/, "").trim(); return t === "여수엑스포" ? "여수EXPO" : t; };
 const ids = new Map();
 for (const l of fs.readFileSync(A + "train_stations.tsv", "utf8").split(/\r?\n/)) {
@@ -39,17 +46,17 @@ for (const l of fs.readFileSync(A + "train_stations.tsv", "utf8").split(/\r?\n/)
 const lines = fs.readFileSync(FILE, "utf8").split(/\r?\n/).filter(Boolean);
 const rows = lines.map((l) => {
   const f = l.split("\t");
-  return { f, no: f[0].trim(), day: f[2].replace(/^실적/, ""), stops: f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); return [s.slice(0, i), parseInt(s.slice(i + 1), 10)]; }) };
+  return { f, no: f[0].trim(), day: datesFor(f[2])[0], stops: f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); return [s.slice(0, i), parseInt(s.slice(i + 1), 10)]; }) };
 });
-const dayOf = (r) => (r.day === "토" || r.day === "일" ? r.day : "평일");
+const skip = (r) => ONLY_NEW && r.f.length > 4;
 
-// 부를 것: (앞 역, 뒤 역, 날짜). 평일 먼저
+// 부를 것: (앞 역, 뒤 역, 날짜)
 const want = new Set();
-for (const dk of ["평일", "토", "일"]) for (const r of rows) {
-  if (dayOf(r) !== dk) continue;
+for (const r of rows) {
+  if (skip(r)) continue;
   for (let i = 1; i < r.stops.length; i++) {
     const a = plain(r.stops[i - 1][0]), b = plain(r.stops[i][0]);
-    if (ids.has(a) && ids.has(b)) want.add(`${a}>${b}@${D[dk]}`);
+    if (ids.has(a) && ids.has(b)) want.add(`${a}>${b}@${r.day}`);
   }
 }
 const todo = [...want].filter((k) => !(k in cache));
@@ -86,7 +93,8 @@ const minOf = (ts, base) => {
 };
 let done = 0, partial = 0, moved = 0;
 for (const r of rows) {
-  const day = D[dayOf(r)], n = r.stops.length, dep = Array(n).fill(null), arr = Array(n).fill(null);
+  if (skip(r)) continue;
+  const day = r.day, n = r.stops.length, dep = Array(n).fill(null), arr = Array(n).fill(null);
   for (let i = 1; i < n; i++) {
     const hit = (cache[`${plain(r.stops[i - 1][0])}>${plain(r.stops[i][0])}@${day}`] || []).find((x) => x[0] === r.no);
     if (!hit) continue;

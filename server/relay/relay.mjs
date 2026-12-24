@@ -323,6 +323,50 @@ export function pack(acceptEncoding, out) {
   return { status: out.status, headers: { ...h, "Content-Encoding": "gzip", Vary: "Accept-Encoding" }, body: z, packed: [size, z.length] };
 }
 
+/**
+ * 버스 위치(TAGO BusLcInfoInqireService) 한 줄로 세우기 (2026-12-24 전국 점검).
+ * 포털이 이 자료만 초당 요청 수를 봐서, 한 번 넘기면 60초 동안 모든 노선을 "초당 서비스 요청제한 횟수 초과"(429)로 거절함
+ * (중계 기록 12-22~24: 막힌 길이 59.8~60.4초, 막힌 1,133초 동안 받은 것 0개). 브라우저마다 초당 4개로 맞춰도
+ * 두세 사람이 같이 보면 넘으므로, 모든 요청이 지나는 여기서 [gapMs] 마다 하나씩만 보냄.
+ * - 같은 주소를 묻는 중이면 그 답을 같이 씀
+ * - 줄이 [maxWaitMs] 보다 길면 기다리지 않고 busy (타볼까가 13초에 끊기 전에 답하게)
+ * - 429 를 받으면 1초 쉬고 한 번 더. 또 429 면 처음 거절된 때부터 [blockMs] 동안 묻지 않고 busy
+ */
+export const PACE = { path: /\/BusLcInfoInqireService\//, gapMs: 300, maxWaitMs: 6000, retryMs: 1000, blockMs: 60000 };
+const BUSY = { status: 429, type: "text/plain", body: Buffer.from("relay busy"), tries: 0 };
+const PER_SECOND = /REQUESTS_PER_SECOND|<returnReasonCode>\s*23\s*</;
+export const limited = (status, body) => status === 429 || PER_SECOND.test(Buffer.from(body).subarray(0, 3000).toString("latin1"));
+export function pacer({ gapMs, maxWaitMs, retryMs, blockMs } = PACE, { now = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+  let nextAt = 0, blockedUntil = 0;
+  const asking = new Map();
+  /** 차례를 기다림 → 물어도 되면 true, 줄이 길거나 막혀 있으면 false */
+  const turn = async (after = 0) => {
+    const t = now(), at = Math.max(t + after, nextAt);
+    if (t < blockedUntil || at - t > maxWaitMs) return false;
+    nextAt = at + gapMs;
+    if (at > t) await wait(at - t);
+    return now() >= blockedUntil;
+  };
+  const run = async (ask) => {
+    // 답이 늦어 겹쳐 묻는 것도 한 몫으로 셈
+    const extra = () => { nextAt = Math.max(now(), nextAt) + gapMs; };
+    if (!await turn()) return BUSY;
+    let r = await ask(extra);
+    if (!limited(r.status, r.body)) return r;
+    const from = now();
+    if (!await turn(retryMs)) return BUSY;
+    r = await ask(extra);
+    if (!limited(r.status, r.body)) return r;
+    if (now() >= blockedUntil) { blockedUntil = from + blockMs; log(`버스 위치 초당 한도: ${Math.round((blockedUntil - now()) / 1000)}초 쉼`); }
+    return BUSY;
+  };
+  return (key, ask) => {
+    if (!asking.has(key)) asking.set(key, run(ask).finally(() => asking.delete(key)));
+    return asking.get(key);
+  };
+}
+const positions = pacer();
+
 /** 중계 요청 처리 (시험에서 fetcher·겹쳐 묻기 설정을 바꿔 끼움) */
 export async function handle(req, key, fetcher = fetch, hedge = {}) {
   const url = new URL(req.url, "http://relay.local");
@@ -360,7 +404,11 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
   const t0 = Date.now();
   try {
     const headers = { Accept: req.headers.accept || "*/*", "User-Agent": req.headers["user-agent"] || "TagoHub-relay" };
-    const r = await askUpstream(target, headers, fetcher, hedge);
+    const r = !PACE.path.test(new URL(target).pathname) ? await askUpstream(target, headers, fetcher, hedge)
+      : await positions(target, (extra) => {
+        let n = 0;
+        return askUpstream(target, headers, (u, i) => { if (n++) extra(); return fetcher(u, i); }, hedge);
+      });
     log(`${new URL(target).pathname.split("/").slice(0, 3).join("/")} ${r.status}${flaky(r.status, r.body) ? " 탈남" : ""} ${Date.now() - t0}ms ${r.tries}번`);
     return { status: r.status, headers: { "Content-Type": r.type || "application/octet-stream", "X-Relay-Upstream": String(r.status), "X-Relay-Tries": String(r.tries) }, body: r.body };
   } catch (e) {
