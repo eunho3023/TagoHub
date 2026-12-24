@@ -297,7 +297,10 @@ fun MapScreen(
         scope.launch {
             val loc = currentLocation(context)
             if (loc == null) android.widget.Toast.makeText(context, "현재 위치를 가져오지 못했어요. 위치 서비스가 켜져 있는지 확인하세요.", android.widget.Toast.LENGTH_SHORT).show()
-            else vm.setMe(loc.latitude, loc.longitude, center = true)
+            else {
+                vm.setMe(loc.latitude, loc.longitude, center = true)
+                if (!com.eunho.tagohub.core.Geo.inKorea(loc.latitude, loc.longitude)) android.widget.Toast.makeText(context, "지금 위치가 우리나라 밖으로 잡혀서 지도를 옮기지 않았어요.", android.widget.Toast.LENGTH_LONG).show()
+            }
         }
     }
 

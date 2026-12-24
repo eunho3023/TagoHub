@@ -109,13 +109,14 @@ export async function relayUrl(env) {
  * 그 뒤 1분 동안 중계를 건너뛰어 그동안 모든 요청이 느렸음.
  * - 중계가 답함(X-Relay-Upstream, 기관이 늦거나 오류여도): 그 답을 씀. 중계는 살아 있으니 건너뛰지 않음
  * - 중계가 꺼짐(연결 실패·터널 오류처럼 X-Relay-Upstream 없는 답): 1분 동안 건너뛰고 바로 물음
+ * tries·directTries: 중계·바로 묻기를 몇 번까지 겹쳐 물을지 (고장 확인은 1번씩, src/health.js)
  * - 13초 안에 아무 답이 없음: 중계가 멈춘 것으로 보고 1분 건너뜀, 이번 요청은 504 (바로 묻기로 15초 더 기다리지 않음)
  */
-export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fetch, hedgeMs = RELAY_HEDGE_MS, totalMs = RELAY_TOTAL_MS } = {}) {
+export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fetch, hedgeMs = RELAY_HEDGE_MS, totalMs = RELAY_TOTAL_MS, tries = 2, directTries } = {}) {
   let host = "";
   try { host = new URL(target).hostname; } catch { /* 아래에서 바로 물음 */ }
   const get = !init.method || init.method === "GET";
-  if (!get || !RELAY_HOSTS.has(host)) return hedgedFetch(target, init, { fetcher });
+  if (!get || !RELAY_HOSTS.has(host)) return hedgedFetch(target, init, { fetcher, tries: directTries });
   // 왜 바로 물었는지 (X-Relay-Why): 배포 뒤 바로 묻기가 섞이는 까닭을 보려고
   let why = Date.now() < downUntil ? "down" : null;
   const base = why ? null : await relayUrl(env);
@@ -124,7 +125,7 @@ export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fet
     let err = null;
     // gzip: 중계(server/relay/relay.mjs pack)가 큰 답을 압축해 보냄 (노트북 업로드가 느림). Workers fetch 가 받으면서 풂
     const res = await hedgedFetch(base + "/f?u=" + encodeURIComponent(target), { headers: { ...(init.headers || {}), "Accept-Encoding": "gzip", "X-Relay-Key": env.RELAY_KEY } },
-      { fetcher, hedgeMs, tries: 2, totalMs }).catch((e) => { err = e; return null; });
+      { fetcher, hedgeMs, tries, totalMs }).catch((e) => { err = e; return null; });
     if (res && res.headers.get("X-Relay-Upstream")) {
       fails = 0;
       const out = new Response(res.body, res);
@@ -138,7 +139,7 @@ export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fet
     why = res ? "status " + res.status : "error " + String((err && (err.name + " " + err.message)) || "").slice(0, 80);
   }
   // 바로 묻기는 Cloudflare → 공공데이터포털이 자주 매달려서 10초까지만
-  const out = await hedgedFetch(target, init, { fetcher, totalMs: DIRECT_TOTAL_MS });
+  const out = await hedgedFetch(target, init, { fetcher, tries: directTries, totalMs: DIRECT_TOTAL_MS });
   return tag(out, "direct", why);
 }
 function tag(res, via, why) {

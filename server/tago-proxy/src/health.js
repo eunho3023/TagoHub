@@ -55,9 +55,10 @@ export const CHECKS = [
     ok: (b) => /INFO-000|<list_total_count>/.test(b),
   },
   {
+    // INFO-200 은 "해당하는 데이터가 없습니다": 첫차 전 새벽엔 오는 열차가 없어 이렇게 답함 (고장 아님, 2026-12-25)
     name: "seoul_subway", label: "서울 지하철 도착",
     url: (e) => e.SEOUL_SUBWAY_KEY && seoulArrivalUrl("서울", e.SEOUL_SUBWAY_KEY).replace("/0/60/", "/0/1/"),
-    ok: (b) => /"code"\s*:\s*"INFO-000"|realtimeArrivalList/.test(b),
+    ok: (b) => /"code"\s*:\s*"INFO-[02]00"|realtimeArrivalList/.test(b),
   },
   {
     name: "gyeonggi_bus", label: "경기 버스",
@@ -161,8 +162,10 @@ export async function healthDue(env, now = Date.now()) {
 /**
  * 고장 표시는 두 번 이어서(30분 간격 확인 두 번) 실패해야: 처음 실패는 fail_since·msg 만 적고 ok 는 그대로.
  * retryMs: 실패한 곳을 같은 확인 안에서 다시 묻기까지 (시험은 0)
+ * used: 지금까지 바깥에 물은 수. 다시 묻기는 HEALTH_FETCHES 안에서만 (한 곳에 최대 2번: 중계 + 바로)
  */
-export async function healthCron(env, fetcher = fetch, retryMs = 2000) {
+export const HEALTH_FETCHES = 40;
+export async function healthCron(env, fetcher = fetch, retryMs = 2000, used = () => 0) {
   if (!env.DB) return { skip: "no db" };
   await ensure(env.DB);
   const at = Date.now();
@@ -171,14 +174,16 @@ export async function healthCron(env, fetcher = fetch, retryMs = 2000) {
   try { past = new Map(((await env.DB.prepare("SELECT name, at, ok, fail_since FROM api_health").all()).results || []).map((r) => [r.name, r])); } catch { /* 기록을 못 읽으면 모두 확인 */ }
   const rest = (c) => { const p = c.everyMs && past.get(c.name); return !!p && !!p.ok && p.fail_since == null && at - p.at < c.everyMs - 60000; };
   // 실패하면 2초 뒤 한 번 더 (공공데이터포털이 요청 절반을 HTTP_ERROR 로 끝내던 때 한 번 실패로 빨갛게 떴음, 2026-11-24)
-  const results = await Promise.all(CHECKS.filter((c) => !rest(c)).map(async (c) => {
-    let r = await checkOne(c, env, fetcher);
-    if (r && !r.ok && retryMs >= 0) { await new Promise((ok) => setTimeout(ok, retryMs)); r = await checkOne(c, env, fetcher); }
-    return [c, r];
-  }));
+  const results = await Promise.all(CHECKS.filter((c) => !rest(c)).map(async (c) => [c, await checkOne(c, env, fetcher)]));
+  const again = retryMs < 0 ? [] : results.filter(([, r]) => r && !r.ok).slice(0, Math.max(0, Math.floor((HEALTH_FETCHES - used()) / 2)));
+  if (again.length) {
+    await new Promise((ok) => setTimeout(ok, retryMs));
+    await Promise.all(again.map(async (x) => { x[1] = await checkOne(x[0], env, fetcher); }));
+  }
   const stmts = [];
   for (const [c, r] of results) {
-    if (!r) continue;
+    // 우리 서버의 요청 수 한도에 걸려 못 물은 것은 그 기관의 고장이 아님 → 적지 않고 지난 기록 그대로
+    if (!r || /Too many subrequests/i.test(r.msg)) continue;
     stmts.push(env.DB.prepare(
       `INSERT INTO api_health (name, ok, msg, ms, at, last_ok, fail_since) VALUES (?1, ?2, ?3, ?4, ?5, CASE WHEN ?2 = 1 THEN ?5 END, CASE WHEN ?2 = 0 THEN ?5 END)
        ON CONFLICT(name) DO UPDATE SET ok = CASE WHEN ?2 = 1 THEN 1 WHEN api_health.fail_since IS NOT NULL THEN 0 ELSE api_health.ok END, msg = ?3, ms = ?4, at = ?5,

@@ -203,3 +203,36 @@ test("D1 이 막혀도 상태 화면은 열림: 저장소 한도 초과 줄 하�
   assert.equal(j.checks[0].ok, false);
   assert.match(j.checks[0].msg, /한도 초과/);
 });
+
+test("고장 확인은 중계가 죽고 모든 곳이 실패해도 바깥 요청 한도(50) 안, 요청 한도에 걸린 것은 고장으로 적지 않음", async () => {
+  const { healthAll } = await import("../src/index.js");
+  const { _reset } = await import("../src/krrelay.js");
+  const db = await sqliteD1();
+  const env = { DB: db, RELAY_KEY: "r", DATA_GO_KR_KEY: "k", SEOUL_SUBWAY_KEY: "k", VWORLD_KEY: "k", SGIS_KEY: "k", SGIS_SECRET: "k", OPINET_KEY: "k" };
+  await db.prepare("CREATE TABLE kr_relay (id INTEGER PRIMARY KEY, url TEXT NOT NULL, at INTEGER NOT NULL)").run();
+  await db.prepare("INSERT INTO kr_relay VALUES (1, ?, ?)").bind("https://a-b.trycloudflare.com", Date.now()).run();
+  _reset();
+  let n = 0;
+  await healthAll(env, null, async () => { n++; return new Response("", { status: 530 }); });
+  const rows = async () => (await db.prepare("SELECT name, ok, msg, fail_since FROM api_health").all()).results;
+  assert.equal((await rows()).length, CHECKS.length);
+  assert.ok(n >= CHECKS.length && n <= 42, `바깥 요청 ${n}번`);
+  await db.prepare("DELETE FROM api_health").run();
+  _reset();
+  await healthAll(env, null, async () => { throw new Error("Too many subrequests by single Worker invocation."); });
+  assert.deepEqual(await rows(), []);
+  _reset();
+});
+
+test("새벽에 오는 지하철이 없다는 답(INFO-200)은 고장이 아님", async () => {
+  const c = CHECKS.find((x) => x.name === "seoul_subway");
+  const say = (code) => checkOne(c, { SEOUL_SUBWAY_KEY: "k" }, async () => new Response(`{"status":500,"code":"${code}","message":"x"}`));
+  assert.equal((await say("INFO-200")).ok, true);
+  assert.equal((await say("INFO-100")).ok, false);
+});
+
+test("우리나라 밖 위치 알아보기 (지도가 바다에 멈추지 않게)", async () => {
+  const { inKorea } = await import("../site/js/geo.js");
+  for (const [a, b] of [[37.57, 126.98], [33.25, 126.56], [37.24, 131.87], [38.6, 128.35]]) assert.ok(inKorea(a, b));
+  for (const [a, b] of [[37.42, -122.08], [35.68, 139.69], [0, 0]]) assert.ok(!inKorea(a, b));
+});

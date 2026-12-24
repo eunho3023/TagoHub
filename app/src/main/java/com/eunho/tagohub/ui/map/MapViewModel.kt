@@ -2744,7 +2744,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         me = lat to lng
         canvas?.setMe(lat, lng)
         publishHeading()
-        if (center) {
+        // 우리나라 밖이면 지도 끝(서해 바다)에 멈춰 파란 화면만 나옴 → 지도는 그대로 둠 (2026-12-25)
+        if (center && Geo.inKorea(lat, lng)) {
             canvas?.focus(lat, lng)
             following.value = true
         }

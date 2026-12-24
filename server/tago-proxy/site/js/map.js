@@ -3,7 +3,7 @@
 // 관리자가 "지도 고치기" 중일 때만 카카오 지도 (kakaoImpl). 확대 단계는 웹 지도 기준 z (카카오 레벨 = 20 - z).
 // dots: [{id, lat, lng, color, ring, r, label, bus}], lines: [{pts:[[위도,경도]...], color, width}]
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
-import { follow } from "./geo.js";
+import { ABROAD, follow, inKorea } from "./geo.js";
 import { flowCanvas } from "./flowcanvas.js";
 import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
@@ -545,7 +545,9 @@ function startMe(center = true, quiet = false) {
   locBtn.classList.add("on", "wait");
   watchId = follow(
     (p) => {
-      showMe(p);
+      if (inKorea(p[0], p[1])) return showMe(p);
+      stopMe();
+      if (!quiet) alert(ABROAD);
     },
     (msg) => { stopMe(); if (!quiet) alert(msg); },
   );
@@ -567,7 +569,7 @@ export const MapView = {
     startMe(center, true);
     // 휴대폰이 이미 알고 있는 위치(10분 안)를 바로 받아 먼저 보여 줌. 정확한 GPS 는 따라가기로 이어서
     navigator.geolocation.getCurrentPosition(
-      (p) => { if (watchId != null && !myPos) showMe([p.coords.latitude, p.coords.longitude, p.coords.accuracy || 0]); },
+      (p) => { if (watchId != null && !myPos && inKorea(p.coords.latitude, p.coords.longitude)) showMe([p.coords.latitude, p.coords.longitude, p.coords.accuracy || 0]); },
       () => {}, { enableHighAccuracy: false, maximumAge: 600000, timeout: 4000 },
     );
   },

@@ -41,7 +41,7 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   // upstreamFetch 는 apis.data.go.kr 만 중계로 보내고 나머지는 바로 물음
   const viaRelay = fetcher === fetch ? (u, i) => upstreamFetch(u, i || {}, env) : fetcher;
   if (env.DB && Math.floor(now / 60000) % 10 === 0) await cleanHits(env.DB, now);
-  if (await healthDue(env, now).catch(() => false)) return { health: await healthCron(env, viaRelay).catch(() => null) != null };
+  if (await healthDue(env, now).catch(() => false)) return { health: await healthAll(env, fetcher === fetch ? null : fetcher).catch(() => null) != null };
   // 뉴스 공지 후보 → 관리자 텔레그램 알림 (src/newsalert.js, 30분에 한 번, 그 번엔 이것만: 바깥 요청 15번 남짓)
   if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: String(e && e.message || e).slice(0, 80) })) };
   // 버스 위치 모으기·노선 모양 만들기도 중계를 거침: 바로 물어서 실패가 성공보다 많았음 (2026-11-23 bad 250, hits 240)
@@ -54,6 +54,19 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
     return { s: (await r.json()).s, pending: r.headers.get("X-Relay-Pending") === "1" };
   }, now).catch(() => null);
   return { poll: true, shape: true, cov };
+}
+
+/**
+ * 고장 확인 (src/health.js): 바깥 요청 수를 세어 한 번 불릴 때의 한도(50) 안에 들게 함.
+ * 예전엔 중계가 느리면 한 곳에 최대 5번(중계 2 + 바로 3), 다시 물어 10번까지 물어 16곳이 한도를 넘었고,
+ * 멀쩡한 8곳이 "Too many subrequests" 로 고장처럼 적혔음 (2026-12-25 00:55)
+ */
+export async function healthAll(env, fake = null, base = fetch) {
+  if (fake) return healthCron(env, fake);
+  let used = 0;
+  const count = (u, i) => { used++; return base(u, i); };
+  await relayUrl(env).catch(() => null);   // 중계 주소를 미리 한 번만 찾음 (안 그러면 곳마다 저장소를 따로 물음)
+  return healthCron(env, (u, i) => upstreamFetch(u, i || {}, env, { fetcher: count, tries: 1, directTries: 1 }), 2000, () => used);
 }
 
 /** 두 글자가 같은지 (걸린 시간으로 맞힐 수 없게 끝까지 비교) */

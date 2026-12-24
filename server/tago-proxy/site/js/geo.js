@@ -29,6 +29,10 @@ export async function geoMessage(err) {
   return "기기가 위치를 찾지 못했어요. 휴대폰의 위치(GPS)가 켜져 있는지 확인해 주세요.";
 }
 
+/** 우리나라 둘레 안인지. 밖(해외·잘못 잡힌 위치)이면 지도가 바다만 보여서 옮기지 않음 (앱 Geo.inKorea 와 같음) */
+export const inKorea = (lat, lng) => lat >= 31 && lat <= 39.5 && lng >= 123.5 && lng <= 132.5;
+export const ABROAD = "지금 위치가 우리나라 밖으로 잡혀서 지도를 옮기지 않았어요. 타볼까는 우리나라 안에서만 쓸 수 있어요.";
+
 const HIGH = { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 };
 const LOW = { enableHighAccuracy: false, maximumAge: 120000, timeout: 20000 };
 
