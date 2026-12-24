@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TagoHub 디자인 시안 10안 — 전체 기능</title>
+<style>
+  :root{ --r:14px; }
+  *{box-sizing:border-box}
+  body{margin:0;background:#06080C;color:#EDF1F7;
+    font-family:"Pretendard","Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  header{max-width:1560px;margin:0 auto;padding:38px 28px 6px}
+  h1{font-size:25px;margin:0 0 8px;letter-spacing:-.02em}
+  .sub{color:#8C97A8;font-size:13.5px;line-height:1.75;max-width:960px}
+  .hint{margin-top:14px;font-size:12px;color:#8C97A8;border:1px solid #222B38;border-radius:10px;padding:10px 14px;max-width:960px;background:#0C1118}
+  section.plan{max-width:1560px;margin:0 auto;padding:26px 28px 8px;border-top:1px solid #141B25}
+  .phead{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+  .pnum{font-size:11px;font-weight:900;color:#0B0E13;background:#EDF1F7;border-radius:6px;padding:3px 7px}
+  .pname{font-size:19px;font-weight:900;letter-spacing:-.02em}
+  .pdesc{font-size:12.5px;color:#8C97A8;line-height:1.7;max-width:900px;margin:2px 0 12px}
+  .tokens{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .tk{display:flex;align-items:center;gap:6px;font-size:11px;color:#8C97A8;border:1px solid #222B38;border-radius:999px;padding:4px 9px;background:#0B1017}
+  .sw{width:11px;height:11px;border-radius:3px}
+  .frames{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+  .fcap{font-size:10px;color:#6E7A8C;margin:6px 0 0;text-align:center;letter-spacing:.02em}
+  .ph{width:298px;aspect-ratio:298/618;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;
+    border:1px solid var(--line);background:var(--bg);box-shadow:0 14px 34px rgba(0,0,0,.5)}
+  .status{display:flex;justify-content:space-between;padding:8px 14px 2px;font-size:9.5px;color:var(--muted)}
+  .appbar{display:flex;align-items:center;gap:7px;padding:6px 13px 9px}
+  .appbar .t{font-size:14px;font-weight:900;letter-spacing:-.02em;color:var(--on)}
+  .ico{width:22px;height:22px;border-radius:7px;background:var(--surface2);display:grid;place-items:center;font-size:10px;color:var(--muted)}
+  .spacer{flex:1}
+  .body{flex:1;display:flex;flex-direction:column;gap:7px;padding:0 11px 8px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:9px}
+  .rowline{display:flex;align-items:center;gap:6px}
+  .badge{font-size:8.5px;font-weight:900;color:#fff;border-radius:4px;padding:1px 4px}
+  .no{font-size:15px;font-weight:900;letter-spacing:-.02em;color:var(--on)}
+  .ends{font-size:9px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:clip}
+  .dir{font-size:9px;color:var(--muted);margin-top:2px}
+  .live{color:var(--live);font-weight:900;font-size:12px;letter-spacing:-.01em}
+  .live small{display:block;font-size:8px;color:var(--muted);font-weight:700;text-align:right}
+  .ghost{color:var(--muted);font-size:9.5px}
+  .chips{display:flex;gap:5px;overflow:hidden}
+  .chip{font-size:9px;padding:5px 8px;border-radius:999px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+  .chip.on{background:var(--accentSoft);color:var(--accent);border-color:var(--accent);font-weight:800}
+  .chip.blue{background:var(--accent);border-color:var(--accent);color:var(--onAccent);font-weight:900}
+  .h3{font-size:10px;font-weight:900;color:var(--on)}
+  .tbl{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .thead,.trow{display:flex;text-align:center;font-size:10px}
+  .thead{background:var(--surface2);color:var(--muted);font-weight:800;padding:7px 0;font-size:9px}
+  .trow{border-top:1px solid var(--line);padding:7px 0;align-items:center}
+  .tc{flex:1;display:flex;align-items:center;justify-content:center;gap:3px}
+  .tc b{font-size:11px;font-weight:900;color:var(--on)}
+  .mut{color:var(--muted);font-size:10px}
+  .tiny{font-size:7.5px;border:1px solid var(--accent);color:var(--accent);border-radius:3px;padding:0 2px;font-weight:900}
+  .tile{flex:1;background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:10.5px;font-weight:900;color:var(--on)}
+  .tile small{display:block;font-weight:700;color:var(--muted);font-size:8.5px;margin-top:3px}
+  .bar{display:flex;gap:6px;align-items:center;padding:8px 11px;border-top:1px solid var(--line)}
+  .btn{flex:1;text-align:center;padding:8px;border-radius:999px;font-size:10px;font-weight:900}
+  .btn.ghost{border:1px solid var(--line);color:var(--on)}
+  .btn.accent{background:var(--accent);color:var(--onAccent)}
+  .btn.soft{background:var(--accentSoft);color:var(--accent);border:1px solid var(--accent)}
+  .tabbar{display:flex;justify-content:space-around;padding:8px 6px 11px;border-top:1px solid var(--line);background:var(--surface)}
+  .tab{font-size:8px;color:var(--muted);text-align:center;display:flex;flex-direction:column;gap:2px;align-items:center}
+  .tab.on{color:var(--accent)} .tab i{font-size:11px;font-style:normal}
+  .map{flex:1;border-radius:10px;border:1px solid var(--line);position:relative;overflow:hidden;background:var(--mapBg);min-height:90px}
+  .pin{position:absolute;width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 5px var(--accentSoft)}
+  .road{position:absolute;background:var(--road)}
+  .matrix{max-width:1560px;margin:30px auto 0;padding:0 28px 80px}
+  table{border-collapse:collapse;width:100%;font-size:11.5px}
+  th,td{border:1px solid #1D2532;padding:8px 9px;text-align:left;vertical-align:top}
+  th{background:#0F141C;color:#C9D3E2;font-weight:800;position:sticky;top:0;font-size:11px}
+  td.f{font-weight:800;color:#EDF1F7;white-space:nowrap}
+  td.c{color:#9AA6B7;font-size:10.5px}
+  .ok{color:#22C55E;font-weight:900;margin-right:3px}
+  h2{font-size:18px;margin:0 0 8px}
+  .note{font-size:12.5px;color:#8C97A8;line-height:1.75;margin:0 0 14px;max-width:1000px}
+</style>
+</head>
+<body>
+<header>
+  <h1>디자인 시안 10안 — 앱의 모든 기능을 담은 10가지 방향</h1>
+  <p class="sub">한 장의 화면 모음이 아니라, <b>같은 기능 전체를 서로 다른 디자인 언어로 10번 설계한 안</b>입니다.
+  각 안은 홈·검색·지도·정류장·시간표(계획/과거/예상)·노선·지하철·기차·고속·항공·길찾기·주행·도로·설정·알림·제보까지
+  <b>22개 기능 전부</b>를 같은 규칙으로 그리는 것을 전제로 하고, 아래 매트릭스에서 기능별 처리 방식을 비교할 수 있습니다.
+  각 안의 미리보기는 대표 3화면(홈·정류장·시간표)이며, 나머지 화면은 같은 토큰과 부품으로 이어집니다.</p>
+  <div class="hint">읽는 법 — ① 안별 컨셉과 토큰 확인 → ② 대표 3화면으로 분위기 판단 → ③ 맨 아래 매트릭스에서 22개 기능이 그 안에서 어떻게 표현되는지 비교 → ④ 하나(또는 조합)를 골라 구현.</div>
+</header>
+<main id="plans"></main>
+
+<div class="matrix">
+  <h2>22개 기능 × 10안 매트릭스</h2>
+  <p class="note">모든 칸이 ✔ 입니다(모든 안이 모든 기능을 포함). 칸의 문구는 그 안에서 그 기능이 어떤 모양으로 표현되는지를 적은 것입니다.</p>
+  <table id="mx"></table>
+</div>
+
+<script>
+const FEATURES = [
+  ['홈', '검색·타일·내 주변·즐겨찾기'],
+  ['검색 결과', '정류장·노선·역·공항 통합'],
+  ['즐겨찾기', '집·회사·단골 노선'],
+  ['지도(버스)', '정류장 핀·실시간 버스'],
+  ['지도(지하철)', '역 핀·노선 색'],
+  ['지도(기차·터미널)', '역·터미널 핀'],
+  ['정류장 실시간', '도착 분·정류장 전'],
+  ['정류장 시간표', '기록 우선 보드'],
+  ['과거 시간표', '1·2·3주 비교'],
+  ['예상 시간표', '예상·빠른·늦은'],
+  ['노선 상세', '타임라인·첫차·막차'],
+  ['승차 알림', '종·알림 설정'],
+  ['지하철 역', '도착·시간표·주변'],
+  ['지하철 혼잡', '요일·시간대'],
+  ['기차 시간표', '출발·도착·좌석'],
+  ['고속·시외', '터미널·등급'],
+  ['항공', '출도착·탑승구'],
+  ['길찾기', '환승·소요·요금'],
+  ['주행 안내', '턴바이턴·차로'],
+  ['도로·교통', '소통·공사·사고'],
+  ['더보기·설정', '테마·알림·기록'],
+  ['공지·제보', '점검·오류 신고'],
+];
+
+const DIRS = [
+  {
+    n: 1, name: '전광판 다크', tag: '지금 작업 중인 방향의 완성형',
+    desc: '짙은 남색 판 위에 라벨 배지와 빨간 도착 분, 긴 글자는 전광판처럼 흐른다. 참고 사진(정류장·과거 시간표)과 가장 가깝고, 야간·실내에서 눈이 편하다.',
+    tokens: {bg:'#0B0E13', surface:'#141922', surface2:'#1B2230', line:'#2A3342', on:'#EDF1F7', muted:'#8C97A8', accent:'#3B82F6', accentSoft:'#1D2B45', live:'#F2564B', onAccent:'#fff', mapBg:'linear-gradient(160deg,#0F1622,#0B111A)', road:'#243246', radius:'14px'},
+    matrix: ['보드 카드+내 주변','한 줄 결과 목록','집·회사 카드','어두운 지도+핀','노선 색 핀','역·터미널 핀','빨간 분 강조','기록 우선 보드','3열 표+첫·막','3열 표','타임라인','행 종 아이콘','밑줄 탭','막대 그래프','출발·도착 카드','터미널 탭','출도착 표','환승 카드','다크 내비','지도 모드','그룹 설정','시트']
+  },
+  {
+    n: 2, name: '라이트 클래식', tag: '대중교통 앱의 익숙한 기본값',
+    desc: '흰 배경, 파란 강조, 얇은 구분선. 낮에 야외에서 가장 잘 보이고, 처음 쓰는 사람이 설명 없이 따라올 수 있는 구성. 다크는 설정에서 선택.',
+    tokens: {bg:'#FFFFFF', surface:'#F7F9FC', surface2:'#EEF3FA', line:'#DDE5F0', on:'#101828', muted:'#667085', accent:'#1B64DA', accentSoft:'#E6EFFC', live:'#D92D20', onAccent:'#fff', mapBg:'linear-gradient(160deg,#EEF3FA,#E3EBF6)', road:'#D3DEEE', radius:'12px'},
+    matrix: ['흰 카드+검색','구분선 목록','즐겨찾기 카드','밝은 지도','노선 색','핀+라벨','빨간 분','카드 보드','3열 표','3열 표','타임라인','종 아이콘','탭+카드','막대','카드','탭','표','환승 카드','밝은 내비','지도 모드','목록 설정','모달']
+  },
+  {
+    n: 3, name: '고대비 접근성', tag: '큰 글자·굵은 선·색 대비 최대',
+    desc: '글자를 키우고 테두리를 굵게, 색은 검정·노랑·파랑 세 가지로 줄인다. 저시력·고령 사용자와 햇빛 아래에서 강하다. 정보량은 줄이고 한 화면에 한 결정만.',
+    tokens: {bg:'#000000', surface:'#101010', surface2:'#1C1C1C', line:'#F5D90A', on:'#FFFFFF', muted:'#D0D0D0', accent:'#F5D90A', accentSoft:'#3A3400', live:'#FF6B6B', onAccent:'#000', mapBg:'linear-gradient(160deg,#141414,#0A0A0A)', road:'#4A4A4A', radius:'8px'},
+    matrix: ['큰 버튼 2개','큰 글자 목록','큰 카드','흑백 지도+노랑 핀','핀+번호','핀+이름','굵은 분 표시','큰 숫자 보드','2열 표','2열 표','굵은 타임라인','큰 종 버튼','큰 탭','막대 두꺼움','큰 카드','탭','표','단계 카드','큰 안내','모드 버튼','큰 스위치','큰 버튼']
+  },
+  {
+    n: 4, name: '모노 대시보드', tag: '숫자·시간 중심, 정보 밀도 최대',
+    desc: '고정폭 숫자, 격자, 얇은 라인으로 시간표·도착 정보를 표처럼 dense 하게. 환승·시간표를 자주 보는 사용자에게 맞고, 한 화면에 더 많은 노선이 들어간다.',
+    tokens: {bg:'#0A0C10', surface:'#11161D', surface2:'#161D26', line:'#232C38', on:'#E6EDF6', muted:'#7D8A9C', accent:'#4CC9F0', accentSoft:'#0F2A36', live:'#FF7A6B', onAccent:'#04121A', mapBg:'linear-gradient(160deg,#0E141B,#0A0F15)', road:'#1E2A38', radius:'6px'},
+    matrix: ['격자 요약','표 형태','핀 고정 행','격자 지도','라인 색','라인+코드','모노 숫자','격자 보드','3열 표','3열 표','수직 표','행 아이콘','표+탭','히트맵','표','표','표','환승 표','HUD','레이어 표','밀도 설정','행']
+  },
+  {
+    n: 5, name: '소프트 파스텔', tag: '둥근 카드·부드러운 그림자',
+    desc: '큰 모서리, 파스텔 배지, 부드러운 그림자. 처음 쓰는 사람과 가벼운 탐색에 맞고, 스크린샷이 예쁘게 나온다. 정보 밀도는 낮추고 카드 하나에 한 노선.',
+    tokens: {bg:'#0F1220', surface:'#181D2F', surface2:'#212840', line:'#2C3450', on:'#F4F6FF', muted:'#A2AAC4', accent:'#8B9CFF', accentSoft:'#2A3358', live:'#FF8E8E', onAccent:'#0B0F1E', mapBg:'linear-gradient(160deg,#202844,#141A2C)', road:'#33406A', radius:'22px'},
+    matrix: ['카드 2장+검색','큰 카드 목록','말랑 카드','파스텔 지도','색 핀','핀+칩','둥근 분 칩','카드 보드','3열 카드','3열 카드','둥근 타임라인','큰 종','카드 탭','둥근 막대','카드','카드 탭','카드','단계 카드','부드러운 내비','모드 칩','카드 설정','시트']
+  },
+  {
+    n: 6, name: '지도 우선', tag: '지도가 늘 배경, 시트가 화면',
+    desc: '지도를 전체에 깔고 그 위로 시트가 올라온다. 위치를 보며 고르는 사용에 최적. 홈·검색·시간표도 시트로 뜨기 때문에 "지도로 돌아가기"가 한 번에 된다.',
+    tokens: {bg:'#0D1117', surface:'#161C25', surface2:'#1E2733', line:'#2B3644', on:'#EDF2F8', muted:'#8A97A8', accent:'#33A1FF', accentSoft:'#12314F', live:'#FF5C4D', onAccent:'#04121F', mapBg:'linear-gradient(160deg,#17222F,#0C1219)', road:'#2A3A4C', radius:'18px'},
+    matrix: ['지도 위 시트','시트 검색','지도 핀 즐겨찾기','전체 지도','지도+노선','지도+역','핀 시트','시트 보드','시트 표','시트 표','지도+타임라인','핀 종','지도+역 시트','시트 막대','지도+역','지도+터미널','지도+공항','지도 위 경로','전체 지도','레이어 시트','설정 시트','토스트+시트']
+  },
+  {
+    n: 7, name: '카드 스택', tag: '한 장씩 넘기는 카드형',
+    desc: '노선·정류장을 카드 한 장으로 보여 주고 옆으로 넘긴다. 홈에서 바로 다음 버스를 넘겨 보는 재미가 있고, 큰 글자와 큰 터치 영역을 확보한다.',
+    tokens: {bg:'#0C0F14', surface:'#151A21', surface2:'#1D242D', line:'#2A333E', on:'#F1F5FA', muted:'#8E9AAA', accent:'#FFB020', accentSoft:'#3A2A05', live:'#FF6B5A', onAccent:'#131313', mapBg:'linear-gradient(160deg,#161E28,#0C1015)', road:'#26313D', radius:'18px'},
+    matrix: ['카드 스택','카드 결과','카드 즐겨찾기','지도+카드','지도+카드','지도+카드','카드 1장','카드 보드','주 단위 카드','주 단위 카드','노선 카드','카드 종','역 카드','카드 그래프','카드','카드','카드','단계 카드','카드형 안내','모드 카드','카드 설정','카드']
+  },
+  {
+    n: 8, name: '교통 공학', tag: '수단별 색·표·타임라인 강조',
+    desc: '버스 초록·지하철 회색·기차 남색·항공 주황을 규칙대로 쓰고, 표와 타임라인을 크게. 노선도·시간표를 종이처럼 읽고 싶은 사용자에게 맞는다.',
+    tokens: {bg:'#0B0F14', surface:'#121821', surface2:'#18202B', line:'#243040', on:'#E9EFF7', muted:'#8593A6', accent:'#2F80ED', accentSoft:'#122A45', live:'#E5484D', onAccent:'#fff', mapBg:'linear-gradient(160deg,#101923,#0A0E13)', road:'#22303F', radius:'10px'},
+    matrix: ['수단 색 요약','수단 구분 목록','노선 카드','수단 색 지도','노선도','역·터미널','도착 표','노선 표','3열 표','3열 표','노선도 타임라인','표 행 아이콘','노선도 탭','혼잡 표','시간표','등급 표','출도착 표','환승 표','차로 안내','소통 표','수단 설정','안내 표']
+  },
+  {
+    n: 9, name: '미니멀 라인', tag: '무채색 + 한 점 색',
+    desc: '1px 라인과 여백만으로 구분하고 색은 한 가지(파랑)만. 광고·장식이 없는 조용한 화면. 정보는 적게, 대신 스크롤이 짧다.',
+    tokens: {bg:'#0A0B0D', surface:'#101215', surface2:'#16191D', line:'#24282E', on:'#F2F4F7', muted:'#8B929C', accent:'#4D7CFE', accentSoft:'#151C2E', live:'#FF5A52', onAccent:'#fff', mapBg:'linear-gradient(160deg,#101216,#0A0B0D)', road:'#23272D', radius:'4px'},
+    matrix: ['검색 한 줄','라인 목록','라인 즐겨찾기','회색 지도','회색+점','회색+점','숫자만','라인 보드','라인 표','라인 표','라인 타임라인','라인 아이콘','라인 탭','얇은 막대','라인 카드','라인 탭','라인 표','라인 단계','최소 안내','레이어','라인 설정','라인']
+  },
+  {
+    n: 10, name: '야간 시티', tag: '딥 퍼플 + 네온 포인트',
+    desc: '밤 이동이 많은 사용자를 위한 어두운 보라 바탕과 민트·핑크 포인트. 지하철·심야 버스에서 눈부심이 적고, 브랜드 개성이 가장 강하다.',
+    tokens: {bg:'#0B0716', surface:'#150F26', surface2:'#1D1533', line:'#2E2450', on:'#F3EEFF', muted:'#A79FC4', accent:'#5EEAD4', accentSoft:'#123A38', live:'#FF7AB6', onAccent:'#062420', mapBg:'linear-gradient(160deg,#1A1130,#0B0716)', road:'#33265A', radius:'16px'},
+    matrix: ['네온 카드','목록','카드','보라 지도+민트 핀','노선 핑크','핀+라벨','핑크 분','네온 보드','3열 표','3열 표','타임라인','네온 종','탭','막대','카드','탭','표','카드','야간 내비','레이어','설정','시트']
+  },
+];
+
+function ph(d, kind) {
+  const t = d.tokens;
+  const style = `--bg:${t.bg};--surface:${t.surface};--surface2:${t.surface2};--line:${t.line};--on:${t.on};--muted:${t.muted};--accent:${t.accent};--accentSoft:${t.accentSoft};--live:${t.live};--onAccent:${t.onAccent};--mapBg:${t.mapBg};--road:${t.road};--r:${t.radius}`;
+  const tabs = `<div class="tabbar"><div class="tab on"><i>●</i>홈</div><div class="tab"><i>◍</i>대중교통</div><div class="tab"><i>◎</i>지도</div><div class="tab"><i>↗</i>길찾기</div><div class="tab"><i>≡</i>더보기</div></div>`;
+  if (kind === 'home') {
+    return `<div class="ph" style="${style}">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="t">어디로 가시나요?</div><div class="spacer"></div><div class="ico">≡</div></div>
+      <div class="body">
+        <div class="card" style="padding:8px 10px"><span class="ghost">정류장 · 노선 · 역 · 공항 검색</span></div>
+        <div class="rowline"><div class="tile">길찾기<small>출발·도착</small></div><div class="tile">지도<small>주변 정류장</small></div></div>
+        <div class="h3">내 주변 <span class="ghost">실시간</span></div>
+        <div class="card">
+          <div class="rowline"><span class="badge" style="background:#14A0A8">일반</span><span class="no">104</span><span class="ends">(평화동-송천동)</span><div class="spacer"></div><span class="live">3분<small>7개 전</small></span></div>
+          <div class="dir">품남중 · 상산고 방면</div>
+          <div class="rowline" style="margin-top:6px"><span class="badge" style="background:#C9940A">순환</span><span class="no">2</span><span class="ends">(평화동-평화동)</span><div class="spacer"></div><span class="live">11분<small>9개 전</small></span></div>
+        </div>
+        <div class="map"><div class="road" style="left:0;right:0;top:56%;height:5px"></div><div class="road" style="top:0;bottom:0;left:58%;width:5px"></div><div class="pin" style="left:44%;top:44%"></div></div>
+        <div class="card"><div class="rowline"><span class="chip on" style="font-size:8px">집</span><span class="ghost">전북대학교</span><div class="spacer"></div><span class="ghost">12분</span></div>
+          <div class="rowline" style="margin-top:6px"><span class="chip on" style="font-size:8px">회사</span><span class="ghost">전주역</span><div class="spacer"></div><span class="ghost">23분</span></div></div>
+      </div>${tabs}</div>`;
+  }
+  if (kind === 'stop') {
+    return `<div class="ph" style="${style}">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">품남중</div><div class="spacer"></div><div class="ico">☆</div><div class="ico">✕</div></div>
+      <div class="body">
+        <div class="rowline"><span class="badge" style="background:#C9940A">순환</span><span class="ghost">375m · 30426 (상산고 방면)</span></div>
+        <div class="chips"><div class="chip">출발</div><div class="chip on">도착</div><div class="chip">과거 시간표</div><div class="chip">공유</div></div>
+        <div class="card">
+          <div class="rowline"><span class="badge" style="background:#14A0A8">일반</span><span class="no">104</span><span class="ends">(송천동-평화동)</span><div class="spacer"></div><span class="live">12분<small>11개 전</small></span></div>
+          <div class="dir">삼천흥건2차아파트 방향 · 🔔</div>
+        </div>
+        <div class="card">
+          <div class="rowline"><span class="badge" style="background:#14A0A8">일반</span><span class="no">165</span><span class="ends">(이서회차지-전주동)</span><div class="spacer"></div><span class="live">7분<small>5개 전</small></span></div>
+          <div class="dir">삼천흥건2차아파트 방향 · 🔔</div>
+        </div>
+        <div class="h3">예상 시간표 <span class="ghost">과거 운행정보 기반</span></div>
+        <div class="card">
+          <div class="rowline"><span class="badge" style="background:#14A0A8">일반</span><span class="no" style="font-size:12px">165</span><span class="ends">(이서회차지-호남고속)</span><div class="spacer"></div><span class="ghost">3시간 45분</span></div>
+          <div class="rowline" style="margin-top:5px"><span class="badge" style="background:#C9940A">순환</span><span class="no" style="font-size:12px">2</span><span class="ends">(전북은행-평화동)</span><div class="spacer"></div><span class="ghost">11시간</span></div>
+        </div>
+      </div>
+      <div class="bar"><div class="btn soft">시간표</div><div class="spacer"></div><div class="btn accent" style="flex:0 0 62px">출발</div><div class="btn accent" style="flex:0 0 62px">도착</div></div></div>`;
+  }
+  const rows = [['06:22','06:22','06:21','첫'],['06:50','06:50','06:47',''],['07:19','07:14','07:16',''],['07:41','07:41','07:44',''],['08:09','08:10','08:10','','막']];
+  const trows = rows.map((r,i)=>`<div class="trow">
+      <div class="tc">${i===0?'<span class="tiny">첫</span>':''}${i===rows.length-1?'<span class="tiny">막</span>':''}<b>${r[0]}</b></div>
+      <div class="tc"><b>${r[1]}</b></div><div class="tc"><b>${r[2]}</b></div></div>`).join('');
+  return `<div class="ph" style="${style}">
+      <div class="status"><span>9:41</span><span>KT · 87%</span></div>
+      <div class="appbar"><div class="ico">←</div><div class="t">과거 시간표</div><div class="spacer"></div></div>
+      <div class="body">
+        <div style="text-align:center"><div style="font-weight:900;font-size:12px">품남중</div><div class="ghost">30426 · 상산고 방면</div></div>
+        <div class="card rowline" style="padding:7px 9px"><span class="badge" style="background:#14A0A8">일반</span><span class="no" style="font-size:12px">104</span><span class="ends">(평화동-송천동)</span><div class="spacer"></div><span class="ghost">▾</span></div>
+        <div class="chips"><div class="chip">월</div><div class="chip on">화</div><div class="chip">수</div><div class="chip">목</div><div class="chip">금</div><div class="chip">토</div><div class="chip">휴일</div></div>
+        <div class="chips"><div class="chip">16시</div><div class="chip">17시</div><div class="chip blue">18시</div><div class="chip">19시</div><div class="chip">20시</div></div>
+        <div class="tbl"><div class="thead"><div class="tc">1주 전</div><div class="tc">2주 전</div><div class="tc">3주 전</div></div>${trows}</div>
+        <div class="ghost" style="font-size:8px;line-height:1.5">지난 운행 기록으로 만든 표예요. 오늘과 차이가 날 수 있어요.</div>
+      </div></div>`;
+}
+
+const plans = document.getElementById('plans');
+plans.innerHTML = DIRS.map((d) => {
+  const t = d.tokens;
+  const sw = [['바탕',t.bg],['카드',t.surface],['선',t.line],['강조',t.accent],['실시간',t.live],['글자',t.on]]
+    .map(([n,c])=>`<span class="tk"><i class="sw" style="background:${c}"></i>${n}</span>`).join('');
+  const cell = (kind, label) => `<div><div class="frames">${ph(d,kind)}</div><div class="fcap">${label}</div></div>`;
+  return `<section class="plan">
+    <div class="phead"><span class="pnum">${String(d.n).padStart(2,'0')}</span><span class="pname">${d.name}</span></div>
+    <p class="pdesc">${d.desc}</p>
+    <div class="tokens">${sw}<span class="tk">모서리 ${t.radius}</span><span class="tk">${d.tag}</span></div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap">
+      ${cell('home','홈 — 검색·내 주변·지도 미리보기·즐겨찾기')}
+      ${cell('stop','정류장 — 실시간·예상·하단 3버튼')}
+      ${cell('table','과거 시간표 — 1·2·3주 비교')}
+    </div>
+  </section>`;
+}).join('');
+
+const mx = document.getElementById('mx');
+mx.innerHTML = `<thead><tr><th>기능</th>${DIRS.map(d=>`<th>${d.n}안<br><span style="font-weight:600;color:#7C879A">${d.name}</span></th>`).join('')}</tr></thead>
+<tbody>${FEATURES.map(([f,sub],i)=>`<tr><td class="f">${f}<br><span style="font-weight:600;color:#7C879A;font-size:10px">${sub}</span></td>${DIRS.map(d=>`<td class="c"><span class="ok">✔</span>${d.matrix[i]}</td>`).join('')}</tr>`).join('')}</tbody>`;
+</script>
+</body>
+</html>
