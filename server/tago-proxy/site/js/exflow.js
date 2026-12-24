@@ -3,6 +3,7 @@
 // 선을 길이로 반 나눠 앞뒤 검지기의 소통 등급 색으로 (초록 원활 · 주황 서행 · 빨강 정체). 사용자 요청 2026-12-08
 import { getJson, cachedText } from "./core.js";
 import { decodePolyline } from "./busdata.js";
+import { FLOW_OLD_MS, flowTime, flowFresh } from "./flowage.js";
 
 /** 이 확대부터 그림 (전국을 볼 때는 선이 너무 많음) */
 export const EXFLOW_ZOOM = 9;
@@ -138,16 +139,8 @@ export const exflowNow = () => getJson("w/ex/flow");
 // 서버 /w/ex/flow 가 {t, s: {링크 번호: 시속}, src: "its"} 를 주면, 고속국도·도시고속 링크 모양(data/files/ex_links.json,
 // pipeline/build_ex_links.py)에 속도 색을 칠함. 링크는 한 방향씩이라 상·하행이 따로 그려짐.
 
-// ── 오래된 소통 지우기 (2026-12-22 사용자 "오래된 교통정보 지우기", 앱 data/FlowAge.kt 와 같게) ──
-/** 측정한 지 이보다 오래된 소통은 색을 칠하지 않음 (평소 3~8분 늦게 옴) */
-export const FLOW_OLD_MS = 20 * 60000;
-/** 측정 시각 "202612220925"(한국 시각) → ms. 모양이 다르면 null */
-export function flowTime(t) {
-  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(String(t || ""));
-  return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4] - 9, +m[5]) : null;
-}
-/** 아직 보여 줄 만한 소통인지. 측정 시각이 없으면 받은 때([got])로 */
-export const flowFresh = (t, got, now = Date.now()) => now - (flowTime(t) ?? got ?? 0) < FLOW_OLD_MS;
+// ── 오래된 소통 지우기: 기준은 flowage.js (도로 정체 road.js 도 같이 씀) ──
+export { FLOW_OLD_MS, flowTime, flowFresh };
 /** 고속도로 답 {t, s, v, vt} 에서 오래된 쪽을 뺀 것 {s, v} (둘 다 오래됐으면 null). s 가 없는 답은 t 가 도로공사 시각 */
 export function freshHighway(ex, got, now = Date.now()) {
   if (!ex) return null;

@@ -329,7 +329,8 @@ export function seoulWebRequest(pathname) {
   if (!m) return null;
   let name;
   try { name = decodeURIComponent(m[1]); } catch { return null; }
-  if (!/^[가-힣A-Za-z0-9()·.]{1,20}$/.test(name)) return null;
+  // 서울시 이름에 빈칸·쉼표가 든 역이 있음: "4.19 민주묘지", "남한산성입구(성남법원,검찰청)" (2026-12-24)
+  if (!/^[가-힣A-Za-z0-9()·.][가-힣A-Za-z0-9()·., ]{0,19}$/.test(name)) return null;
   return { name, ttl: 10 };
 }
 

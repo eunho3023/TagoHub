@@ -206,6 +206,9 @@ def main():
             continue
         lines.append(line(sid, d, u, deps))
         have += 1
+    # TAGO 가 비워 주거나 틀리게 주는 역(2호선 지선·9호선)은 서울교통공사 공식 시각표로 (build_subway_official.py)
+    from build_subway_official import merge, official_lines
+    lines = merge(lines, official_lines())
     with open(OUT, "w", encoding="utf-8", newline="\n") as w:
         w.write("\n".join(lines) + "\n")
     print(f"subway_schedule.tsv: 역 {len(stations)}곳, 시간표 {have}/{len(jobs)}개, {os.path.getsize(OUT) // 1024}KB", flush=True)

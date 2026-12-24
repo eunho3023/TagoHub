@@ -22,4 +22,12 @@ class SubwayScheduleFileTest {
         assertEquals(emptyList<Any>(), SubwayScheduleFile.schedule("MTRARA1A01", "03", "U"))   // 운행 없음
         assertNull(SubwayScheduleFile.schedule("MTRARA1A01", "02", "D"))                       // 파일에 없음 → API
     }
+
+    @Test
+    fun findsStationsWithoutTheDotInTheName() {
+        SubwayScheduleFile.source = { "S\tE1\t전대.에버랜드\t에버라인\tE\nS\tU1\t4.19민주묘지\t우이신설\tU\n" }
+        assertEquals("E1", SubwayScheduleFile.stations("전대에버랜드")!!.single().id)
+        assertEquals("U1", SubwayScheduleFile.stations("419민주묘지")!!.single().id)
+        assertNull(SubwayScheduleFile.stations("없는역"))
+    }
 }

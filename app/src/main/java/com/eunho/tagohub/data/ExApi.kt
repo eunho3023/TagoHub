@@ -222,7 +222,7 @@ object ExMapLayers {
             TOLL -> toll(placeRows(TOLL) ?: repo.all("/openapi/locationinfo/locationinfoUnit"))
             IC -> ic(placeRows(IC) ?: repo.all("/openapi/locationinfo/locationinfoIc"))
             VMS -> vms(repo.all("/openapi/vms/vmsMessageSrch"))
-            CONGEST -> congest(repo.all("/openapi/odtraffic/trafficAmountByCongest"), vdsCoords())
+            CONGEST -> congest(freshCongest(repo.all("/openapi/odtraffic/trafficAmountByCongest")), vdsCoords())
             BURST -> burst(repo.all("/openapi/burstInfo/realTimeSms"))
             FLOW -> flowFeatures(repo.all("/openapi/odtraffic/trafficAmountByRealtime"), vdsCoords())
             SAFE -> safe(repo.all("/openapi/safeDriving/safeDrivingSupport"))
@@ -254,6 +254,10 @@ object ExMapLayers {
             val lo = l.getOrNull(1)?.toString()?.toDoubleOrNull() ?: return@mapNotNull null
             k.toString() to (la to lo)
         }.toMap()
+
+    /** 측정한 지 오래된 정체는 뺌 (도로공사 자료가 멈추면 몇 시간 전 정체가 지금 것처럼 남음, 2026-12-24. 웹 road.js freshJams 와 같음) */
+    fun freshCongest(rows: List<Map<String, String>>, now: Long = System.currentTimeMillis()): List<Map<String, String>> =
+        rows.filter { r -> FlowAge.time(r["stdDate"].orEmpty() + r["stdHour"].orEmpty())?.let { !FlowAge.isOld(it, now) } ?: true }
 
     /**
      * 실시간 정체 구간: API 는 정체(등급 3)인 구간만 주고 좌표가 없어서 VDS ID 로 위치를 찾음. 위치를 모르는 VDS 는 건너뜀.

@@ -42,8 +42,12 @@ object SubwayScheduleFile {
     fun stations(q: String): List<SubwayStation>? {
         val k = q.trim()
         if (k.isEmpty()) return null
-        return load()?.stations?.filter { it.name.contains(k) }?.takeIf { it.isNotEmpty() }
+        val all = load()?.stations ?: return null
+        // 이름 속 점을 빼고 찾아도 나오게 ("전대에버랜드" → "전대.에버랜드", 웹 subway.js searchStations 와 같음)
+        return all.filter { it.name.contains(k) }.ifEmpty { plain(k).let { p -> if (p.isEmpty()) emptyList() else all.filter { plain(it.name).contains(p) } } }.takeIf { it.isNotEmpty() }
     }
+
+    private fun plain(s: String): String = s.filter { it.isLetterOrDigit() }
 
     /** 역·요일(01·02·03)·방향(U·D) 시간표 (파일에 없으면 null, 운행이 없으면 빈 목록) */
     fun schedule(stationId: String, day: String, upDown: String): List<SubwayDeparture>? {
