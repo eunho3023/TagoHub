@@ -84,11 +84,11 @@ object TransitPlan {
 
     /** 결과 코드를 사용자 문구로 (경로가 없을 때) */
     fun message(status: String): String? = when (status) {
-        "EQUAL_POINTS" -> "출발지와 도착지가 같습니다."
-        "STARTNODES_NULL" -> "출발지 근처에 대중교통이 없습니다."
-        "ENDNODES_NULL" -> "도착지 근처에 대중교통이 없습니다."
-        "NO_RESULTS" -> "대중교통 경로를 찾지 못했습니다."
-        "FAR" -> "너무 멀어서 대중교통 경로를 찾지 못했습니다."
+        "EQUAL_POINTS" -> "출발지와 도착지가 같아요."
+        "STARTNODES_NULL" -> "출발지 근처에 대중교통이 없어요."
+        "ENDNODES_NULL" -> "도착지 근처에 대중교통이 없어요."
+        "NO_RESULTS" -> "대중교통 경로를 찾지 못했어요."
+        "FAR" -> "너무 멀어서 대중교통 경로를 찾지 못했어요."
         "NO_DATA", "ERROR" -> "길찾기 자료를 받지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요."
         else -> null
     }

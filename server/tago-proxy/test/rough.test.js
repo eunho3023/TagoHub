@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { rough, roughRange, cellSpots, sortPlaces, cellStores, meters, baseSpot } from "../site/js/rough.js";
+import { rough, roughRange, cellSpots, sortPlaces, cellStores, meters, baseSpot, tripSpot } from "../site/js/rough.js";
 import { pubRequest } from "../src/pubgeo.js";
 
 test("보내는 자리는 약 1km 칸: 같은 칸이면 어디서 물어도 같은 값", () => {
@@ -19,6 +19,20 @@ test("가까운 순의 기준: 내가 보이는 지도 안이거나 20km 안이�
   assert.equal(baseSpot(null, [35.82, 127.15]).mine, false);                                                // 내 위치를 모르면 지도 가운데
   assert.equal(baseSpot(me, null, "map").mine, true);
   assert.equal(baseSpot(null, null, null), null);
+});
+
+test("길찾기: 도착은 정해 둔 출발에서 가까운 순 (전주역 → 전북대학교가 익산 캠퍼스 먼저 나오지 않게)", () => {
+  const me = { lat: 37.5, lng: 127, mine: true }, mid = { lat: 36, lng: 127, mine: false }, jeonju = { name: "전주역", lat: 35.8497, lng: 127.1617 };
+  const s = tripSpot(me, "me", "to", jeonju, null);
+  assert.deepEqual([s.lat, s.mine, s.label], [35.8497, false, "출발 「전주역」"]);
+  const uni = [{ name: "전북대학교", address: "익산", lat: 35.967, lng: 126.957 }, { name: "전북대학교", address: "전주", lat: 35.8468, lng: 127.1294 }];
+  assert.equal(sortPlaces(uni, "전북대학교", s)[0].address, "전주");
+  assert.equal(tripSpot(me, "me", "via", jeonju, null).label, "출발 「전주역」");
+  assert.equal(tripSpot(me, "map", "to", jeonju, null), me);                                   // 지도 중심을 고르면 그대로
+  assert.equal(tripSpot(me, "me", "to", { ...jeonju, name: "내 위치" }, null), me);
+  assert.equal(tripSpot(me, "me", "from", null, jeonju), me);                                  // 출발은 내 위치부터
+  assert.equal(tripSpot(mid, "me", "from", null, jeonju).label, "도착 「전주역」");
+  assert.equal(tripSpot(null, "me", "to", null, null), null);
 });
 
 test("장소를 정확한 자리에서 다시 줄 세움: 꼭 맞는 이름, 가까운 곳, 먼 곳", () => {

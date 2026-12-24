@@ -156,7 +156,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                 }
                 1 -> when {
                     !busDone -> empty("찾는 중…")
-                    routes.isEmpty() -> empty(if (v.q.any(Char::isDigit)) "맞는 노선이 없어요." else "노선은 번호로 찾아요 (예: 101, 마을 3).")
+                    routes.isEmpty() -> empty(if (v.q.any(Char::isDigit)) "맞는 노선이 없어요. 번호를 다시 확인하거나 정류장 이름으로 찾아보세요." else "노선은 번호로 찾아요 (예: 101, 마을 3).")
                     else -> LazyColumn {
                         itemsIndexed(routes.take(60), key = { i, r -> "$i:${r.routeId}" }) { i, r ->
                             androidx.compose.foundation.layout.Box(if (i < 12) Modifier.riseIn(i) else Modifier) { RouteListRow(r, names[r.cityCode]) { vm.pickRoute(r) } }
@@ -165,7 +165,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                 }
                 else -> when {
                     !busDone -> empty("찾는 중…")
-                    stops.isEmpty() -> empty("맞는 정류장이 없어요.")
+                    stops.isEmpty() -> empty("맞는 정류장이 없어요. 정류장 안내판의 번호로도 찾을 수 있어요.")
                     else -> LazyColumn {
                         itemsIndexed(stops, key = { i, s -> "$i:${s.name}:${s.lat}" }) { i, s ->
                             androidx.compose.foundation.layout.Box(if (i < 12) Modifier.riseIn(i) else Modifier) { when (s) {

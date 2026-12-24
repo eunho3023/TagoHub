@@ -42,7 +42,7 @@ class TransitPlanTest {
 
     @Test
     fun statusMessages_andRouteNo() {
-        assertEquals("출발지와 도착지가 같습니다.", TransitPlan.message("EQUAL_POINTS"))
+        assertEquals("출발지와 도착지가 같아요.", TransitPlan.message("EQUAL_POINTS"))
         assertTrue(TransitPlan.message("ERROR")!!.contains("인터넷"))
         assertTrue(TransitPlan.sameRouteNo("76", "76번") && TransitPlan.sameRouteNo("마을 76", "마을76") && !TransitPlan.sameRouteNo("76", "761"))
     }

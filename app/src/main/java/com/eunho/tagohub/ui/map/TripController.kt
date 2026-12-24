@@ -144,6 +144,8 @@ class TripController(
     val dest = MutableStateFlow<PlanPoint?>(null)
     val editing = MutableStateFlow<PlanField?>(PlanField.Dest)
     val results = MutableStateFlow<Load<List<PlanPoint>>>(Load.Idle)
+    /** [results] 를 가까운 순으로 세운 자리 (줄마다 거리를 적음) */
+    val resultsBase = MutableStateFlow<com.eunho.tagohub.data.RoughSpot.Base?>(null)
     /** 길찾기 결과 정렬 (최단시간·최소도보·최소환승) */
     val sort = MutableStateFlow(PlanSort.Fast)
     /** 경유지 (출발→경유, 경유→도착을 따로 찾아 이어 붙임) */
@@ -445,9 +447,14 @@ class TripController(
             // 서버에는 약 1km 로 뭉뚱그린 자리만, 정확한 자리는 받은 뒤 줄 세우기에만 씀. 기준은 「내 위치 중심」/「지도 중심」에서 고른 쪽
             val view = center()
             val base = com.eunho.tagohub.data.RoughSpot.base(me(), view, com.eunho.tagohub.data.SearchBase.map.value)
-            val here = base?.let { LatLng(it.lat, it.lng) }
+            // 도착·경유는 정해 둔 출발에서 가까운 순 (집·회사를 정하는 중이면 내 위치 그대로)
+            fun spot(p: PlanPoint?) = p?.let { it.name to LatLng(it.lat, it.lng) }
+            val near = if (saving.value != null) base else com.eunho.tagohub.data.RoughSpot.trip(
+                base, com.eunho.tagohub.data.SearchBase.map.value, editing.value == PlanField.Origin, spot(origin.value), spot(dest.value))
+            val here = near?.let { LatLng(it.lat, it.lng) }
             val ask = com.eunho.tagohub.data.SearchBase.ask(base, view)
             val response = tracked { PlaceSearch.searchResult(k, ask).map { com.eunho.tagohub.data.RoughSpot.sortPlaces(it, k, here) } }
+            resultsBase.value = near
             results.value = response.fold(
                 onSuccess = { places -> Load.Ok(places.map { PlanPoint(it.name, it.address, it.lat, it.lng) }) },
                 onFailure = { Load.Fail("장소 검색 실패: ${it.message ?: "네트워크 오류"}") },

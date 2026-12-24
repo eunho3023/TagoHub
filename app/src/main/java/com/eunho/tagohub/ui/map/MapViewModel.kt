@@ -2651,7 +2651,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun similarNames(q: String): List<String> = withContext(Dispatchers.Default) {
         val first = q.trim().firstOrNull() ?: return@withContext emptyList()
         val stops = if (first in '가'..'힣') com.eunho.tagohub.data.StopDb.peek()?.namesFrom(first).orEmpty() else emptyList()
-        com.eunho.tagohub.data.Suggest.similar(q, index?.groups.orEmpty().map { it.name } + stops)
+        com.eunho.tagohub.data.Suggest.similar(q, (index?.groups.orEmpty().map { it.name } + com.eunho.tagohub.data.TrainStationGeo.places().map { it.name }).map { if (it.endsWith("역")) it else it + "역" } + stops)
     }
 
     fun searchStations(q: String, limit: Int = 8): List<StationGroup> {
