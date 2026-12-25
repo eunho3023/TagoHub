@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
  */
 object NewRoads {
     data class Ic(val name: String, val at: LatLng)
-    data class Road(val name: String, val no: String, val main: List<List<LatLng>>, val ramp: List<List<LatLng>>, val ics: List<Ic>)
+    data class Road(val name: String, val no: String, /** 일반국도 (배경 지도처럼 옅고 조금 가늘게) */ val national: Boolean, val main: List<List<LatLng>>, val ramp: List<List<LatLng>>, val ics: List<Ic>)
 
     const val RAMP_ZOOM = 13.0
     const val NAME_ZOOM = 11.0
@@ -34,7 +34,7 @@ object NewRoads {
         fun lines(v: Any?) = list(v).map { Polyline.decode(it as String, 5) }.filter { it.size > 1 }
         list((MiniJson.parse(text ?: return emptyList()) as? Map<*, *>)?.get("roads")).map { e ->
             val r = e as Map<*, *>
-            Road(r["name"].toString(), r["no"].toString(), lines(r["main"]), lines(r["ramp"]), list(r["ic"]).map { m ->
+            Road(r["name"].toString(), r["no"].toString(), (r["kind"] as? Number)?.toInt() == 103, lines(r["main"]), lines(r["ramp"]), list(r["ic"]).map { m ->
                 val (name, lat, lng) = m as List<*>
                 Ic(name as String, LatLng(lat.toString().toDouble(), lng.toString().toDouble()))
             })

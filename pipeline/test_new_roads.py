@@ -39,4 +39,15 @@ assert ct.short_joins(J, {"a", "c"}) == {"s"}
 assert ct.short_joins({**J, "s": link(2, 3)}, {"a", "c"}) == set()
 # 큰길이 이미 이어져 있으면 넣지 않음
 assert ct.short_joins({**J, "m": link(2, 3), "a2": link(2, 1), "c2": link(4, 3), "m2": link(3, 2)}, {"a", "c", "m", "a2", "c2", "m2"}) == set()
+
+# 아직 안 연 길: 이름이 맞고 양 끝이 상자 안인 것만. 익산평택은 연결로만 (본선은 이미 다님)
+def at(la, ln, name, conn=False, d=0.001):
+    pts = [(200000 + (ln + k * d - 127) * 88800, 600000 + (la - 38) * 110980) for k in (0, 1)]
+    return (1, 2, 100, "101", conn, name, [p[0] for p in pts], [p[1] for p in pts])
+Q = {"new": at(36.84, 126.94, "아산청주고속도로"), "old": at(36.81, 127.05, "아산청주고속도로"), "jc": at(36.862, 126.914, "익산평택고속도로", True),
+     "run": at(36.862, 126.914, "익산평택고속도로"), "road": at(36.84, 126.94, "아산로")}
+assert ct.not_open(Q) == {"new", "jc"}, ct.not_open(Q)
+A = {"new": ("아산청주고속도로", "32", "20261217"), "old": ("아산청주고속도로", "32", "20250519")}
+assert set(nr.picked(Q, A, [("아산청주고속도로", "32", "20261217", None)])) == {"new"}
+assert set(nr.picked(Q, A, [("아산청주고속도로", "32", None, (36.8, 127.0, 36.9, 127.1))])) == {"old"}
 print("ALL PASSED")

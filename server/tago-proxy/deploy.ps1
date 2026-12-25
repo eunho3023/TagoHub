@@ -280,6 +280,9 @@ $car = Join-Path $PSScriptRoot '..\..\pipeline\cache\car'
 if (Test-Path (Join-Path $car '2')) {
     New-Item -ItemType Directory (Join-Path $dist 'data') -Force | Out-Null
     Copy-Item $car -Destination (Join-Path $dist 'data') -Recurse -Force
+    # 곧 여는 길을 뺀 칸 (pipeline/build_soon_tiles.py, src/soon.js 가 여는 때까지 대신 줌)
+    $carBefore = Join-Path $PSScriptRoot '..\..\pipeline\cache\car_before'
+    if (Test-Path $carBefore) { Copy-Item $carBefore -Destination (Join-Path $dist 'data') -Recurse -Force }
     Write-Host "  자동차 도로망 조각 $(@(Get-ChildItem $car -File -Recurse).Count)개 같이 올림"
 }
 # 대중교통 길찾기 노선망 조각 (국가교통DB 전국 GTFS, pipeline/build_transit.py parse·write → pipeline/cache/transit/tiles, 72개).

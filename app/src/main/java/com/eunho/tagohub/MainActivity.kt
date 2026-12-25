@@ -13,6 +13,15 @@ import com.eunho.tagohub.ui.theme.TagoTheme
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** 설정에서 고른 글자 크기를 화면·대화창 모두에 (바꾸면 recreate 로 다시 들어옴) */
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        val size = com.eunho.tagohub.ui.theme.TextSizeSettings.get(newBase)
+        if (size == com.eunho.tagohub.ui.theme.TextSize.Normal) return
+        val phone = newBase.resources.configuration.fontScale
+        applyOverrideConfiguration(android.content.res.Configuration().apply { fontScale = com.eunho.tagohub.ui.theme.TextSizeSettings.fontScale(phone, size) })
+    }
+
     override fun onStart() {
         super.onStart()
         com.eunho.tagohub.core.AppState.foreground.value = true
@@ -119,7 +128,7 @@ class MainActivity : ComponentActivity() {
             com.eunho.tagohub.data.CloudAccount.signOut(this)
         }
         com.eunho.tagohub.data.IdAccount.init()
-        takeEmailLink(intent)
+        if (savedInstanceState == null) takeEmailLink(intent)   // 글자 크기를 바꿔 다시 만들어질 때 옛 링크를 또 쓰지 않게
         // 첫 화면을 다 그리면 시스템에 알림 (앱 시작 시간 측정, developer.android.com/quality/technical 의 reportFullyDrawn)
         // 처음 연 사람에게 사용법 (ui/common/Onboarding.kt). 다시 만들어질 때(화면 돌림)는 다시 띄우지 않음
         if (savedInstanceState == null) com.eunho.tagohub.ui.common.Onboarding.checkFirstRun(this)

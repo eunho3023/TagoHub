@@ -479,13 +479,13 @@ class VWorldCanvas(
         }
         newRoadLayer.clearAll()
         val z = zoom()
-        val w = com.eunho.tagohub.data.NewRoads.mainWidth(z)
         val edge = if (z > 10.5) 2f else 1f
         roads.forEach { r ->
+            val w = com.eunho.tagohub.data.NewRoads.mainWidth(z) * (if (r.national) 0.8f else 1f)
             val ls = (if (z >= com.eunho.tagohub.data.NewRoads.RAMP_ZOOM) r.ramp.map { it to w * 0.6f } else emptyList()) + r.main.map { it to w }
             // 테두리를 모두 먼저 그려야 만나는 곳이 매끈함
-            ls.forEach { (pts, ww) -> line(pts, NEW_ROAD_EDGE, ww + edge, casing = null).forEach(newRoadLayer::add) }
-            ls.forEach { (pts, ww) -> line(pts, NEW_ROAD, ww, casing = null).forEach(newRoadLayer::add) }
+            ls.forEach { (pts, ww) -> line(pts, if (r.national) NEW_ROAD_NATIONAL_EDGE else NEW_ROAD_EDGE, ww + edge, casing = null).forEach(newRoadLayer::add) }
+            ls.forEach { (pts, ww) -> line(pts, if (r.national) NEW_ROAD_NATIONAL else NEW_ROAD, ww, casing = null).forEach(newRoadLayer::add) }
             if (z >= com.eunho.tagohub.data.NewRoads.NAME_ZOOM) r.ics.forEach { ic ->
                 val (b, ay) = nameCache.getOrPut(ic.name) { withName(icons.letterBadge(if (ic.name.endsWith("JC")) NEW_ROAD_JC else NEW_ROAD_IC, if (ic.name.endsWith("JC")) "JC" else "IC"), ic.name.removeSuffix("IC").removeSuffix("JC")) }
                 newRoadLayer.add(marker(ic.at, BitmapDrawable(res, b), 0.5f, ay))
@@ -1003,6 +1003,8 @@ class VWorldCanvas(
         // 브이월드 고속도로 색에 맞춤 (웹 newroads.js)
         private val NEW_ROAD = 0xFFF1C878.toInt()
         private val NEW_ROAD_EDGE = 0xFFCF9538.toInt()
+        private val NEW_ROAD_NATIONAL = 0xFFEFE0B3.toInt()
+        private val NEW_ROAD_NATIONAL_EDGE = 0xFFC9B684.toInt()
         private val NEW_ROAD_IC = 0xFFB87514.toInt()
         private val NEW_ROAD_JC = 0xFFC8502D.toInt()
         private const val GLIDE_MS = 1_200L

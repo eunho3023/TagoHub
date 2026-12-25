@@ -115,8 +115,8 @@ class JeonjuTest {
         val sch = JeonjuTimetable.schedule(rows("jeonju_routeinfo.xml").single())
         assertEquals(360, sch.firstMinute)
         assertEquals(21 * 60 + 45, sch.lastMinute)
-        assertEquals(15, sch.saturday.size)
-        assertEquals(6 * 60 + 15, sch.saturday.first())
+        assertEquals(15, sch.saturdayOff.size)   // 토요일에 다니지 않는 시각
+        assertEquals(6 * 60 + 15, sch.saturdayOff.first())
         // 전북대학교.농협앞 = 순번 15. 정류장당 1분으로 가정하면 06:00 출발 → 06:14
         val stops = JeonjuMappers.routeStops(rows("jeonju_positions.xml")) { null }
         val seqs = stops.filter { it.nodeId == "JUB306101044" }.map { it.ord }
@@ -126,7 +126,10 @@ class JeonjuTest {
         assertEquals(53, times.size)
         assertEquals("21:59", JeonjuTimetable.clock(times.last()))
         val sat = JeonjuTimetable.stopTimes(JeonjuTimetable.startsFor(DayKind.Saturday, courses, sch), seqs) { a, b -> (b - a).toDouble() }
-        assertEquals("06:29", JeonjuTimetable.clock(sat.first()))
+        assertEquals("06:14", JeonjuTimetable.clock(sat.first()))   // 06:00 은 다니고 06:15 는 쉼
+        assertEquals(53 - 15, sat.size)
+        assertTrue("06:29" !in sat.map(JeonjuTimetable::clock))
+        assertEquals(53, JeonjuTimetable.startsFor(DayKind.Holiday, courses, null).size)
     }
 
     /** 지나간 버스 거르기: 위치 응답의 버스 순번이 노선 정류장 순번과 맞아 PassedByPosition 에 넘길 수 있음 */

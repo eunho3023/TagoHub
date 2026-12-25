@@ -117,15 +117,38 @@ def short_joins(links, keep, most=JOIN_M):
     return got
 
 
+# 노드링크에는 있지만 아직 안 연 길 (2026-12-25 전국 점검: 12-31 에 여는 인주~염치로 안내하고 있었음).
+# (도로 이름들, (남, 서, 북, 동)): 그 안에 다 들어가는 링크. --without-soon 으로 뺀 조각을 따로 만들고(build_soon_tiles.py), 서버가 여는 때까지 그것을 줌
+SOON = [(("아산청주고속도로", "익산평택고속도로"), (36.823, 126.900, 36.8650, 126.9709))]
+
+
+def not_open(links, soon=SOON):
+    """아직 안 연 길의 링크 번호. 이미 다니는 길(다른 이름·익산평택 본선)은 남김"""
+    out = set()
+    for lid, v in links.items():
+        for names, (s, w, n, e) in soon:
+            if v[5] not in names or (v[5] != names[0] and not v[4]):
+                continue
+            ends = [ic.grs80_to_wgs84(v[6][i], v[7][i]) for i in (0, -1)]
+            if all(s <= la <= n and w <= ln <= e for la, ln in ends):
+                out.add(lid)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--nodelink", required=True)
+    ap.add_argument("--without-soon", action="store_true", help="아직 안 연 길(SOON)을 빼고")
     ap.add_argument("--ngi", required=True)
     ap.add_argument("--ex", default=str(pathlib.Path(__file__).resolve().parent.parent / "server/tago-proxy/public/data/files/ex_places.json"))
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     t0 = time.time()
     links, turns = read_links(a.nodelink)
+    if a.without_soon:
+        for lid in not_open(links):
+            del links[lid]
+        turns = [t for t in turns if t[0] in links and t[2] in links]
     print(f"링크 {len(links):,} · 회전 {len(turns):,} 읽음 ({time.time() - t0:.0f}초)", flush=True)
 
     # 2층 단순화 점을 위경도 e5 로 한 번만 바꿔 둠 (노드 좌표는 링크 양 끝점)

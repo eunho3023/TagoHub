@@ -199,7 +199,7 @@ internal fun StopRouteItem(
                     if (a == null) {
                         // 다음 차: 막차가 오는 중이면 그 뒤로는 운행 종료, 아니면 막차 시각을 알면 그것, 모르면 정보없음
                         if (i == 1 && tags[0] == "막차") Text("이후 운행 종료", style = MaterialTheme.typography.bodyMedium, color = variant)
-                        else if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else "막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
+                        else if (i == 1) Text(row.lastTime?.let { if (com.eunho.tagohub.data.NoLiveText.onceADay(row.firstTime, it)) "하루 1번 $it" else if (row.routeId.startsWith("SEB")) "막차 $it" else "기점 막차 $it" } ?: "정보없음", style = MaterialTheme.typography.bodyMedium, color = variant)
                         continue
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {

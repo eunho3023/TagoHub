@@ -20,6 +20,18 @@ test("새 도로 자료: 강진광주고속도로 선과 나들목이 제자리"
   assert.deepEqual(r.ic.map((m) => m[0]), ["강진JC", "영암IC", "월출산하이패스IC", "북영암IC", "봉황·남나주IC", "동나주IC", "대촌IC", "남광주IC"]);
 });
 
+test("새 도로 자료: 함양~창녕은 연 두 구간만, 국도는 옅게", async () => {
+  const all = parseRoads(JSON.parse(await readFile(new URL("../site/new_roads.json", import.meta.url), "utf8")));
+  const hy = all.find((r) => r.no === "14");
+  assert.deepEqual([...hy.ic.map((m) => m[0])].sort(), ["거창JC", "북함양JC", "신원IC", "의령IC", "창녕JC", "합천IC", "합천호IC"].sort());
+  const at = Object.fromEntries(hy.ic.map((m) => [m[0], m[2]]));
+  const mid = (at["합천호IC"] + at["합천IC"]) / 2;   // 2027년에 여는 합천호~합천 가운데에는 선이 없어야 함
+  for (const l of hy.main) for (const p of l) assert.ok(Math.abs(p[1] - mid) > 0.01, String(p));
+  assert.equal(all.find((r) => r.no === "36").kind, 103);
+  assert.equal(hy.kind, 101);
+  assert.ok(all.every((r) => r.main.length), "선이 없는 길이 없음");
+});
+
 test("자료가 비거나 깨져도 그리지 않을 뿐", () => {
   assert.deepEqual(parseRoads(null), []);
   assert.deepEqual(parseRoads({ roads: [{ name: "가" }] })[0].main, []);

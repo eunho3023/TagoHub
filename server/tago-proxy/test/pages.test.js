@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { SOON_PATHS } from "../src/soon.js";
 import worker, { isApiPath, API_PREFIXES } from "../src/index.js";
 
 test("서버 길과 화면 길 나누기", () => {
@@ -10,7 +11,7 @@ test("서버 길과 화면 길 나누기", () => {
 
 test("Pages _routes.json 이 서버 길과 같음", () => {
   const r = JSON.parse(readFileSync(new URL("../pages/_routes.json", import.meta.url), "utf8"));
-  assert.deepEqual(r.include, API_PREFIXES.map((x) => (x.endsWith("/") ? x + "*" : x)));
+  assert.deepEqual(r.include, [...API_PREFIXES.map((x) => (x.endsWith("/") ? x + "*" : x)), ...SOON_PATHS]);
 });
 
 test("타볼까 /health 는 ok", async () => {

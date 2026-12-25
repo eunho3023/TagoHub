@@ -12,6 +12,7 @@ test("전주 배차시간표: 토요일·일요일에 안 다니는 시각을 �
   assert.deepEqual(t.sat, [360, 390]);
   assert.deepEqual(t.holi, [360, 375, 390]);
   assert.equal(t.note, "06:05 전북대농협앞 출발");
+  assert.equal(t.exact, true);   // 빈 칸은 그날 운행 없음
   assert.equal(parseJeonjuTime({ result: {} }), null);
 });
 

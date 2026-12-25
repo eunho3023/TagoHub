@@ -22,12 +22,12 @@ enum class DayKind(val label: String) {
 /** 한 번의 운행: 출발 시각(분) + 출발 정류장 순번 (노선 중간에서 시작하는 운행이 있음) */
 data class CourseStart(val minute: Int, val startSeq: Int)
 
-/** 노선 운행 정보 (첫차·막차, 주말 출발 시각) */
+/** 노선 운행 정보 (첫차·막차, 토·공휴일에 다니지 않는 출발 시각) */
 data class RouteSchedule(
     val firstMinute: Int?,
     val lastMinute: Int?,
-    val saturday: List<Int>,
-    val holiday: List<Int>,
+    val saturdayOff: List<Int>,
+    val holidayOff: List<Int>,
     val note: String?,
 )
 
@@ -52,7 +52,8 @@ data class RouteTimes(
 /**
  * 전주 시내버스 예상 시간표.
  * 운행별 출발 시각(nosun/bus_location_time_common) + 출발 정류장에서 이 정류장까지 걸리는 시간(노선 정류장 거리로 추정).
- * 토·일요일은 노선 정보의 satNlist / holiNlist (첫 정류장 출발 시각).
+ * 토·일요일은 노선 정보의 satNlist / holiNlist(그날 다니지 않는 출발 시각)를 뺀 것 (웹 서버 src/timetable.js parseJeonjuTime 과 같음).
+ * 예전엔 다니는 시각으로 읽어 420번이 공휴일에 20번 대신 쉬는 4번만 보였음 (2026-12-25)
  */
 object JeonjuTimetable {
     /** "600 " → 360, "2033" → 1233, "06:15" → 375 */
@@ -83,16 +84,16 @@ object JeonjuTimetable {
     fun schedule(row: Row?): RouteSchedule = RouteSchedule(
         firstMinute = minute(row?.str("brtFirstTime", "brtFirsttime")),
         lastMinute = minute(row?.str("brtLastTime", "brtLasttime")),
-        saturday = parseList(row?.str("satNlist")),
-        holiday = parseList(row?.str("holiNlist")),
+        saturdayOff = parseList(row?.str("satNlist")),
+        holidayOff = parseList(row?.str("holiNlist")),
         note = row?.str("brtText")?.replace("\\n", " ")?.replace(Regex("\\s+"), " ")?.trim()?.ifBlank { null },
     )
 
     /** 이 요일의 운행 목록 (주말은 첫 정류장 출발로 본다) */
     fun startsFor(day: DayKind, weekday: List<CourseStart>, schedule: RouteSchedule?): List<CourseStart> = when (day) {
         DayKind.Weekday -> weekday
-        DayKind.Saturday -> schedule?.saturday?.takeIf { it.isNotEmpty() }?.map { CourseStart(it, 1) } ?: weekday
-        DayKind.Holiday -> schedule?.holiday?.takeIf { it.isNotEmpty() }?.map { CourseStart(it, 1) } ?: weekday
+        DayKind.Saturday -> weekday.filter { it.minute !in schedule?.saturdayOff.orEmpty() }
+        DayKind.Holiday -> weekday.filter { it.minute !in schedule?.holidayOff.orEmpty() }
     }
 
     /**
