@@ -2744,7 +2744,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         me = lat to lng
         canvas?.setMe(lat, lng)
         publishHeading()
-        if (center) {
+        // 우리나라 밖이면 지도 끝(서해 바다)에 멈춰 파란 화면만 나옴 → 지도는 그대로 둠 (2026-12-25)
+        if (center && Geo.inKorea(lat, lng)) {
             canvas?.focus(lat, lng)
             following.value = true
         }
@@ -2933,12 +2934,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         d.lastArrivals.orEmpty().forEach { routes.putIfAbsent(it.routeId, it.routeNo to it.routeType) }
         val ids = routes.keys.filter(Jeonju::isJeonju).filter { only == null || it in only }.take(20)
         val db = stopDb
+        val passes = com.eunho.tagohub.data.PassFit.fetch(d.stop.nodeId, routes.keys.filter(Jeonju::isJeonju))
         val list = coroutineScope {
             ids.map { id ->
                 async {
                     val rows = (Graph.jeonju.routeStopRows(id) as? TagoResult.Success)?.data ?: return@async null
                     val courses = (Graph.jeonju.courses(id) as? TagoResult.Success)?.data.orEmpty()
-                    val schedule = if (day != DayKind.Weekday) (Graph.jeonju.schedule(id) as? TagoResult.Success)?.data else null
+                    val schedule = (Graph.jeonju.schedule(id) as? TagoResult.Success)?.data
                     val coords = if (db != null) withContext(Dispatchers.IO) {
                         db.coords(rows.mapNotNull { it.str("stopStandardid", "bnodeId")?.let(Jeonju::tago) })
                     } else emptyMap()
@@ -2948,7 +2950,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     val starts = JeonjuTimetable.startsFor(day, courses, schedule)
                     // 이 정류장까지 오는 시간: 실제 운행 기록으로 잰 정류장 사이 시간, 없는 구간은 거리 어림 (웹과 같은 계산)
                     val segs = com.eunho.tagohub.data.SharedSegTimes.fetch(id)
-                    val mins = RouteTravel.timetableFn(stops, segs, id)
+                    val fn = RouteTravel.timetableFn(stops, segs, id)
+                    // 실제 통과 기록에 맞춘 만큼 옮김 (웹 plannedFor 의 fit 과 같음)
+                    val origin = stops.firstOrNull()?.ord
+                    val shift = if (origin != null && seqs.isNotEmpty()) fn(origin, seqs.min()).let { off ->
+                        com.eunho.tagohub.data.PassFit.fit(off, DayKind.entries.associateWith { k -> JeonjuTimetable.startsFor(k, courses, schedule).filter { it.startSeq == origin }.map { it.minute } }, passes[id], day) - off
+                    } else 0.0
+                    val mins = { a: Int, b: Int -> fn(a, b) + if (a == origin) shift else 0.0 }
                     val times = JeonjuTimetable.stopTimes(starts, seqs, mins)
                     val measured = seqs.any { RouteTravel.measuredBefore(stops, segs, it) }
                     RouteTimes(
@@ -3037,7 +3045,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val measured = seqs.any { RouteTravel.measuredBefore(stops, segs, it) }
         // 지자체 버스정보시스템 공식 배차시간표 (울산·천안·창원·대구·제주·진주·구미, 중계 서버) — 있으면 그것을 먼저
         com.eunho.tagohub.data.CityTimetable.fetch(item.routeId, item.routeNo)?.let { deps ->
-            val times = com.eunho.tagohub.data.CityTimetable.stopTimes(deps, day, stops, seqs, info?.endName ?: item.endName, mins)
+            // 종점에서도 출발하거나 통과 시각표가 따로 있는 노선은 빼고, 실제 통과 기록에 맞춤 (웹 plannedFor 의 fit 과 같음)
+            val origin = stops.first().ord; val off = mins(origin, seqs.min())
+            val plain = deps.tables.isEmpty() && deps.downStarts.values.all { it.isEmpty() }
+            val shift = if (plain) com.eunho.tagohub.data.PassFit.fit(off, deps.starts, com.eunho.tagohub.data.PassFit.fetch(d.stop.nodeId, listOf(item.routeId))[item.routeId], day) - off else 0.0
+            val times = com.eunho.tagohub.data.CityTimetable.stopTimes(deps, day, stops, seqs, info?.endName ?: item.endName) { a, b -> mins(a, b) + if (a == origin) shift else 0.0 }
             if (times.isNotEmpty()) return item.copy(minutes = times, loaded = true, estimated = false, measured = measured)
         }
         // 앱에 넣어둔 실제 운행 시간표(광주 평일, 창녕 농어촌)가 있으면 그 출발 시각 — 첫차·막차 정보가 없는 노선도

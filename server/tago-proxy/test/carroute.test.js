@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTile, buildGraph, route, tilesFor, turnText, plainDrive } from "../site/js/carroute.js";
+import { decodeTile, buildGraph, route, routeFar, withEnds, dist, tilesFor, turnText, plainDrive } from "../site/js/carroute.js";
 
 // pipeline/build_car_tiles.py 와 같은 꼴로 조각을 만듦
 function uv(v, out) { while (v >= 0x80) { out.push((v % 128) | 0x80); v = Math.floor(v / 128); } out.push(v); }
@@ -180,4 +180,33 @@ test("휴게소 정류장은 고속도로에 바로 붙임 (보통은 마을길)
   // 고속도로가 없는 곳이면 보통 길로
   const v = buildGraph([decodeTile(encodeTile(nn, [[3, 4, 50, 7, "마을길"]]))]);
   assert.equal(route(v, a, b, "recommend", [true, true]).roads[0].name, "마을길");
+});
+
+test("길에서 400m 넘게 떨어졌거나 가장 가까운 길이 큰길과 끊겨 있어도 이어진 길로 찾음 (2026-12-25 광주~강진)", () => {
+  // 큰길: 301개로 잘게 나눈 남북 길(양방향), 끊긴 조각: 출발지 바로 옆 산업단지 길
+  const nn = {}, ll = [];
+  for (let i = 0; i <= 301; i++) nn[100 + i] = [36.5 + i * 0.0003, 127.3];
+  for (let i = 0; i < 301; i++) ll.push([100 + i, 101 + i, 60, 3, "큰길"], [101 + i, 100 + i, 60, 3, "큰길"]);
+  nn[1] = [36.501, 127.3101]; nn[2] = [36.502, 127.3101];
+  ll.push([1, 2, 30, 7, "단지길"], [2, 1, 30, 7, "단지길"]);
+  const g = buildGraph([decodeTile(encodeTile(nn, ll))]);
+  const a = [36.5015, 127.31], b = [36.58, 127.306];   // 단지길 9m 옆, 도착은 큰길에서 540m
+  assert.equal(route(g, a, b), null);
+  const r = routeFar(g, a, b);
+  assert.deepEqual(r.roads.map((x) => x.name), ["큰길"]);
+  assert.equal(r.gaps.length, 2);
+  // 도착이 끊긴 조각 옆이어도
+  assert.deepEqual(routeFar(g, b, a).roads.map((x) => x.name), ["큰길"]);
+  // 양 끝을 도로중심선으로 이으면 길이·시간·안내에 들어감
+  const s = r.pts[0], e = r.pts[r.pts.length - 1];
+  const head = plainDrive({ pts: [a, s], m: 1000, gaps: [] }), tail = plainDrive({ pts: [e, b], m: 600, gaps: [] });
+  const w = withEnds(r, head, tail);
+  assert.equal(w.sec, r.sec + head.sec + tail.sec);
+  const gap = r.gaps.reduce((x, [p, q]) => x + dist(p, q), 0);
+  assert.ok(gap > 1300 && Math.abs(w.m - (r.m + 1600 - gap)) <= 2, `${w.m} ${r.m} ${gap}`);
+  assert.equal(w.gaps.length, 0);
+  assert.deepEqual([w.guides[0].lat, w.guides[0].lng], a);
+  assert.deepEqual([w.guides.at(-1).lat, w.guides.at(-1).lng], b);
+  assert.deepEqual([w.pts[0], w.pts.at(-1)], [a, b]);
+  assert.equal(withEnds(r, null, null).gaps.length, 2);
 });

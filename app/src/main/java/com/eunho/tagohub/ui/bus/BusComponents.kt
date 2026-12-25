@@ -162,6 +162,12 @@ internal fun StopRouteItem(
         val sec = a.arrSeconds
         !a.waiting && !a.departing && (a.prevStops == 0 || (a.prevStops == 1 && a.atStop != null)) && sec != null && sec + STALE_ARRIVED_SEC < elapsedSec
     })
+    // 1분 30초 안으로 다가온 버스를 마지막으로 본 때(분): 그 버스가 간 뒤 같은 차의 시간표 시각을 "4분 후"로 다시 보이지 않게 (웹 bus.js nearAt)
+    val nearAt = androidx.compose.runtime.saveable.rememberSaveable(row0.routeId) { androidx.compose.runtime.mutableIntStateOf(-1) }
+    row.arrivals.firstOrNull()?.let { a ->
+        val near = !a.waiting && !a.departing && (a.arrSeconds ?: Int.MAX_VALUE) - elapsedSec <= 90
+        androidx.compose.runtime.SideEffect { if (near) nearAt.intValue = java.time.LocalTime.now().let { it.hour * 60 + it.minute } }
+    }
     val cs = MaterialTheme.colorScheme
     val variant = cs.onSurfaceVariant
     // 실시간 값은 빨강(오류색), 위치·배차로 어림한 값은 회색
@@ -176,7 +182,7 @@ internal fun StopRouteItem(
             // 도착 정보가 없으면 "정보없음" 대신 첫차·막차·배차로: 운행종료 + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림 (첫차·막차를 모를 때만 정보없음)
             // 이 정류장 시간표를 알면 다음 시각을 먼저 (막차만 보여 하루 두 번뿐인 것처럼 보이지 않게)
             val noLive = if (first == null) java.time.LocalTime.now().let { it.hour * 60 + it.minute }.let { n ->
-                com.eunho.tagohub.data.NoLiveText.planned(plan?.first, plan?.second == true, n)
+                com.eunho.tagohub.data.NoLiveText.planned(plan?.first, plan?.second == true, n, nearAt.intValue.takeIf { it >= 0 })
                     ?: com.eunho.tagohub.data.NoLiveText.describe(row.firstTime, row.lastTime, row.interval, n)?.let {
                         // 시간표를 받는 몇 초 동안 "막차 18:35"가 다음 차처럼 보이지 않게
                         if (plan == null && it.main.startsWith("막차")) com.eunho.tagohub.data.NoLiveText.Text("시간표 받는 중", null, false) else it

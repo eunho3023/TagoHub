@@ -41,7 +41,7 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   // upstreamFetch 는 apis.data.go.kr 만 중계로 보내고 나머지는 바로 물음
   const viaRelay = fetcher === fetch ? (u, i) => upstreamFetch(u, i || {}, env) : fetcher;
   if (env.DB && Math.floor(now / 60000) % 10 === 0) await cleanHits(env.DB, now);
-  if (await healthDue(env, now).catch(() => false)) return { health: await healthCron(env, viaRelay).catch(() => null) != null };
+  if (await healthDue(env, now).catch(() => false)) return { health: await healthAll(env, fetcher === fetch ? null : fetcher).catch(() => null) != null };
   // 뉴스 공지 후보 → 관리자 텔레그램 알림 (src/newsalert.js, 30분에 한 번, 그 번엔 이것만: 바깥 요청 15번 남짓)
   if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: String(e && e.message || e).slice(0, 80) })) };
   // 버스 위치 모으기·노선 모양 만들기도 중계를 거침: 바로 물어서 실패가 성공보다 많았음 (2026-11-23 bad 250, hits 240)
@@ -54,6 +54,19 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
     return { s: (await r.json()).s, pending: r.headers.get("X-Relay-Pending") === "1" };
   }, now).catch(() => null);
   return { poll: true, shape: true, cov };
+}
+
+/**
+ * 고장 확인 (src/health.js): 바깥 요청 수를 세어 한 번 불릴 때의 한도(50) 안에 들게 함.
+ * 예전엔 중계가 느리면 한 곳에 최대 5번(중계 2 + 바로 3), 다시 물어 10번까지 물어 16곳이 한도를 넘었고,
+ * 멀쩡한 8곳이 "Too many subrequests" 로 고장처럼 적혔음 (2026-12-25 00:55)
+ */
+export async function healthAll(env, fake = null, base = fetch) {
+  if (fake) return healthCron(env, fake);
+  let used = 0;
+  const count = (u, i) => { used++; return base(u, i); };
+  await relayUrl(env).catch(() => null);   // 중계 주소를 미리 한 번만 찾음 (안 그러면 곳마다 저장소를 따로 물음)
+  return healthCron(env, (u, i) => upstreamFetch(u, i || {}, env, { fetcher: count, tries: 1, directTries: 1 }), 2000, () => used);
 }
 
 /** 두 글자가 같은지 (걸린 시간으로 맞힐 수 없게 끝까지 비교) */
@@ -211,7 +224,15 @@ async function web(request, url, env, ctx) {
   // 다른 곳은 그대로 한 번만
   if (url.pathname.startsWith("/w/shape/")) return handleShape(request, url, env, ctx, (u, i) => (/^https:\/\/apis\.data\.go\.kr\//.test(String(u)) ? upstreamFetch(u, i || {}, env) : fetch(u, i)));
   // 정류장 지난 운행 기록 (정류장 시간표, src/log.js)
-  if (url.pathname === "/w/log/stop") return handleWebLog(url, env);
+  if (url.pathname === "/w/log/stop") {
+    // 시간표 어림을 맞추는 데 쓰는 기록(days)은 6시간 저장해 둔 답으로 (D1 읽기 한도)
+    const c = url.searchParams.has("days") && typeof caches !== "undefined" ? caches.default : null, key = c && new Request("https://cache.tagohub/passes" + url.search);
+    const hit = c && await c.match(key).catch(() => null);
+    if (hit) return hit;
+    const res = await handleWebLog(url, env);
+    if (c && res.ok) ctx.waitUntil(c.put(key, res.clone()).catch(() => {}));
+    return res;
+  }
   if (url.pathname === "/w/log/segs") return handleSegs(url, env);
   // 정류장마다 실제 첫·마지막 통과 (노선 화면 첫차~막차). 같은 노선은 6시간 저장해 둔 답으로
   if (url.pathname === "/w/log/edges") {

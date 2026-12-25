@@ -24,6 +24,17 @@ def deps_of(text: str) -> list:
     return [m.group(3) for m in IMPORT.finditer(text)]
 
 
+def first_files(src: dict, start: str = "app.js") -> set:
+    """첫 화면에 바로 쓰는 파일: start 가 (다른 파일을 거쳐) import 문으로 부르는 것. import("./x.js") 로 나중에 받는 것은 뺌"""
+    seen, todo = {start}, [start]
+    while todo:
+        for m in IMPORT.finditer(src.get(todo.pop(), "")):
+            if "(" not in m.group(1) and m.group(3) in src and m.group(3) not in seen:
+                seen.add(m.group(3))
+                todo.append(m.group(3))
+    return seen
+
+
 def sccs(graph: dict) -> list:
     """Tarjan: 강하게 이어진 묶음들을, 부르는 쪽보다 불리는 쪽이 먼저 오게"""
     index, low, on, stack, out, n = {}, {}, set(), [], [], [0]
@@ -92,6 +103,9 @@ def build(dist: pathlib.Path) -> dict:
 
     index = dist / "index.html"
     html = index.read_text(encoding="utf-8")
+    # 나중에 받는 파일은 미리 받기(modulepreload)에서 뺌
+    first = first_files(src) if "app.js" in src else set(src)
+    html = re.sub(r' *<link rel="modulepreload" href="js/([\w.-]+\.js)">\r?\n?', lambda m: m.group(0) if m.group(1) in first else "", html)
     html = html.replace('href="app.css"', f'href="a/{css_name}"')
     html = re.sub(r'(src|href)="js/([\w.-]+\.js)"', lambda m: f'{m.group(1)}="a/{names[m.group(2)]}"' if m.group(2) in names else m.group(0), html)
     index.write_text(html, encoding="utf-8", newline="\n")

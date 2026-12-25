@@ -9,6 +9,8 @@ export const LAYER_DEG = [0.5, 0.2, 0.05];
 /** 직선거리가 이보다 멀면 찾지 않음 */
 export const MAX_M = 700000;
 const SNAP_M = 400;              // 출발·도착에서 이만큼 안의 길에 붙임
+const SNAP_FAR_M = 3000;         // 400m 안에 길이 없거나 큰길과 끊긴 길뿐이면 이만큼까지 (그 사이는 도로중심선으로 이음)
+const ISLAND = 300;              // 이보다 적은 링크만 이어진 곳은 끊긴 길 조각으로 봄 (새 산업단지 안 길 등)
 const TWIN_M = 25;               // 가장 가까운 길보다 이만큼 안이면 같이 후보 (반대 방향 링크)
 const NEAR_M = 15000, MID_M = 80000;
 /** 제한속도에 곱하는 값 (등급 101 고속국도 … 107 시군도): 신호·교차로·평소 흐름을 어림 */
@@ -120,20 +122,20 @@ export function buildGraph(tiles) {
   return { nodes, links, out, turns };
 }
 
-/** p 에서 SNAP_M 안의 후보 링크 [{li, off(링크 시작부터 m), seg, at, d}] (고속도로·연결로는 빼고, 가장 가까운 것 + TWIN_M 안). hw: 고속도로에만 (휴게소 정류장) */
-function snap(g, p, hw = false) {
+/** p 에서 SNAP_M 안의 후보 링크 [{li, off(링크 시작부터 m), seg, at, d}] (고속도로·연결로는 빼고, 가장 가까운 것 + TWIN_M 안). hw: 고속도로에만 (휴게소 정류장). far: SNAP_M 대신 쓸 거리, skip: 뺄 링크 */
+function snap(g, p, hw = false, far = SNAP_M, skip = null) {
   const c = [];
   g.links.forEach((l, li) => {
-    if ((l.rank <= 2) !== hw || l.ramp) return;
+    if ((l.rank <= 2) !== hw || l.ramp || skip?.has(li)) return;
     let best = null, off = 0;
     for (let i = 0; i + 1 < l.pts.length; i++) {
       const r = proj(p, l.pts[i], l.pts[i + 1]);
       if (!best || r.d < best.d) best = { d: r.d, seg: i, at: r.at, off: off + dist(l.pts[i], r.at) };
       off += dist(l.pts[i], l.pts[i + 1]);
     }
-    if (best && best.d <= SNAP_M) c.push({ li, ...best });
+    if (best && best.d <= far) c.push({ li, ...best });
   });
-  if (!c.length) return hw ? snap(g, p) : [];
+  if (!c.length) return hw ? snap(g, p, false, far, skip) : [];
   const m = Math.min(...c.map((x) => x.d));
   return c.filter((x) => x.d <= m + TWIN_M);
 }
@@ -152,8 +154,40 @@ function turnWait(l, m, choices) {
  * rest: [출발, 도착]이 고속도로 휴게소 정류장인지 (고속도로에 바로 붙임, 시외버스 선)
  */
 export function route(g, a, b, opt = "recommend", rest = [false, false]) {
-  const sa = snap(g, a, rest[0]), sb = snap(g, b, rest[1]);
-  if (!sa.length || !sb.length) return null;
+  return search(g, a, b, opt, snap(g, a, rest[0]), snap(g, b, rest[1])).r;
+}
+
+/** 이 링크들로 올 수 있는 링크 (거꾸로 따라감, ISLAND 개를 넘으면 멈춤) */
+function backFrom(g, from) {
+  if (!g.into) { g.into = new Map(); g.links.forEach((l, i) => { if (!g.into.has(l.b)) g.into.set(l.b, []); g.into.get(l.b).push(i); }); }
+  const seen = new Set(from), q = [...from];
+  while (q.length && seen.size < ISLAND) for (const j of g.into.get(g.links[q.pop()].a) || []) if (!seen.has(j)) { seen.add(j); q.push(j); }
+  return seen;
+}
+/**
+ * route 로 못 찾았을 때: 길에서 400m 넘게 떨어졌거나(새 고속도로 옆 들판) 가장 가까운 길이 큰길과 끊겨 있으면(새 산업단지),
+ * 3km 안에서 이어진 길에 붙여 다시 찾음. 예전엔 고속도로가 있어도 일반도로 어림 길만 나왔음 (2026-12-25 광주~강진)
+ */
+export function routeFar(g, a, b, opt = "recommend", rest = [false, false]) {
+  const skipA = new Set(), skipB = new Set();
+  for (let k = 0; k < 8; k++) {
+    const sa = snap(g, a, rest[0], SNAP_FAR_M, skipA), sb = snap(g, b, rest[1], SNAP_FAR_M, skipB);
+    if (!sa.length || !sb.length) return null;
+    const { r, seen } = search(g, a, b, opt, sa, sb);
+    if (r) return r;
+    if (seen.length < ISLAND) for (const li of [...seen, ...sa.map((s) => s.li)]) skipA.add(li);
+    else {
+      const back = backFrom(g, sb.map((s) => s.li));
+      if (back.size >= ISLAND) return null;
+      for (const li of back) skipB.add(li);
+    }
+  }
+  return null;
+}
+
+/** 붙인 자리 sa → sb 찾기 → {r: 길 또는 null, seen: 못 찾았을 때 가 본 링크} */
+function search(g, a, b, opt, sa, sb) {
+  if (!sa.length || !sb.length) return { r: null, seen: [] };
   const L = g.links, N = L.length, GOAL = N;
   const real = L.map((l) => linkCost(l, l.len, opt));
   const cost = opt === "notoll" ? L.map((l, i) => real[i] + (l.toll ? TOLL_ADD : 0)) : real;
@@ -202,7 +236,7 @@ export function route(g, a, b, opt = "recommend", rest = [false, false]) {
       if (nc < gs[j]) { gs[j] = nc; prev[j] = u; heap.push(nc + h(j), j); }
     }
   }
-  if (!done[GOAL]) return null;
+  if (!done[GOAL]) { const seen = []; for (let i = 0; i < N; i++) if (done[i]) seen.push(i); return { r: null, seen }; }
   // 길 모양: 시작 링크 일부 → 가운데 링크들 → 끝 링크 일부
   const piece = (l, fromOff, toOff) => {
     const pts = [];
@@ -242,7 +276,7 @@ export function route(g, a, b, opt = "recommend", rest = [false, false]) {
     parts.push({ l: L[c.li], pts: pp, m: Math.max(0, c.to - c.from), sec: real[c.li] * share, over: (cost[c.li] - real[c.li]) * share });
     for (const p of pp) { const q = pts[pts.length - 1]; if (!q || q[0] !== p[0] || q[1] !== p[1]) pts.push(p); }
   }
-  if (pts.length < 2) return null;
+  if (pts.length < 2) return { r: null, seen: [] };
   const m = parts.reduce((x, p) => x + p.m, 0) + s0.d + e0.d;
   // 최단거리도 시간에는 갈림길 대기를 넣음 (안 넣으면 추천보다 빠르게 보임)
   const wait = (p, i) => (i ? turnWait(parts[i - 1].l, p.l, (g.out.get(parts[i - 1].l.b) || []).filter((j) => L[j].b !== parts[i - 1].l.a).length) : 0);
@@ -251,7 +285,34 @@ export function route(g, a, b, opt = "recommend", rest = [false, false]) {
   const gaps = [[a, pts[0]], [pts[pts.length - 1], b]].filter(([p, q]) => dist(p, q) >= 1);
   // 구간마다 노드·제한속도로 어림한 시간 (carlive.js 가 지금 속도로 바꿔 셈)
   const legs = parts.map((p, i) => ({ a: p.l.a, b: p.l.b, rank: p.l.rank, ramp: !!p.l.ramp, spd: p.l.spd, name: p.l.name, m: p.m, sec: opt === "shortest" ? linkCost(p.l, p.m, "recommend") : p.sec, wait: wait(p, i), pts: p.pts }));
-  return { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll, parts: legs };
+  return { r: { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll, parts: legs } };
+}
+
+/** 길 r 의 앞뒤에 도로중심선 길(head: 출발 → 큰 도로망, tail: 큰 도로망 → 도착, 없으면 null)을 이어 붙임 */
+export function withEnds(r, head, tail) {
+  const out = { ...r, pts: r.pts.slice(), roads: r.roads.slice(), guides: r.guides.map((x) => ({ ...x })), parts: (r.parts || []).slice(), gaps: [] };
+  // 연결로처럼 다룸(ramp): 지금 속도를 찾지 않고 어림한 시간 그대로
+  const part = (l) => ({ a: null, b: null, rank: 7, ramp: true, spd: 30, name: "", m: l.m, sec: l.sec, wait: 0, pts: l.pts });
+  const gapAt = (end) => r.gaps.filter(([p, q]) => { const s = r.pts[0], e = r.pts[r.pts.length - 1], x = end ? p : q, y = end ? e : s; return x[0] === y[0] && x[1] === y[1]; });
+  const ends = [[head, 0], [tail, 1]];
+  for (const [l, end] of ends) {
+    const g = gapAt(end);
+    if (!l) { out.gaps.push(...g); continue; }
+    out.gaps.push(...(l.gaps || []));
+    out.m += l.m - Math.round(g.reduce((x, [p, q]) => x + dist(p, q), 0));
+    out.sec += l.sec;
+    const s = l.pts[0], e = l.pts[l.pts.length - 1];
+    if (end) {
+      out.pts.push(...l.pts); out.roads.push(...l.roads); out.parts.push(part(l));
+      const last = out.guides[out.guides.length - 1];
+      Object.assign(last, { dist: last.dist + l.m, lat: e[0], lng: e[1] });
+    } else {
+      out.pts.unshift(...l.pts); out.roads.unshift(...l.roads); out.parts.unshift(part(l));
+      Object.assign(out.guides[0], { lat: s[0], lng: s[1], name: "" });
+      out.guides[1].dist += l.m;
+    }
+  }
+  return out;
 }
 
 /** 이어지는 같은 이름 길을 묶은 구간 [{name, m, sec, pts}] (앱 DriveRoad 와 같은 꼴) */
@@ -329,7 +390,21 @@ export async function findDrive(a, b, opt = "recommend", base = "", rest = undef
   const r = g.links.length ? route(g, a, b, opt, rest) : null;
   if (r) return r;
   if (lost > before) throw new Error("도로망을 받지 못함");
-  return dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "car", base)) : null;
+  const plain = async () => (dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "car", base)) : null);
+  // 가까운 곳은 큰 도로망까지 나갔다 오는 것보다 마을길로 바로 가는 편이 빠를 수 있어 둘 다 보고 고름
+  const near = dist(a, b) <= NEAR_PLAIN_M ? await plain() : null;
+  const far = g.links.length ? await joined(routeFar(g, a, b, opt, rest), a, b, base) : null;
+  if (near && far) return near.sec <= far.sec ? near : far;
+  return near || far || (await plain());
+}
+const NEAR_PLAIN_M = 5000;
+/** 멀리 붙인 길의 양 끝을 도로중심선으로 이음. 실제로 이어진 길이 없으면(바다 건너) null */
+async function joined(r, a, b, base) {
+  if (!r) return null;
+  const s = r.pts[0], e = r.pts[r.pts.length - 1];
+  const leg = async (p, q) => (dist(p, q) <= SNAP_M ? null : plainDrive(await findRide(p, q, "car", base)) || false);
+  const [head, tail] = await Promise.all([leg(a, s), leg(e, b)]);
+  return head === false || tail === false ? null : withEnds(r, head, tail);
 }
 /** 도로중심선 길(walkroute.js) → 자동차 경로 꼴 */
 export function plainDrive(r) {

@@ -52,7 +52,7 @@ object RouteLive {
     fun approachText(a: Approach, short: Boolean = false): String {
         if (a.waiting) return a.departSec?.let { OriginWait.departText(it.toInt()) } ?: "출발 대기"
         if (a.stops <= 0) return "도착"
-        val min = Math.ceil(a.sec / 60.0).toInt()
+        val min = (a.sec / 60).toInt()   // 정류장 화면(ArrivalText)처럼 내림: 올리면 같은 버스가 1분 다르게 보임 (2026-12-25)
         val time = if (a.sec < 60) "곧 도착" else if (short) "${min}분" else "${min}분 후"
         return "${a.stops}정류장 전 · $time"
     }
@@ -129,6 +129,25 @@ object RouteLive {
         }
         return live.map(::part)
     }
+
+    /** 정류장 화면의 도착 예정: 고른 정류장에 [stops] 정류장 전 버스가 [sec] 초 뒤 */
+    data class Due(val stops: Int, val sec: Double)
+
+    /** [officialParts] 와 같은 조건의 첫 버스. 달리는 버스가 아니면 null */
+    fun officialDue(arrivals: List<BusArrival>, elapsedSec: Int, positionStops: List<Int>? = null): Due? {
+        if (elapsedSec > OFFICIAL_MAX_AGE_SEC) return null
+        val a = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) && !ArrivalText.implausible(it) }.minByOrNull { it.arrSeconds!! } ?: return null
+        val n = a.prevStops ?: return null
+        if (a.waiting || a.departing || n <= 0 || (positionStops != null && !useApiAtFocus(n, positionStops))) return null
+        return Due(n, (a.arrSeconds!! - elapsedSec).coerceAtLeast(0).toDouble())
+    }
+
+    /**
+     * 버스 위치로 어림한 [a](어떤 정류장까지)를 정류장 화면의 도착 예정에 맞춤: 같은 버스의 고른 정류장까지 어림이 [focus] 초인데 도착 예정은 [due] 초일 때.
+     * 고른 정류장 앞은 비례로, 뒤는 같은 차이로 옮김 (2026-12-25 전주 420: 고른 정류장은 59초인데 바로 앞 정류장이 2분이었음, 웹 routerows.js busEtas 와 같음)
+     */
+    fun fitDue(a: Approach, before: Boolean, focus: Double, due: Double): Approach =
+        if (focus <= 0) a else a.copy(sec = if (before) a.sec * due / focus else (a.sec + due - focus).coerceAtLeast(due))
 
     /** 이 정류장 반경 안은 정차 중으로 봄 */
     const val AT_STOP_M = 60.0

@@ -3,18 +3,12 @@
 // 모두 공공 자료만 (2026-12-22 부터 카카오 예비 없음).
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
-import { findRide, kindText } from "./walkroute.js";
-import { findDrive } from "./carroute.js";
-import { withLive, liveNote } from "./carlive.js";
 import { EXFLOW_COLORS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
-import { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwalk.js";
-import { findTransit, kstDaySec } from "./transitroute.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { rough, roughRange, sortPlaces, tripSpot, meters } from "./rough.js";
 import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
 import { parseStations } from "./stations.js";
 import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops, stopNamesNear } from "./busdata.js";
-import { refineWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { basisOf, rangeOf, walkSec, orderOf, bestTags, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
@@ -22,6 +16,17 @@ import { toKorean, similar, weak, TIP } from "./suggest.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
+
+// 길찾기 계산(약 100KB)은 처음 찾을 때 받음. 첫 화면이 뜬 뒤 한가할 때 app.js 가 미리 받아 두므로 보통은 기다리지 않음
+let R = null;
+export const routeEngine = async () => (R ||= await import("./routeengine.js"));
+const later = (name) => async (...a) => (await routeEngine())[name](...a);
+const findRide = later("findRide"), findDrive = later("findDrive"), withLive = later("withLive"), findTransit = later("findTransit"),
+  walkSteps = later("walkSteps"), coachRoads = later("coachRoads"), refineWaits = later("refineWaits"), freshenLive = later("freshenLive");
+// 찾은 길에만 쓰는 것: 길이 있으면 이미 받은 뒤 (아직이면 빈 글)
+const now = (name) => (...a) => (R ? R[name](...a) : "");
+const addWalks = now("addWalks"), kindText = now("kindText"), liveNote = now("liveNote"), rideLine = now("rideLine"), walkHint = now("walkHint"),
+  waitText = now("waitText"), timeNote = now("timeNote"), longWait = now("longWait"), kstDaySec = now("kstDaySec");
 
 export const MY_PLACE = "내 위치";
 /** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */

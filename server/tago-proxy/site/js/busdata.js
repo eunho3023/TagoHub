@@ -1,7 +1,7 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
 import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay } from "./core.js";
-import { edgesOf } from "./routerows.js";
+import { edgesOf, fitOffset, FIT_DAYS } from "./routerows.js";
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
 
@@ -1238,13 +1238,31 @@ export function plannedTimes(sum, offset, day, downOffset = null) {
  * 실시간 버스가 없는 노선 줄의 "다음 시간표 시각": plannedFor 결과로 이 정류장 시각 중 지금(nowMin) 뒤 첫 것 → {at: 분, wait: 분}.
  * 공식 배차시간표(deps)가 있거나 배차 간격으로 세 번 넘게 계산될 때만 (첫차·막차만 알면 null: 아침에 "막차 22:25"를 다음 차처럼 보이게 하지 않게).
  * 오늘 남은 것이 없으면 null (2026-11-26 전주 풍남중 74번: 아침 7시에 "막차 22:25 · 15시간 후"로 나왔음)
+ * passedMin: 방금 이 정류장을 지나간 실시간 버스의 시각(분). 그 버스의 시간표 시각이 조금 뒤로 남아 있으면 건너뜀
  */
-export function nextPlanned(plan, day, nowMin) {
+export function nextPlanned(plan, day, nowMin, passedMin = null) {
   if (!plan || !plan.sum) return null;
-  const ts = plannedTimes(plan.sum, plan.offset, day, plan.downOffset);
+  const ts = plannedTimes(plan.sum, offsetOn(plan, day), day, plan.downOffset);
   if (!plan.sum.deps && ts.length < 3) return null;
-  const at = ts.find((t) => t >= nowMin);
+  let i = ts.findIndex((t) => t >= nowMin);
+  if (i >= 0 && passedMin != null && nowMin >= passedMin) {
+    const gap = i + 1 < ts.length ? ts[i + 1] - ts[i] : 60;
+    if (ts[i] - passedMin <= Math.min(10, gap / 2)) i++;
+  }
+  const at = ts[i];
   return at == null ? null : { at, wait: at - nowMin };
+}
+/** 기점에서 이 정류장까지 걸리는 분: 그 요일의 실제 통과 기록에 맞춘 값이 있으면 그것 (plannedFor 의 fit) */
+export const offsetOn = (plan, day) => (plan.fit && plan.fit[day >= 6 ? day : 1]) ?? plan.offset;
+/** 이 정류장을 지나는 노선의 최근 통과 기록 [분…]: 같은 정류장의 노선을 모아 한 번만 묻고 1시간 기억 */
+async function stopPasses(stop, routeId) {
+  const all = (await stopRoutes(stop).catch(() => [])).map((s) => s.id).filter((id) => TIME_AREAS[String(id).slice(0, 3)]);
+  const ids = [...new Set([...all, routeId])].sort().slice(0, 60);
+  if (!ids.includes(routeId)) return null;
+  const nodes = [...new Set([stop.id, currentId(stop.id)])].sort();
+  const qs = [...nodes.map((n) => "node=" + encodeURIComponent(n)), ...ids.map((r) => "route=" + encodeURIComponent(r)), "days=" + FIT_DAYS].join("&");
+  const r = await remembered("passes|" + qs, 3600000, () => getJson("w/log/stop?" + qs));
+  return (r && r.routes && r.routes[routeId]) || null;
 }
 /** k 번째 정류장 → 다음 정류장의 실제 운행 기록 평균(초). 없으면 null */
 function segMeasured(stops, k) {
@@ -1350,7 +1368,7 @@ export async function officialTimes(s) {
   if (!TIME_AREAS[String(id).slice(0, 3)] && !Edits.busTimeFix(id)) return null;
   const stop = await stopAt(s.stopIds[0], s.points[0][0], s.points[0][1]);
   const p = stop && await plannedFor(stop, { id, no });
-  return p && p.sum && p.sum.deps && !p.alightOnly ? plannedTimes(p.sum, p.offset, scheduleDay(), p.downOffset) : null;
+  return p && p.sum && p.sum.deps && !p.alightOnly ? plannedTimes(p.sum, offsetOn(p, scheduleDay()), scheduleDay(), p.downOffset) : null;
 }
 /** 오늘(한국 시각 요일) 시간표 칸: 토 → sat, 일·공휴일 → holi, 나머지 weekday. 빈 칸은 평일 것으로 (exact 면 빈 채로) */
 export function todayDeps(deps, dow = scheduleDay() % 7) {
@@ -1490,7 +1508,13 @@ export async function plannedFor(stop, rt) {
     const turn = endName ? r.stops.findIndex((s, k) => k > 0 && sameName(normName(s.name), endName)) : -1;
     if (turn > 0) downOffset = offsetMinutes(r.stops, ids, turn, rt.id);
   }
-  return { sum, offset, baseOffset: offset, downOffset };
+  // 공식 출발 시각이 있으면 실제 통과 기록으로 걸리는 시간을 맞춤 (3초 안에 못 받으면 어림 그대로)
+  let fit = null;
+  if (sum.deps && downOffset == null) {
+    const passes = await Promise.race([stopPasses(stop, rt.id).catch(() => null), new Promise((ok) => setTimeout(() => ok(null), 3000))]);
+    if (passes) fit = Object.fromEntries([1, 6, 7].map((d) => [d, fitOffset(offset, (k) => plannedTimes(sum, 0, k), passes, d)]));
+  }
+  return { sum, offset, baseOffset: offset, downOffset, fit };
 }
 
 /** 정류장 방면: 이 정류장을 지나는 노선에서 바로 다음 정류장 이름 (노선 몇 개를 보고 가장 많이 나온 것). 모르면 null */

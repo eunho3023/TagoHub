@@ -160,4 +160,24 @@ class CarRouterTest {
         assertEquals("마을길", CarRouter.route(g, a, b)!!.roads[0].name)
         assertEquals("고속도로", CarRouter.route(g, a, b, restA = true, restB = true)!!.roads[0].name)
     }
+
+    /** 웹 carroute.test.js 와 같은 시험: 길에서 400m 넘게 떨어졌거나 가까운 길이 큰길과 끊겨 있어도 찾음 (2026-12-25 광주~강진) */
+    @Test fun 멀리_떨어지거나_끊긴_길_옆이어도_이어진_길로() {
+        val nn = HashMap<Long, LatLng>(); val ll = ArrayList<L>()
+        for (i in 0..301) nn[100L + i] = LatLng(36.5 + i * 0.0003, 127.3)
+        for (i in 0 until 301) { ll += L(100L + i, 101L + i, "큰길", 60, 3); ll += L(101L + i, 100L + i, "큰길", 60, 3) }
+        nn[1L] = LatLng(36.501, 127.3101); nn[2L] = LatLng(36.502, 127.3101)
+        ll += L(1, 2, "단지길", 30); ll += L(2, 1, "단지길", 30)
+        val g = CarRouter.buildGraph(listOf(CarRouter.decodeTile(encode(nn, ll))))
+        val a = LatLng(36.5015, 127.31); val b = LatLng(36.58, 127.306)
+        assertNull(CarRouter.route(g, a, b))
+        val r = CarRouter.routeFar(g, a, b)!!
+        assertEquals(listOf("큰길"), r.roads.map { it.name })
+        assertEquals(listOf("큰길"), CarRouter.routeFar(g, b, a)!!.roads.map { it.name })
+        val head = CarRouter.plainDrive(com.eunho.tagohub.data.WalkRouter.Ride(listOf(a, r.points.first()), 1000, 120))
+        val w = CarRouter.withEnds(r, a, b, head, null)
+        assertEquals(r.durationSeconds + head.durationSeconds, w.durationSeconds)
+        assertEquals(a, w.points.first()); assertEquals(a.lat, w.guides.first().lat, 1e-9)
+        assertEquals(r.parts.size + 1, w.parts.size)
+    }
 }

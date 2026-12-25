@@ -38,6 +38,9 @@ object Fmt {
 }
 
 object Geo {
+    /** 우리나라 둘레 안인지 (웹 site/js/geo.js inKorea 와 같음). 밖이면 지도를 내 위치로 옮기지 않음 */
+    fun inKorea(lat: Double, lng: Double): Boolean = lat in 31.0..39.5 && lng in 123.5..132.5
+
     fun meters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val r = 6_371_000.0
         val dLat = Math.toRadians(lat2 - lat1)

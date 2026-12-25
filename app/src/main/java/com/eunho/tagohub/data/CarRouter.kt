@@ -34,6 +34,11 @@ object CarRouter {
     const val MAX_M = 700_000.0
     private const val SNAP_M = 400.0
     private const val TWIN_M = 25.0
+    /** 400m 안에 길이 없거나 큰길과 끊긴 길뿐이면 이만큼까지 붙임 (그 사이는 도로중심선으로 이음, 웹 SNAP_FAR_M) */
+    private const val SNAP_FAR_M = 3000.0
+    /** 이보다 적은 링크만 이어진 곳은 끊긴 길 조각으로 봄 (새 산업단지 안 길 등) */
+    private const val ISLAND = 300
+    private const val NEAR_PLAIN_M = 5000.0
     private const val NEAR_M = 15_000.0
     private const val MID_M = 80_000.0
     private val FACTOR = doubleArrayOf(0.5, 0.88, 0.78, 0.72, 0.55, 0.68, 0.68, 0.5)
@@ -172,13 +177,13 @@ object CarRouter {
 
     private class Snap(val li: Int, val d: Double, val off: Double, val at: LatLng)
 
-    private fun snap(g: Graph, p: LatLng, highway: Boolean = false): List<Snap> {
+    private fun snap(g: Graph, p: LatLng, highway: Boolean = false, reach: Double = SNAP_M, skip: Set<Int> = emptySet()): List<Snap> {
         val c = ArrayList<Snap>()
         g.links.forEachIndexed { li, l ->
             // highway: 고속도로에만 (휴게소 정류장)
-            if ((l.rank <= 2) != highway || l.ramp) return@forEachIndexed
+            if ((l.rank <= 2) != highway || l.ramp || li in skip) return@forEachIndexed
             // 멀리 있는 링크는 바로 넘김 (도로망 전체를 훑으므로)
-            val far = SNAP_M + l.len
+            val far = reach + l.len
             if (dist(l.lat(0), l.lng(0), p.lat, p.lng) > far) return@forEachIndexed
             var best: Snap? = null; var off = 0.0
             for (i in 0 until l.count - 1) {
@@ -186,9 +191,9 @@ object CarRouter {
                 if (best == null || r.d < best.d) best = Snap(li, r.d, off + dist(s, r.at), r.at)
                 off += dist(s, e)
             }
-            if (best != null && best.d <= SNAP_M) c += best
+            if (best != null && best.d <= reach) c += best
         }
-        if (c.isEmpty()) return if (highway) snap(g, p) else c
+        if (c.isEmpty()) return if (highway) snap(g, p, false, reach, skip) else c
         val m = c.minOf { it.d }
         return c.filter { it.d <= m + TWIN_M }
     }
@@ -238,8 +243,65 @@ object CarRouter {
      * a → b 가장 빠른 길 (링크 단위 A*: 들어온 링크에 따라 회전 제한이 다름). 못 찾으면 null.
      * [heading] 달리는 중인 방향(도): 주면 반대 방향으로 출발하는 링크는 1분 더 침 (재탐색 때 유턴 안내를 줄임)
      */
-    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false): DriveRoute? {
-        val sa = snap(g, a, restA); val sb = snap(g, b, restB)
+    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false): DriveRoute? =
+        search(g, a, b, option, heading, snap(g, a, restA), snap(g, b, restB))
+
+    /** 이 링크들로 올 수 있는 링크 (거꾸로 따라감, ISLAND 개를 넘으면 멈춤) */
+    private fun backFrom(g: Graph, from: List<Int>): Set<Int> {
+        val into = HashMap<Long, MutableList<Int>>()
+        g.links.forEachIndexed { i, l -> into.getOrPut(l.b) { ArrayList(2) } += i }
+        val seen = HashSet(from); val q = ArrayDeque(from)
+        while (q.isNotEmpty() && seen.size < ISLAND) for (j in into[g.links[q.removeLast()].a].orEmpty()) if (seen.add(j)) q += j
+        return seen
+    }
+
+    /**
+     * [route] 로 못 찾았을 때: 길에서 400m 넘게 떨어졌거나(새 고속도로 옆 들판) 가장 가까운 길이 큰길과 끊겨 있으면(새 산업단지),
+     * 3km 안에서 이어진 길에 붙여 다시 찾음. 예전엔 고속도로가 있어도 일반도로 어림 길만 나왔음 (2026-12-25 광주~강진, 웹 routeFar 와 같음)
+     */
+    fun routeFar(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false): DriveRoute? {
+        val skipA = HashSet<Int>(); val skipB = HashSet<Int>()
+        repeat(8) {
+            val sa = snap(g, a, restA, SNAP_FAR_M, skipA); val sb = snap(g, b, restB, SNAP_FAR_M, skipB)
+            if (sa.isEmpty() || sb.isEmpty()) return null
+            val seen = ArrayList<Int>()
+            search(g, a, b, option, heading, sa, sb, seen)?.let { return it }
+            if (seen.size < ISLAND) { skipA += seen; skipA += sa.map { it.li } }
+            else {
+                val back = backFrom(g, sb.map { it.li })
+                if (back.size >= ISLAND) return null
+                skipB += back
+            }
+        }
+        return null
+    }
+
+    /** 길 [r] 의 앞뒤에 도로중심선 길([head]: 출발 → 큰 도로망, [tail]: 큰 도로망 → 도착, 없으면 null)을 이어 붙임 (웹 withEnds 와 같음) */
+    fun withEnds(r: DriveRoute, a: LatLng, b: LatLng, head: DriveRoute?, tail: DriveRoute?): DriveRoute {
+        // 연결로처럼 다룸(ramp): 지금 속도를 찾지 않고 어림한 시간 그대로
+        fun part(l: DriveRoute) = DrivePart(0L, 0L, 7, true, 30, "", l.distanceMeters.toDouble(), l.durationSeconds.toDouble(), 0.0, l.points)
+        var x = r
+        if (head != null) {
+            val p = head.points.first()
+            x = x.copy(
+                distanceMeters = x.distanceMeters + head.distanceMeters - dist(a, r.points.first()).roundToInt(), durationSeconds = x.durationSeconds + head.durationSeconds,
+                points = head.points + x.points, roads = head.roads + x.roads, parts = listOf(part(head)) + x.parts,
+                guides = x.guides.mapIndexed { i, gd -> when (i) { 0 -> gd.copy(name = "", lat = p.lat, lng = p.lng); 1 -> gd.copy(distanceFromPrev = gd.distanceFromPrev + head.distanceMeters); else -> gd } },
+            )
+        }
+        if (tail != null) {
+            val p = tail.points.last()
+            x = x.copy(
+                distanceMeters = x.distanceMeters + tail.distanceMeters - dist(r.points.last(), b).roundToInt(), durationSeconds = x.durationSeconds + tail.durationSeconds,
+                points = x.points + tail.points, roads = x.roads + tail.roads, parts = x.parts + part(tail),
+                guides = x.guides.mapIndexed { i, gd -> if (i == x.guides.lastIndex) gd.copy(distanceFromPrev = gd.distanceFromPrev + tail.distanceMeters, lat = p.lat, lng = p.lng) else gd },
+            )
+        }
+        return x
+    }
+
+    /** 붙인 자리 [sa] → [sb] 찾기. 못 찾으면 null 이고 가 본 링크를 [seen] 에 담음 */
+    private fun search(g: Graph, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, sa: List<Snap>, sb: List<Snap>, seen: MutableList<Int>? = null): DriveRoute? {
         if (sa.isEmpty() || sb.isEmpty()) return null
         val shortest = option == DriveOption.Shortest
         val noToll = option == DriveOption.NoToll
@@ -297,7 +359,7 @@ object CarRouter {
                 if (nc < gs[j]) { gs[j] = nc; prev[j] = u; heap += Item(nc + h(j), j) }
             }
         }
-        if (!done[goal]) return null
+        if (!done[goal]) { if (seen != null) for (i in 0 until n) if (done[i]) seen += i; return null }
         // (링크, 시작 m, 끝 m)
         val chain = ArrayList<Triple<Int, Double, Double>>()
         val s0: Snap; val e0: Snap
@@ -455,8 +517,28 @@ object CarRouter {
     suspend fun coach(a: LatLng, b: LatLng, restA: Boolean, restB: Boolean): DriveRoute? {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         if (dist(a, b) > MAX_M) return null
-        return withGraph(base, a, b) { route(it, a, b, restA = restA, restB = restB) }
-            ?: if (dist(a, b) <= PLAIN_MAX_M) WalkRouter.find(a, b, WalkRouter.Mode.Car)?.let(::plainDrive) else null
+        return leg(base, a, b, DriveOption.Recommend, null, restA, restB)
+    }
+
+    private suspend fun plain(a: LatLng, b: LatLng) = if (dist(a, b) <= PLAIN_MAX_M) WalkRouter.find(a, b, WalkRouter.Mode.Car)?.let(::plainDrive) else null
+
+    /** 멀리 붙인 길의 양 끝을 도로중심선으로 이음. 실제로 이어진 길이 없으면(바다 건너) null */
+    private suspend fun joined(r: DriveRoute?, a: LatLng, b: LatLng): DriveRoute? {
+        if (r == null) return null
+        val s = r.points.first(); val e = r.points.last()
+        val head = if (dist(a, s) <= SNAP_M) null else plain(a, s) ?: return null
+        val tail = if (dist(e, b) <= SNAP_M) null else plain(e, b) ?: return null
+        return withEnds(r, a, b, head, tail)
+    }
+
+    /** 한 구간 찾기 (웹 findDrive 와 같은 차례): 도로망 → 없으면 3km 안 이어진 길에 붙이거나 도로중심선 길 */
+    private suspend fun leg(base: String, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean = false, restB: Boolean = false): DriveRoute? {
+        withGraph(base, a, b) { route(it, a, b, option, heading, restA, restB) }?.let { return it }
+        // 가까운 곳은 큰 도로망까지 나갔다 오는 것보다 마을길로 바로 가는 편이 빠를 수 있어 둘 다 보고 고름
+        val near = if (dist(a, b) <= NEAR_PLAIN_M) plain(a, b) else null
+        val far = joined(withGraph(base, a, b) { routeFar(it, a, b, option, heading, restA, restB) }, a, b)
+        if (near != null && far != null) return if (near.durationSeconds <= far.durationSeconds) near else far
+        return near ?: far ?: plain(a, b)
     }
 
     /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null */
@@ -465,9 +547,7 @@ object CarRouter {
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         val legs = stops.zipWithNext().mapIndexed { i, (p, q) ->
             if (dist(p, q) > MAX_M) return null
-            withGraph(base, p, q) { route(it, p, q, option, if (i == 0) heading else null) }
-                ?: (if (dist(p, q) <= PLAIN_MAX_M) WalkRouter.find(p, q, WalkRouter.Mode.Car)?.let(::plainDrive) else null)
-                ?: return null
+            leg(base, p, q, option, if (i == 0) heading else null) ?: return null
         }
         if (legs.size == 1) return legs[0]
         // 경유지: 구간을 이어 붙이고, 가운데 구간의 출발 안내는 빼고 도착 안내는 경유지로
