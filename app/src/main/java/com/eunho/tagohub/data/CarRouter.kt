@@ -187,6 +187,8 @@ object CarRouter {
 
     /** 이름이 휴게소·졸음쉼터인 곳의 자리 ([noteName]): 길 안내 중 다시 찾을 때는 자리만 넘어와서 기억해 둠 */
     private val restAreas = java.util.Collections.synchronizedSet(HashSet<LatLng>())
+    /** 이름은 달라도 휴게소·졸음쉼터 자리인 곳 ([Roadside]) */
+    fun noteRest(p: LatLng) { restAreas += p }
     fun noteName(name: String, p: LatLng) { if ("휴게소" in name || "졸음쉼터" in name) restAreas += p }
 
     /** 고속도로에서만 닿는 곳인지: 본선·연결로 바로 위, 고속도로 옆 휴게소·졸음쉼터, 아니면 null (웹 highwayOnly 와 같음).

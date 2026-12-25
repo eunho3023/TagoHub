@@ -3,6 +3,7 @@
 import { getText, getJson, esc, cachedText, tryLater } from "./core.js";
 import { act } from "./ui.js";
 import { gasPrices } from "./road.js";
+import { placesIn, roadsideStop } from "./amenity.js";
 
 // ── CCTV ──
 export const CCTV_ZOOM = 12;
@@ -103,6 +104,13 @@ export function restAll() {
     lat: parseFloat(r.yValue), lng: parseFloat(r.xValue),
   })).filter((r) => r.name && r.lat > 32 && r.lng > 124)).catch(() => { restP = null; return []; });
   return restP;
+}
+/** 고른 곳이 고속도로 휴게소·졸음쉼터 자리면 그곳, 아니면 null (자료를 3초 안에 못 받아도 null: 길찾기를 붙잡지 않게) */
+export async function roadsideAt(p) {
+  const d = 0.005, b = { s: p.lat - d, n: p.lat + d, w: p.lng - d, e: p.lng + d };
+  const all = Promise.all([restAll(), placesIn("drowsy", b).catch(() => [])]);
+  const list = await Promise.race([all, new Promise((r) => setTimeout(r, 3000))]);
+  return list ? roadsideStop(list.flat(), p) : null;
 }
 export function restDots(list, b) {
   if (!b) return [];

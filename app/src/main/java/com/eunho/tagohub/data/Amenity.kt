@@ -142,7 +142,7 @@ object Amenity {
     }
 
     /** 화면 범위의 한 종류 곳 (있는 칸만 받고, 받은 칸은 기억) */
-    private suspend fun places(layer: String, s: Double, w: Double, n: Double, e: Double): List<Place> = coroutineScope {
+    internal suspend fun places(layer: String, s: Double, w: Double, n: Double, e: Double): List<Place> = coroutineScope {
         val kind = KINDS[layer]?.key ?: return@coroutineScope emptyList()
         val have = lock.withLock {
             indexes[kind] ?: get("amenity/$kind/index.json")?.let { body ->
