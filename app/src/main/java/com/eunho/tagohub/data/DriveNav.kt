@@ -197,7 +197,7 @@ enum class TurnKind {
             return when {
                 "유턴" in t || "U턴" in t || "u턴" in t -> UTurn
                 "고속도로 입구" in t -> HighwayEnter
-                "고속도로 출구" in t -> HighwayExit
+                "고속도로 출구" in t || "갈아타기" in t -> HighwayExit
                 "톨게이트" in t -> Toll
                 "좌회전" in t -> Left
                 "우회전" in t -> Right

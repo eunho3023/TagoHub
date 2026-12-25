@@ -372,6 +372,20 @@ export function turnText(t, fromHighway, toHighway) {
   return null;
 }
 
+/**
+ * parts[i] 로 들어설 때 고속도로를 타는지·나가는지·갈아타는지 → {text: "고속도로 입구"|"고속도로 출구"|"갈아타기"|"", name: 연결로 끝에 나오는 길 이름}.
+ * 연결로는 끝까지 내다봄. 예전엔 분기점에서도, 연결로 갈림길마다도 "고속도로 출구"라고 했음 (2026-12-25)
+ */
+export function roadChange(parts, i) {
+  let j = i, k = i - 1;
+  while (j < parts.length - 1 && parts[j].l.ramp) j++;
+  while (k > 0 && parts[k].l.ramp) k--;
+  const to = parts[j].l, from = parts[k].l, name = parts[i].l.ramp && to.name ? to.name : parts[i].l.name || (parts[i].l.ramp ? to.name : "");
+  if (parts[i - 1].l.ramp) return { text: "", name };               // 연결로 안의 갈림길·합류: 도는 방향만
+  const a = from.rank <= 2, b = to.rank <= 2;
+  return { text: !a && b ? "고속도로 입구" : a && !b ? "고속도로 출구" : a && parts[i].l.ramp && to.name && to.name !== from.name ? "갈아타기" : "", name };
+}
+
 /** 회전 안내 [{type, guidance, name, dist(앞 안내부터 m), lat, lng}] — 처음은 출발(100), 끝은 도착(101) */
 function guidesOf(parts, g) {
   const out = [{ type: 100, guidance: "출발", name: parts[0]?.l.name || "", dist: 0, lat: parts[0].pts[0][0], lng: parts[0].pts[0][1] }];
@@ -382,13 +396,15 @@ function guidesOf(parts, g) {
     if (i === 0) continue;
     const q = parts[i - 1], l = q.l, m = p.l;
     const choices = (g.out.get(l.b) || []).filter((j) => g.links[j].b !== l.a).length;
-    const hw = (x) => x.rank <= 2 && !x.ramp;
     const t = turnAngle(q.pts[q.pts.length - 2] || q.pts[0], q.pts[q.pts.length - 1], p.pts[0], p.pts[1] || p.pts[0]);
+    const way = roadChange(parts, i), turn = turnText(t, false, false);
     // 갈림길, 고속도로 드나듦, 유턴, 또는 갈림길이 아니어도 이름이 바뀌며 크게 꺾는 곳
-    const text = choices >= 2 || hw(l) !== hw(m) || Math.abs(t) > 150 || (l.name !== m.name && Math.abs(t) >= 60) ? turnText(t, hw(l) || (l.ramp && l.rank <= 2), hw(m)) : null;
+    const ask = choices >= 2 || Math.abs(t) > 150 || (l.name !== m.name && Math.abs(t) >= 60);
+    // 일반도로에서 꺾어 들어가는 입구는 도는 방향이 먼저 ("경부고속도로 방면으로 우회전")
+    const text = way.text === "고속도로 입구" ? turn || way.text : way.text || (ask ? turn : null);
     if (text) {
       const pt = p.pts[0];
-      out.push({ type: /좌/.test(text) ? 1 : /우/.test(text) ? 2 : /유턴/.test(text) ? 6 : 0, guidance: (m.name ? m.name + " 방면으로 " : "") + text, name: m.name, dist: Math.round(acc), lat: pt[0], lng: pt[1] });
+      out.push({ type: /좌/.test(text) ? 1 : /우/.test(text) ? 2 : /유턴/.test(text) ? 6 : 0, guidance: (way.name ? way.name + " 방면으로 " : "") + text, name: way.name, dist: Math.round(acc), lat: pt[0], lng: pt[1] });
       acc = 0;
     }
     acc += p.m;
