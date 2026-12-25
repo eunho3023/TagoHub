@@ -19,8 +19,6 @@ UTIC_API_KEY=UTIC_개방데이터_인증키
 ITS_API_KEY=ITS_오픈API_CCTV_인증키
 # 한국도로공사 고속도로 공공데이터 (data.ex.co.kr)
 EX_API_KEY=한국도로공사_인증키
-# 기상청 CCTV 기반 도로날씨 (공공데이터포털 RoadWthrInfoService 활용신청 필요)
-KMA_ROAD_KEY=기상청_도로날씨_인증키
 # 서울 열린데이터광장 실시간 지하철
 SEOUL_SUBWAY_KEY=서울_실시간지하철_인증키
 # 서울 교통빅데이터 플랫폼(T Data) 실시간 교차로 신호 인증키 (v2xSignalPhaseTimingFusionCurrentInfo). 없으면 서울 실시간 신호는 지도에 안 나옴

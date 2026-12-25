@@ -306,6 +306,8 @@ test("즐겨찾기 연동: 본인 문서만, 정한 칸만, 그사이 바뀌었�
   const a = await joined(env, fb);
   assert.equal((await web(env, fb, "sync"))[0], 401);
   assert.deepEqual((await web(env, fb, "sync", {}, a)).slice(0, 2), [200, { fields: {}, at: 0, rev: null }]);
+  assert.equal((await web(env, fb, "sync", { user: "someone_else" }, a))[0], 403);   // 다른 탭에서 다른 아이디로 바뀜
+  assert.equal((await web(env, fb, "sync", { user: (await web(env, fb, "session", {}, a))[1].username }, a))[0], 200);
   assert.equal((await web(env, fb, "sync", { fields: { ui__theme_mode: "Dark" } }, a))[0], 400);
   assert.equal((await web(env, fb, "sync", { fields: { bus__saved_home: "집|37.5|127" }, rev: null }, a))[0], 200);
   assert.equal((await web(env, fb, "sync", { fields: { bus__saved_home: "x|1|1" }, rev: null }, a))[0], 409);

@@ -202,14 +202,14 @@ object ExMapLayers {
     suspend fun flowIn(box: DoubleArray, repo: ExRepository = ExRepository()): List<ItsRoadFeature> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val rows = synchronized(cache) { flowRows?.takeIf { now - it.first < cacheMs(FLOW) }?.second }
-            ?: repo.all("/openapi/odtraffic/trafficAmountByRealtime").also { synchronized(cache) { flowRows = now to it } }
+            ?: FlowAge.dropBehind(repo.all("/openapi/odtraffic/trafficAmountByRealtime")).also { synchronized(cache) { flowRows = now to it } }
         val coords = vdsCoords()
         val dLat = (box[2] - box[0]) * 0.3
         val dLng = (box[3] - box[1]) * 0.3
         val near = coords.filterValues { (la, ln) -> la in (box[0] - dLat)..(box[2] + dLat) && ln in (box[1] - dLng)..(box[3] + dLng) }
         val narrow = box[2] - box[0] <= FLOW_ROUTE_MAX_SPAN && box[3] - box[1] <= FLOW_ROUTE_MAX_SPAN
         // 측정 시각 (가장 새것): 도로공사가 멈추면 지도에서 빼게 (FlowAge)
-        val at = rows.maxOfOrNull { FlowAge.time(it["stdDate"].orEmpty() + it["stdHour"].orEmpty()) ?: 0L }?.takeIf { it > 0 } ?: synchronized(cache) { flowRows?.first } ?: now
+        val at = rows.maxOfOrNull { FlowAge.rowTime(it) ?: 0L }?.takeIf { it > 0 } ?: synchronized(cache) { flowRows?.first } ?: now
         flowFeatures(rows.filter { it["vdsId"] in near }, near, roadRoute.takeIf { narrow }).map { it.copy(at = at) }
     }
 
@@ -222,7 +222,12 @@ object ExMapLayers {
             TOLL -> toll(placeRows(TOLL) ?: repo.all("/openapi/locationinfo/locationinfoUnit"))
             IC -> ic(placeRows(IC) ?: repo.all("/openapi/locationinfo/locationinfoIc"))
             VMS -> vms(repo.all("/openapi/vms/vmsMessageSrch"))
-            CONGEST -> congest(freshCongest(repo.all("/openapi/odtraffic/trafficAmountByCongest")), vdsCoords())
+            CONGEST -> repo.all("/openapi/odtraffic/trafficAmountByCongest").let { all ->
+                val fresh = freshCongest(all)
+                // 줄은 왔는데 모두 옛것이면 "막히는 곳 없음"이 아니라 늦는 것 (지도 위 안내)
+                congestLate = all.isNotEmpty() && fresh.isEmpty()
+                congest(fresh, vdsCoords())
+            }
             BURST -> burst(repo.all("/openapi/burstInfo/realTimeSms"))
             FLOW -> flowFeatures(repo.all("/openapi/odtraffic/trafficAmountByRealtime"), vdsCoords())
             SAFE -> safe(repo.all("/openapi/safeDriving/safeDrivingSupport"))
@@ -255,9 +260,12 @@ object ExMapLayers {
             k.toString() to (la to lo)
         }.toMap()
 
-    /** 측정한 지 오래된 정체는 뺌 (도로공사 자료가 멈추면 몇 시간 전 정체가 지금 것처럼 남음, 2026-12-24. 웹 road.js freshJams 와 같음) */
+    /** 도로공사 정체 자료가 모두 옛것인지 (지도 위 "늦어지고 있어요" 안내) */
+    @Volatile var congestLate = false
+
+    /** 측정한 지 오래됐거나 측정 시각을 모르는 정체는 뺌 (도로공사 자료가 멈추면 몇 시간 전 정체가 지금 것처럼 남음, 2026-12-24. 웹 road.js freshJams 와 같음) */
     fun freshCongest(rows: List<Map<String, String>>, now: Long = System.currentTimeMillis()): List<Map<String, String>> =
-        rows.filter { r -> FlowAge.time(r["stdDate"].orEmpty() + r["stdHour"].orEmpty())?.let { !FlowAge.isOld(it, now) } ?: true }
+        rows.filter { r -> FlowAge.rowTime(r)?.let { !FlowAge.isOld(it, now) } ?: false }
 
     /**
      * 실시간 정체 구간: API 는 정체(등급 3)인 구간만 주고 좌표가 없어서 VDS ID 로 위치를 찾음. 위치를 모르는 VDS 는 건너뜀.
@@ -279,6 +287,7 @@ object ExMapLayers {
                 ).joinToString("\n"),
                 lat = pos.first,
                 lng = pos.second,
+                at = FlowAge.rowTime(r),
             )
         }
 

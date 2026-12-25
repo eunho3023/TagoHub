@@ -2,7 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
-import { RELAY_ONLY, cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { RELAY_ONLY, cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hideKeys, safeError, HOST_KEYS, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, handleEdges, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -44,7 +44,7 @@ export async function runCron(env, now = Date.now(), { fetcher = fetch } = {}) {
   if (env.DB && Math.floor(now / 60000) % 10 === 0) await cleanHits(env.DB, now);
   if (await healthDue(env, now).catch(() => false)) return { health: await healthAll(env, fetcher === fetch ? null : fetcher).catch(() => null) != null };
   // 뉴스 공지 후보 → 관리자 텔레그램 알림 (src/newsalert.js, 30분에 한 번, 그 번엔 이것만: 바깥 요청 15번 남짓)
-  if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: String(e && e.message || e).slice(0, 80) })) };
+  if (await newsDue(env, now).catch(() => false)) return { news: await newsCron(env, fetcher, now).catch((e) => ({ error: safeError(e) })) };
   // 버스 위치 모으기·노선 모양 만들기도 중계를 거침: 바로 물어서 실패가 성공보다 많았음 (2026-11-23 bad 250, hits 240)
   await pollCron(env, viaRelay).catch(() => null);
   await shapeCron(env, viaRelay).catch(() => null);
@@ -431,9 +431,10 @@ async function relay(request, url, env, ctx) {
   }
   let target, headers;
   try {
-    target = `${RELAY_ONLY[t.host] || `${t.scheme}://${t.host}`}${fillKeys(t.path, env, false)}${fillKeys(url.search, env, true)}`;
+    const keys = HOST_KEYS[t.host] || [];
+    target = `${RELAY_ONLY[t.host] || `${t.scheme}://${t.host}`}${fillKeys(t.path, env, false, keys)}${fillKeys(url.search, env, true, keys)}`;
     headers = { Accept: request.headers.get("Accept") || "*/*", "User-Agent": "TagoHub" };
-    if (auth) headers.Authorization = fillKeys(auth, env, false);
+    if (auth) headers.Authorization = fillKeys(auth, env, false, keys);
     for (const h of ["Content-Type", "KA"]) { const v = request.headers.get(h); if (v) headers[h] = v; }
   } catch (e) {
     return new Response("server key missing: " + e.message.replace("missing ", ""), { status: 500 });
@@ -459,6 +460,9 @@ async function relay(request, url, env, ctx) {
   // 기관이 안 됨(중계가 꺼져 바로 묻다 막힘·한도 초과 등): 지난 자료가 있으면 그것
   const last = await getLast(cache, key.url, ttlFor(t.path));
   if (last) return last;
+  // 기관의 오류 화면이 요청 주소(키가 든)를 되돌려 적었으면 그 글은 내보내지 않음
+  const plain = new TextDecoder("latin1").decode(body);
+  if (hideKeys(plain, env, HOST_KEYS[t.host]) !== plain) return new Response("upstream error", { status: upstream.status === 200 ? 502 : upstream.status, headers: { ...out, "Content-Type": "text/plain" } });
   return new Response(body, { status: upstream.status, headers: out });
 }
 
@@ -643,7 +647,7 @@ async function cctvFresh(request, url, env, ctx) {
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
-    return new Response(JSON.stringify({ url: null, message: String(e.message || e).slice(0, 80) }), { status: 502, headers });
+    return new Response(JSON.stringify({ url: null, message: safeError(e) }), { status: 502, headers });
   }
 }
 
@@ -709,7 +713,7 @@ async function uticRiskWeb(env, ctx) {
     return out;
   } catch (e) {
     // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
-    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+    return new Response(JSON.stringify({ at: null, items: [], message: safeError(e) }), { status: 502, headers });
   }
 }
 
@@ -744,7 +748,7 @@ async function sigPlanWeb(url, env, ctx) {
     return out;
   } catch (e) {
     // 키가 주소 안에 있어 오류 글에 주소는 쓰지 않음
-    return new Response(JSON.stringify({ message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+    return new Response(JSON.stringify({ message: safeError(e) }), { status: 502, headers });
   }
 }
 
@@ -775,7 +779,7 @@ async function hrfcoWeb(env, ctx, kind, merge) {
     ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
-    return new Response(JSON.stringify({ at: null, items: [], message: String(e.message || e).replace(/https?:\/\/\S+/g, "").slice(0, 80) }), { status: 502, headers });
+    return new Response(JSON.stringify({ at: null, items: [], message: safeError(e) }), { status: 502, headers });
   }
 }
 

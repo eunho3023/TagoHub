@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-URL = "http://apis.data.go.kr/6450000/trafficlights/gettrafficlights"
+URL = "https://apis.data.go.kr/6450000/trafficlights/gettrafficlights"
 PAGE = 1000
 
 

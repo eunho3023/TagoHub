@@ -69,7 +69,7 @@ export function loginScreen(root, p) {
     busy = false; draw();
   }
   /** 로그인·가입한 뒤: 연동을 아직 안 켰으면 이 자리에서 물어보고(켜는 줄 몰라 폰 앱과 안 맞는 일이 없게, 2026-12-23), 켰으면 앞 화면으로 */
-  const joined = (msg) => { if (Sync.enabled()) done(msg); else info = msg; };
+  const joined = (msg) => { if (Sync.enabled()) done(msg + (Sync.status.auto ? ". 즐겨찾기 연동도 켰어요(설정에서 끌 수 있어요)" : "")); else info = msg; };
   const done = (msg) => { info = msg; history.length > 1 ? history.back() : go("settings"); };
 
   function body() {
@@ -105,6 +105,12 @@ export function loginScreen(root, p) {
     }
     if (current() && (page === "login" || page === "signup")) {
       const who = `<p class="authhint">${esc(current().username)} 아이디로 로그인했어요${current().dev ? " · 개발자" : ""}.</p>`;
+      // 앞서 다른 아이디로 쓰던 브라우저: 앞사람의 집·즐겨찾기가 이 계정에 섞이지 않게 계정 것만 가져오기를 먼저 (2026-12-25)
+      if (!Sync.enabled() && Sync.otherOwner()) return who +
+        `<p class="authhint"><b>이 브라우저에는 다른 아이디로 쓰던 즐겨찾기·집·회사·최근 기록이 있어요.</b><br>「내 계정 것만」을 누르면 이 브라우저에 있던 것은 지워지고 내 계정에 저장된 것으로 바뀌어요. 내 것이 맞으면 「합치기」를 누르세요. 둘 다 연동이 켜져서 계정(구글 Firebase)에 저장해요.</p>` +
+        `<button class="btn authbtn" ${act(() => { Sync.enable(true); done("내 계정에 저장된 즐겨찾기를 가져와요"); })}>내 계정 것만 가져오기</button>` +
+        `<button class="link authlink" ${act(() => { Sync.enable(); done("즐겨찾기 연동을 켰어요"); })}>합치기</button>` +
+        `<button class="link authlink" ${act(() => done(info))}>나중에 할게요</button>`;
       if (info && !Sync.enabled()) return who +
         `<p class="authhint"><b>즐겨찾기를 폰 앱·다른 브라우저와 같게 맞출까요?</b><br>켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해요. 설정에서 언제든 끌 수 있어요.</p>` +
         `<button class="btn authbtn" ${act(() => { Sync.enable(); done("즐겨찾기 연동을 켰어요"); })}>즐겨찾기 연동 켜기</button>` +

@@ -83,13 +83,13 @@ export function settings(root) {
   // 관리자 키: 맞는 키를 넣은 브라우저에서만 노선 모양·정류장 위치 고치기 단추가 보임 (키는 배포한 컴퓨터의 local.properties EDIT_ADMIN_KEY)
   // 아이디 계정: 폰 앱과 같은 아이디. 개발자 아이디면 지도 고치기
   let accMsg = "";
-  const syncText = () => !Sync.enabled() ? "켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해, 폰 앱과 같게 맞춰요" + (policyOn() ? "" : ". 12월 31일부터는 로그인하면 저절로 켜져요")
-    : Sync.status.error ? Sync.status.error + (Sync.lastAt() ? ` · 마지막 연동 ${ago(Sync.lastAt())}` : "") : Sync.status.busy && !Sync.status.at ? "맞추는 중..." : Sync.lastAt() ? `폰 앱과 맞췄어요 · 마지막 연동 ${ago(Sync.lastAt())}` : "폰 앱과 같게 맞춰요";
+  const syncText = () => (!Sync.enabled() ? "켜면 이 브라우저의 즐겨찾기·집·회사·학교·최근 기록을 계정(구글 Firebase)에 저장해, 폰 앱과 같게 맞춰요" + (policyOn() ? "" : ". 12월 31일부터는 로그인하면 저절로 켜져요")
+    : Sync.status.error ? Sync.status.error + (Sync.lastAt() ? ` · 마지막 연동 ${ago(Sync.lastAt())}` : "") : Sync.status.busy && !Sync.status.at ? "맞추는 중..." : Sync.lastAt() ? `폰 앱과 맞췄어요 · 마지막 연동 ${ago(Sync.lastAt())}` : "폰 앱과 같게 맞춰요") + (Sync.enabled() && Sync.status.auto ? " · 새 처리방침에 따라 저절로 켰어요" : "");
   const accountHtml = () => {
     const a = Account.current();
     return sectionHead("계정") + (a
       ? `<div class="list"><div class="row"><span class="grow"><b>아이디: ${esc(a.username)}${a.dev ? " · 관리자" : ""}</b><small>폰 앱과 같은 아이디로 로그인했어요</small></span><button class="link" ${act(async () => { accMsg = (await Account.logout()) || ""; if (!accMsg) Edits.setEditing(false); draw(); })}>로그아웃</button></div>` +
-        `<div class="row"><span class="grow"><b>즐겨찾기 연동 ${Sync.enabled() ? "켜짐" : "꺼짐"}</b><small>${esc(syncText())}</small></span><button class="${Sync.enabled() ? "link" : "btn"}" ${act(() => { if (Sync.enabled()) Sync.disable(); else Sync.enable(); })}>${Sync.enabled() ? "끄기" : "켜기"}</button></div>` +
+        `<div class="row"><span class="grow"><b>즐겨찾기 연동 ${Sync.enabled() ? "켜짐" : "꺼짐"}</b><small>${esc(syncText())}</small></span><button class="${Sync.enabled() ? "link" : "btn"}" ${act(() => { if (Sync.enabled()) Sync.disable(); else if (Sync.otherOwner()) go("login"); else Sync.enable(); })}>${Sync.enabled() ? "끄기" : "켜기"}</button></div>` +
         (Account.sessionCount() > 1 ? `<div class="row"><span class="grow"><b>다른 브라우저 ${Account.sessionCount() - 1}곳에서도 로그인 중</b><small>폰 앱은 여기에 세지 않고, 로그아웃되지도 않아요</small></span><button class="link" ${act(async () => { accMsg = (await Account.logoutOthers()) || "다른 브라우저를 모두 로그아웃했어요"; draw(); })}>모두 로그아웃</button></div>` : "") +
         `<button class="row" ${act(() => go("login", "leave"))}><span class="grow"><b>내 데이터 삭제</b><small>계정과 계정에 저장한 즐겨찾기·기록을 지워요</small></span></button>` +
         `</div>` + (accMsg ? note(accMsg) : "")

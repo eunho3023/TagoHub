@@ -31,9 +31,9 @@ export async function incidents() {
   }).filter((x) => !seen.has(x.id) && seen.add(x.id)).sort((a, b) => (b.time || "").localeCompare(a.time || ""));
 }
 let vdsP = null;
-/** 측정한 지 오래된 정체는 뺌. 모두 오래됐으면(도로공사 자료가 멈춤, 2026-12-24 두 시간 전 정체가 지금 것처럼 남아 있었음) 못 받은 것으로 */
+/** 측정한 지 오래됐거나 측정 시각을 모르는 정체는 뺌. 모두 오래됐으면(도로공사 자료가 멈춤, 2026-12-24 두 시간 전 정체가 지금 것처럼 남아 있었음) 못 받은 것으로 */
 export function freshJams(rows, now = Date.now()) {
-  const ok = rows.filter((r) => flowFresh((r.stdDate || "") + (r.stdHour || ""), now, now));
+  const ok = rows.filter((r) => flowFresh((r.stdDate || "") + (r.stdHour || "") || "없음", now, now));
   if (rows.length && !ok.length) throw new Error("old");
   return ok;
 }

@@ -36,16 +36,20 @@ export function decPlace(l) {
 }
 
 function list(key, dec, enc, max, front) {
-  let items = lines(key).map(dec).filter(Boolean);
-  const save = () => storeSet(key, items.map(enc).join("\n"));
+  let items = lines(key).map(dec).filter(Boolean), raw = storeGet(key);
+  const save = () => { storeSet(key, items.map(enc).join("\n")); raw = storeGet(key); };
+  // 다른 탭이 바꾼 것을 다시 읽음 (저장된 글이 이 탭이 알던 것과 다를 때만). 바꾸기 전마다 불러 다른 탭의 것을 덮어쓰지 않게
+  const reload = () => { const t = storeGet(key); if (t != null && t !== raw) { raw = t; items = lines(key).map(dec).filter(Boolean); } };
   return {
+    reload,
     get items() { return items; },
     add(x, same) {
+      reload();
       items = items.filter((y) => !same(y, x));
       items = front ? [x, ...items].slice(0, max) : [...items, x].slice(-max);
       save();
     },
-    remove(same) { items = items.filter((y) => !same(y)); save(); },
+    remove(same) { reload(); items = items.filter((y) => !same(y)); save(); },
     clear() { items = []; save(); },
     /** 순서 바꾸기 (from 번째를 to 번째로). 바꿨으면 true */
     move(from, to) {
@@ -68,9 +72,15 @@ export const Favorites = {
   stations: list("favStations", decStation, encStation, 30, false),
   hasStop(s) { return this.stops.items.some((x) => x.id === s.id); },
   hasStation(s) { return this.stations.items.some((x) => x.id === s.id); },
-  toggleStop(s) { this.hasStop(s) ? this.stops.remove((x) => x.id === s.id) : this.stops.add({ ...s, routes: [] }, byId); },
-  toggleStation(s) { this.hasStation(s) ? this.stations.remove((x) => x.id === s.id) : this.stations.add(s, byId); },
+  toggleStop(s) { this.stops.reload(); this.hasStop(s) ? this.stops.remove((x) => x.id === s.id) : this.stops.add({ ...s, routes: [] }, byId); },
+  toggleStation(s) { this.stations.reload(); this.hasStation(s) ? this.stations.remove((x) => x.id === s.id) : this.stations.add(s, byId); },
 };
+
+/**
+ * 다른 탭에서 바뀐 즐겨찾기·최근 기록을 이 탭에도 (2026-12-25). 예전엔 탭마다 처음 읽은 것을 들고 있어서,
+ * 한 탭에서 「내 계정 것만」으로 바꾼 뒤 다른 탭이 앞사람 것을 다시 계정에 올릴 수 있었음 (sync.js 가 맞추기 직전에 부름)
+ */
+export function reloadStored() { [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places].forEach((l) => l.reload()); }
 
 /** 홈에서 즐겨찾기 정류장을 내가 정한 순서 그대로 볼지 (순서를 바꾸면 켜짐). 아니면 이 시간에 자주 보는 순서 */
 export const FavOrder = {

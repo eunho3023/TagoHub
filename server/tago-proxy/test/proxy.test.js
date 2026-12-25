@@ -60,6 +60,10 @@ test("여러 기관 중계: 허락한 호스트만", () => {
   assert.equal(hostTarget("/h/https/openapi.its.go.kr/cctvInfo").path, "/cctvInfo");
   assert.equal(hostTarget("/h/http/www.utic.go.kr/guide/imsOpenData.do").host, "www.utic.go.kr");
   assert.equal(fillKeys("?apiKey=TAGOHUB_ITS_API_KEY&key=TAGOHUB_UTIC_API_KEY", { ITS_API_KEY: "a", UTIC_API_KEY: "b" }, true), "?apiKey=a&key=b");
+  assert.equal(hostTarget("/h/http/apis.data.go.kr/1613000/x").scheme, "https");   // https 를 주는 곳에 키를 http 로 보내지 않음 (2026-12-25)
+  assert.equal(hostTarget("/h/http/www.utic.go.kr/guide/imsOpenData.do").scheme, "https");
+  assert.equal(hostTarget("/h/https/openapi.kric.go.kr/openapi/trainUseInfo/subwayTimetable").host, "openapi.kric.go.kr");
+  assert.equal(hostTarget("/h/https/openapi.kric.go.kr/openapi/other/x"), null);
   assert.equal(hostTarget("/h/ftp/apis.data.go.kr/x"), null);
   assert.equal(hostTarget("/h/https/apis.data.go.kr/../x"), null);
 });
@@ -352,4 +356,16 @@ test("웹 CCTV 새 영상 주소: 그 CCTV 둘레만 9443 으로 묻고, 같은 
 test("앱 토큰으로는 앱이 쓰는 공공 자료 길만 부를 수 있음", () => {
   for (const p of ["https/apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst", "https/apihub.kma.go.kr/api/typ01/url/sea_obs.php", "https/bigdata.kepco.co.kr/openapi/v1/EVchargeManage.do"]) assert.ok(hostTarget("/h/" + p), p);
   for (const p of ["https/apis.data.go.kr/1741000/x", "https/apis.data.go.kr/13600001/x", "https/apihub.kma.go.kr/api/typ02/x", "https/ws.bus.go.kr/", "https/ws.bus.go.kr/api/rest/%2e%2e/x"]) assert.equal(hostTarget("/h/" + p), null, p);
+});
+
+test("키는 그 기관 것만 채우고, 오류 글에 주소·키를 남기지 않음 (2026-12-25)", async () => {
+  const { HOSTS, HOST_KEYS, KEY_NAMES, hideKeys, safeError } = await import("../src/proxy.js");
+  for (const h of HOSTS) assert.ok(HOST_KEYS[h]?.length, h + " 의 키");
+  assert.deepEqual(new Set(Object.values(HOST_KEYS).flat()), new Set(KEY_NAMES));
+  const env = { EX_API_KEY: "exkey", ITS_API_KEY: "itskey", TAGO_SERVICE_KEY: "ab+c/d==" };
+  assert.equal(fillKeys("?key=TAGOHUB_EX_API_KEY", env, true, HOST_KEYS["data.ex.co.kr"]), "?key=exkey");
+  assert.throws(() => fillKeys("/TAGOHUB_ITS_API_KEY", env, false, HOST_KEYS["data.ex.co.kr"]), /ITS_API_KEY/);
+  assert.equal(hideKeys("a exkey b ab%2Bc%2Fd%3D%3D c ab+c/d==", env), "a *** b *** c ***");
+  assert.equal(safeError(new Error("fetch failed: https://openapi.its.go.kr:9443/cctvInfo?apiKey=itskey&x=1 (reset)")), "fetch failed:  (reset)");
+  assert.equal(safeError("HTTP 502"), "HTTP 502");
 });

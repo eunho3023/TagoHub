@@ -521,3 +521,12 @@ test("버스 위치 겹쳐 묻기도 간격을 지킴", async () => {
   assert.ok(sent.length > 3);
   for (let i = 1; i < sent.length; i++) assert.ok(sent[i] - sent[i - 1] >= 270, `${sent[i] - sent[i - 1]}ms`);
 });
+
+test("중계: 가장 새 링크보다 20분 넘게 뒤처진 링크와 미래 시각은 빼고 줄임 (2026-12-25)", async () => {
+  const { compactItsFlow } = await import("../../relay/relay.mjs");
+  const now = Date.UTC(2026, 11, 25, 13, 20);   // 한국 22:20
+  const it = (id, h, speed) => ({ roadName: "경부고속도로", linkId: id, speed, createdDate: "20261225" + h + "00" });
+  const f = (items) => compactItsFlow(JSON.stringify({ body: { items } }), null, now);
+  assert.deepEqual(f([it("1", "1000", "15"), it("2", "2215", "90"), it("3", "2156", "80"), it("4", "2359", "5")]), { t: "202612252215", s: { 2: 90, 3: 80 } });
+  assert.deepEqual(f([it("1", "1000", "15"), it("2", "1005", "20")]), { t: "202612251005", s: { 1: 15, 2: 20 } });   // 모두 늦으면 시각으로 화면이 판단
+});

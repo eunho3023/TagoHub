@@ -47,11 +47,23 @@ now_kst=$(TZ=Asia/Seoul date "+%Y-%m-%d %H:%M")
 # 지도 자료 한 항목만 계속 실패하는 것 (2026-12-22: 경찰청 안전정보가 3주 동안 실패했는데 나머지가 성공해서 아무도 몰랐음).
 # 저장본 묶음을 마지막으로 만든 때보다 [한도] 넘게 뒤처진 항목이 있으면 따로 이슈를 엶. PC 가 꺼져 묶음 전체가 멈춘 것은 위에서 봄
 DATA_LABEL="자료-알림"
+# 도로 자료가 옛것에서 멈춘 것 (2026-12-24 도로공사 정체가 두 시간 전에서 멈췄는데 알림이 없었음): 사이트 점검(/w/health, 30분마다)에서 1시간 넘게 고장이면 같은 이슈에
+# 점검표를 못 읽으면(road_ok=0) 열려 있는 이슈를 닫지 않음. 국가교통정보센터는 국내 중계로만 닿으므로 중계가 켜져 있을 때만 봄
+road_ok=0
+road=""
+health=$(curl -sf -m 30 "$SITE/w/health" || echo "")
+if echo "$health" | jq -e '.now and any(.checks[]?; .name == "ex_flow")' >/dev/null 2>&1; then road_ok=1; fi
+[ "$road_ok" = "1" ] && road=$(echo "$health" | jq -r --arg on "$on" '.now as $n | .checks[]? | select((.name == "ex_flow" or .name == "ex_jam" or (.name == "its_flow" and $on == "true")) and .ok == false and .failSince != null and ($n - .failSince) > 3600000) | "- \(.label): \(.msg)"' 2>/dev/null || echo "")
+[ "$road_ok" = "0" ] && echo "점검표(/w/health)를 읽지 못함"
+# 중계가 꺼져 국가교통정보센터를 못 본 동안에는 나아진 것이 아니므로 이슈를 닫지 않음
+[ "$on" = "true" ] || road_ok=0
+echo "멈춘 도로 자료: ${road:-없음}"
 META="${META:-https://github.com/$REPO/releases/download/data-latest/ov_meta.json}"
 if meta=$(curl -sfL -m 30 "$META") && old=$(echo "$meta" | jq -r '.generated as $g | .updated | to_entries[]
     | (if .key == "ov_utic_safety.json" or .key == "ov_safety_zones.json" then 48 else 12 end) as $max
     | (($g - .value) / 3600 | floor) as $h | select($h > $max) | "- \(.key): \($h)시간째 새로 못 만듦"'); then
   data_open=$(gh issue list -R "$REPO" --label "$DATA_LABEL" --state open --limit 1 --json number -q '.[0].number' 2>/dev/null || echo "")
+  old=$(printf '%s\n%s\n' "$old" "$road" | sed '/^$/d')
   echo "뒤처진 자료: ${old:-없음}"
   if [ "${DRY_RUN:-0}" = "1" ]; then :
   elif [ -n "$old" ] && [ -z "$data_open" ]; then
@@ -61,7 +73,7 @@ if meta=$(curl -sfL -m 30 "$META") && old=$(echo "$meta" | jq -r '.generated as 
 $old
 
 제공처의 자료 모양이나 인증키가 바뀌었을 수 있어요. 집 PC 의 TagoHub-data/logs 에서 FAIL 줄을 보세요. 다시 만들어지면 이 이슈는 자동으로 닫혀요."
-  elif [ -z "$old" ] && [ -n "$data_open" ]; then
+  elif [ -z "$old" ] && [ -n "$data_open" ] && [ "$road_ok" = "1" ]; then
     gh issue close "$data_open" -R "$REPO" --comment "$now_kst (한국 시간) 모든 항목이 다시 만들어지고 있어요."
   fi
 else

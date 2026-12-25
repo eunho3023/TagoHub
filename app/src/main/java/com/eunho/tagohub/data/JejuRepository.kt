@@ -71,8 +71,8 @@ class JejuRepository(
     private val open: JejuOpenApi,
     private val trust: com.eunho.tagohub.core.AiaTrustManager? = null,
 ) {
-    @Volatile private var preferHttps = false
-
+    // https 먼저 (2026-12-25): bus.jeju.go.kr 은 https 로도 같은 답을 줌 (중간 인증서는 AiaTrustManager 가 채움). 안 될 때만 http
+    @Volatile private var preferHttps = true
     private suspend fun call(block: suspend (JejuApi) -> String): String {
         val first = if (preferHttps) httpsApi else httpApi
         val second = if (preferHttps) httpApi else httpsApi

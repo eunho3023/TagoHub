@@ -29,7 +29,17 @@ class ExCongestTest {
         val old = mapOf("stdDate" to "20261224", "stdHour" to "1606")
         val fresh = mapOf("stdDate" to "20261224", "stdHour" to "1750")
         val noTime = mapOf("vdsId" to "x")
-        assertEquals(listOf(fresh, noTime), ExMapLayers.freshCongest(listOf(old, fresh, noTime), now))
+        assertEquals(listOf(fresh), ExMapLayers.freshCongest(listOf(old, fresh, noTime), now))   // 시각을 모르는 것도 뺌
+    }
+
+    @Test
+    fun stoppedDetectorsAreDropped() {
+        val now = com.eunho.tagohub.data.FlowAge.time("202612252220")!!
+        fun row(h: String?) = mapOf("vdsId" to "v$h", "stdDate" to "20261225") + (h?.let { mapOf("stdHour" to it) } ?: emptyMap())
+        val rows = listOf(row("1000"), row("2200"), row("2145"), row("2355"), row(null))
+        assertEquals(listOf("v2200", "v2145"), com.eunho.tagohub.data.FlowAge.dropBehind(rows, now).map { it["vdsId"] })
+        assertEquals(2, com.eunho.tagohub.data.FlowAge.dropBehind(listOf(row("1000"), row("1005")), now).size)   // 모두 늦으면 시각으로 화면이 판단
+        assertEquals(1, com.eunho.tagohub.data.FlowAge.dropBehind(listOf(row(null)), now).size)
     }
 
     @Test

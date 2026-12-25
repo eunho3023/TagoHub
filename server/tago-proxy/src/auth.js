@@ -328,6 +328,8 @@ export async function handleAuth(request, url, env, ctx, fetcher = fetch) {
     try {
       const idToken = await s.idToken();
       if (!idToken) return json({ error: "bad token" }, 401);
+      // 탭이 알고 있는 아이디와 지금 로그인한 아이디가 다르면 (다른 탭에서 바꿔 로그인) 남의 문서를 주고받지 않음
+      if (body.user !== undefined && (await db.prepare("SELECT username FROM accounts WHERE uid = ?").bind(s.uid).first())?.username !== body.user) return json({ error: "other user" }, 403);
       if (body.fields === undefined) return json(await syncGet(env, s.uid, idToken, fetcher));
       const fields = cleanFields(body.fields);
       if (!fields) return json({ error: "bad fields" }, 400);

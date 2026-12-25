@@ -7,7 +7,7 @@
     <domain-config cleartextTrafficPermitted="true">
         <!-- 서울 실시간 지하철 API 는 http 만 제공 -->
         <domain includeSubdomains="false">swopenapi.seoul.go.kr</domain>
-        <!-- 제주 버스정보 OPEN API 는 http 만 제공 -->
+        <!-- 제주 버스정보: bus.jeju.go.kr 은 https 먼저, 안 될 때만 http (JejuRepository). busopen 은 http -->
         <domain includeSubdomains="false">bus.jeju.go.kr</domain>
         <domain includeSubdomains="false">busopen.jeju.go.kr</domain>
         <!-- 서울시 버스 API 는 http -->

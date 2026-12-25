@@ -58,5 +58,7 @@ test("고속도로는 국가교통정보센터 먼저, 없으면 도로공사 �
 
 test("안내 글: 반영한 비율, 없으면 제한속도 어림", () => {
   assert.match(liveNote({ m: 720, all: 1000 }), /72%/);
+  assert.match(liveNote({ m: 720, all: 1000 }, 0, 19 * 60000), /지금 도로 속도/);
+  assert.match(liveNote({ m: 720, all: 1000 }, 0, 25 * 60000), /72%는 25분 전 도로 속도/);
   assert.match(liveNote(null), /반영되지 않아요/);
 });

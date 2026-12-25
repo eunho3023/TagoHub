@@ -15,7 +15,7 @@ export function syncState(now = Date.now()) {
   const s = Sync.status, last = Sync.lastAt(), when = last ? `마지막 연동 ${agoText(last, now)}` : "아직 맞춘 적이 없어요";
   if (s.error) return { on: true, bad: true, title: "연동하지 못했어요", text: `${s.error} · ${when}` };
   if (s.busy) return { on: true, title: "연동 중", text: when };
-  return { on: true, title: "연동 켜짐", text: when };
+  return { on: true, title: "연동 켜짐", text: when + (s.auto ? " · 새 처리방침에 따라 저절로 켰어요. 설정에서 끌 수 있어요" : "") };
 }
 
 const TABS = [["all", "전체"], ["stop", "정류장"], ["station", "지하철·기차역"]];

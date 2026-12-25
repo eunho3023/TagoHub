@@ -144,7 +144,7 @@ export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fet
     // (예전엔 한 번 실패하면 1분 동안 그 서버 실행 단위의 모든 요청이 바로 묻기(대부분 15초 매달림)로 갔음)
     if (++fails >= FAILS_TO_SKIP) { downUntil = Date.now() + DOWN_MS; fails = 0; }
     if (res && res.headers.get("X-Timeout")) return tag(new Response("relay timeout", { status: 504 }), "kr-relay", "timeout");
-    why = res ? "status " + res.status : "error " + String((err && (err.name + " " + err.message)) || "").slice(0, 80);
+    why = res ? "status " + res.status : "error " + String((err && err.name) || "").slice(0, 40);   // 오류 글에는 키가 든 주소가 섞일 수 있어 종류만
   }
   // 바로 묻기는 Cloudflare → 공공데이터포털이 자주 매달려서 10초까지만
   const out = await hedgedFetch(target, init, { fetcher, tries: directTries, totalMs: DIRECT_TOTAL_MS });

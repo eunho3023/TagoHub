@@ -3,8 +3,8 @@
 // 합치는 방법: 지난번 맞춘 모습(base)과 비교해 이 브라우저에서 더하고 뺀 것만 계정에 반영하고, 계정에서 바뀐 것은 이 브라우저에 반영.
 import { cachedText } from "./core.js";
 import * as Account from "./account.js";
-import { policyOn } from "./newpolicy.js";
-import { Favorites, Recent, HomeWork, onStored } from "./store.js";
+import { policyOn, autoState } from "./newpolicy.js";
+import { reloadStored, Favorites, Recent, HomeWork, onStored } from "./store.js";
 import { parseStations, pickSearchRow } from "./stations.js";
 import { merge, stationKeyer, decodeFavs, decodeRecent, FAV, REC } from "./syncmerge.js";
 import { searchStations } from "./subway.js";
@@ -19,9 +19,18 @@ export function onChange(f) { listeners.add(f); return () => listeners.delete(f)
 const notify = () => listeners.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 
 /** 켜져 있는지 (켠 아이디로 로그인해 있을 때만) */
-export const enabled = () => { const s = read(), a = Account.current(); return !!(s && a && s.user === a.username && !s.off); };
+export const enabled = () => { const s = read(), a = Account.current(); return !!(s && a && s.user === a.username && !s.off && !s.seen && !s.mixed); };
 /** 로그인해 있고 직접 끈 적이 없으면 저절로 켬 (2026-12-23 사용자 "안 켜도 자동으로", 처리방침 시행일부터) */
-function auto() { const a = Account.current(); if (a && policyOn() && read()?.user !== a.username) { write({ user: a.username, base: null }); notify(); return true; } return false; }
+function auto() {
+  const a = Account.current(), next = a && autoState(read(), a.username, policyOn());
+  if (!next) return false;
+  write(next);
+  if (next.seen) return false;
+  status.auto = true; notify();
+  return true;
+}
+/** 이 브라우저의 즐겨찾기·집이 다른 아이디로 쓰던 것인지 (로그인한 사람이 바뀜): 저절로 합치지 않고 물어봄 */
+export const otherOwner = () => { const s = read(), a = Account.current(); return !!(s && a && (s.user !== a.username || s.mixed || (s.off && s.drop))); };
 export const status = { busy: false, at: 0, error: "" };
 /** 마지막으로 맞춘 때 (화면을 닫았다 열어도 남음, 모르면 0) */
 export const lastAt = () => status.at || (enabled() && read()?.at) || 0;
@@ -98,21 +107,27 @@ async function work() {
   try {
     const st = await keyer();
     for (let i = 0; ; i++) {
-      const got = await Account.post("sync", {});
+      const got = await Account.post("sync", { user });
+      // 다른 탭에서 다른 아이디로 바꿔 로그인함: 남의 것과 맞추지 않게 이 탭의 아이디부터 다시 확인
+      if (got.status === 403) { await Account.refreshMe(); throw new Error("다른 아이디로 바뀌었어요. 다시 확인해 주세요"); }
       if (got.status === 401) { await Account.refreshMe(); throw new Error("다시 로그인해 주세요"); }
       if (!got.ok) throw new Error("지금은 맞출 수 없어요. 잠시 뒤 저절로 다시 해요");
       await findStations(got.j.fields, st, snapshot());
       const s = read();
       if (!s || !enabled() || s.user !== user) return;   // 그사이 끄거나 로그아웃함
+      reloadStored();
       const before = JSON.stringify(snapshot());
-      const m = merge(snapshot(), got.j.fields, s.base || null, { st, webStation: (x) => found.get(st.key(x)) || null });
+      // 「내 계정 것만」: 고를 때 있던 것(drop)을 "지난번 맞춘 모습"으로 보면, 계정에 없는 앞사람 것은 지워지고 고른 뒤에 내가 더한 것은 남음
+      const base = s.base || (s.drop ? merge(s.drop, {}, null, { st }).base : null);
+      const m = merge(snapshot(), got.j.fields, base, { st, webStation: (x) => found.get(st.key(x)) || null });
       if (Object.keys(m.put).length) {
-        const r = await Account.post("sync", { fields: m.put, rev: got.j.rev, at: got.j.at });
+        const r = await Account.post("sync", { user, fields: m.put, rev: got.j.rev, at: got.j.at });
         if (r.status === 409 && i < 3) continue;   // 그사이 앱에서 바꿈: 다시 받아 합침
         if (!r.ok) throw new Error("지금은 맞출 수 없어요. 잠시 뒤 저절로 다시 해요");
       }
       if (!enabled() || read()?.user !== user) return;
       // 맞추는 사이 이 브라우저에서 바뀌었으면 덮어쓰지 않고 한 번 더 (base 를 그대로 둬서 바뀐 것이 남음)
+      reloadStored();
       if (JSON.stringify(snapshot()) !== before) { again = true; return; }
       apply(m.local);
       status.at = Date.now();
@@ -124,16 +139,28 @@ async function work() {
   } finally { status.busy = false; notify(); }
 }
 
-/** 켜기: 이 브라우저의 것과 계정의 것을 합침 */
-export function enable() { const a = Account.current(); if (!a) return; const s = read(); if (s?.user !== a.username || s.off) write({ user: a.username, base: null }); run(); }
-/** 끄기: 이 브라우저와 계정에 있는 것은 그대로 두고 더는 맞추지 않음 */
-export function disable() { const a = Account.current(); write(a ? { user: a.username, off: true } : null); status.at = 0; status.error = ""; notify(); }
+/** 켜기: 이 브라우저의 것과 계정의 것을 합침. [take] 면 이 브라우저 것은 버리고 계정 것만 가져옴 (앞서 다른 사람이 쓰던 브라우저) */
+export function enable(take = false) {
+  const a = Account.current();
+  if (!a) return;
+  const s = read();
+  reloadStored();
+  if (!enabled()) write({ user: a.username, base: null, ...(take ? { drop: (s?.user === a.username && s.drop) || snapshot() } : {}) });
+  run();
+}
+/** 끄기: 이 브라우저와 계정에 있는 것은 그대로 두고 더는 맞추지 않음. 「내 계정 것만」이 끝나기 전이면 drop 을 남겨 다시 켤 때 또 물어봄 */
+export function disable() { const a = Account.current(), s = read(); write({ user: a ? a.username : s?.user || "", off: true, ...(s?.drop && s.user === a?.username ? { drop: s.drop } : {}) }); status.at = 0; status.error = ""; notify(); }
 
 let timer = null;
 /** 화면을 열 때 한 번 (app.js) */
 export function start() {
   auto(); run();
   Account.onChange(() => { if (auto()) run(); });
-  onStored(() => { if (applying || !enabled()) return; clearTimeout(timer); timer = setTimeout(run, 2000); });
+  onStored(() => {
+    if (applying) return;
+    // 다른 아이디가 이 브라우저에서 즐겨찾기를 바꿈: 원래 주인이 돌아와도 저절로 맞추지 않고 물어봄
+    const s = read(), a = Account.current();
+    if (s && a && s.user !== a.username && !s.mixed) write({ ...s, mixed: true });
+    if (!enabled()) return; clearTimeout(timer); timer = setTimeout(run, 2000); });
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Date.now() - status.at > 60000) run(); });
 }

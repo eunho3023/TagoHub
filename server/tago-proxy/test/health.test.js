@@ -208,7 +208,7 @@ test("고장 확인은 중계가 죽고 모든 곳이 실패해도 바깥 요청
   const { healthAll } = await import("../src/index.js");
   const { _reset } = await import("../src/krrelay.js");
   const db = await sqliteD1();
-  const env = { DB: db, RELAY_KEY: "r", DATA_GO_KR_KEY: "k", SEOUL_SUBWAY_KEY: "k", VWORLD_KEY: "k", SGIS_KEY: "k", SGIS_SECRET: "k", OPINET_KEY: "k" };
+  const env = { DB: db, RELAY_KEY: "r", DATA_GO_KR_KEY: "k", SEOUL_SUBWAY_KEY: "k", VWORLD_KEY: "k", SGIS_KEY: "k", SGIS_SECRET: "k", OPINET_KEY: "k", EX_API_KEY: "k", ITS_API_KEY: "k" };
   await db.prepare("CREATE TABLE kr_relay (id INTEGER PRIMARY KEY, url TEXT NOT NULL, at INTEGER NOT NULL)").run();
   await db.prepare("INSERT INTO kr_relay VALUES (1, ?, ?)").bind("https://a-b.trycloudflare.com", Date.now()).run();
   _reset();
@@ -235,4 +235,23 @@ test("우리나라 밖 위치 알아보기 (지도가 바다에 멈추지 않게
   const { inKorea } = await import("../site/js/geo.js");
   for (const [a, b] of [[37.57, 126.98], [33.25, 126.56], [37.24, 131.87], [38.6, 128.35]]) assert.ok(inKorea(a, b));
   for (const [a, b] of [[37.42, -122.08], [35.68, 139.69], [0, 0]]) assert.ok(!inKorea(a, b));
+});
+
+test("답은 정상인데 옛 자료를 계속 주면 고장으로 (도로공사·국가교통정보센터, 2026-12-25)", async () => {
+  const env = { EX_API_KEY: "exkey", ITS_API_KEY: "itskey" }, now = Date.UTC(2026, 11, 25, 13, 20);   // 한국 22:20
+  const run = async (name, body) => checkOne(CHECKS.find((c) => c.name === name), env, async () => new Response(typeof body === "string" ? body : JSON.stringify(body)), () => now);
+  const ex = (h) => ({ code: "SUCCESS", list: [{ vdsId: "0010VDE00100", stdDate: "20261225", stdHour: h, speed: "90" }] });
+  const many = (r) => ({ code: "SUCCESS", list: Array(10).fill(r) });
+  assert.equal((await run("ex_flow", ex("2200"))).ok, true);
+  assert.equal((await run("ex_jam", ex("0800"))).ok, true);   // 멈춘 검지기 하나만 남은 새벽
+  const old = await run("ex_flow", ex("2010"));
+  assert.equal(old.ok, false);
+  assert.equal(old.msg, "옛 자료를 계속 줌 (2시간 전 것에서 멈춤)");
+  assert.equal((await run("ex_jam", many(ex("2130").list[0]))).msg, "옛 자료를 계속 줌 (50분 전 것에서 멈춤)");
+  assert.equal((await run("ex_jam", { code: "SUCCESS", list: [] })).ok, true);          // 막히는 곳이 없음
+  assert.equal((await run("ex_flow", { code: "SUCCESS", list: [] })).ok, false);        // 전국 소통이 비는 일은 없음
+  assert.equal((await run("ex_jam", many({ vdsId: "1", speed: "20" }))).msg, "자료의 측정 시각을 읽지 못함");
+  assert.equal((await run("its_flow", { body: { items: [{ linkId: "1", speed: "50", createdDate: "20261225221500" }] } })).ok, true);
+  assert.equal((await run("its_flow", { body: { items: [{ linkId: "1", speed: "50", createdDate: "20261225180000" }] } })).ok, false);
+  assert.equal(await checkOne(CHECKS.find((c) => c.name === "its_flow"), {}, async () => new Response("")), null);
 });
