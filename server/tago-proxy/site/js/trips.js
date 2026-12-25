@@ -177,7 +177,8 @@ export function tripList(root, list, now, row) {
 export const nowMin = (st) => { if (st.day) return -1; const t = seoulNow(); return t.h * 60 + t.mi; };
 
 // ── 기차 ──
-export const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
+/** 역 이름 맞추기. 시간표 파일의 수서발 역은 앞에 S ("S수서") → 떼지 않아 수서·동탄을 고를 수 없었음 (2026-12-25) */
+export const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, "").replace(/^S(?=[가-힣])/, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
 let trainsP = null, stationsP = null;
 function trains() {
   if (!trainsP) trainsP = cachedText("data/files/train_timetable.tsv").then((t) => t.split("\n").map((l) => {
@@ -209,7 +210,7 @@ export function trainStations() {
   if (!stationsP) stationsP = Promise.all([trains(), cachedText("data/files/train_stations.tsv")]).then(([tr, t]) => {
     const known = new Set(tr.flatMap((x) => x.keys)), seen = new Set();
     return t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NAT"))
-      .map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((s) => known.has(norm(s.name)) && !seen.has(norm(s.name)) && seen.add(norm(s.name)));
+      .map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]), on: (f[5] || "").trim() === "1" })).filter((s) => (s.on || known.has(norm(s.name))) && !seen.has(norm(s.name)) && seen.add(norm(s.name)));
   });
   return stationsP;
 }

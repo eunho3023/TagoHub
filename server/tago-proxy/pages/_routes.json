@@ -1,5 +1,6 @@
 {
   "version": 1,
-  "include": ["/health", "/w/*", "/log/*", "/appshape/*", "/h/*", "/dg/*"],
+  "include": ["/health", "/w/*", "/log/*", "/appshape/*", "/h/*", "/dg/*", "/new_roads.json",
+    "/data/car/0/73_253.bin", "/data/car/1/184_634.bin", "/data/car/2/736_2538.bin", "/data/car/2/736_2539.bin", "/data/car/2/737_2538.bin"],
   "exclude": []
 }

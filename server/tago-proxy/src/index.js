@@ -25,6 +25,7 @@ import { healthCron, healthDue, handleHealth, noteQuota, clearQuota, isQuotaBody
 import { noteUse, useReport } from "./usage.js";
 import { upstreamFetch, handleRelay, relayUrl } from "./krrelay.js";
 import { countingDb, flushReads, roomToWrite } from "./d1count.js";
+import { soonFile } from "./soon.js";
 
 /** 서버 코드가 받는 길 (나머지는 화면·자료 파일). pages/_routes.json 과 같음 */
 export const API_PREFIXES = ["/health", "/w/", "/log/", "/appshape/", "/h/", "/dg/"];
@@ -103,6 +104,8 @@ async function route(request, env, ctx) {
   {
     const url = new URL(request.url);
     if (url.pathname === "/health") return new Response("ok");
+    const soon = await soonFile(url, env);   // 곧 여는 길 (src/soon.js)
+    if (soon) return soon;
     if (url.pathname.startsWith("/w/")) return web(request, url, env, ctx);
     if (!env.APP_TOKEN || request.headers.get("X-TagoHub-Token") !== env.APP_TOKEN) {
       return new Response("forbidden", { status: 403 });

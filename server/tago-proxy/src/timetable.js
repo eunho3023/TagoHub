@@ -33,6 +33,7 @@ export function parseJeonjuTime(j) {
     sat: all.filter((m) => !satOff.has(m)),
     holi: all.filter((m) => !holiOff.has(m)),
     note: typeof r.BRT_TEXT === "string" ? r.BRT_TEXT.slice(0, 200) : null,
+    exact: true,   // 빈 칸은 그날 운행 없음: 주말에 쉬는 6개 노선이 평일 시각으로 보였음 (2026-12-25)
     source: "전주시 버스정보시스템",
   };
 }

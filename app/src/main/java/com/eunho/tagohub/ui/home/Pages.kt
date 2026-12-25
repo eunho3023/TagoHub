@@ -167,6 +167,8 @@ fun MorePage(
                 com.eunho.tagohub.ui.common.SettingsGroup("화면", "테마와 지도 표시") {
                     com.eunho.tagohub.ui.common.SettingsField("화면 모드") { ThemeModePicker() }
                     com.eunho.tagohub.ui.common.SettingsDivider()
+                    com.eunho.tagohub.ui.common.SettingsField("글자 크기") { TextSizePicker() }
+                    com.eunho.tagohub.ui.common.SettingsDivider()
                     val developer by com.eunho.tagohub.data.IdAccount.developer.collectAsStateWithLifecycle()
                     if (developer) {
                         com.eunho.tagohub.ui.common.SettingsField("야간 주행 모드") { NightModePicker() }
@@ -417,6 +419,25 @@ private fun AccountRow() {
             dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text("취소") } },
         )
     }
+}
+
+/** 글자 크기 고르기: 보통 · 크게 · 아주 크게 (웹 설정과 같음). 화면을 다시 만들어 바로 적용 */
+@Composable
+fun TextSizePicker(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val now = remember { com.eunho.tagohub.ui.theme.TextSizeSettings.get(context) }
+    ChoiceTabs(
+        labels = com.eunho.tagohub.ui.theme.TextSize.entries.map { it.label },
+        selectedIndex = now.ordinal,
+        onSelect = {
+            val next = com.eunho.tagohub.ui.theme.TextSize.entries[it]
+            if (next != now) {
+                com.eunho.tagohub.ui.theme.TextSizeSettings.set(context, next)
+                generateSequence(context) { c -> (c as? android.content.ContextWrapper)?.baseContext }.filterIsInstance<android.app.Activity>().firstOrNull()?.recreate()
+            }
+        },
+        modifier = modifier,
+    )
 }
 
 /** 화면 모드 고르기: 시스템(기본) · 라이트 · 다크. 고르면 바로 적용되고 기기에 저장됨 */

@@ -13,6 +13,7 @@ export const badge = (s) => (/JC$/.test(s) ? [s.slice(0, -2), "JC"] : [s.replace
 export function parseRoads(json) {
   return (json && Array.isArray(json.roads) ? json.roads : []).map((r) => ({
     name: String(r.name || ""), no: String(r.no || ""),
+    kind: r.kind === 103 ? 103 : 101,
     main: (r.main || []).map((s) => decodePolyline(s, 5)).filter((l) => l.length > 1),
     ramp: (r.ramp || []).map((s) => decodePolyline(s, 5)).filter((l) => l.length > 1),
     ic: (r.ic || []).filter((m) => Number.isFinite(m[1]) && Number.isFinite(m[2])),
@@ -34,8 +35,9 @@ export function newRoads(L, map, night) {
     if (key === shown) return;
     shown = key;
     lines.clearLayers(); names.clearLayers();
-    const w = mainWidth(z), edge = dark ? "#4a3d1f" : "#cf9538", fill = dark ? "#a5853f" : "#f1c878";
     for (const r of roads) {
+      const [edge, fill] = r.kind === 103 ? (dark ? ["#45402f", "#857a58"] : ["#c9b684", "#efe0b3"]) : dark ? ["#4a3d1f", "#a5853f"] : ["#cf9538", "#f1c878"];   // 일반국도는 배경 지도처럼 옅고 조금 가늘게
+      const w = mainWidth(z) * (r.kind === 103 ? 0.8 : 1);
       const sets = [...(z >= RAMP_Z ? [[r.ramp, w * 0.6]] : []), [r.main, w]];
       // 테두리를 모두 먼저 그려야 만나는 곳이 매끈함
       for (const [ls, ww] of sets) if (ls.length) L.polyline(ls, { renderer, color: edge, weight: ww + (z > 10 ? 2 : 1), interactive: false }).addTo(lines);
