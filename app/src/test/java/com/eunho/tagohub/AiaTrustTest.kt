@@ -75,6 +75,15 @@ class AiaTrustTest {
         assertEquals(listOf("http://crt.example.test/intermediate.crt"), asked)
     }
 
+    /** 제주 서버처럼 맨 끝이 아니라 가운데 인증서를 빼고 윗단계만 보낸 때: 빈 자리를 찾아 채우고 순서도 맞춤 (2026-12-25) */
+    @Test
+    fun missingMiddle_filledBetweenSentCerts() {
+        val sent = arrayOf(cert("leaf.pem"), cert("root.pem"))
+        val tm = AiaTrustManager(rootOnlyTrust(), fetch = { url -> if (url.endsWith("intermediate.crt")) res("intermediate.crt").readBytes() else null })
+        assertEquals(listOf(cert("leaf.pem"), cert("intermediate.crt"), cert("root.pem")), tm.complete(sent)!!.toList())
+        tm.checkServerTrusted(sent, "RSA") // 예외 없으면 통과
+    }
+
     /** 다른 곳의 인증서를 받아와도 루트로 이어지지 않으면 통과시키지 않음 */
     @Test
     fun wrongIntermediate_stillRejected() {
