@@ -9,7 +9,7 @@ import { hereStores, shopsHtml } from "./stores.js";
 import { addrLine, roadOnly } from "./addrline.js";
 import { stationsAt } from "./placestations.js";
 import { trainStations, trainFrom } from "./trips.js";
-import { cardPlacesNear, CARD_NAMES, restNear, tapSlack } from "./amenity.js";
+import { cardPlacesNear, CARD_NAMES, restNear, roadsideStop, addressOnly, tapSlack } from "./amenity.js";
 import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace, routeEngine } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
@@ -592,6 +592,8 @@ MapView.onContext((ll) => {
     const stopBy = !lots && !rest ? near.find((x) => x.kind === "drowsy" && x.m <= 150) : null;
     const nap = stopBy && (!named || [place.address, lot, stopBy.name].includes(place.name)) ? stopBy : null;
     if (nap) place.name = nap.name;
+    // 휴게소도 (브이월드는 휴게소 넷 중 셋을 주소로만 줌, 2026-12-25)
+    if (rest && addressOnly(place.name) && roadsideStop([rest], place)) place.name = rest.name;
     const title = list.length ? `${here.building ? here.building + " " : "이 건물 "}입주 ${list.length}곳` : "";
     // 도로명 · (지번) · (우) 를 한 줄로 (예전엔 도로명 줄과 지번 줄이 따로, 2026-12-20 사용자)
     const line = lots ? "" : addrLine(place.name, place.address, lot, zip);

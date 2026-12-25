@@ -159,8 +159,14 @@ class TripController(
 
     /** 거칠 경유지 (예전 대중교통 한 곳 [via] 도 앞에 넣음) */
     /** 도착·경유지가 휴게소·졸음쉼터면 고속도로로 들어가게 길찾기에 알림 */
-    private fun noteRestAreas(d: PlanPoint) =
-        (allVias() + d + listOfNotNull(origin.value)).forEach { com.eunho.tagohub.data.CarRouter.noteName(it.name, LatLng(it.lat, it.lng)) }
+    private suspend fun noteRestAreas(o: LatLng, d: PlanPoint) {
+        // 출발이 비었으면 내 위치 (휴게소에서 쉬다가 찾을 때)
+        (allVias() + d + (origin.value ?: PlanPoint("내 위치", null, o.lat, o.lng))).forEach {
+            val p = LatLng(it.lat, it.lng)
+            com.eunho.tagohub.data.CarRouter.noteName(it.name, p)
+            if (com.eunho.tagohub.data.Roadside.at(it.lat, it.lng, it.name, it.sub) != null) com.eunho.tagohub.data.CarRouter.noteRest(p)
+        }
+    }
 
     private fun allVias(): List<PlanPoint> = (listOfNotNull(via.value) + carVias.value).distinctBy { it.lat to it.lng }
 
@@ -215,7 +221,6 @@ class TripController(
      * 지도·결과 화면은 바꾸지 않음. 자동차는 받은 경로를 [driveAlts] 에 넣어 자동차 탭을 누르면 다시 받지 않게
      */
     private fun prefetchTimes(o: LatLng, d: PlanPoint) {
-        noteRestAreas(d)
         val key = timesKey(o, d)
         val vias = allVias().map { LatLng(it.lat, it.lng) }
         val dl = LatLng(d.lat, d.lng)
@@ -225,6 +230,7 @@ class TripController(
                 launch {
                     val min = when (m) {
                         PlanMode.Car -> run {
+                            noteRestAreas(o, d)
                             val opt = com.eunho.tagohub.data.DriveOption.Recommend
                             val r = runCatching { com.eunho.tagohub.data.Drive.route(o, dl, opt, vias).second }.getOrNull()
                             val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + vias.joinToString { "${it.lat},${it.lng}" }
@@ -357,7 +363,7 @@ class TripController(
                 return@launch
             }
             val viaLatLngs = allVias().map { LatLng(it.lat, it.lng) }
-            noteRestAreas(d)
+            noteRestAreas(o, d)
             resetTimesIfRouteChanged(o, d)
             val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + viaLatLngs.joinToString { "${it.lat},${it.lng}" }
             if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }
@@ -473,15 +479,18 @@ class TripController(
      * 이미 받은 자동차 경로의 목적지 이름을 바꿈 (경로는 다시 찾지 않음)
      */
     fun nameByAddress(p: PlanPoint) {
-        if (p.name != UNNAMED) return
+        // 주소뿐이면 휴게소·졸음쉼터 자리인지만 보고 그 이름으로
+        if (!com.eunho.tagohub.data.ExRestParser.addressOnly(p.name)) return
         scope.launch {
-            val name = runCatching { com.eunho.tagohub.data.GeoLookup.placeName(p.lat, p.lng) }.getOrNull()?.takeIf { it.isNotBlank() } ?: return@launch
-            fun same(q: PlanPoint?) = q != null && q.name == UNNAMED && q.lat == p.lat && q.lng == p.lng
+            val found = if (p.name != UNNAMED) null else runCatching { com.eunho.tagohub.data.GeoLookup.placeName(p.lat, p.lng) }.getOrNull()?.takeIf { it.isNotBlank() }
+            val rest = (found ?: p.name).takeIf(com.eunho.tagohub.data.ExRestParser::addressOnly)?.let { com.eunho.tagohub.data.Roadside.at(p.lat, p.lng, it, p.sub)?.title }
+            val name = rest ?: found ?: return@launch
+            fun same(q: PlanPoint?) = q != null && q.name == p.name && q.lat == p.lat && q.lng == p.lng
             if (same(origin.value)) origin.value = origin.value!!.copy(name = name)
             if (same(dest.value)) dest.value = dest.value!!.copy(name = name)
             if (carVias.value.any(::same)) carVias.value = carVias.value.map { if (same(it)) it.copy(name = name) else it }
             val r = ridePlan.value
-            if (r is Load.Ok && r.value.destName == UNNAMED && r.value.destLat == p.lat && r.value.destLng == p.lng) {
+            if (r is Load.Ok && r.value.destName == p.name && r.value.destLat == p.lat && r.value.destLng == p.lng) {
                 ridePlan.value = Load.Ok(r.value.copy(destName = name))
             }
         }

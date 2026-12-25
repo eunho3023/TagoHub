@@ -16,6 +16,8 @@ import { toKorean, similar, weak, TIP } from "./suggest.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
+import { roadsideAt } from "./roadlayers.js";
+import { addressOnly } from "./amenity.js";
 
 // 길찾기 계산(약 100KB)은 처음 찾을 때 받음. 첫 화면이 뜬 뒤 한가할 때 app.js 가 미리 받아 두므로 보통은 기다리지 않음
 let R = null;
@@ -145,8 +147,8 @@ const LIVE_IO = {
   highway: async () => freshHighway(await exflowNow(), Date.now()),
   road: async (tile, city) => { const x = await (city ? townTileNow : roadTileNow)(tile); return x?.s && flowFresh(x.t, Date.now()) ? x.s : null; },
 };
-/** 이름이 휴게소·졸음쉼터면 고속도로로 들어가게 (carroute.js highwayOnly) */
-const restKind = (p) => (/휴게소|졸음쉼터/.test(p.name || "") ? "area" : false);
+/** 휴게소·졸음쉼터면 고속도로로 들어가게 (carroute.js highwayOnly). 이름이 주소뿐이어도 자리로 알아봄 */
+const restKind = async (p) => (/휴게소|졸음쉼터/.test(p.name || "") || (await roadsideAt(p).catch(() => null)) ? "area" : false);
 /** 출발·도착이 고속도로 위라 알려 줄 말 (없으면 "") */
 export function highwayNote(legs) {
   const a = legs[0]?.hw?.[0], b = legs[legs.length - 1]?.hw?.[1];
@@ -158,7 +160,7 @@ export function highwayNote(legs) {
 /** 자동차: 공공 표준노드링크로 구간마다 찾아 이어 붙임 (한 구간이라도 못 찾으면 없음) */
 async function car() {
   const opt = dir.carOpt;
-  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE, [restKind(a), restKind(b)]).then((r) => withLive(r, LIVE_IO))));
+  const legs = await Promise.all(legsOf().map(async ([a, b]) => withLive(await findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE, await Promise.all([restKind(a), restKind(b)])), LIVE_IO)));
   if (legs.every(Boolean)) {
     return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), hwNote: highwayNote(legs), plain: legs.some((x) => x.plain),
       roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
@@ -380,6 +382,9 @@ export function directionsScreen(root, p, ctx) {
         if (last) full = true;
         pickName = { name: w.name || w.road || w.parcel || "지도에서 고른 곳", address: w.road || w.parcel || null };
         paint();
+        // 주소뿐인 자리가 휴게소·졸음쉼터면 그 이름으로 (app.js 고르기 카드와 같음)
+        const at = pickName;
+        if (last && addressOnly(at.name)) roadsideAt({ ...at, lat: pickAt[0], lng: pickAt[1] }).then((x) => { if (x && my === pickSeq && pickName === at) { pickName = { name: x.name, address: at.address }; paint(); } }).catch(() => {});
       };
       ask(true).then((t) => take(t, false)).catch(() => {})
         .then(() => ask(false)).then((t) => take(t, true))

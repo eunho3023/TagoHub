@@ -1479,8 +1479,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val current = picked.value ?: return@launch
             if (current.lat == p.lat && current.lng == p.lng) {
                 val road = w?.road?.let(com.eunho.tagohub.data.PublicGeo::roadOnly)?.takeIf { w.lots.isNotEmpty() }
-                picked.value = if (road != null) current.copy(sub = road, detail = null, lots = w.lots, zip = w.zip, building = address?.takeIf { com.eunho.tagohub.data.PublicGeo.roadOnly(it) != road })
+                val next = if (road != null) current.copy(sub = road, detail = null, lots = w.lots, zip = w.zip, building = address?.takeIf { com.eunho.tagohub.data.PublicGeo.roadOnly(it) != road })
                     else current.copy(sub = address ?: "%.5f, %.5f".format(p.lat, p.lng), detail = w?.detail(), building = address)
+                picked.value = next
+                // 주소뿐인 자리가 휴게소·졸음쉼터면 그 이름을 제목으로 (브이월드는 휴게소 넷 중 셋을 주소로만 줌, 2026-12-25)
+                if (next.name == UNNAMED && (address == null || com.eunho.tagohub.data.ExRestParser.addressOnly(address))) {
+                    val rest = com.eunho.tagohub.data.Roadside.at(p.lat, p.lng, address ?: UNNAMED, w?.road) ?: return@launch
+                    if (picked.value == next) picked.value = next.copy(name = rest.title)
+                }
             }
         }
     }

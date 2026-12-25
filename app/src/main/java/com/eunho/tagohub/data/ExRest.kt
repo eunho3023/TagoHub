@@ -39,6 +39,27 @@ object ExRestParser {
         return near.firstOrNull { f -> Regex("\\(([^)]+)\\)").find(f.title)?.let { it.groupValues[1] in name } == true } ?: near.firstOrNull()
     }
 
+    /** 이름 자리에 주소만 있는지 ("정안면 논산천안고속도로 57", "용전리 산 56-20"). 웹 amenity.js addressOnly 와 같음 */
+    private val ADDRESS = Regex("(읍|면|동|리|로|길|가|산) ?\\d[\\d-]*(번지)?( ?\\([^)]*\\))?$")
+    fun addressOnly(name: String): Boolean = name.trim().let { it == com.eunho.tagohub.ui.map.UNNAMED || ADDRESS.containsMatchIn(it) }
+
+    /**
+     * 고른 곳이 고속도로 휴게소·졸음쉼터([list]) 자리면 그곳, 아니면 null (웹 amenity.js roadsideStop 과 같음).
+     * 브이월드는 휴게소 넷 중 셋을 이름 없이 주소로만 줘서, 이름만 보면 옆 국도로 안내했음 (2026-12-25 정안휴게소).
+     * 휴게소·주유소 이름이거나 고속도로 주소면 [near] 만큼, 주소뿐이면 150m, 다른 이름(내 위치·가게)이면 100m
+     */
+    fun roadside(list: List<ItsRoadFeature>, lat: Double, lng: Double, name: String, address: String? = null): ItsRoadFeature? {
+        val x = near(list, lat, lng, name) ?: return null
+        val m = kotlin.math.hypot((x.lat - lat) * 110540, (x.lng - lng) * 111320 * kotlin.math.cos(Math.toRadians(lat)))
+        val max = when {
+            "휴게" in name -> 400
+            Regex("주유소|충전소").containsMatchIn(name) || Regex("고속도로 ?\\d").containsMatchIn("$name|${address.orEmpty()}") -> 180
+            addressOnly(name) -> 150
+            else -> 100
+        }
+        return x.takeIf { m <= max }
+    }
+
     /** 고른 곳 카드에 쓰는 줄 (이름표, 내용): 주유 가격, 편의시설, 입점 매장, 메뉴 */
     fun lines(d: ExRestDetail): List<Pair<String, String>> = listOf(
         "주유" + (d.gas?.company?.let { " $it" } ?: "") to
@@ -61,6 +82,16 @@ object ExRestParser {
         .distinctBy { it.name }
         .sortedByDescending { it.recommended }
         .take(limit)
+}
+
+/** 고른 곳이 고속도로 휴게소·졸음쉼터 자리인지 (자료를 3초 안에 못 받으면 null: 길찾기를 붙잡지 않게) */
+object Roadside {
+    suspend fun at(lat: Double, lng: Double, name: String, address: String? = null): ItsRoadFeature? = kotlinx.coroutines.withTimeoutOrNull(3000) {
+        val rests = runCatching { ExMapLayers.features(ExMapLayers.REST) }.getOrDefault(emptyList())
+        val d = 0.005
+        val naps = runCatching { Amenity.places("amenity_drowsy", lat - d, lng - d, lat + d, lng + d) }.getOrDefault(emptyList()).map { Amenity.feature("amenity_drowsy", it) }
+        ExRestParser.roadside(rests + naps, lat, lng, name, address)
+    }
 }
 
 class ExRestRepository(private val repo: ExRepository = ExRepository()) {

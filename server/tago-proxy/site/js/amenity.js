@@ -105,3 +105,17 @@ export function restNear(list, lat, lng, name = "") {
   const way = near.find((v) => { const d = /\(([^)]+)\)/.exec(v.x.name); return d && name.includes(d[1]); });
   return (way || near[0])?.x || null;
 }
+/** 이름 자리에 주소만 있는지 ("정안면 논산천안고속도로 57", "용전리 산 56-20", "광주대구고속도로 51 (화정동)") */
+export const addressOnly = (name) => /^지도에서 고른 곳$|(읍|면|동|리|로|길|가|산) ?\d[\d-]*(번지)?( ?\([^)]*\))?$/.test(String(name || "").trim());
+/**
+ * 고른 곳이 고속도로 휴게소·졸음쉼터([list]) 자리면 그곳 (없으면 null). 길찾기가 고속도로로 들어가게 하고, 주소뿐이면 이름으로도 씀.
+ * 브이월드는 휴게소 넷 중 셋을 이름 없이 주소로만 줘서, 이름만 보면 옆 국도로 안내했음 (2026-12-25 정안휴게소).
+ * 휴게소·주유소 이름이거나 고속도로 주소면 restNear 만큼, 주소뿐이면 150m, 다른 이름(내 위치·가게)이면 100m
+ */
+export function roadsideStop(list, p) {
+  const name = p.name || "", x = restNear(list, p.lat, p.lng, name);
+  if (!x) return null;
+  const m = Math.hypot((x.lat - p.lat) * 110540, (x.lng - p.lng) * 111320 * Math.cos((p.lat * Math.PI) / 180));
+  const max = /휴게/.test(name) ? 400 : /주유소|충전소/.test(name) || /고속도로 ?\d/.test(name + "|" + (p.address || "")) ? 180 : addressOnly(name) ? 150 : 100;
+  return m <= max ? x : null;
+}
