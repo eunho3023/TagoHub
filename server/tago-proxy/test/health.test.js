@@ -10,6 +10,8 @@ test("고장 이유: 키 문제·한도 초과·제공처 오류를 사람이 �
     "제공처 기관 서버에 닿지 못함 (SERVICETIMEOUT_ERROR)");
   assert.equal(reason(200, "<cmmMsgHeader><errMsg>APPLICATION_ERROR</errMsg><returnAuthMsg>APPLICATION_ERROR</returnAuthMsg></cmmMsgHeader>"), "제공처 오류 응답 (APPLICATION_ERROR)");
   assert.equal(reason(200, "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS_ERROR"), "하루 요청 한도 초과");
+  assert.equal(reason(202, '{"code":"SUCCESS"}'), null);   // 도로공사는 늘 202
+  assert.equal(reason(302, ""), "HTTP 302");
   assert.equal(reason(502, ""), "제공처 서버 오류 (HTTP 502)");
   assert.equal(reason(200, '{"response":{"header":{"resultCode":"00"}}}'), null);
 });

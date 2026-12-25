@@ -25,7 +25,8 @@ export function reason(status, body) {
   if (/returnAuthMsg/.test(b)) return `제공처 오류 응답 (${err || "returnAuthMsg"})`;
   if (status === 429) return "요청이 너무 많음";
   if (status >= 500) return `제공처 서버 오류 (HTTP ${status})`;
-  if (status !== 200) return `HTTP ${status}`;
+  // 한국도로공사는 멀쩡한 답에도 202 를 붙임 (2026-12-25): 2xx 는 내용으로 가림
+  if (status < 200 || status > 299) return `HTTP ${status}`;
   if (BAD.test(b)) return "제공처 오류 응답";
   return null;
 }
