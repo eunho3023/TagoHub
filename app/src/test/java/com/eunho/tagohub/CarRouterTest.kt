@@ -154,6 +154,20 @@ class CarRouterTest {
         assertEquals("고속도로", last(r)); assertNull(CarRouter.highwayNote(r))
     }
 
+    /** 분기점은 갈아타기, 나들목은 입구·출구 (웹 carroute.test.js 와 같음) */
+    @Test fun junctionSaysChange() {
+        val n = (1L..10L).associateWith { LatLng(36.5 + it * 0.01, 127.3) } + (20L to LatLng(36.561, 127.32))
+        val g = CarRouter.buildGraph(listOf(CarRouter.decodeTile(encode(n, listOf(
+            L(1, 2, "시골길", 50, 7), L(2, 3, "", 50, 9), L(3, 4, "가고속도로", 100, 1), L(4, 5, "나고속도로", 50, 9), L(5, 6, "나고속도로", 50, 9), L(5, 20, "다고속도로", 50, 9),
+            L(6, 7, "나고속도로", 100, 1), L(7, 8, "", 50, 9), L(8, 9, "읍내길", 50, 7))))))
+        val r = CarRouter.route(g, LatLng(36.512, 127.3), LatLng(36.588, 127.3))!!
+        assertEquals(listOf("출발", "가고속도로 방면으로 고속도로 입구", "나고속도로 방면으로 갈아타기", "읍내길 방면으로 고속도로 출구", "도착"), r.guides.map { it.guidance })
+        // 길 안내 중에 말하고 배너에 나옴 (직진으로 보고 빼면 안 됨)
+        val change = r.guides[2]
+        assertTrue(com.eunho.tagohub.data.TurnKind.isManeuverGuide(change))
+        assertEquals("갈아타기 · 나고속도로 방면", com.eunho.tagohub.data.TurnKind.bannerText(change))
+    }
+
     @Test fun noTollAvoidsTollButNotFreeMotorway() {
         val g = tollNet(true)
         val fast = CarRouter.route(g, tn[7]!!, tn[8]!!)

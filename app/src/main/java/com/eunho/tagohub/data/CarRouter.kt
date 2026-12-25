@@ -476,21 +476,40 @@ object CarRouter {
         return out
     }
 
+    /** parts[i] 로 들어설 때 고속도로를 타는지·나가는지·갈아타는지와 연결로 끝에 나오는 길 이름 (웹 roadChange 와 같음).
+     *  예전엔 분기점에서도, 연결로 갈림길마다도 "고속도로 출구"라고 했음 (2026-12-25) */
+    private fun roadChange(parts: List<Part>, i: Int): Pair<String?, String> {
+        var j = i; var k = i - 1
+        while (j < parts.lastIndex && parts[j].l.ramp) j++
+        while (k > 0 && parts[k].l.ramp) k--
+        val at = parts[i].l; val to = parts[j].l; val from = parts[k].l
+        val name = if (at.ramp && to.name.isNotEmpty()) to.name else at.name
+        if (parts[i - 1].l.ramp) return null to name          // 연결로 안의 갈림길·합류: 도는 방향만
+        val a = from.rank <= 2; val b = to.rank <= 2
+        return when {
+            !a && b -> "고속도로 입구"
+            a && !b -> "고속도로 출구"
+            a && at.ramp && to.name.isNotEmpty() && to.name != from.name -> "갈아타기"
+            else -> null
+        } to name
+    }
+
     private fun guides(parts: List<Part>, g: Graph): List<DriveGuide> {
         val first = parts.first().pts.first()
         val out = arrayListOf(DriveGuide(parts.first().l.name, "출발", 0, DriveGuide.TYPE_START, first.lat, first.lng))
         var acc = parts.first().m
-        fun hw(x: Link) = x.rank <= 2 && !x.ramp
         for (i in 1 until parts.size) {
             val q = parts[i - 1]; val p = parts[i]; val l = q.l; val m = p.l
             val choices = g.outs(l.b).count { g.links[it].b != l.a }
             val t = turnAngle(q.pts.getOrElse(q.pts.size - 2) { q.pts[0] }, q.pts.last(), p.pts[0], p.pts.getOrElse(1) { p.pts[0] })
-            val text = if (choices >= 2 || hw(l) != hw(m) || abs(t) > 150 || (l.name != m.name && abs(t) >= 60))
-                turnText(t, hw(l) || (l.ramp && l.rank <= 2), hw(m)) else null
+            val (way, name) = roadChange(parts, i); val turn = turnText(t, false, false)
+            val ask = choices >= 2 || abs(t) > 150 || (l.name != m.name && abs(t) >= 60)
+            // 일반도로에서 꺾어 들어가는 입구는 도는 방향이 먼저 ("경부고속도로 방면으로 우회전")
+            val text = if (way == "고속도로 입구") turn ?: way else way ?: if (ask) turn else null
             if (text != null) {
                 val at = p.pts[0]
                 val type = when { "좌" in text -> 1; "우" in text -> 2; "유턴" in text -> 6; else -> 0 }
-                out += DriveGuide(m.name, (if (m.name.isNotEmpty()) "${m.name} 방면으로 " else "") + text, acc.roundToInt(), type, at.lat, at.lng)
+                out += DriveGuide(name, (if (name.isNotEmpty()) "$name 방면으로 " else "") + text, acc.roundToInt(), type, at.lat, at.lng)
                 acc = 0.0
             }
             acc += p.m
