@@ -92,20 +92,30 @@ class AiaTrustManager(
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
 
-    /** 빠진 중간 인증서를 AIA 로 최대 3단계까지 받아 붙인 체인. 받을 게 없으면 null */
+    /**
+     * 빠진 중간 인증서를 AIA 로 최대 3장까지 받아 붙인 체인. 받을 게 없으면 null.
+     * 서버 인증서부터 발급자를 따라 올라가며, 서버가 보낸 것에 있으면 그것을 쓰고 없으면 받는다.
+     * 제주(bus.jeju.go.kr)는 맨 끝이 아니라 가운데(Sectigo DV R36)를 빼고 그 윗단계만 보내서,
+     * 맨 끝만 이어 붙이던 때에는 제주 버스가 하나도 안 나왔음 (2026-12-25)
+     */
     fun complete(chain: Array<out X509Certificate>): Array<X509Certificate>? {
-        val out = chain.toMutableList()
-        repeat(3) {
+        val out = mutableListOf(chain.first())
+        var got = 0
+        while (out.size < 10) {
             val last = out.last()
-            if (last.subjectX500Principal == last.issuerX500Principal) return@repeat // 자체 서명 루트
-            val ext = last.getExtensionValue(Aia.OID_AIA) ?: return@repeat
+            if (last.subjectX500Principal == last.issuerX500Principal) break // 자체 서명 루트
+            val sent = chain.firstOrNull { it !in out && it.subjectX500Principal == last.issuerX500Principal }
+            if (sent != null) { out += sent; continue }
+            if (got >= 3) break
+            val ext = last.getExtensionValue(Aia.OID_AIA) ?: break
             val next = Aia.caIssuersUrls(ext).firstNotNullOfOrNull { url ->
                 cache[url] ?: fetchCert(url)?.also { cache[url] = it }
-            } ?: return@repeat
-            if (out.any { it == next }) return@repeat
+            } ?: break
+            if (next in out) break
             out += next
+            got++
         }
-        return if (out.size > chain.size) out.toTypedArray() else null
+        return if (got > 0) out.toTypedArray() else null
     }
 
     private fun fetchCert(url: String): X509Certificate? {
