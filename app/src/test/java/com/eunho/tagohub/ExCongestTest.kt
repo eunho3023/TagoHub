@@ -59,4 +59,14 @@ class ExCongestTest {
         assertTrue("22:03 기준" in f.single().details)
         assertEquals(36.8, f.single().lat, 1e-9)
     }
+
+    /** 정체 목록만 멈추고 고속도로 소통은 새것이면 안내하지 않음 (2026-12-26) */
+    @Test
+    fun lateNotice_onlyWhenHighwayFlowIsLateToo() {
+        assertEquals(false, ExMapLayers.tellCongestLate(congestOn = true, flowOn = true, late = true, flowLate = false))
+        assertEquals(true, ExMapLayers.tellCongestLate(congestOn = true, flowOn = true, late = true, flowLate = true))
+        assertEquals(true, ExMapLayers.tellCongestLate(congestOn = true, flowOn = false, late = true, flowLate = false))
+        assertEquals(false, ExMapLayers.tellCongestLate(congestOn = false, flowOn = false, late = true, flowLate = true))
+        assertEquals(false, ExMapLayers.tellCongestLate(congestOn = true, flowOn = false, late = false, flowLate = true))
+    }
 }

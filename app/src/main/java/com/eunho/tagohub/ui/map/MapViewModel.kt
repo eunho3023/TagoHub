@@ -777,7 +777,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         itsRoadCounts.value = counts
         flowLate.value = hidOld || (com.eunho.tagohub.data.RoadFlow.LAYER in overlays.value && com.eunho.tagohub.data.RoadFlow.late) ||
             ("ex_flow" in overlays.value && com.eunho.tagohub.data.HighwayFlow.late) ||
-            ("ex_congest" in overlays.value && com.eunho.tagohub.data.ExMapLayers.congestLate)
+            com.eunho.tagohub.data.ExMapLayers.tellCongestLate("ex_congest" in overlays.value, "ex_flow" in overlays.value)
         canvas?.setItsRoadFeatures(visible)
     }
 
