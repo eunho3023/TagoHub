@@ -25,6 +25,8 @@ import sys
 from collections import defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import openings  # noqa: E402
 GTFS = os.path.join(HERE, "cache", "gtfs")
 OUT = os.path.join(HERE, "cache", "transit")
 
@@ -451,6 +453,8 @@ def write():
             ps, st, cates, n = refresh(ps, st, json.load(f), cates)
         source += " + 국토교통부 TAGO 지금 노선"
         print(" · ".join(f"{k} {v:,}" for k, v in n.items()))
+    before = ps
+    ps, st = openings.transit(ps, st)      # 새로 연 역·옮긴 터미널 (켠 것만, openings.json)
     tiles = {}
     for i, p in enumerate(ps):
         for s in p["stops"]:
@@ -491,7 +495,7 @@ def write():
     rp = os.path.join(OUT, "rail.pkl.gz")
     if os.path.exists(rp):
         with gzip.open(rp, "rb") as f:
-            rd = pickle.load(f)
+            rd = openings.rail(pickle.load(f), before)
         by = defaultdict(dict)
         for a, dl in rd["deps"].items():
             if a not in st:

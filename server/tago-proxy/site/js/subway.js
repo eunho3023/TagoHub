@@ -11,6 +11,7 @@ import { pickSearchRow, parseStations, lineMatches, stationNorm as groupNorm } f
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { directions } from "./subwaydirs.js";
 import { parseOfficial } from "./subwayofficial.js";
+import { newStations, withNew, fixEnds, noteOf } from "./subwaynew.js";
 import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
 
 /** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 대구·대전·광주·부산김해경전철 */
@@ -57,10 +58,10 @@ export async function searchStations(q) {
     const g = (await stationGroupsAll().catch(() => [])).find((x) => /[^가-힣A-Za-z0-9]/.test(x.name) && plainName(x.name).includes(plainName(name)));
     if (g) rows = (await ask(longestPart(g.name))).filter((r) => plainName(r.subwaystationname || r.subwaystationnm).startsWith(plainName(g.name)));
   }
-  const seen = new Set();
+  const seen = new Set(), fresh = await newStations();
   // 이름이 똑같은 역 → 검색어로 시작하는 역 → 나머지 ("시청" 에 김해시청이 서울 시청보다 먼저 나왔음, 2026-12-02)
   const rank = (s) => { const n = s.name.replace(/역$/, ""); return n === name ? 0 : n.startsWith(name) ? 1 : 2; };
-  return rows.map((r) => ({ id: r.subwaystationid, name: r.subwaystationname || r.subwaystationnm || "", line: r.subwayroutename || r.subwayroutenm || "" }))
+  return withNew(rows.map((r) => ({ id: r.subwaystationid, name: r.subwaystationname || r.subwaystationnm || "", line: r.subwayroutename || r.subwayroutenm || "" })), name, fresh)
     .filter((s) => s.id && !seen.has(s.id) && seen.add(s.id))
     .map((s, i) => [s, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([s]) => s);
 }
@@ -82,12 +83,12 @@ async function schedule(id, day, ud) {
     const own = (await official()).get(k);
     if (own) { schedules.set(k, own); return own; }
     const rows = xmlRows(await getText("w/dg/1613000/SubwayInfo/GetSubwaySttnAcctoSchdulList", { subwayStationId: id, dailyTypeCode: day, upDownTypeCode: ud }));
-    const seen = new Set();
-    const list = rows.map((r) => {
+    const seen = new Set(), fresh = await newStations();
+    const list = fixEnds(rows.map((r) => {
       const d = serviceMinute(r.deptime), a = serviceMinute(r.arrtime);
       const min = d ?? a;
       return min == null ? null : { min, end: r.endsubwaystationnm || r.endsubwaystationname || "", arrivalOnly: d == null };
-    }).filter((x) => x && !seen.has(x.min + "|" + x.end) && seen.add(x.min + "|" + x.end)).sort((a, b) => a.min - b.min);
+    }).filter((x) => x && !seen.has(x.min + "|" + x.end) && seen.add(x.min + "|" + x.end)).sort((a, b) => a.min - b.min), id, fresh);
     schedules.set(k, list);
   }
   return schedules.get(k);
@@ -96,7 +97,7 @@ export const clock = (min) => { const m = ((min % 1440) + 1440) % 1440; return p
 const dayCode = (d) => (d === 6 ? "02" : d === 7 ? "03" : "01");
 
 // 서울 실시간 (서울 열린데이터광장, 서버 /w/seoul/arrival/<역>)
-const OTHER_CITY = ["MTRBS", "MTRDG", "MTRGJ", "MTRDJ", "MTRIC", "MTRGMG", "MTRUL"];
+const OTHER_CITY = ["MTRYS", "MTRBS", "MTRDG", "MTRGJ", "MTRDJ", "MTRIC", "MTRGMG", "MTRUL"];
 const LINE_IDS = { "1호선": "1001", "2호선": "1002", "3호선": "1003", "4호선": "1004", "5호선": "1005", "6호선": "1006", "7호선": "1007", "8호선": "1008", "9호선": "1009",
   경의중앙: "1063", 공항: "1065", 경춘: "1067", 수인분당: "1075", 신분당: "1077", 경강: "1081", 우이신설: "1092", 서해: "1093", 신림: "1094", "GTX-A": "1032" };
 function lineIdOf(s) {
@@ -133,7 +134,7 @@ async function seoulLive(s) {
 // 혼잡도·시설 (서버에 올린 앱 자료 파일)
 const PAREN = /\(.*?\)/g;
 export const stationNorm = (s) => { const t = s.replace(PAREN, "").replace(/ /g, "").trim(); return t.length >= 3 && t.endsWith("역") ? t.slice(0, -1) : t; };
-const CITY = { MTRBS: "부산", MTRDG: "대구", MTRGJ: "광주", MTRDJ: "대전", MTRIC: "인천" };
+const CITY = { MTRYS: "양산", MTRBS: "부산", MTRDG: "대구", MTRGJ: "광주", MTRDJ: "대전", MTRIC: "인천" };
 let congP = null, facP = null;
 function congestionTable() {
   if (!congP) congP = cachedText("data/files/subway_congestion.tsv").then((t) => {
@@ -282,7 +283,7 @@ export function stationScreen(root, p) {
   if (lines.length < 2) linesAt(s).then((ls) => { if (alive && ls.length >= 2) { lines = ls; draw(); } }).catch(() => {});
   Recent.addStation(s);
   let nb = null;
-  let alive = true, tab = 0, day = dayCode(scheduleDay()), noSat = null, all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][scheduleDay() - 1];
+  let alive = true, fresh = null, tab = 0, day = dayCode(scheduleDay()), noSat = null, all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][scheduleDay() - 1];
   const realtime = !!lineIdOf(s);
   const timers = [];
   const segs = (list, cur, set) => `<div class="segs">${list.map(([k, l]) => `<button class="${k === cur ? "on" : ""}" ${act(() => { set(k); draw(); })}>${l}</button>`).join("")}</div>`;
@@ -333,6 +334,7 @@ export function stationScreen(root, p) {
     const side = (n, cls, text) => (n ? `<button class="${cls}" ${act(() => openNeighbor(s, n))}>${esc(text)}</button>` : `<span class="${cls}"></span>`);
     return `<div class="stnstrip" style="--c:${stripColor(s)}">${side(nb.prev, "prev", "‹ " + nb.prev)}<b class="here">${esc(stationNorm(s.name))}</b>${side(nb.next, "next", nb.next + " ›")}</div>`;
   }
+  newStations().then((f) => { fresh = f; if (alive && noteOf(f, s.id)) draw(); });
   neighborsOf(s).then((v) => { nb = v; if (alive && v) draw(); }).catch(() => {});
   async function draw() {
     if (!alive) return;
@@ -371,7 +373,8 @@ export function stationScreen(root, p) {
     if (realtime) h += `<button class="link pad" ${act(() => go("subwayline", lineIdOf(s), { station: s.name }))}>${esc(s.line)} 노선·열차 위치 보기 ›</button>`;
     // 대구·대전·광주·김해: 실시간 위치가 없어 시간표 위치로 (railtrains.js)
     else if (METRO_OPS.has(s.id.slice(3, 5))) h += `<button class="link pad" ${act(() => go("subwayline", "m:" + s.id, { station: s.name, line: s.line }))}>${esc(s.line)} 노선·열차 위치 보기 (시간표) ›</button>`;
-    h += liveHtml();
+    // 막 연 역은 시간표 대신 안내 글 (시간표가 오면 안 보임)
+    h += noteOf(fresh, s.id) && !up?.length && !down?.length ? note(noteOf(fresh, s.id)) : liveHtml();
     if (failed) { root.innerHTML = h + note("시간표를 받지 못했어요. " + tryLater()); return; }
     if (!up || !down) { root.innerHTML = h + note("시간표를 불러오는 중..."); return; }
     const today = day === dayCode(scheduleDay()) || (noSat && day === "03" && dayCode(scheduleDay()) === "02");
