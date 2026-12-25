@@ -707,6 +707,9 @@ internal fun DriveRoutePanel(
                             }
                         }
                     }
+                    com.eunho.tagohub.data.CarRouter.highwayNote(plan.drive)?.let {
+                        Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    }
                     (if (plan.drive?.plain == true) "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 지역은 일방통행·회전 금지 자료가 없어요. 표지판을 꼭 확인하고, 시간은 시속 30km 로 어림했어요"
                     else "국토교통부 표준노드링크(공공 자료)로 찾은 길이에요. 일방통행·회전 금지는 지켜요. " + com.eunho.tagohub.data.CarLive.note(plan.drive?.livePercent ?: 0)).let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     HorizontalDivider()

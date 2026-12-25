@@ -34,6 +34,9 @@ object CarRouter {
     const val MAX_M = 700_000.0
     private const val SNAP_M = 400.0
     private const val TWIN_M = 25.0
+    private const val ON_HW_M = 12.0       // 고속도로 본선 가운데에서 이만큼 안이면 고속도로 위
+    private const val HW_TWIN_M = 8.0      // 고속도로 위·휴게소는 그쪽 방향 차로에만 붙임 (반대쪽에서는 못 들어감)
+    private const val REST_M = 350.0       // 휴게소·졸음쉼터가 고속도로에서 이만큼 안
     /** 400m 안에 길이 없거나 큰길과 끊긴 길뿐이면 이만큼까지 붙임 (그 사이는 도로중심선으로 이음, 웹 SNAP_FAR_M) */
     private const val SNAP_FAR_M = 3000.0
     /** 이보다 적은 링크만 이어진 곳은 끊긴 길 조각으로 봄 (새 산업단지 안 길 등) */
@@ -88,7 +91,7 @@ object CarRouter {
                 xy[0] = py.toInt(); xy[1] = px.toInt()
                 for (i in 1..cnt) { py += zz(); px += zz(); xy[i * 2] = py.toInt(); xy[i * 2 + 1] = px.toInt() }
                 xy[cnt * 2 + 2] = la[c].toInt(); xy[cnt * 2 + 3] = ln[c].toInt()
-                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0) names[nm - 1] else "", xy, if (info and 32 != 0) info and 16 != 0 else null)
+                Link(ids[a], ids[c], spd, info and 7, info and 8 != 0, if (nm > 0 && names[nm - 1] != "-") names[nm - 1] else "", xy, if (info and 32 != 0) info and 16 != 0 else null)
             }
             val turns = List(u32().toInt()) { val a = uv().toInt(); val v = uv().toInt(); val c = uv().toInt(); Turn(ids[a], ids[v], ids[c], b[o++].toInt()) }
             Tile(links, turns)
@@ -177,11 +180,38 @@ object CarRouter {
 
     private class Snap(val li: Int, val d: Double, val off: Double, val at: LatLng)
 
-    private fun snap(g: Graph, p: LatLng, highway: Boolean = false, reach: Double = SNAP_M, skip: Set<Int> = emptySet()): List<Snap> {
+    /** 출발·도착이 고속도로에서만 닿는 곳일 때: [area] 휴게소·졸음쉼터(아니면 고속도로 위), [ok] 고속도로로 찾았는지 (고속도로 제외면 일반도로까지만) */
+    data class HwEnd(val area: Boolean, val ok: Boolean)
+    /** 고속도로 위 / 고속도로 옆 휴게소 / 연결로만 닿는 휴게소 (웹 "on"·"area"·"ramp") */
+    internal enum class HwKind { On, Area, Ramp }
+
+    /** 이름이 휴게소·졸음쉼터인 곳의 자리 ([noteName]): 길 안내 중 다시 찾을 때는 자리만 넘어와서 기억해 둠 */
+    private val restAreas = java.util.Collections.synchronizedSet(HashSet<LatLng>())
+    fun noteName(name: String, p: LatLng) { if ("휴게소" in name || "졸음쉼터" in name) restAreas += p }
+
+    /** 고속도로에서만 닿는 곳인지: 본선·연결로 바로 위, 고속도로 옆 휴게소·졸음쉼터, 아니면 null (웹 highwayOnly 와 같음).
+     *  예전엔 언제나 일반도로에 붙여 고속도로 위나 휴게소를 찍으면 옆 농로로 안내했음 (2026-12-25 강진 분기점) */
+    internal fun highwayOnly(g: Graph, p: LatLng, area: Boolean): HwKind? {
+        var hw = Double.POSITIVE_INFINITY; var on = hw; var side = hw; var big = hw
+        for (l in g.links) {
+            if (dist(l.lat(0), l.lng(0), p.lat, p.lng) > REST_M + l.len) continue
+            var d = Double.POSITIVE_INFINITY
+            for (i in 0 until l.count - 1) d = min(d, proj(p, l.at(i), l.at(i + 1)).d)
+            if (l.rank <= 2) { on = min(on, d); if (!l.ramp) hw = min(hw, d) }
+            else { side = min(side, d); if (l.rank < 7) big = min(big, d) }
+        }
+        // 국도 휴게소일 수도 있어, 국도·지방도가 훨씬 가까우면 아님. 본선이 멀고 연결로만 닿는 휴게소(내린천·고삼호수)는 연결로에
+        if (area && on <= REST_M && on + 100 < hw && on < big) return HwKind.Ramp
+        if (area && hw <= REST_M && hw < big + 80) return HwKind.Area
+        // 지도에서 갓길 쪽을 눌러도 잡히게, 일반도로가 멀면 20m 까지
+        return if ((on <= ON_HW_M && side >= on + 6) || (on <= 20 && side >= on + 40)) HwKind.On else null
+    }
+
+    private fun snap(g: Graph, p: LatLng, highway: Boolean = false, reach: Double = SNAP_M, skip: Set<Int> = emptySet(), twin: Double = TWIN_M, ramps: Boolean = false): List<Snap> {
         val c = ArrayList<Snap>()
         g.links.forEachIndexed { li, l ->
             // highway: 고속도로에만 (휴게소 정류장)
-            if ((l.rank <= 2) != highway || l.ramp || li in skip) return@forEachIndexed
+            if ((l.rank <= 2) != highway || (l.ramp && !ramps) || li in skip) return@forEachIndexed
             // 멀리 있는 링크는 바로 넘김 (도로망 전체를 훑으므로)
             val far = reach + l.len
             if (dist(l.lat(0), l.lng(0), p.lat, p.lng) > far) return@forEachIndexed
@@ -195,7 +225,7 @@ object CarRouter {
         }
         if (c.isEmpty()) return if (highway) snap(g, p, false, reach, skip) else c
         val m = c.minOf { it.d }
-        return c.filter { it.d <= m + TWIN_M }
+        return c.filter { it.d <= m + twin }
     }
 
     private fun bearing(p: LatLng, q: LatLng) = atan2((q.lng - p.lng) * kx(p.lat), (q.lat - p.lat) * KY) * 180 / PI
@@ -244,7 +274,28 @@ object CarRouter {
      * [heading] 달리는 중인 방향(도): 주면 반대 방향으로 출발하는 링크는 1분 더 침 (재탐색 때 유턴 안내를 줄임)
      */
     fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false): DriveRoute? =
-        search(g, a, b, option, heading, snap(g, a, restA), snap(g, b, restB))
+        route(g, a, b, option, heading, restA, restB, a in restAreas, b in restAreas)
+
+    /** [restA]·[restB]: 시외버스 휴게소 정류장(고속도로에 바로 붙임), [areaA]·[areaB]: 휴게소·졸음쉼터 */
+    internal fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean, restB: Boolean, areaA: Boolean, areaB: Boolean): DriveRoute? {
+        val ka = if (restA) null else highwayOnly(g, a, areaA); val kb = if (restB) null else highwayOnly(g, b, areaB)
+        // 달리는 중이면 방향을 아니까 양쪽 차로를 모두 후보로 (반대쪽은 search 가 더 침)
+        fun at(p: LatLng, k: HwKind?, rest: Boolean, twin: Double) = if (k != null) snap(g, p, true, twin = twin, ramps = k != HwKind.Area) else snap(g, p, rest)
+        // 고속도로로 못 가면(고속도로 제외) 출발·도착을 차례로 일반도로에 붙임
+        for ((x, y) in listOf(ka to kb, null to kb, ka to null, null to null).distinct()) {
+            val r = search(g, a, b, option, heading, at(a, x, restA, if (heading != null) TWIN_M else HW_TWIN_M), at(b, y, restB, HW_TWIN_M)) ?: continue
+            return r.copy(hwFrom = ka?.let { HwEnd(it != HwKind.On, x != null) }, hwTo = kb?.let { HwEnd(it != HwKind.On, y != null) })
+        }
+        return null
+    }
+
+    /** 출발·도착이 고속도로에 있어 알려 줄 말 (웹 places.js highwayNote 와 같음) */
+    fun highwayNote(r: DriveRoute?): String? = when {
+        r?.hwTo?.ok == false -> "도착 지점이 고속도로에 있어서 가까운 일반도로까지만 안내해요. 그 길에서는 차로 들어갈 수 없으니 '추천'으로 찾아보세요"
+        r?.hwFrom?.ok == false -> "출발 지점이 고속도로에 있어서 가까운 일반도로에서 출발하는 길이에요"
+        r?.hwTo?.area == false -> "도착 지점이 고속도로 위예요. 고속도로에는 차를 세울 수 없으니 그 자리를 지나가는 길로 봐 주세요"
+        else -> null
+    }
 
     /** 이 링크들로 올 수 있는 링크 (거꾸로 따라감, ISLAND 개를 넘으면 멈춤) */
     private fun backFrom(g: Graph, from: List<Int>): Set<Int> {
@@ -265,7 +316,10 @@ object CarRouter {
             val sa = snap(g, a, restA, SNAP_FAR_M, skipA); val sb = snap(g, b, restB, SNAP_FAR_M, skipB)
             if (sa.isEmpty() || sb.isEmpty()) return null
             val seen = ArrayList<Int>()
-            search(g, a, b, option, heading, sa, sb, seen)?.let { return it }
+            search(g, a, b, option, heading, sa, sb, seen)?.let { r ->
+                fun end(p: LatLng, rest: Boolean) = if (rest) null else highwayOnly(g, p, p in restAreas)?.let { HwEnd(it != HwKind.On, false) }
+                return r.copy(hwFrom = end(a, restA), hwTo = end(b, restB))
+            }
             if (seen.size < ISLAND) { skipA += seen; skipA += sa.map { it.li } }
             else {
                 val back = backFrom(g, sb.map { it.li })
@@ -565,7 +619,7 @@ object CarRouter {
             legs.sumOf { it.distanceMeters }, legs.sumOf { it.durationSeconds }, legs.flatMap { it.points },
             guides = guides, roads = legs.flatMap { it.roads },
             tollRoad = if (legs.any { it.tollRoad == true }) true else if (legs.any { it.tollRoad == null }) null else false,
-            plain = legs.any { it.plain },
+            plain = legs.any { it.plain }, hwFrom = legs.first().hwFrom, hwTo = legs.last().hwTo,
             // 섬처럼 도로중심선으로 찾은 구간이 섞이면 지금 속도를 넣지 않음 (구간 시간을 모름)
             parts = if (legs.any { it.plain }) emptyList() else legs.flatMap { it.parts },
         )

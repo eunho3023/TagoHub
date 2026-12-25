@@ -128,6 +128,32 @@ class CarRouterTest {
     }
     private fun names(r: com.eunho.tagohub.data.DriveRoute?) = r!!.roads.map { it.name }.filter { it != "마을" }
 
+    /** 고속도로 두 방향(1→2, 3→4 반대)과 옆 농로, 양 끝에서 연결로로 이어진 길 (웹 carroute.test.js 와 같음) */
+    @Test fun highwayPointGoesOnHighway() {
+        val n = mapOf(1L to LatLng(36.5, 127.3), 2L to LatLng(36.53, 127.3), 3L to LatLng(36.53, 127.2998), 4L to LatLng(36.5, 127.2998),
+            5L to LatLng(36.495, 127.301), 6L to LatLng(36.535, 127.301), 7L to LatLng(36.53, 127.3012), 8L to LatLng(36.5, 127.3012))
+        val g = CarRouter.buildGraph(listOf(CarRouter.decodeTile(encode(n, listOf(
+            L(1, 2, "고속도로", 100, 1), L(3, 4, "고속도로", 100, 1), L(5, 1, "-", 50, 9), L(2, 6, "-", 50, 9), L(6, 3, "-", 50, 9), L(4, 5, "-", 50, 9),
+            L(5, 8, "농로", 30, 7), L(8, 5, "농로", 30, 7), L(8, 7, "농로", 30, 7), L(7, 8, "농로", 30, 7), L(7, 6, "농로", 30, 7), L(6, 7, "농로", 30, 7))))))
+        val home = LatLng(36.4955, 127.30105)
+        fun last(r: com.eunho.tagohub.data.DriveRoute?) = r!!.roads.last().name
+        val on = CarRouter.route(g, home, LatLng(36.515, 127.29998))
+        assertEquals("고속도로", last(on)); assertTrue(on!!.hwTo!!.ok)
+        assertTrue(CarRouter.highwayNote(on)!!.contains("고속도로 위"))
+        assertTrue("이름 없는 길에 '-' 가 나오면 안 됨", on.guides.none { it.guidance.startsWith("-") })
+        // 반대 방향 차로 위면 끝까지 갔다가 돌아옴
+        assertTrue(CarRouter.route(g, home, LatLng(36.515, 127.29982))!!.distanceMeters > on.distanceMeters + 2500)
+        // 고속도로 제외면 옆 길까지만 가고 그렇다고 알림
+        val off = CarRouter.route(g, home, LatLng(36.515, 127.29998), DriveOption.NoMotorway)
+        assertEquals("농로", last(off)); assertEquals(false, off!!.hwTo!!.ok)
+        // 고속도로 옆 휴게소: 이름을 알면 고속도로로, 보통 곳은 옆 길로
+        val rest = LatLng(36.515, 127.3008)
+        assertEquals("농로", last(CarRouter.route(g, home, rest)))
+        CarRouter.noteName("시험휴게소", rest)
+        val r = CarRouter.route(g, home, rest)
+        assertEquals("고속도로", last(r)); assertNull(CarRouter.highwayNote(r))
+    }
+
     @Test fun noTollAvoidsTollButNotFreeMotorway() {
         val g = tollNet(true)
         val fast = CarRouter.route(g, tn[7]!!, tn[8]!!)

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTile, buildGraph, route, routeFar, withEnds, dist, tilesFor, turnText, plainDrive } from "../site/js/carroute.js";
+import { decodeTile, buildGraph, route, routeFar, withEnds, dist, tilesFor, turnText, plainDrive, highwayOnly } from "../site/js/carroute.js";
 
 // pipeline/build_car_tiles.py 와 같은 꼴로 조각을 만듦
 function uv(v, out) { while (v >= 0x80) { out.push((v % 128) | 0x80); v = Math.floor(v / 128); } out.push(v); }
@@ -209,4 +209,27 @@ test("길에서 400m 넘게 떨어졌거나 가장 가까운 길이 큰길과 �
   assert.deepEqual([w.guides.at(-1).lat, w.guides.at(-1).lng], b);
   assert.deepEqual([w.pts[0], w.pts.at(-1)], [a, b]);
   assert.equal(withEnds(r, null, null).gaps.length, 2);
+});
+
+test("고속도로 위나 휴게소를 찍으면 옆 농로가 아니라 고속도로로 (2026-12-25 강진 분기점)", () => {
+  // 고속도로 두 방향(1→2, 3→4 반대)과 옆 농로, 양 끝에서 연결로(9 = 등급 1 + 연결로)로 이어짐
+  const nn = { 1: [36.5, 127.3], 2: [36.53, 127.3], 3: [36.53, 127.2998], 4: [36.5, 127.2998], 5: [36.495, 127.301], 6: [36.535, 127.301], 7: [36.53, 127.3012], 8: [36.5, 127.3012] };
+  const g = buildGraph([decodeTile(encodeTile(nn, [[1, 2, 100, 1, "고속도로"], [3, 4, 100, 1, "고속도로"], [5, 1, 50, 9, "-"], [2, 6, 50, 9, "-"], [6, 3, 50, 9, "-"], [4, 5, 50, 9, "-"],
+    [5, 8, 30, 7, "농로"], [8, 5, 30, 7, "농로"], [8, 7, 30, 7, "농로"], [7, 8, 30, 7, "농로"], [7, 6, 30, 7, "농로"], [6, 7, 30, 7, "농로"]]))]);
+  const home = [36.4955, 127.30105], on = [36.515, 127.29998], rest = [36.515, 127.3008];
+  const last = (r) => r.roads.at(-1).name;
+  const r = route(g, home, on);
+  assert.equal(last(r), "고속도로");
+  assert.deepEqual(r.hw, [null, { kind: "on", ok: true }]);
+  assert.ok(r.guides.every((x) => !x.guidance.startsWith("-")), "이름 없는 길에 '-' 가 나오면 안 됨");
+  // 반대 방향 차로 위면 끝까지 갔다가 돌아옴
+  assert.ok(route(g, home, [36.515, 127.29982]).m > r.m + 2500);
+  // 고속도로 제외면 옆 길까지만 가고 그렇다고 알림
+  const off = route(g, home, on, "nomotorway");
+  assert.equal(last(off), "농로");
+  assert.equal(off.hw[1].ok, false);
+  // 고속도로 옆 휴게소: 이름을 알면 고속도로로, 보통 곳은 옆 길로
+  assert.equal(last(route(g, home, rest)), "농로");
+  assert.equal(last(route(g, home, rest, "recommend", [false, "area"])), "고속도로");
+  assert.equal(highwayOnly(g, rest), null);
 });

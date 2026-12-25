@@ -12,6 +12,9 @@ const SNAP_M = 400;              // 출발·도착에서 이만큼 안의 길에
 const SNAP_FAR_M = 3000;         // 400m 안에 길이 없거나 큰길과 끊긴 길뿐이면 이만큼까지 (그 사이는 도로중심선으로 이음)
 const ISLAND = 300;              // 이보다 적은 링크만 이어진 곳은 끊긴 길 조각으로 봄 (새 산업단지 안 길 등)
 const TWIN_M = 25;               // 가장 가까운 길보다 이만큼 안이면 같이 후보 (반대 방향 링크)
+const ON_HW_M = 12;              // 고속도로 본선 가운데에서 이만큼 안이면 고속도로 위
+const HW_TWIN_M = 8;             // 고속도로 위·휴게소는 그쪽 방향 차로에만 붙임 (반대쪽에서는 못 들어감)
+const REST_M = 350;              // 휴게소·졸음쉼터가 고속도로에서 이만큼 안
 const NEAR_M = 15000, MID_M = 80000;
 /** 제한속도에 곱하는 값 (등급 101 고속국도 … 107 시군도): 신호·교차로·평소 흐름을 어림 */
 const FACTOR = { 1: 0.88, 2: 0.78, 3: 0.72, 4: 0.55, 5: 0.68, 6: 0.68, 7: 0.5 };
@@ -50,7 +53,7 @@ export function decodeTile(buf) {
     const pts = [[y / 1e5, x / 1e5]];
     for (let i = 0; i < cnt; i++) { y += zz(); x += zz(); pts.push([y / 1e5, x / 1e5]); }
     pts.push([at[bb][0] / 1e5, at[bb][1] / 1e5]);
-    links.push({ a: ids[a], b: ids[bb], spd, rank: info & 7, ramp: !!(info & 8), toll: info & 32 ? !!(info & 16) : null, name: nm ? names[nm - 1] : "", pts });
+    links.push({ a: ids[a], b: ids[bb], spd, rank: info & 7, ramp: !!(info & 8), toll: info & 32 ? !!(info & 16) : null, name: nm && names[nm - 1] !== "-" ? names[nm - 1] : "", pts });
   }
   const turns = [];
   for (let k = u32(); k > 0; k--) { const a = uv(), v = uv(), c = uv(); turns.push({ a: ids[a], v: ids[v], b: ids[c], kind: b[o++] }); }
@@ -122,11 +125,30 @@ export function buildGraph(tiles) {
   return { nodes, links, out, turns };
 }
 
+const nearLink = (p, l) => { let d = Infinity; for (let i = 0; i + 1 < l.pts.length; i++) d = Math.min(d, segDist(p, l.pts[i], l.pts[i + 1])); return d; };
+/** 고속도로에서만 닿는 곳인지: 본선·연결로 바로 위(ON_HW_M 안이고 일반도로는 더 멂)면 "on", 휴게소·졸음쉼터(area)가 고속도로 옆이면 "area"(연결로만 닿으면 "ramp"), 아니면 null.
+ *  예전엔 언제나 일반도로에 붙여 고속도로 위나 휴게소를 찍으면 옆 농로로 안내했음 (2026-12-25 강진 분기점) */
+export function highwayOnly(g, p, area = false) {
+  let hw = Infinity, on = Infinity, side = Infinity, big = Infinity;
+  for (const l of g.links) {
+    if (dist(l.pts[0], p) > REST_M + l.len) continue;
+    const d = nearLink(p, l);
+    if (l.rank <= 2) { on = Math.min(on, d); if (!l.ramp) hw = Math.min(hw, d); }
+    else { side = Math.min(side, d); if (l.rank < 7) big = Math.min(big, d); }
+  }
+  // 국도 휴게소일 수도 있어, 국도·지방도가 훨씬 가까우면 아님. 본선이 멀고 연결로만 닿는 휴게소(내린천·고삼호수)는 연결로에
+  if (area && on <= REST_M && on + 100 < hw && on < big) return "ramp";
+  if (area && hw <= REST_M && hw < big + 80) return "area";
+  // 지도에서 갓길 쪽을 눌러도 잡히게, 일반도로가 멀면 20m 까지
+  if ((on <= ON_HW_M && side >= on + 6) || (on <= 20 && side >= on + 40)) return "on";
+  return null;
+}
+
 /** p 에서 SNAP_M 안의 후보 링크 [{li, off(링크 시작부터 m), seg, at, d}] (고속도로·연결로는 빼고, 가장 가까운 것 + TWIN_M 안). hw: 고속도로에만 (휴게소 정류장). far: SNAP_M 대신 쓸 거리, skip: 뺄 링크 */
-function snap(g, p, hw = false, far = SNAP_M, skip = null) {
+function snap(g, p, hw = false, far = SNAP_M, skip = null, twin = TWIN_M, ramps = false) {
   const c = [];
   g.links.forEach((l, li) => {
-    if ((l.rank <= 2) !== hw || l.ramp || skip?.has(li)) return;
+    if ((l.rank <= 2) !== hw || (l.ramp && !ramps) || skip?.has(li)) return;
     let best = null, off = 0;
     for (let i = 0; i + 1 < l.pts.length; i++) {
       const r = proj(p, l.pts[i], l.pts[i + 1]);
@@ -137,7 +159,7 @@ function snap(g, p, hw = false, far = SNAP_M, skip = null) {
   });
   if (!c.length) return hw ? snap(g, p, false, far, skip) : [];
   const m = Math.min(...c.map((x) => x.d));
-  return c.filter((x) => x.d <= m + TWIN_M);
+  return c.filter((x) => x.d <= m + twin);
 }
 
 /** 갈림길에서 기다리는 시간(초): 좌회전·유턴은 신호를 더 기다림 */
@@ -151,10 +173,19 @@ function turnWait(l, m, choices) {
  * 그래프에서 a → b 가장 빠른 길 → { pts, m, sec, guides, gaps } 또는 null.
  * 링크 단위로 찾음(들어온 링크에 따라 회전 제한이 다르므로). opt: "recommend"(기본) | "shortest" | "nomotorway"(고속국도 빼기) | "notoll"(유료 구간 피하기).
  * 답의 toll: 유료 구간을 지나면 true, 안 지나면 false, 유료 여부가 없는 옛 조각이면 null.
- * rest: [출발, 도착]이 고속도로 휴게소 정류장인지 (고속도로에 바로 붙임, 시외버스 선)
+ * rest: [출발, 도착]이 고속도로 휴게소 정류장인지 (true: 고속도로에 바로 붙임, 시외버스 선. "area": 이름이 휴게소·졸음쉼터인 곳)
+ * 답의 hw: [출발, 도착]이 고속도로에서만 닿는 곳이면 {kind: "on"|"area"|"ramp", ok: 고속도로로 찾았는지}, 아니면 null
  */
 export function route(g, a, b, opt = "recommend", rest = [false, false]) {
-  return search(g, a, b, opt, snap(g, a, rest[0]), snap(g, b, rest[1])).r;
+  const ends = [a, b], kind = ends.map((p, i) => (rest[i] === true ? null : highwayOnly(g, p, rest[i] === "area")));
+  const at = (i, k) => (k ? snap(g, ends[i], true, SNAP_M, null, HW_TWIN_M, k !== "area") : snap(g, ends[i], rest[i] === true));
+  // 고속도로로 못 가면(고속도로 제외) 도착·출발을 차례로 일반도로에 붙임
+  const tries = [kind, [null, kind[1]], [kind[0], null], [null, null]].filter((k, i, all) => all.findIndex((x) => x[0] === k[0] && x[1] === k[1]) === i);
+  for (const t of tries) {
+    const { r } = search(g, a, b, opt, at(0, t[0]), at(1, t[1]));
+    if (r) return kind.some(Boolean) ? { ...r, hw: kind.map((k, i) => k && { kind: k, ok: !!t[i] }) } : r;
+  }
+  return null;
 }
 
 /** 이 링크들로 올 수 있는 링크 (거꾸로 따라감, ISLAND 개를 넘으면 멈춤) */
@@ -171,10 +202,13 @@ function backFrom(g, from) {
 export function routeFar(g, a, b, opt = "recommend", rest = [false, false]) {
   const skipA = new Set(), skipB = new Set();
   for (let k = 0; k < 8; k++) {
-    const sa = snap(g, a, rest[0], SNAP_FAR_M, skipA), sb = snap(g, b, rest[1], SNAP_FAR_M, skipB);
+    const sa = snap(g, a, rest[0] === true, SNAP_FAR_M, skipA), sb = snap(g, b, rest[1] === true, SNAP_FAR_M, skipB);
     if (!sa.length || !sb.length) return null;
     const { r, seen } = search(g, a, b, opt, sa, sb);
-    if (r) return r;
+    if (r) {
+      const kind = [a, b].map((p, i) => (rest[i] === true ? null : highwayOnly(g, p, rest[i] === "area")));
+      return kind.some(Boolean) ? { ...r, hw: kind.map((k) => k && { kind: k, ok: false }) } : r;
+    }
     if (seen.length < ISLAND) for (const li of [...seen, ...sa.map((s) => s.li)]) skipA.add(li);
     else {
       const back = backFrom(g, sb.map((s) => s.li));
