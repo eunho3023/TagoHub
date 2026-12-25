@@ -263,6 +263,13 @@ object ExMapLayers {
     /** 도로공사 정체 자료가 모두 옛것인지 (지도 위 "늦어지고 있어요" 안내) */
     @Volatile var congestLate = false
 
+    /**
+     * 정체 목록이 멈췄다고 지도에 알릴지. 고속도로 소통([flowOn])을 켜 두었고 그것은 새것이면 알리지 않음:
+     * 도로공사만 멈춘 날 고속도로가 없는 시내에서도 전국에 안내가 떴음 (2026-12-26, 웹 topis.js flowLate 와 같게)
+     */
+    fun tellCongestLate(congestOn: Boolean, flowOn: Boolean, late: Boolean = congestLate, flowLate: Boolean = HighwayFlow.late): Boolean =
+        congestOn && late && (!flowOn || flowLate)
+
     /** 측정한 지 오래됐거나 측정 시각을 모르는 정체는 뺌 (도로공사 자료가 멈추면 몇 시간 전 정체가 지금 것처럼 남음, 2026-12-24. 웹 road.js freshJams 와 같음) */
     fun freshCongest(rows: List<Map<String, String>>, now: Long = System.currentTimeMillis()): List<Map<String, String>> =
         rows.filter { r -> FlowAge.rowTime(r)?.let { !FlowAge.isOld(it, now) } ?: false }
