@@ -145,12 +145,22 @@ const LIVE_IO = {
   highway: async () => freshHighway(await exflowNow(), Date.now()),
   road: async (tile, city) => { const x = await (city ? townTileNow : roadTileNow)(tile); return x?.s && flowFresh(x.t, Date.now()) ? x.s : null; },
 };
+/** 이름이 휴게소·졸음쉼터면 고속도로로 들어가게 (carroute.js highwayOnly) */
+const restKind = (p) => (/휴게소|졸음쉼터/.test(p.name || "") ? "area" : false);
+/** 출발·도착이 고속도로 위라 알려 줄 말 (없으면 "") */
+export function highwayNote(legs) {
+  const a = legs[0]?.hw?.[0], b = legs[legs.length - 1]?.hw?.[1];
+  if (b && !b.ok) return "도착 지점이 고속도로에 있어서 가까운 일반도로까지만 안내해요. 그 길에서는 차로 들어갈 수 없으니 '추천'으로 찾아보세요";
+  if (a && !a.ok) return "출발 지점이 고속도로에 있어서 가까운 일반도로에서 출발하는 길이에요";
+  if (b?.kind === "on") return "도착 지점이 고속도로 위예요. 고속도로에는 차를 세울 수 없으니 그 자리를 지나가는 길로 봐 주세요";
+  return "";
+}
 /** 자동차: 공공 표준노드링크로 구간마다 찾아 이어 붙임 (한 구간이라도 못 찾으면 없음) */
 async function car() {
   const opt = dir.carOpt;
-  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE).then((r) => withLive(r, LIVE_IO))));
+  const legs = await Promise.all(legsOf().map(([a, b]) => findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE, [restKind(a), restKind(b)]).then((r) => withLive(r, LIVE_IO))));
   if (legs.every(Boolean)) {
-    return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), plain: legs.some((x) => x.plain),
+    return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), hwNote: highwayNote(legs), plain: legs.some((x) => x.plain),
       roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
       tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false,
       // 회전 안내: 구간마다 출발·도착을 빼고 이어 붙임 (경유지 도착은 경유로)
@@ -393,7 +403,7 @@ export function directionsScreen(root, p, ctx) {
     const forced = dir.mode === "car" && dir.carOpt === "notoll" && o.tollRoad ? note("유료도로를 안 지나고는 갈 수 없거나 아주 멀리 돌아야 해서, 유료 구간이 들어 있어요") : "";
     const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : kindText(o, dir.mode);
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
-    root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${forced}${turns}` +
+    root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${o.hwNote ? note(o.hwNote) : ""}${forced}${turns}` +
       note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길" : "자전거도로"}을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
     MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);

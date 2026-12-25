@@ -129,6 +129,7 @@ object DriveGuidance {
         simulating.value = simulate
         destination = dest
         destinationName = destName
+        com.eunho.tagohub.data.CarRouter.noteName(destName, dest)   // 다시 찾을 때도 휴게소는 고속도로로
         note.value = null
         active.value = true
         ContextCompat.startForegroundService(

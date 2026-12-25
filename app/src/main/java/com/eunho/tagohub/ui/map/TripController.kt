@@ -158,6 +158,10 @@ class TripController(
     val carVias = MutableStateFlow<List<PlanPoint>>(emptyList())
 
     /** 거칠 경유지 (예전 대중교통 한 곳 [via] 도 앞에 넣음) */
+    /** 도착·경유지가 휴게소·졸음쉼터면 고속도로로 들어가게 길찾기에 알림 */
+    private fun noteRestAreas(d: PlanPoint) =
+        (allVias() + d + listOfNotNull(origin.value)).forEach { com.eunho.tagohub.data.CarRouter.noteName(it.name, LatLng(it.lat, it.lng)) }
+
     private fun allVias(): List<PlanPoint> = (listOfNotNull(via.value) + carVias.value).distinctBy { it.lat to it.lng }
 
     fun addCarVia(p: PlanPoint) {
@@ -211,6 +215,7 @@ class TripController(
      * 지도·결과 화면은 바꾸지 않음. 자동차는 받은 경로를 [driveAlts] 에 넣어 자동차 탭을 누르면 다시 받지 않게
      */
     private fun prefetchTimes(o: LatLng, d: PlanPoint) {
+        noteRestAreas(d)
         val key = timesKey(o, d)
         val vias = allVias().map { LatLng(it.lat, it.lng) }
         val dl = LatLng(d.lat, d.lng)
@@ -352,6 +357,7 @@ class TripController(
                 return@launch
             }
             val viaLatLngs = allVias().map { LatLng(it.lat, it.lng) }
+            noteRestAreas(d)
             resetTimesIfRouteChanged(o, d)
             val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + viaLatLngs.joinToString { "${it.lat},${it.lng}" }
             if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }

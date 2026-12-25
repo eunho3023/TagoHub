@@ -54,6 +54,9 @@ data class DriveRoute(
     val parts: List<DrivePart> = emptyList(),
     /** 길의 몇 % 에 지금 도로 속도를 넣었는지 */
     val livePercent: Int = 0,
+    /** 출발·도착이 고속도로에서만 닿는 곳(고속도로 위·휴게소)이면 어떻게 붙였는지 ([CarRouter.highwayNote]) */
+    val hwFrom: CarRouter.HwEnd? = null,
+    val hwTo: CarRouter.HwEnd? = null,
 ) {
     companion object {
         /** 경유지는 최대 5곳 */
