@@ -212,6 +212,8 @@ export function startDirections(to) {
   });
 }
 
+/** 지금 보이는 길찾기 화면 다시 그리기: 시간을 받는 사이 화면이 새로 만들어져도 받은 시간이 보이게 (예전엔 "…"에 멈춤, 2026-12-25) */
+let drawNow = null;
 export function directionsScreen(root, p, ctx) {
   let alive = true, seq = 0;
   // 움직임: 출발·도착 바꾸기 단추 돌기, 수단 탭 밑줄이 옮겨 가는 출발점, 처음 보이는 목록만 차례로 떠오르게
@@ -237,7 +239,7 @@ export function directionsScreen(root, p, ctx) {
       (k === "car" ? car() : ride(k)).catch(() => ({ none: true, err: true })).then((r) => {
         if (sig() !== key || (k === "car" && opt !== dir.carOpt)) return;   // 그사이 곳이나 자동차 조건을 바꿈
         dir.other[k] = r;
-        if (alive) draw();
+        drawNow?.();
       });
     }
   }
@@ -272,6 +274,7 @@ export function directionsScreen(root, p, ctx) {
     } catch (e) { if (my === seq) { dir.status = "ERROR"; dir.routes = []; } }
     if (alive) draw();
   }
+  drawNow = draw;
   function draw() {
     if (!alive) return;
     // 출발·도착 칸: 지도 앱처럼 위아래로 쌓고 왼쪽에 초록·빨강 점을 점선으로 이음, 오른쪽에 바꾸기 (디자인 개편 4단계)
