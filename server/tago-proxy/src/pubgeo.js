@@ -7,6 +7,7 @@
 
 import { encodeKey } from "./proxy.js";
 import { noteUse } from "./usage.js";
+import { MOVED } from "./moved.js";
 
 const VWORLD = "https://api.vworld.kr/req/";
 const OPINET = "https://www.opinet.co.kr/api/aroundAll.do";
@@ -408,6 +409,18 @@ export function vwError(body) {
   return [r.status, r.error && (r.error.code || r.error.level), r.error && String(r.error.text || "").slice(0, 60)].filter(Boolean).join(" ");
 }
 
+/** 브이월드가 아직 옛 자리로 주는 옮긴 곳(moved.js)을 새 자리로. 같은 곳이 여럿이면 하나만 */
+export function movePlaces(places, moved = MOVED) {
+  const seen = new Set();
+  return places.flatMap((p) => {
+    const i = moved.findIndex((m) => new RegExp(m.name).test(p.name) && Math.hypot((p.lat - m.near[0]) * 110574, (p.lng - m.near[1]) * 111320 * Math.cos((p.lat * Math.PI) / 180)) <= m.m);
+    if (i < 0) return [p];
+    if (seen.has(i)) return [];
+    seen.add(i);
+    return [{ ...p, ...moved[i].to }];
+  });
+}
+
 /** 경로·질의 → 할 일 { cacheKey, ttl, run(env, fetchJson) } (허락하지 않으면 null) */
 
 export function pubRequest(pathname, search) {
@@ -423,7 +436,7 @@ export function pubRequest(pathname, search) {
     // 범위 검색이 아니면 옛 앱이 정확한 자리를 보내도 약 1km 로 뭉뚱그려 씀 (저장 이름·브이월드 모두, 2026-12-22)
     if (at && !box) at = at.map((v) => +v.toFixed(2));
     return {
-      cacheKey: "place3?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
+      cacheKey: "place4?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get, ctx) {
         let failed = null;
         const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))
@@ -448,7 +461,7 @@ export function pubRequest(pathname, search) {
           return { src: places.length ? "sdsc" : "vworld", places: [...places], vwerr: err, ...(serr ? { serr } : {}), ...(places.seen ? { sseen: places.seen } : {}), short: places.length ? 60 : 15 };
         }
         if (down && flags) await flags.delete(downKey).catch(() => {});
-        if (box) return { src: "vworld", places: vworldPlaces(body, q, at, { transit: false }).slice(0, 15) };
+        if (box) return { src: "vworld", places: movePlaces(vworldPlaces(body, q, at, { transit: false })).slice(0, 15) };
         // 둘레 결과를 앞에 두고 합쳐 정리 (이름이 꼭 맞는 곳이 먼저, 그다음 가까운 순)
         const both = vwItems(around).length ? { response: { status: "OK", result: { items: [...vwItems(around), ...vwItems(body)] } } } : body;
         let places = vworldPlaces(both, q, at).slice(0, 15);
@@ -458,7 +471,7 @@ export function pubRequest(pathname, search) {
           const found = vworldPlaces(await ask(again), again, at);
           places = (again.includes(" ") || again === q.replace(/\s+/g, "") ? found : matchAllWords(found, q)).slice(0, 15);
         }
-        return { src: "vworld", places };
+        return { src: "vworld", places: movePlaces(places) };
       },
     };
   }

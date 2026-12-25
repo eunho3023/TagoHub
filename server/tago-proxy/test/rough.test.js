@@ -66,7 +66,7 @@ test("칸을 나눈 아홉 자리의 300m 원이 1km 칸을 다 덮음", () => {
 });
 
 test("서버: 옛 앱이 정확한 자리를 보내도 약 1km 로 (범위 검색은 그대로)", () => {
-  assert.equal(pubRequest("/w/pub/place", "?q=a&x=127.14788&y=35.82412").cacheKey, "place3?q=a&y=35.82&x=127.15");
+  assert.equal(pubRequest("/w/pub/place", "?q=a&x=127.14788&y=35.82412").cacheKey, "place4?q=a&y=35.82&x=127.15");
   assert.match(pubRequest("/w/pub/place", "?q=a&x=127.148&y=35.824&r=1.6").cacheKey, /y=35\.824&x=127\.148&r=1\.6/);
 });
 
