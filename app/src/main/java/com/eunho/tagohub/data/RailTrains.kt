@@ -249,6 +249,14 @@ class RailTrains(
         return null
     }
 
+    /** 운행일이 어제([yesterday])인지 오늘인지 정해 둔 [no] 열차 (이미 도착했어도): 열어 둔 열차 창을 다시 그릴 때 */
+    fun runOf(no: String, now: LocalDateTime, yesterday: Boolean): Run? {
+        val day = (if (yesterday) now.minusDays(1) else now).dayOfWeek.value
+        return runs.filter { it.no == no && it.kind != IRREGULAR_KIND && TrainTable.runsOn(it.remark, day) }.minByOrNull { r ->
+            Math.abs((live[r]?.stops ?: r.stops).last().second - now.toLocalTime().toSecondOfDay() / 60 - if (yesterday) 1440 else 0)
+        }
+    }
+
     private fun segOf(r: Run, i: Int) = "${r.stops[i].first}|${r.stops[i].second}|${r.stops[i + 1].first}|${r.arrivals.getOrNull(i + 1) ?: r.stops[i + 1].second}"
 
     /** 운행일 [m] 분에 [r] 이 있는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준이라 역에 서 있는 시간은 없음) */

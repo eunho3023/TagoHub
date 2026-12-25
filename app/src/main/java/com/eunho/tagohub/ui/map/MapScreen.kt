@@ -2566,21 +2566,26 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
             },
             onRefresh = { now = t.clock() },
         )
-        Text(
-            when {
-                late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
-                late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
-                lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
-                else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
-            },
-            Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        // 오늘 지연 고치기 단추는 접어 둠 (펴 두면 정차역 목록이 밀려남)
+        var fixing by remember(v.trainId) { mutableStateOf(false) }
+        Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
+                    late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
+                    lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
+                    else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
+                },
+                Modifier.weight(1f).padding(vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (late != null) TextButton(onClick = { fixing = !fixing }) { Text(if (fixing) "접기" else "지연 고치기") }
+        }
         // 오늘 지연 고치기: 고른 역(기본은 다음 역)부터
         var pick by remember(v.trainId) { mutableStateOf<Int?>(null) }
         val sel = pick?.takeIf { it >= next && next >= 0 } ?: next.takeIf { it >= 0 && s[it].lateKey != null }
-        if (late != null && sel != null) TrainLateControls(vm, late, s[sel])
+        if (fixing && late != null && sel != null) TrainLateControls(vm, late, s[sel])
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             itemsIndexed(s) { i, st ->
@@ -2601,7 +2606,7 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     nextStop = i == next && i != at,
                     past = if (i == s.lastIndex) now >= st.arrSec else now >= st.depSec,
                     time = time,
-                ) { if (st.lateKey != null && next in 0..i) pick = i }
+                ) { if (fixing && st.lateKey != null && next in 0..i) pick = i }
             }
         }
     }

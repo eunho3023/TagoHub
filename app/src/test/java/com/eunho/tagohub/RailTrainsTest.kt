@@ -48,6 +48,8 @@ class RailTrainsTest {
         assertEquals(listOf(600, 612, 624), r.stopsOf(run).map { it.planDep })
         r.setDelays(emptyMap(), emptyMap())
         assertNull(r.running("1201", mon))
+        assertEquals("1201", r.runOf("1201", mon, false)?.no)      // 열어 둔 창은 도착한 뒤에도
+        assertNull(r.runOf("1201", mon, true))                       // 어제(일요일)는 안 다님
     }
 
     /** 붙어 가는 열차는 지연을 하나로: 평균은 큰 쪽, 사람이 고친 쪽이 있으면 그 값 */

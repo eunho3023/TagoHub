@@ -89,6 +89,8 @@ async function send() {
   sending = false;
   // 보내는 사이 또 고친 열차는 남겨 다시 보냄
   for (const [n, p] of Object.entries(m)) if (pending[n] === p) delete pending[n];
+  // 실패했어도 그 열차를 모두 다시 보낼 것이면 이유를 보이지 않음 (다시 보내 저장되면 옛 이유가 남지 않게)
+  if (err && Object.keys(m).every((n) => n in pending)) err = null;
   if (net) { setLates(net, all()); tell(null); }
   if (Object.keys(pending).length) timer = setTimeout(send, SEND_MS);
 }

@@ -2387,10 +2387,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** KTX·ITX·무궁화 (id "r:번호"): 시간표의 모든 정차역과 도착·출발 시각 */
-    private fun railTrainView(id: String): TrainView? {
+    private fun railTrainView(id: String, open: TimedTrain? = null): TrainView? {
         val rail = com.eunho.tagohub.data.RailTrains.peek() ?: return null
         val no = id.removePrefix("r:")
-        val (run, m) = rail.running(no, LocalDateTime.now()) ?: return null
+        // [open]: 이미 열어 둔 창. 지연을 줄여 벌써 도착한 것이 된 열차도 새 시각과 "운행이 끝났어요"로 바꿈
+        val (run, m) = rail.running(no, LocalDateTime.now())
+            ?: open?.clock?.invoke()?.let { sec -> rail.runOf(no, LocalDateTime.now(), sec >= 86_400)?.let { it to sec / 60.0 } } ?: return null
         if (run.train == null) return null
         val pair = rail.positions(LocalDateTime.now()).firstOrNull { it.no == no && it.coupled.isNotEmpty() }   // 중련이면 두 번호를 함께
         val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
@@ -2472,7 +2474,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.Default) { com.eunho.tagohub.data.TrainLate.applyTo(rail) }
                 updateRailTrains()
                 val open = trainView.value?.trainId?.takeIf { it.startsWith("r:") }
-                if (open != null) railTrainView(open)?.let { trainView.value = it }
+                if (open != null) railTrainView(open, trainView.value?.timed)?.let { trainView.value = it }
             }
         }
     }

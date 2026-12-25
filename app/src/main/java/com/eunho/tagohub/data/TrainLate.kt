@@ -154,9 +154,11 @@ object TrainLate {
                 if (m.isEmpty()) break
                 // 누르는 동안은 기다림
                 while (true) { delay(SEND_MS); if (pending.second === m) break; d = pending.first; m = pending.second }
-                MapEdits.saveLates(d, m)?.let { error.value = it }
+                val failed = MapEdits.saveLates(d, m)
                 // 보내는 사이 또 고친 열차는 남겨 다시 보냄
                 pending = pending.first to pending.second.filter { (no, p) -> no !in m || m[no] !== p }
+                // 실패했어도 그 열차를 모두 다시 보낼 것이면 이유를 보이지 않음 (다시 보내 저장되면 옛 이유가 남지 않게)
+                if (failed != null && m.keys.any { it !in pending.second }) error.value = failed
                 version.value++
             }
         }
