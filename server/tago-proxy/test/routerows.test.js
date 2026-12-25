@@ -47,3 +47,32 @@ test("실제 첫·마지막 통과는 오늘과 같은 종류의 요일만", asy
   assert.deepEqual(edgesOf([{ id: "A" }, { id: "B" }], nodes, 3), [[[420], [1380]], null]);
   assert.deepEqual(edgesOf([{ id: "A" }], nodes, 7), [[[480, 490], [1300, 1290]]]);   // 일요일과 성탄절
 });
+
+test("노선 줄 남은 시간: 정류장에 온 뒤 지난 시간을 빼고, 정류장 화면의 도착 예정에 맞춤 (2026-12-25 전주 420: 59초인데 3분)", async () => {
+  const { stopRowInfo } = await import("../site/js/routerows.js");
+  const cum = [0, 2, 4, 6, 8];
+  const m = (x) => x.map((r) => r.eta.map((e) => +e.m.toFixed(2)));
+  assert.deepEqual(m(stopRowInfo(cum, [{ i: 1, gone: 1 }], null)), [[], [], [1], [3], [5]]);
+  assert.deepEqual(m(stopRowInfo(cum, [{ i: 1, gone: 9 }], null))[2], [0.1]);   // 다음 정류장 앞까지만
+  // 3번 정류장에 1분 뒤 온다고 했으면: 그 줄은 1분, 앞 정류장은 비례, 뒤 정류장은 같은 차이로
+  const o = { at: 3, list: [{ n: 2, m: 1 }] };
+  assert.deepEqual(m(stopRowInfo(cum, [1], null, 0, null, null, cum, o)), [[], [], [0.5], [1], [3]]);
+  assert.deepEqual(m(stopRowInfo(cum, [1], null, 0, null, null, cum, { at: 4, list: [{ n: 1, m: 1 }] })), [[], [], [2], [4], [6]]);   // 다른 버스면 그대로
+});
+
+test("시간표 어림을 실제 통과 기록에 맞춤: 같은 종류 요일만, 8번 넘을 때만 (전주 420: 21분 → 16분)", async () => {
+  const { fitOffset } = await import("../site/js/routerows.js");
+  const deps = [388, 440, 465, 513, 570];
+  const at = (d, min) => Date.UTC(2026, 11, d) / 60000 + min - 540;   // 12월 d일 한국 시각 min 분
+  const week = [14, 15, 16].flatMap((d) => [440 + 16, 465 + 15, 513 + 17].map((x) => at(d, x)));
+  const all = () => deps;
+  assert.equal(fitOffset(21, all, week, 5), 16);
+  assert.equal(fitOffset(21, all, week, 7), 16);   // 휴일 기록이 모자라면 평일 것으로
+  assert.equal(fitOffset(21, (d) => (d === 1 ? [] : deps), week, 7), 21);   // 그날 출발 시각을 모르면 못 씀
+  assert.equal(fitOffset(21, all, week.slice(0, 7), 5), 21);
+  assert.equal(fitOffset(1, all, week, 5), 1);
+  // 성탄절(금요일)은 공휴일
+  const xmas = week.map((m, i) => at(25, 440 + 19 + (i % 2)));
+  assert.equal(fitOffset(21, all, [...week, ...xmas], 7), 19);
+  assert.equal(fitOffset(21, all, [...week, ...xmas], 5), 16);
+});

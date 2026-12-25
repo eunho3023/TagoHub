@@ -224,7 +224,15 @@ async function web(request, url, env, ctx) {
   // 다른 곳은 그대로 한 번만
   if (url.pathname.startsWith("/w/shape/")) return handleShape(request, url, env, ctx, (u, i) => (/^https:\/\/apis\.data\.go\.kr\//.test(String(u)) ? upstreamFetch(u, i || {}, env) : fetch(u, i)));
   // 정류장 지난 운행 기록 (정류장 시간표, src/log.js)
-  if (url.pathname === "/w/log/stop") return handleWebLog(url, env);
+  if (url.pathname === "/w/log/stop") {
+    // 시간표 어림을 맞추는 데 쓰는 기록(days)은 6시간 저장해 둔 답으로 (D1 읽기 한도)
+    const c = url.searchParams.has("days") && typeof caches !== "undefined" ? caches.default : null, key = c && new Request("https://cache.tagohub/passes" + url.search);
+    const hit = c && await c.match(key).catch(() => null);
+    if (hit) return hit;
+    const res = await handleWebLog(url, env);
+    if (c && res.ok) ctx.waitUntil(c.put(key, res.clone()).catch(() => {}));
+    return res;
+  }
   if (url.pathname === "/w/log/segs") return handleSegs(url, env);
   // 정류장마다 실제 첫·마지막 통과 (노선 화면 첫차~막차). 같은 노선은 6시간 저장해 둔 답으로
   if (url.pathname === "/w/log/edges") {

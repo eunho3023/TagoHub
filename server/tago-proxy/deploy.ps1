@@ -331,7 +331,7 @@ if ($tables.Count -gt 0 -and $tables.Count -le 80) {
     $rules = $tables | ForEach-Object { "/data/files/$($_.Name)`n  Content-Type: text/plain; charset=utf-8" }
     [IO.File]::AppendAllText((Join-Path $dist '_headers'), "`n# 표 자료를 압축해 보내게 (deploy.ps1 이 붙임)`n" + ($rules -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 }
-# 화면 코드 미리 받기: js 파일이 서로 불러 4단계로 차례차례 받던 것을 처음에 한꺼번에 (모두 첫 화면에서 쓰는 파일)
+# 화면 코드 미리 받기: js 파일이 서로 불러 4단계로 차례차례 받던 것을 처음에 한꺼번에 (나중에 받는 파일은 아래 hash_assets.py 가 뺌)
 $indexPath = Join-Path $dist 'index.html'
 $preload = (Get-ChildItem (Join-Path $dist 'js') -Filter '*.js' -File | Where-Object { $_.Name -ne 'app.js' } | Sort-Object Name | ForEach-Object { "  <link rel=`"modulepreload`" href=`"js/$($_.Name)`">" }) -join "`n"
 $indexHtml = [IO.File]::ReadAllText($indexPath)

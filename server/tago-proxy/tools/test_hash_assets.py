@@ -17,7 +17,7 @@ def make(files):
 
 
 BASE = {
-    "index.html": '<link rel="stylesheet" href="app.css">\n<link rel="modulepreload" href="js/b.js">\n<script type="module" src="js/app.js"></script>',
+    "index.html": '<link rel="stylesheet" href="app.css">\n<link rel="modulepreload" href="js/b.js">\n<link rel="modulepreload" href="js/lazy.js">\n<script type="module" src="js/app.js"></script>',
     "app.css": "body{}",
     "js/app.js": 'import { b } from "./b.js";\nimport("./lazy.js");\n',
     "js/b.js": 'import { c } from "./c.js";\nexport const b = 1;\n',
@@ -43,6 +43,7 @@ class HashAssets(unittest.TestCase):
         self.assertIn(f'src="a/{r["app"]}"', html)
         self.assertIn(f'href="a/{names["b"]}"', html)
         self.assertNotIn('"js/', html)
+        self.assertNotIn(names["lazy"], html)   # 나중에 받는 파일은 미리 받지 않음
         # 원래 파일은 그대로 남음
         self.assertTrue((d / "js" / "app.js").exists())
 

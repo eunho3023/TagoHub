@@ -651,3 +651,12 @@ test("홈 한 줄: 기점에서 기다리는 버스는 출발이 아니라 올 �
   assert.equal(homeEta({ waiting: true, departInSec: 420, arrSeconds: 420 }, 120), "5분 후 출발");
   assert.equal(homeEta({ arrSeconds: 420, prevStops: 3 }), "7분");
 });
+
+test("방금 지나간 버스의 시간표 시각은 건너뜀", async () => {
+  const { nextPlanned } = await import("../site/js/busdata.js");
+  const plan = { sum: { deps: { weekday: [500, 534, 580] } }, offset: 21, fit: { 1: 16 } };
+  assert.deepEqual(nextPlanned(plan, 3, 520), { at: 550, wait: 30 });
+  assert.deepEqual(nextPlanned(plan, 3, 548), { at: 550, wait: 2 });
+  assert.deepEqual(nextPlanned(plan, 3, 548, 547), { at: 596, wait: 48 });
+  assert.deepEqual(nextPlanned(plan, 3, 548, 530), { at: 550, wait: 2 });
+});

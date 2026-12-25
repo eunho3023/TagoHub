@@ -55,11 +55,15 @@ object NoLiveText {
     /**
      * 이 정류장 시간표([times] 분)로 다음 시각: "시간표 12:08" / "2분 후 · 예상" (웹 busdata.js nextPlanned 와 같은 규칙).
      * 전주 26번(하루 6번)이 12시에 "막차 18:35"로만 나와 하루 두 번뿐인 것처럼 보였음 (사용자 신고 2026-12-23).
-     * 공식 출발 시각이 아니면([official] false) 세 번 넘게 계산될 때만. 오늘 남은 것이 없으면 null → [describe]
+     * 공식 출발 시각이 아니면([official] false) 세 번 넘게 계산될 때만. 오늘 남은 것이 없으면 null → [describe].
+     * [passedMin]: 방금 이 정류장을 지나간 실시간 버스의 시각(분). 그 버스의 시간표 시각이 조금 뒤로 남아 있으면 건너뜀 (2026-12-25 전주 420)
      */
-    fun planned(times: List<Int>?, official: Boolean, nowMin: Int): Text? {
+    fun planned(times: List<Int>?, official: Boolean, nowMin: Int, passedMin: Int? = null): Text? {
         if (times == null || (!official && times.size < 3)) return null
-        val at = times.filter { it >= nowMin }.minOrNull() ?: return null
+        val left = times.filter { it >= nowMin }.distinct().sorted()
+        val gap = if (left.size > 1) left[1] - left[0] else 60
+        val gone = passedMin != null && nowMin >= passedMin && left.isNotEmpty() && left[0] - passedMin <= minOf(10.0, gap / 2.0)
+        val at = left.getOrNull(if (gone) 1 else 0) ?: return null
         return Text("시간표 ${clock(at)}", "${after(at - nowMin)} · 예상", false)
     }
 

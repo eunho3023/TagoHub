@@ -11,7 +11,7 @@ import { stationsAt } from "./placestations.js";
 import { trainStations, trainFrom } from "./trips.js";
 import { cardPlacesNear, CARD_NAMES, restNear, tapSlack } from "./amenity.js";
 import { restAll, restCard } from "./roadlayers.js";
-import { pickPlace } from "./places.js";
+import { pickPlace, routeEngine } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
 import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
@@ -26,10 +26,7 @@ import * as more from "./more.js";
 import { Alight } from "./alight.js";
 import * as subway from "./subway.js";
 import * as air from "./air.js";
-import { fixStopsScreen } from "./fixstops.js";
 import { favsScreen } from "./favs.js";
-import { loginScreen } from "./login.js";
-import { trainStation, trainTrip } from "./traintimes.js";
 import * as Edits from "./edits.js";
 import * as Sync from "./sync.js";
 import "./modes.js";
@@ -46,6 +43,18 @@ const TABS = [
   { id: "navi", label: "길찾기", icon: "route" },
   { id: "settings", label: "설정", icon: "gear" },
 ];
+
+/** 첫 화면에 필요 없는 화면은 열 때 받음 (2026-12-25 "웹 여는데 느려졌다"). 첫 화면이 뜬 뒤 한가할 때 미리 받아 두므로 보통은 바로 열림 */
+const later = (load, name) => (root, p, ctx) => {
+  let alive = true, done = null;
+  load().then((m) => { if (alive) done = m[name](root, p, ctx) || null; }, () => {
+    if (!alive) return;
+    root.innerHTML = `<p class="note">화면을 받지 못했어요. 인터넷 연결을 확인해 주세요.</p><button class="link pad" ${act(() => location.reload())}>다시 열기</button>`;
+  });
+  return () => { alive = false; done?.(); };
+};
+const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js");
+const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip");
 
 /** 화면 이름 → 그리는 함수 (root, params, ctx) → 정리 함수 */
 const SCREENS = {
@@ -635,6 +644,8 @@ applyTheme();
 Sync.start();
 show();
 document.getElementById("splash")?.remove();
+// 나중에 받는 파일은 첫 화면이 다 뜬 뒤 한가할 때 하나씩 미리 (배포로 옛 파일이 없어지기 전에 받아 두는 뜻도 있음)
+setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX]) await load().catch(() => {}); }, 5000);
 watchFresh();
 // 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)
 if (!onboardSeen() && /^#?\/?(home)?$/.test(location.hash)) showOnboarding();

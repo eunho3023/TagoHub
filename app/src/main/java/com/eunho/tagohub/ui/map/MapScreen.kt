@@ -2133,6 +2133,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             if (developer) RideRow(vm, d, ride, rideLive, list, shown, focusIdx, liveTick, segSec)
             // 고른 정류장 줄에 머리줄과 같은 도착 예정 글귀 (정류장 화면에서 연 그 정류장이고 도착 정보가 새것일 때)
             var focusOfficial: String? = null
+            var focusDue: com.eunho.tagohub.data.RouteLive.Due? = null
             if (focusIdx >= 0) {
                 val fromStop by vm.selected.collectAsStateWithLifecycle()
                 val stopRows = fromStop?.rows?.collectAsStateWithLifecycle()?.value
@@ -2149,6 +2150,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                     if (com.eunho.tagohub.data.Jeonju.isJeonju(d.routeId) && row.arrivals.none { it.atStop != null }) return@run null
                     val elapsed = stopUpdated?.let { java.time.Duration.between(it, liveTick.let { java.time.LocalTime.now() }).seconds.toInt().coerceAtLeast(0) } ?: return@run null
                     val stopsAway = approaching.filter { !it.waiting }.map { it.stops }
+                    focusDue = com.eunho.tagohub.data.RouteLive.officialDue(row.arrivals, elapsed, stopsAway)
                     focusOfficial = com.eunho.tagohub.data.RouteLive.officialParts(row.arrivals, elapsed, stopsAway)?.first()?.let { if (it.contains("정류장 전")) it else null }
                     com.eunho.tagohub.data.RouteLive.officialHeadline(list[focusIdx].name, row.arrivals, elapsed, stopsAway)
                 }
@@ -2187,9 +2189,18 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             } else LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 // 정류장마다 가장 먼저 오는 버스: "3정류장 전 · 5분 후" (배치도와 같은 구간 시간, 1초마다 줄어듦)
                 val official = focusOfficial
+                val due = focusDue
+                // 도착 예정이 말하는 버스와, 그 버스를 위치로 어림한 고른 정류장까지의 초
+                val dueBus = if (due == null || focusIdx < 0) null else motions.mapNotNull { m ->
+                    com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, focusIdx, segSec, originWait)?.takeIf { !it.waiting && it.departSec == null && it.stops > 0 && kotlin.math.abs(it.stops - due.stops) <= 1 }?.let { m to it }
+                }.minByOrNull { kotlin.math.abs(it.second.stops - due.stops) }
                 val liveOf = { i: Int ->
                     if (i == focusIdx && official != null) official
-                    else motions.mapNotNull { m -> com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, i, segSec, originWait) }
+                    else motions.mapNotNull { m ->
+                        com.eunho.tagohub.data.RouteLive.approachAt(m, liveTick, i, segSec, originWait)?.let { a ->
+                            if (due != null && dueBus != null && dueBus.first === m && a.stops > 0) com.eunho.tagohub.data.RouteLive.fitDue(a, i < focusIdx, dueBus.second.sec, due.sec) else a
+                        }
+                    }
                         .minByOrNull { it.sec }?.let { com.eunho.tagohub.data.RouteLive.approachText(it) }
                 }
                 itemsIndexed(list) { i, s ->
