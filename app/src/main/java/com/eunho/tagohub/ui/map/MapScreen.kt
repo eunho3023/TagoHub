@@ -2526,27 +2526,36 @@ private fun TrainPanel(vm: MapViewModel, v: TrainView, hasStation: Boolean) {
 @Composable
 private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
     val color = Color(t.color)
-    var now by remember(t) { mutableIntStateOf(t.clock()) }
-    LaunchedEffect(t) { while (true) { delay(15_000); now = t.clock() } }
+    // 지연을 고치면 t 가 바뀌지만 같은 열차면 목록 자리는 그대로
+    val clock by androidx.compose.runtime.rememberUpdatedState(t.clock)
+    var now by remember(v.trainId) { mutableIntStateOf(t.clock()) }
+    LaunchedEffect(v.trainId) { while (true) { delay(15_000); now = clock() } }
     val s = t.stops
     // 역에 서 있으면 그 역, 달리는 중이면 다음 정차역
     val at = s.indexOfFirst { now >= it.arrSec && now < it.depSec }
     val next = if (at >= 0) at else s.indexOfFirst { it.arrSec > now }
     fun hm(sec: Int) = TagoTime.clockText(Math.floorMod(sec / 60, 1440))
+    val late = t.late
+    val lateText = late?.takeIf { it.user || it.avg || (s.getOrNull(next)?.late ?: 0) > 0 }?.let { l ->
+        val n = s.getOrNull(next)?.late ?: 0
+        if (l.user) (if (n > 0) " · 오늘 ${n}분 늦음" else " · 오늘 정시") + (if (l.from == com.eunho.tagohub.data.TrainLate.From.All) " (운영자가 고침)" else " (직접 고침)")
+        else if (n > 0) " · 최근 2주 평균 ${n}분 늦음" else " · 최근 2주 평균 정시"
+    }.orEmpty()
+    val plan = if (late != null) "계획 " else ""
     fun mins(sec: Int) = ((sec - now + 59) / 60).coerceAtLeast(0)
     val status = when {
-        at >= 0 -> "${s[at].name} ${if (at == 0) "" else "정차 중 · "}${hm(s[at].depSec)} 출발 (약 ${mins(s[at].depSec)}분 뒤)"
-        next >= 0 -> "다음 정차 ${s[next].name} ${hm(s[next].arrSec)} 도착 (약 ${mins(s[next].arrSec)}분 뒤)"
+        at >= 0 -> "${s[at].name} ${if (at == 0) "" else "정차 중 · "}$plan${hm(s[at].planDepSec)} 출발$lateText (약 ${mins(s[at].depSec)}분 뒤)"
+        next >= 0 -> "다음 정차 ${s[next].name} $plan${hm(s[next].planArrSec)} 도착$lateText (약 ${mins(s[next].arrSec)}분 뒤)"
         else -> "운행이 끝났어요"
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(t) { if (next > 2) listState.scrollToItem(next - 2) }
+    LaunchedEffect(v.trainId) { if (next > 2) listState.scrollToItem(next - 2) }
     PanelSurface {
         PanelHeader(
             title = v.dest?.let { "${it}행" } ?: "${t.badge} 열차",
             subtitle = listOfNotNull(
                 v.trainNo?.takeIf { it.isNotEmpty() }?.let { "열차 $it" },
-                "${s.first().name} ${hm(s.first().depSec)} 출발 → ${s.last().name} ${hm(s.last().arrSec)} 도착",
+                "${s.first().name} ${hm(s.first().planDepSec)} 출발 → ${s.last().name} ${hm(s.last().planArrSec)} 도착",
                 status,
             ).joinToString("   "),
             color = color,
@@ -2558,20 +2567,29 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
             onRefresh = { now = t.clock() },
         )
         Text(
-            "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요.",
+            when {
+                late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
+                late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
+                lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
+                else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
+            },
             Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        // 오늘 지연 고치기: 고른 역(기본은 다음 역)부터
+        var pick by remember(v.trainId) { mutableStateOf<Int?>(null) }
+        val sel = pick?.takeIf { it >= next && next >= 0 } ?: next.takeIf { it >= 0 && s[it].lateKey != null }
+        if (late != null && sel != null) TrainLateControls(vm, late, s[sel])
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             itemsIndexed(s) { i, st ->
                 val time = when {
-                    i == 0 -> hm(st.depSec)
-                    i == s.lastIndex -> hm(st.arrSec)
-                    st.arrSec != st.depSec -> "${hm(st.arrSec)}–${hm(st.depSec)}"
-                    else -> hm(st.depSec)
-                }
+                    i == 0 -> hm(st.planDepSec)
+                    i == s.lastIndex -> hm(st.planArrSec)
+                    st.planArrSec != st.planDepSec -> "${hm(st.planArrSec)}–${hm(st.planDepSec)}"
+                    else -> hm(st.planDepSec)
+                } + if (st.late > 0) " +${st.late}분" else ""
                 MetroTimelineRow(
                     name = st.name,
                     color = color,
@@ -2583,9 +2601,32 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     nextStop = i == next && i != at,
                     past = if (i == s.lastIndex) now >= st.arrSec else now >= st.depSec,
                     time = time,
-                ) {}
+                ) { if (st.lateKey != null && next in 0..i) pick = i }
             }
         }
+    }
+}
+
+/** 간선 열차 오늘 지연 고치기 (웹 trainpick.js lateCtlHtml 과 같음): − / + 1분씩, 정시, 평균대로 */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun TrainLateControls(vm: MapViewModel, l: TimedLate, st: TimedStop) {
+    val key = st.lateKey ?: return
+    val error by com.eunho.tagohub.data.TrainLate.error.collectAsStateWithLifecycle()
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Text("${st.name}부터 ${if (st.late > 0) "${st.late}분 늦음" else "정시"}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+        androidx.compose.foundation.layout.FlowRow {
+            TextButton(onClick = { vm.putTrainLate(l.no, key, st.late - 1) }, enabled = st.late > 0) { Text("−1분") }
+            TextButton(onClick = { vm.putTrainLate(l.no, key, st.late + 1) }) { Text("+1분") }
+            TextButton(onClick = { vm.putTrainLate(l.no, key, 0) }, enabled = !l.user || st.late > 0) { Text("정시") }
+            if (l.canReset) TextButton(onClick = { vm.clearTrainLate(l.no) }) { Text(if (l.avg) "평균대로" else "되돌리기") }
+        }
+        Text(
+            "정차역을 누르면 그 역부터 고쳐요. " + if (l.forAll) "고치면 웹과 앱의 모든 사용자에게 오늘 하루 보여요." else "이 기기에만, 오늘 하루 저장돼요.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+        Spacer(Modifier.height(6.dp))
     }
 }
 

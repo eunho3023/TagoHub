@@ -76,6 +76,37 @@ object MapEdits {
     /** 고친 것이 바뀌면 올라감 (화면이 다시 그리게) */
     val version = MutableStateFlow(0L)
 
+    /** 운영자가 고친 오늘 열차 지연 {열차 번호: (한국 날짜, {역: 분})}. 지도는 다시 그릴 것이 없어 [version] 과 따로 알림 ([TrainLate]) */
+    @Volatile private var lates: Map<String, Pair<String, Map<String, Int>>> = emptyMap()
+    val lateVersion = MutableStateFlow(0L)
+    /** 저장한 횟수: 목록을 받는 사이 저장했으면 그 답은 옛것이라 버림 */
+    @Volatile private var saves = 0
+
+    /** [day](YYYY-MM-DD) 의 지연만 */
+    fun latesOf(day: String): Map<String, Map<String, Int>> = lates.filterValues { it.first == day }.mapValues { it.value.second }
+
+    /** 서버의 late {번호: {d, p: {역: 분}}} */
+    fun parseLates(o: JSONObject?): Map<String, Pair<String, Map<String, Int>>> {
+        val out = HashMap<String, Pair<String, Map<String, Int>>>()
+        o?.keys()?.forEach { no ->
+            val x = o.optJSONObject(no) ?: return@forEach
+            val p = x.optJSONObject("p") ?: return@forEach
+            out[no] = x.optString("d") to p.keys().asSequence().associateWith { p.optInt(it) }
+        }
+        return out
+    }
+
+    /** 오늘 지연을 모두에게 저장 (null 이면 지우기). 실패하면 이유 글 */
+    suspend fun saveLates(day: String, m: Map<String, Map<String, Int>?>): String? {
+        val o = JSONObject()
+        for ((no, p) in m) o.put(no, if (p == null) JSONObject.NULL else JSONObject(p))
+        val v = serverV
+        post("late", "today", JSONObject().put("d", day).put("m", o))?.let { return it }
+        serverV = v // 그 사이 다른 기기가 고친 것까지 다음 확인 때 받음
+        lates = HashMap(lates).apply { for ((no, p) in m) if (p == null) remove(no) else put(no, day to p) }
+        return null
+    }
+
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
 
     fun busShape(routeId: String): List<LatLng>? = lines["bus|$routeId"] ?: lines["bus|${TagoIds.legacy(routeId)}"]
@@ -118,6 +149,7 @@ object MapEdits {
     suspend fun refresh(force: Boolean = false) {
         if (!force && System.currentTimeMillis() - loadedAt < POLL_MS) return
         val b = base() ?: return
+        val s0 = saves
         val q = if (serverV >= 0) "?v=$serverV" else ""
         val body = withContext(Dispatchers.IO) {
             runCatching {
@@ -127,7 +159,7 @@ object MapEdits {
             }.getOrNull()
         } ?: return
         loadedAt = System.currentTimeMillis()
-        if (body.isEmpty()) return // 바뀐 것 없음
+        if (body.isEmpty() || saves != s0) return // 바뀐 것 없음 (또는 받는 사이 저장함: 다음에 다시)
         val o = runCatching { JSONObject(body) }.getOrNull() ?: return
         serverV = o.optLong("v", -1)
         val newLines = HashMap<String, List<LatLng>>()
@@ -148,6 +180,8 @@ object MapEdits {
         o.optJSONObject(Kind.Layout.key)?.let { m ->
             m.keys().forEach { id -> m.optJSONArray(id)?.let { a -> parseLayout(a).takeIf { it.size >= 2 }?.let { newLayouts[id] = it } } }
         }
+        val newLates = parseLates(o.optJSONObject("late"))
+        if (newLates != lates) { lates = newLates; lateVersion.value = lateVersion.value + 1 }
         val groupsChanged = newGroups != StopMerge.manual.joins
         val changed = newLines != HashMap(lines) || newPoints != HashMap(points) || newLayouts != HashMap(layouts) || groupsChanged
         if (groupsChanged) StopMerge.manual = StopMerge.Manual(newGroups)
@@ -197,9 +231,11 @@ object MapEdits {
     }
 
     /** 서버에 고친 것 하나 보내기. 실패하면 이유 글 */
-    private suspend fun post(kind: Kind, id: String, data: Any): String? {
+    private suspend fun post(kind: Kind, id: String, data: Any): String? = post(kind.key, id, data)
+
+    private suspend fun post(kind: String, id: String, data: Any): String? {
         val b = base() ?: return "서버 주소가 없어 저장할 수 없어요"
-        val json = JSONObject().put("kind", kind.key).put("id", id).put("data", data).toString()
+        val json = JSONObject().put("kind", kind).put("id", id).put("data", data).toString()
         // 관리자 키가 없으면 개발자 아이디 로그인 토큰으로
         val token = if (adminKeySet()) null else IdAccount.devToken()
         val code = withContext(Dispatchers.IO) {
@@ -207,6 +243,7 @@ object MapEdits {
                 client.newCall(Request.Builder().url("$b/w/edits").apply { if (token != null) header("Authorization", "Bearer $token") else header(ADMIN_HEADER, adminKey) }.post(json.toRequestBody("application/json".toMediaType())).build()).execute().use { r ->
                     // 서버 판 번호를 맞춰 둠 (내가 고친 것을 다시 받지 않게)
                     if (r.code == 200) runCatching { JSONObject(r.body.string()).optLong("v", -1) }.getOrNull()?.takeIf { it >= 0 }?.let { serverV = it }
+                    if (r.code == 200) saves++
                     r.code
                 }
             }.getOrDefault(-1)

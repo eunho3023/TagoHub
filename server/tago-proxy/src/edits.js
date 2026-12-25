@@ -3,6 +3,8 @@
 // GET  /w/edits[?v=번호]   → (가진 번호 v 가 지금과 같으면 204 "바뀐 것 없음") {v, bus:{노선 id: 폴리라인}, rail:{노선 이름: 폴리라인}, stop:{정류장 id:[위도,경도]}, station:{역 id:[위도,경도]}, place:{점 id:[위도,경도]}, layout:{노선 id:[[정류장 id,칸,줄],…]}}
 // POST /w/edits {kind, id, data} → 저장 (data 가 null 이면 고친 것을 지우고 원래대로). 관리자만: X-TagoHub-Admin 헤더 = 비밀 값 EDIT_ADMIN_KEY
 // GET  /w/edits/check (X-TagoHub-Admin) → 관리자 키가 맞으면 200, 아니면 403 (설정 화면에서 키 확인)
+// POST /w/edits {kind:"late", id:"today", data:{d:"YYYY-MM-DD", m:{열차 번호:{역:분}|null}}} → 오늘 열차 지연 여러 편을 한 번에 (null 이면 지우기).
+//   하루짜리: 저장은 late:{열차 번호:{d, p:{역:분}}}, d 가 오늘(한국 날짜)이 아니면 내보내지 않고 다음 저장 때 지움 (사용자 결정 2026-12-26 "모든 사용자에게 보이게")
 // 고친 기록은 모두 edit_log 에 남김 (잘못 고친 것을 되돌릴 수 있게, 주소(IP)는 해시만)
 
 import { decode, encode } from "./shape.js";
@@ -13,9 +15,9 @@ import { isDevRequest } from "./auth.js";
 // layout: 노선 배치도(앱에서 정류장을 줄 세운 그림)에서 정류장마다 놓을 칸. [[정류장 id, 칸(가로 0~), 줄(세로 0~)], …] (앱 RouteDiagram)
 // train: 기차 시간표 고침 (열차 번호 → [[역, 도착분, 출발분], …] 정차역 전체), bustime: 버스 기점 출발 시각 고침 (노선 id → {weekday, sat, holi: [분]})
 //   둘 다 아무나 제안(src/timefix.js) → 관리자가 승인하면 여기 저장 (사용자 결정 2026-12-10)
-export const KINDS = ["bus", "rail", "stop", "station", "group", "place", "train", "bustime", "layout"];
+export const KINDS = ["bus", "rail", "stop", "station", "group", "place", "train", "bustime", "layout", "late"];
 const TIME_KINDS = new Set(["train", "bustime"]);
-const EMPTY_BUNDLE = () => ({ v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {}, layout: {} });
+const EMPTY_BUNDLE = () => ({ v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {}, layout: {}, late: {} });
 const MAX_MIN = 2879;
 const okMin = (m) => m === null || (Number.isInteger(m) && m >= 0 && m <= MAX_MIN);
 const STATION_RE = /^[0-9A-Za-z가-힣().·\- ]{1,20}$/;
@@ -52,6 +54,24 @@ export function cleanTime(kind, id, data) {
     return JSON.stringify(out);
   }
   return null;
+}
+/** 한국 날짜 YYYY-MM-DD */
+export const kstDay = (ms = Date.now()) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+const MAX_LATE_MIN = 600, MAX_LATE_TRAINS = 400;
+/** 오늘 열차 지연 검사 → [[열차 번호, 저장 글자("" 면 지우기)], …] (틀리면 null) */
+export function cleanLates(data, today = kstDay()) {
+  if (!data || typeof data !== "object" || data.d !== today || !data.m || typeof data.m !== "object" || Array.isArray(data.m)) return null;
+  const list = Object.entries(data.m), out = [];
+  if (!list.length || list.length > MAX_LATE_TRAINS) return null;
+  for (const [no, p] of list) {
+    if (!/^\d{1,5}$/.test(no)) return null;
+    if (p === null) { out.push([no, ""]); continue; }
+    if (typeof p !== "object" || Array.isArray(p)) return null;
+    const pts = Object.entries(p);
+    if (!pts.length || pts.length > 80 || !pts.every(([n, m]) => STATION_RE.test(n) && Number.isInteger(m) && m >= 0 && m <= MAX_LATE_MIN)) return null;
+    out.push([no, JSON.stringify({ d: today, p: Object.fromEntries(pts) })]);
+  }
+  return out;
 }
 const MAX_GROUP = 8;
 const MAX_LAYOUT = 600;     // 배치도 정류장 수
@@ -92,6 +112,7 @@ export function inKorea(lat, lng) {
 export function clean(kind, id, data) {
   if (!KINDS.includes(kind)) return null;
   if (typeof id !== "string" || !ID_RE.test(id)) return null;
+  if (kind === "late") return null;   // 여러 편을 한 번에 (cleanLates)
   if (data === null) return "";
   if (TIME_KINDS.has(kind)) return cleanTime(kind, id, data);
   if (kind === "group") {
@@ -126,11 +147,13 @@ export function clean(kind, id, data) {
 }
 
 /** 저장된 줄들 → 내보낼 모양 */
-export function bundle(rows) {
+export function bundle(rows, today = kstDay()) {
   const out = EMPTY_BUNDLE();
   for (const r of rows) {
     if (!out[r.kind]) continue;
-    out[r.kind][r.id] = LINE_KINDS.has(r.kind) ? r.data : JSON.parse(r.data);
+    const x = LINE_KINDS.has(r.kind) ? r.data : JSON.parse(r.data);
+    if (r.kind === "late" && x.d !== today) continue;   // 지난 날 지연
+    out[r.kind][r.id] = x;
     out.v = Math.max(out.v, r.at);
   }
   return out;
@@ -163,6 +186,12 @@ export async function handleEdits(request, env, ctx, path = "/w/edits") {
     if (text.length > 120000) return new Response("too large", { status: 413, headers: HEAD });
     body = JSON.parse(text);
   } catch { return new Response("bad json", { status: 400, headers: HEAD }); }
+  if (body?.kind === "late") {
+    const list = cleanLates(body.data);
+    if (!list) return new Response("bad edit", { status: 400, headers: HEAD });
+    const { now, v } = await writeLates(env.DB, list, await hashIp(request.headers.get("CF-Connecting-IP") || "unknown"));
+    return new Response(JSON.stringify({ ok: true, at: now, v }), { headers: HEAD });
+  }
   const data = clean(body?.kind, body?.id, body?.data ?? null);
   if (data == null) return new Response("bad edit", { status: 400, headers: HEAD });
   const who = await hashIp(request.headers.get("CF-Connecting-IP") || "unknown");
@@ -182,6 +211,24 @@ export async function writeEdit(db, kind, id, data, who) {
     write,
     db.prepare("INSERT INTO edit_log (kind, id, data, prev, at, who) VALUES (?, ?, ?, ?, ?, ?)").bind(kind, id, data || null, prev?.data ?? null, now, who),
   ]);
+  const v = (await db.prepare("SELECT MAX(seq) AS v FROM edit_log").first())?.v || 0;
+  return { now, v };
+}
+
+/** 검사한 오늘 지연(cleanLates 결과)을 한 번에 저장. 지난 날 것은 이때 지움 */
+async function writeLates(db, list, who, today = kstDay()) {
+  const now = Math.floor(Date.now() / 1000);
+  const { results } = await db.prepare("SELECT kind, id, data, at FROM edits WHERE kind = 'late'").all();
+  const had = new Map((results || []).filter((r) => r.kind === "late").map((r) => [r.id, r.data])), todo = [], sent = new Set(list.map(([no]) => no));
+  const del = (no) => todo.push(db.prepare("DELETE FROM edits WHERE kind = ? AND id = ?").bind("late", no));
+  for (const [no, data] of had) if (!sent.has(no) && JSON.parse(data).d !== today) del(no);
+  for (const [no, data] of list) {
+    if (data === (had.get(no) ?? "")) continue;   // 바뀐 것 없음
+    if (data === "") del(no);
+    else todo.push(db.prepare("INSERT OR REPLACE INTO edits (kind, id, data, at) VALUES (?, ?, ?, ?)").bind("late", no, data, now));
+    todo.push(db.prepare("INSERT INTO edit_log (kind, id, data, prev, at, who) VALUES (?, ?, ?, ?, ?, ?)").bind("late", no, data || null, had.get(no) ?? null, now, who));
+  }
+  if (todo.length) await db.batch(todo);
   const v = (await db.prepare("SELECT MAX(seq) AS v FROM edit_log").first())?.v || 0;
   return { now, v };
 }

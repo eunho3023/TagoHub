@@ -4,7 +4,7 @@
 import { getJson, getText, esc, onReturn, cachedText, meters } from "./core.js";
 import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf } from "./trainpos.js";
 import { clockKST, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
-import { rail, railNow, loadRail, onRail, putLate, clearLate } from "./trainlate.js";
+import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError } from "./trainlate.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
@@ -677,9 +677,9 @@ export function trafficLayer(onChange) {
   function railInfo(p) {
     // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
     const last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
-    const user = p.lateSrc === "user";
+    const user = p.lateSrc === "user", byAll = lateFrom(p.no) === "all", by = byAll ? "운영자가 고침" : "직접 고침";
     const cp = coupledText(p), all = [p, ...(p.coupled || [])];
-    const lateTxt = late == null ? "" : user ? (late > 0 ? ` · 오늘 ${late}분 늦음 (직접 고침)` : " · 오늘 정시 (직접 고침)") : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
+    const lateTxt = late == null ? "" : user ? (late > 0 ? ` · 오늘 ${late}분 늦음 (${by})` : ` · 오늘 정시 (${by})`) : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
     // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 지연이 있으면 뒤에 "+3분"
     const stopRow = (t, k, how) => {
       const [name, d, a] = t.plan[k];
@@ -691,9 +691,9 @@ export function trafficLayer(onChange) {
     const ends = (t) => { const x = t.plan[0], y = t.plan[t.plan.length - 1]; return `${cp ? t.no + " · " : ""}${x[0]} ${hhmm(x[1] % 1440)} 출발 → ${y[0]} ${hhmm(y[2] % 1440)} 도착`; };
     return { title: cp ? cp.title : `${p.kind} ${p.no} · ${p.dest}행`, lines: [...(cp ? [cp.line] : []), ...all.map(ends), ...(join ? [join] : []),
       (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],
-      avgLate: !!p.late && !user, userLate: user,
+      avgLate: !!p.late && !user, userLate: user, lateAll: user && byAll,
       // 오늘 지연 고치기 (열차 카드 단추, trainpick.js): 열차마다 역 이름·지금 더한 분·고쳤는지
-      lateCtl: { trains: all.map((t) => ({ no: t.no, names: t.plan.map((x) => x[0]), late: t.late || t.plan.map(() => 0), avg: !!t.avgLate, user: t.lateSrc === "user", nextIdx: Math.min(t.nextIdx, t.plan.length - 1) })), set: putLate, reset: clearLate },
+      lateCtl: { trains: all.map((t) => ({ no: t.no, names: t.plan.map((x) => x[0]), late: t.late || t.plan.map(() => 0), avg: !!t.avgLate, user: t.lateSrc === "user", reset: canReset(t.no), nextIdx: Math.min(t.nextIdx, t.plan.length - 1) })), set: putLate, reset: clearLate, forAll: lateForAll(), error: lateError() },
       groups: () => (groups ? groups.map((g) => { const t = all.find((x) => x.no === g.no); return { title: g.title, rows: g.rows.map((r) => stopRow(t, r.i, r.time)) }; })
         : [{ title: null, rows: p.plan.map((_, k) => stopRow(p, k, k === 0 ? "dep" : k === last ? "arr" : "both")) }]) };
   }

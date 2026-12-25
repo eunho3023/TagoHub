@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * KTX·일반열차의 시간표상 위치 (assets/train_timetable.tsv 의 열차별 종류·정차역·시각 + assets/train_stations.tsv 의 역 좌표).
- * 실시간이 아니다 (공개된 실시간 위치·지연 API 가 없음). SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX.
+ * 실시간이 아니다 (공개된 실시간 위치·지연 API 가 없음). 최근 2주 평균 지연과 사람이 고친 오늘 지연은 [setDelays] 로 더함 ([TrainLate], 웹과 같은 계산). SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX.
  *
  * 정차역 사이는 선로 모양(assets/rail_paths.tsv: pipeline/build_rail_paths.mjs 가 지도 그림의 철도 선을 따라 만듦)이 있으면 그 길로 그린다.
  * 없으면 시간표의 모든 열차가 잇는 역(완행이 서는 역 포함)으로 철도망을 만들고 그 사이 역들을 거쳐 가는 길로 그린다.
@@ -22,7 +22,16 @@ class RailTrains(
 ) {
     /** [stops] 역·출발 분, [arrivals] 같은 차례의 도착 분 */
     /** [train]: 시간표 원래 줄 (좌표 없는 역까지 모든 정차역: 열차를 누르면 보이는 정차역 시각표) */
-    class Run(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val destName: String, val arrivals: List<Int> = stops.map { it.second }, val train: TrainTimetable.Train? = null)
+    class Run(val no: String, val kind: String, val remark: String, val stops: List<Pair<String, Int>>, val destName: String, val arrivals: List<Int> = stops.map { it.second }, val train: TrainTimetable.Train? = null) {
+        /** [train] 정차역마다 [stops] 의 차례 (좌표 없는 역이면 -1) */
+        val stopIndex: List<Int> = train?.let { t -> var n = -1; t.stops.map { if (n + 1 < stops.size && key(it.first) == stops[n + 1].first) ++n else -1 } }.orEmpty()
+    }
+
+    /** 지연을 더한 시각. [late] 역마다 더한 분, [user] 사람이 고친 것인지 (아니면 최근 2주 평균), [avg] 평균 기록이 있는지 */
+    class Live(val stops: List<Pair<String, Int>>, val arrivals: List<Int>, val late: List<Int>, val user: Boolean, val avg: Boolean)
+
+    /** 정차역 하나: 계획 도착·출발 분, 지연을 더한 도착·출발 분, 늦은 분. [key]: 지연을 고칠 때 쓰는 역 이름 (좌표가 없어 못 고치면 null) */
+    data class StopLate(val name: String, val planArr: Int, val planDep: Int, val arr: Int, val dep: Int, val late: Int, val key: String?)
 
     data class Planned(
         val no: String,
@@ -65,6 +74,85 @@ class RailTrains(
         val p = coords.getValue(a)
         val q = coords.getValue(b)
         return Geo.meters(p.first, p.second, q.first, q.second)
+    }
+
+    @Volatile private var live: Map<Run, Live> = emptyMap()
+    fun liveOf(r: Run): Live? = live[r]
+
+    /** 같은 구간을 같은 계획 시각에 함께 달리는 열차 짝 (구간 차례 i, 다른 열차, 그 열차의 구간 차례 j). 웹 railtrains.js coupleIndex 와 같음 */
+    private val pairs: Map<Run, List<Triple<Int, Run, Int>>> by lazy {
+        val seg = HashMap<String, ArrayList<Pair<Run, Int>>>()
+        for (r in runs) for (i in 0 until r.stops.lastIndex) seg.getOrPut(segOf(r, i)) { ArrayList() } += r to i
+        val out = HashMap<Run, ArrayList<Triple<Int, Run, Int>>>()
+        for (list in seg.values) if (list.size > 1) for ((r, i) in list) for ((q, j) in list) {
+            val shareDay = r.remark == q.remark || (1..7).any { TrainTable.runsOn(r.remark, it) && TrainTable.runsOn(q.remark, it) }
+            // 20량 KTX 끼리는 붙일 수 없음
+            if (q.no != r.no && shareDay && (r.kind != "KTX" || q.kind != "KTX")) out.getOrPut(r) { ArrayList() } += Triple(i, q, j)
+        }
+        out
+    }
+
+    /** 열차 [no] 가 역 [name](없으면 어디든)을 지날 때 붙어 가는 열차 번호들 */
+    fun matesAt(no: String, name: String? = null): Set<String> = runs.filter { it.no == no }.flatMap { r ->
+        pairs[r].orEmpty().filter { (i, _, _) -> name == null || r.stops[i].first == name || r.stops[i + 1].first == name }.map { it.second.no }
+    }.toSet()
+
+    /**
+     * 계획 시각에 지연을 더함: [avg] 최근 2주 평균 {번호: {역: 분}} (기록이 없는 역은 앞 역 지연을 이어 씀),
+     * [edits] 사람이 고친 오늘 지연 (그 역부터 다음 고친 역 전까지 그 분, 처음 고친 역 앞은 평균). 붙어 가는 구간은 두 열차 지연을 하나로.
+     * 웹 railtrains.js withDelays·lateRun·syncCoupled 와 같은 계산
+     */
+    fun setDelays(avg: Map<String, Map<String, Int>>, edits: Map<String, Map<String, Int>>) {
+        val late = HashMap<Run, IntArray>()
+        val base = HashSet<Run>()
+        val user = HashSet<Run>()
+        for (r in runs) {
+            var last = 0
+            val a = avg[r.no]?.let { d -> base += r; IntArray(r.stops.size) { k -> d[r.stops[k].first]?.let { last = maxOf(0, it) }; last } }
+            val e = edits[r.no]
+            if (e != null) {
+                user += r
+                var cur: Int? = null
+                late[r] = IntArray(r.stops.size) { k -> e[r.stops[k].first]?.let { cur = maxOf(0, it) }; cur ?: a?.get(k) ?: 0 }
+            } else if (a != null) late[r] = a
+        }
+        if (late.isNotEmpty()) repeat(2) {
+            for (r in runs) for ((i, q, j) in pairs[r].orEmpty()) for (d in 0..1) {
+                val x = late[r]?.get(i + d) ?: 0
+                val y = late[q]?.get(j + d) ?: 0
+                val v = if (r in user && q !in user) x else if (q in user && r !in user) y else maxOf(x, y)
+                if (x != v) late.getOrPut(r) { IntArray(r.stops.size) }[i + d] = v
+                if (y != v) late.getOrPut(q) { IntArray(q.stops.size) }[j + d] = v
+            }
+        }
+        live = late.mapValues { (r, l) ->
+            val (arr, dep) = shifted(r.stops.indices.map { r.arrivals.getOrNull(it) ?: r.stops[it].second }, r.stops.map { it.second }, l.toList())
+            Live(r.stops.mapIndexed { k, s -> s.first to dep[k] }, arr, l.toList(), r in user, r in base)
+        }
+    }
+
+    /** 늦춘 뒤에도 도착 ≤ 출발, 앞 역 출발 ≤ 뒤 역 도착 */
+    private fun shifted(arr: List<Int>, dep: List<Int>, late: List<Int>): Pair<List<Int>, List<Int>> {
+        var prev = Int.MIN_VALUE
+        val a = ArrayList<Int>()
+        val d = ArrayList<Int>()
+        for (k in arr.indices) {
+            a += maxOf(arr[k] + late[k], prev)
+            d += maxOf(dep[k] + late[k], a[k])
+            prev = d[k]
+        }
+        return a to d
+    }
+
+    /** [r] 의 모든 정차역(좌표 없는 역까지) 계획 시각과 지연을 더한 시각 */
+    fun stopsOf(r: Run): List<StopLate> {
+        val t = r.train ?: return emptyList()
+        val l = live[r]
+        var cur = 0
+        val late = t.stops.indices.map { k -> r.stopIndex[k].takeIf { it >= 0 }?.let { cur = l?.late?.get(it) ?: 0 }; cur }
+        val planArr = t.stops.indices.map { k -> if (k == 0) t.stops[k].second else t.arr(k) }
+        val (arr, dep) = shifted(planArr, t.stops.map { it.second }, late)
+        return t.stops.mapIndexed { k, s -> StopLate(display(s.first), planArr[k], s.second, arr[k], dep[k], late[k], r.stopIndex[k].takeIf { it >= 0 }?.let { r.stops[it].first }) }
     }
 
     private val hops = ConcurrentHashMap<String, List<Pair<Double, Double>>>()
@@ -139,8 +227,13 @@ class RailTrains(
     }
 
     /** 같은 구간을 같은 시각에 달리는 열차(중련)를 번호가 작은 쪽 하나로 (웹 railtrains.js coupleTrains 와 같음, 2026-12-24) */
-    private fun couple(list: List<Planned>): List<Planned> = list.groupBy { if (it.kind == "KTX" && list.none { o -> o !== it && o.seg == it.seg && o.kind != "KTX" }) it.no else it.seg.ifEmpty { it.no } }.values.map { g ->
-        if (g.size == 1) g[0] else g.sortedBy { it.no.toIntOrNull() ?: Int.MAX_VALUE }.let { s -> s[0].copy(coupled = s.drop(1).map { it.no to it.destName }) }
+    private fun couple(list: List<Planned>): List<Planned> = list.groupBy { if (it.kind == "KTX" && list.none { o -> o !== it && o.seg == it.seg && o.kind != "KTX" }) it.no else it.seg.ifEmpty { it.no } }.values.flatMap { g ->
+        if (g.size == 1) return@flatMap g
+        val s = g.sortedBy { it.no.toIntOrNull() ?: Int.MAX_VALUE }
+        // 지연을 따로 고쳐 떨어져 있으면 따로 (웹과 같이 1.5km)
+        val len by lazy { s[0].path.zipWithNext().sumOf { (p, q) -> Geo.meters(p.first, p.second, q.first, q.second) } }
+        val (near, far) = s.drop(1).partition { it.frac == s[0].frac || Math.abs(it.frac - s[0].frac) * len < NEAR_M }
+        listOf(if (near.isEmpty()) s[0] else s[0].copy(coupled = near.map { it.no to it.destName })) + far
     }
 
     /** 지금 달리는 [no] 열차와 그 운행일 기준 지금 분 (어제 출발해 자정을 넘긴 열차는 1440 더함). 열차를 누르면 보이는 정차역 시각표용 */
@@ -160,13 +253,15 @@ class RailTrains(
 
     /** 운행일 [m] 분에 [r] 이 있는 곳 (중간 역 시각은 출발, 끝 역은 도착 기준이라 역에 서 있는 시간은 없음) */
     fun at(r: Run, m: Double): Planned? {
-        val s = r.stops
+        val l = live[r]
+        val s = l?.stops ?: r.stops
+        val arrivals = l?.arrivals ?: r.arrivals
         if (m < s.first().second || m >= s.last().second) return null
         for (i in 0 until s.lastIndex) {
             val (a, ta) = s[i]
             val b = s[i + 1].first
             // 다음 역 도착 시각까지 달리고, 도착~출발 사이는 그 역에 서 있음 (웹 railtrains.js 와 같음)
-            val tb = r.arrivals.getOrNull(i + 1)?.toDouble()?.coerceAtMost(s[i + 1].second.toDouble()) ?: s[i + 1].second.toDouble()
+            val tb = arrivals.getOrNull(i + 1)?.toDouble()?.coerceAtMost(s[i + 1].second.toDouble()) ?: s[i + 1].second.toDouble()
             if (m >= ta && m < tb) {
                 return Planned(r.no, r.kind, r.destName, hopPath(a, b, r.kind), (m - ta) / maxOf(0.01, tb - ta), ((tb - m) * 60).toInt(), segOf(r, i))
             }
@@ -179,6 +274,7 @@ class RailTrains(
 
     companion object {
         private const val DETOUR_MAX = 1.3
+        private const val NEAR_M = 1500.0
 
         /** pipeline/fill_train_kinds.mjs 가 다음 3주 시간표에서 찾지 못한 열차에 적는 종류 */
         const val IRREGULAR_KIND = "임시열차"

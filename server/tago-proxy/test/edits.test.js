@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { clean, bundle, points, handleEdits, isAdmin } from "../src/edits.js";
+import { clean, bundle, points, handleEdits, isAdmin, cleanLates, kstDay } from "../src/edits.js";
 
 test("고침 검사: 종류·id·좌표 범위", () => {
   assert.equal(clean("bus", "JUB305001764", [[35.8, 127.1], [35.81, 127.12]]) != null, true);
@@ -102,4 +102,23 @@ test("관리자 키: 서버에 키가 없거나 짧으면 아무도 못 고침",
   assert.equal(isAdmin(req("a".repeat(32)), {}), false);
   assert.equal(isAdmin(req("short"), { EDIT_ADMIN_KEY: "short" }), false);
   assert.equal(isAdmin(req("a".repeat(32)), { EDIT_ADMIN_KEY: "a".repeat(32) }), true);
+});
+
+test("오늘 열차 지연: 여러 편을 한 번에 저장하고, 지난 날 것은 내보내지 않고 지움 (2026-12-26 웹·앱 모두에게)", async () => {
+  const day = kstDay(), KEY = "k".repeat(32), env = { DB: fakeDb(), EDIT_ADMIN_KEY: KEY }, ctx = { waitUntil() {} };
+  assert.equal(cleanLates({ d: "2020-01-01", m: { 3: { 서울: 1 } } }), null);         // 오늘이 아님
+  for (const m of [{}, { "3a": { 서울: 1 } }, { 3: { 서울: -1 } }, { 3: { 서울: 601 } }, { 3: { 서울: 1.5 } }, { 3: { "<b>": 1 } }, { 3: {} }, { 3: [1] }, []]) assert.equal(cleanLates({ d: day, m }), null, JSON.stringify(m));
+  assert.equal(clean("late", "3", null), null);
+  const post = (m, key = KEY) => handleEdits(new Request("https://x/w/edits", { method: "POST", headers: { "X-TagoHub-Admin": key }, body: JSON.stringify({ kind: "late", id: "today", data: { d: day, m } }) }), env, ctx);
+  const get = async () => (await handleEdits(new Request("https://x/w/edits"), env, ctx)).json();
+  assert.equal((await post({ 3: { 서울: 5 } }, "")).status, 403);
+  assert.equal((await post({ 3: { 서울: 5, 대전: 0 }, 438: { 익산: 2 } })).status, 200);
+  assert.deepEqual((await get()).late, { 3: { d: day, p: { 서울: 5, 대전: 0 } }, 438: { d: day, p: { 익산: 2 } } });
+  assert.equal(env.DB.log.length, 2);
+  assert.equal((await (await post({ 438: { 익산: 2 }, 999: null })).json()).v, 2);     // 바뀐 것이 없으면 판 번호 그대로
+  await env.DB.prepare("INSERT OR REPLACE").bind("late", "7", '{"d":"2020-01-01","p":{"서울":9}}', 1).run();
+  assert.equal((await get()).late[7], undefined);
+  await post({ 3: null });
+  assert.deepEqual(Object.keys((await get()).late), ["438"]);
+  assert.equal((await env.DB.prepare("SELECT data").bind("late", "7").first()), null);
 });

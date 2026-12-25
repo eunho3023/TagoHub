@@ -32,6 +32,44 @@ class RailTrainsTest {
         assertEquals("390", r.positions(LocalDateTime.of(2026, 12, 23, 9, 40)).single().nos)     // 붙기 전
     }
 
+    /** 최근 2주 평균 지연과 사람이 고친 오늘 지연 (웹 railtrains.js withDelays·setLates 와 같음, 2026-12-26) */
+    @Test fun delaysMoveTrainsLikeTheWeb() {
+        val r = RailTrains(trains, coords)
+        val mon = LocalDateTime.of(2026, 12, 7, 10, 30)
+        r.setDelays(mapOf("101" to mapOf("가" to 5)), emptyMap())          // 다 는 기록이 없어 앞 역 5분을 이어 씀
+        assertEquals(0.25, r.positions(mon).single { it.no == "101" }.frac, 1e-9)
+        r.setDelays(mapOf("101" to mapOf("가" to 5)), mapOf("101" to mapOf("가" to 0)))   // 정시로 고침
+        assertEquals(0.5, r.positions(mon).single { it.no == "101" }.frac, 1e-9)
+        // 완행: 나 부터 10분 늦게 → 계획으로는 끝난 10:30 에도 달리고, 앞 역은 그대로
+        r.setDelays(emptyMap(), mapOf("1201" to mapOf("나" to 10)))
+        val (run, _) = r.running("1201", mon)!!
+        assertEquals(listOf(0, 10, 10), r.stopsOf(run).map { it.late })
+        assertEquals(listOf(600, 622, 634), r.stopsOf(run).map { it.dep })
+        assertEquals(listOf(600, 612, 624), r.stopsOf(run).map { it.planDep })
+        r.setDelays(emptyMap(), emptyMap())
+        assertNull(r.running("1201", mon))
+    }
+
+    /** 붙어 가는 열차는 지연을 하나로: 평균은 큰 쪽, 사람이 고친 쪽이 있으면 그 값 */
+    @Test fun coupledTrainsShareTheDelay() {
+        val ts = TrainTimetable.parse("366\tKTX-산천\t실적평일\t가@600;나@620;다@640\n390\tKTX-산천\t실적평일\t다@570;가@600;나@620;다@640")
+        val r = RailTrains(ts, coords)
+        assertEquals(setOf("390"), r.matesAt("366", "나"))
+        r.setDelays(mapOf("366" to mapOf("가" to 1), "390" to mapOf("가" to 4)), emptyMap())
+        val at = LocalDateTime.of(2026, 12, 23, 10, 10)
+        assertEquals("366·390", r.positions(at).single().nos)
+        assertEquals(6 / 20.0, r.positions(at).single().frac, 1e-9)
+        r.setDelays(mapOf("390" to mapOf("가" to 4)), mapOf("366" to mapOf("가" to 0)))
+        assertEquals(0.5, r.positions(at).single().frac, 1e-9)
+    }
+
+    @Test fun lateLayers() {
+        val T = com.eunho.tagohub.data.TrainLate
+        val shared = mapOf("1" to mapOf("서울" to 3), "2" to mapOf("대전" to 1))
+        assertEquals(mapOf("1" to mapOf("서울" to 0), "3" to mapOf("부산" to 2)),
+            T.merge(shared, mapOf("1" to mapOf("서울" to 9)), mapOf("1" to mapOf("서울" to 0), "2" to null, "3" to mapOf("부산" to 2))))
+    }
+
     @Test fun nonStopHopFollowsTheStationsBetween() {
         assertEquals(listOf(coords["가"], coords["나"], coords["다"]), rail.hopPath("가", "다"))
         assertEquals(listOf(coords["가"], coords["나"]), rail.hopPath("가", "나"))
