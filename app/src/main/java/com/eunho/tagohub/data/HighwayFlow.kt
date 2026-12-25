@@ -62,8 +62,8 @@ object HighwayFlow {
             if (!a.isNull(1)) a.optInt(1).takeIf { it > 0 }?.let { exSpeed[k] = it }
         }
         // s 가 없는 답은 t 가 도로공사 시각 (서버 exFlowWeb)
-        val t = FlowAge.time(o.optString("t"))
-        return if (speeds.isEmpty() && ex.isEmpty()) null else Now(speeds, ex, exSpeed, t, if (s != null) FlowAge.time(o.optString("vt")) else t)
+        val t = FlowAge.read(o.optString("t"))
+        return if (speeds.isEmpty() && ex.isEmpty()) null else Now(speeds, ex, exSpeed, t, if (s != null) FlowAge.read(o.optString("vt")) else t)
     }
 
     private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(70, TimeUnit.SECONDS).build() }

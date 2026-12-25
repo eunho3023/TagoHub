@@ -646,7 +646,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: IOException) {
                 itsRoadRequestedAt[id] = if (nation) android.os.SystemClock.elapsedRealtime() else 0L
                 markLayer(id, false)
-                banner.value = "ITS 도로정보를 불러오지 못했어요: ${e.message}"
+                banner.value = "도로 정보를 불러오지 못했어요: ${e.message}"
                 if (id in FLOW_LAYERS || id in DROP_LAYERS) pushItsRoadFeatures()
             } finally {
                 if (itsRoadGenerations[id] == generation) {
@@ -776,7 +776,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .map { ItsRoadFeaturePin(it.id, it.layer, it.title, it.lat, it.lng, it.path, it.sideHave) }
         itsRoadCounts.value = counts
         flowLate.value = hidOld || (com.eunho.tagohub.data.RoadFlow.LAYER in overlays.value && com.eunho.tagohub.data.RoadFlow.late) ||
-            ("ex_flow" in overlays.value && com.eunho.tagohub.data.HighwayFlow.late)
+            ("ex_flow" in overlays.value && com.eunho.tagohub.data.HighwayFlow.late) ||
+            ("ex_congest" in overlays.value && com.eunho.tagohub.data.ExMapLayers.congestLate)
         canvas?.setItsRoadFeatures(visible)
     }
 
@@ -791,7 +792,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun persistItsRoadCache(id: String, features: List<ItsRoadFeature>, bounds: DoubleArray) {
         if (id in com.eunho.tagohub.data.AlertLayers.LAYERS) return   // 특보·통제는 지난 것을 다시 보이지 않게 저장 안 함
         // 실시간 소통·돌발·따릉이 대수는 저장해 두면 오래된 것이 보이므로 저장하지 않음
-        if (id == "ex_flow" || id == com.eunho.tagohub.data.RoadFlow.LAYER || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.SeoulTopis.ACC || id == com.eunho.tagohub.data.SeoulTopis.BIKE) return
+        if (id == "ex_flow" || id == "ex_congest" || id == com.eunho.tagohub.data.RoadFlow.LAYER || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.SeoulTopis.ACC || id == com.eunho.tagohub.data.SeoulTopis.BIKE) return
         val saved = features.asSequence().filter {
             it.lat in bounds[0]..bounds[2] && it.lng in bounds[1]..bounds[3]
         }.take(ITS_ROAD_CACHE_MAX_FEATURES).toList()

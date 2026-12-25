@@ -499,9 +499,10 @@ export function render(root, _p, ctx) {
     const out = body.querySelector("#aiplaces");
     if (!out) return;
     out.innerHTML = note("AI가 찾는 중...");
-    // 서버에는 지도 가운데를 약 1km 로 뭉뚱그려 보내고, 내 위치(GPS)는 받은 뒤 거리와 차례에만 씀 (앱 MapViewModel.aiPlaces 와 같게, 2026-12-22)
+    // 서버에는 검색 기준 자리(askSpot: 지도 가운데, 새 방침 시행 뒤 「내 위치 중심」이면 내 위치)를 약 1km 로 뭉뚱그려 보내고,
+    // 정확한 내 위치(GPS)는 받은 뒤 거리와 차례에만 씀 (앱 MapViewModel.aiPlaces 와 같게)
     const me = await locate().catch(() => null);
-    const c = MapView.center(), at = c ? rough({ lat: c[0], lng: c[1] }) : null;
+    const c = MapView.center(), spot = askSpot(), at = spot ? rough({ lat: spot.lat, lng: spot.lng }) : null;
     let res;
     try { res = JSON.parse(await getText("w/ai/place", { q, x: at?.lng, y: at?.lat })); }
     catch (e) {

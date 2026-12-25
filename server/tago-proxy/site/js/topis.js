@@ -213,10 +213,10 @@ export function trafficLayer(onChange) {
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exGot = 0, exFail = false, exKey = "", exFlow = null;
   // 국도·지방도 소통: 칸마다 모양(한 번)·속도(2분마다), 그린 선은 칸·시각·비킴이 같으면 그대로
-  const roadShapes = new Map(), roadNow = new Map(), roadAt = new Map(), roadGot = new Map(), roadFail = new Set();
+  const roadShapes = new Map(), roadNow = new Map(), roadAt = new Map(), roadGot = new Map(), roadFail = new Set(), roadEmpty = new Set();
   let roadKeys = [];
   // 시내 도로(시군도): 모양은 0.1도 칸, 속도는 0.5도 칸
-  const townShapes = new Map(), townNow = new Map(), townAt = new Map(), townGot = new Map();
+  const townShapes = new Map(), townNow = new Map(), townAt = new Map(), townGot = new Map(), townFail = new Map();
   let townKeys = [];
   const places = {}, placeSeq = {}, stores = {}, storeSeq = {};
   // 칸마다 그릴 선 묶음을 저장해 두고 다시 씀 (속도가 새로 왔을 때만 계산, flowcanvas.js 가 같은 묶음이면 그림도 그대로 둠)
@@ -458,8 +458,11 @@ export function trafficLayer(onChange) {
           roadAt.set(k, -1);
           roadTileNow(k).then((v) => {
             const got = v && v.s && Object.keys(v.s).length;
-            if (got) { roadNow.set(k, v); roadGot.set(k, Date.now()); }
-            roadFail.delete(k);
+            // 측정 시각은 새것인데 그 칸에 속도 온 길이 없는 것은 늦는 것이 아님
+            const none = !got && v && v.t && flowFresh(v.t);
+            if (got || (none && !roadFresh(k))) { roadNow.set(k, v); roadGot.set(k, Date.now()); }
+            // 답은 왔는데 속도도 새 시각도 없으면(중계가 준비 중인 첫 번만 빼고) 늦는 것으로: 예전엔 색만 없고 까닭이 안 나왔음 (2026-12-25)
+            if (got || none) { roadFail.delete(k); roadEmpty.delete(k); } else if (roadEmpty.has(k)) roadFail.add(k); else roadEmpty.add(k);
             roadAt.set(k, got ? Date.now() : Date.now() - 90000);
             if (alive) onChange();
           }).catch(() => { roadAt.set(k, Date.now() - 90000); roadFail.add(k); if (alive) onChange(); });
@@ -482,10 +485,12 @@ export function trafficLayer(onChange) {
           townAt.set(k, -1);
           townTileNow(k).then((v) => {
             const got = v && v.s && Object.keys(v.s).length;
-            if (got) { townNow.set(k, v); townGot.set(k, Date.now()); }
+            const none = !got && v && v.t && flowFresh(v.t);
+            if (got || (none && !(townNow.has(k) && flowFresh(townNow.get(k).t, townGot.get(k))))) { townNow.set(k, v); townGot.set(k, Date.now()); }
+            if (got || none) townFail.delete(k); else townFail.set(k, (townFail.get(k) || 0) + 1);
             townAt.set(k, got ? Date.now() : Date.now() - 90000);
             if (alive) onChange();
-          }).catch(() => { townAt.set(k, Date.now() - 90000); });
+          }).catch(() => { townAt.set(k, Date.now() - 90000); townFail.set(k, 2); if (alive) onChange(); });
         }
         onChange();
       });
@@ -546,6 +551,8 @@ export function trafficLayer(onChange) {
   }
   /** 칸 하나의 국도·지방도 소통 (오래됐으면 null) */
   const roadFresh = (k) => { const v = roadNow.get(k); return v && flowFresh(v.t, roadGot.get(k)) ? v : null; };
+  /** 칸 하나의 시내 도로 소통 (오래됐으면 null) */
+  const townFresh = (k) => { const p = townParent(k), v = townNow.get(p); return v && flowFresh(v.t, townGot.get(p)) ? v : null; };
   // 소통이 늦을 때 지도 위 안내: 오래된 색을 지우기만 하면 고장이나 길이 없는 것으로 보임 (2026-12-22)
   const lateBar = document.createElement("div");
   lateBar.className = "flowlate";
@@ -561,6 +568,7 @@ export function trafficLayer(onChange) {
     }
     if (!L("exflow") || z < EXFLOW_ZOOM) return false;
     if (z >= ROADFLOW_ZOOM && roadKeys.some((k) => (roadShapes.get(k) || []).length && !roadFresh(k) && (roadNow.has(k) || roadFail.has(k)))) return true;
+    if (z >= TOWNFLOW_ZOOM && townKeys.some((k) => (townShapes.get(k) || []).length && !townFresh(k) && (townNow.has(townParent(k)) || townFail.get(townParent(k)) > 1))) return true;
     return (!!exNow || exFail) && !freshHighway(exNow, exGot);
   }
   const toLine = (x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.grade] });
@@ -597,9 +605,8 @@ export function trafficLayer(onChange) {
   /** 시내 도로 소통 선 (국도·지방도보다 가늘게) */
   function townflowLines() {
     if (!L("exflow") || !townKeys.length || MapView.zoom() < TOWNFLOW_ZOOM) return [];
-    const fresh = (k) => { const p = townParent(k), v = townNow.get(p); return v && flowFresh(v.t, townGot.get(p)) ? v : null; };
     return townKeys.flatMap((k) => {
-      const ls = townShapes.get(k), v = fresh(k);
+      const ls = townShapes.get(k), v = townFresh(k);
       if (!ls || !v) return [];
       return [savedFlow("t" + k, (v.t || townGot.get(townParent(k))) + ":" + ls.length, () => ({ width: 2.5, have: 2, lines: linkSegments(ls.filter((l) => linkSpeed(l, v.s) > 0), v.s, ALL, roadGrade).map(toLine) }))];
     });

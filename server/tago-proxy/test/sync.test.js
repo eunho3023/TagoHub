@@ -92,3 +92,24 @@ test("최근 기록: 검색어는 그대로, 지우기는 계정에서도, 밀�
   assert.deepEqual(decodeRecent(c.put.recent_items__items).map((r) => r.kind), ["Query"]);
   assert.deepEqual(c.local.recPlaces, []);
 });
+
+test("「내 계정 것만」: 앞사람 것은 계정에 안 보내고 지우며, 고른 뒤 내가 더한 것은 남음 (2026-12-25)", () => {
+  const drop = { ...empty, favStops: [stop("A"), stop("B")], favStations: [station("S1", "강남", "2호선")], home: { name: "앞사람집", lat: 1, lng: 2 }, work: { name: "앞사람회사", lat: 1, lng: 2 }, recPlaces: [{ name: "앞사람 간 곳", lat: 37, lng: 127, address: null }] };
+  const base = merge(drop, {}, null, { st }).base;
+  const cloud = { bus__favorites: favs("B", "C") + "\nStation|S9|강남|2호선||||", bus__saved_home: "내집|3|4" };
+  const r = merge(drop, cloud, base, { st });
+  assert.deepEqual(r.put, {});
+  assert.deepEqual(r.local.favStops.map((s) => s.id).sort(), ["B", "C"]);
+  assert.equal(r.local.favStations.length, 1);          // 둘 다 가진 역은 사라지지 않음
+  assert.equal(r.local.home.name, "내집");
+  assert.equal(r.local.work, null);
+  assert.deepEqual(r.local.recPlaces, []);
+  // 연결이 안 되는 동안 더한 정류장과 집
+  const later = merge({ ...drop, favStops: [...drop.favStops, stop("N")], home: { name: "새집", lat: 5, lng: 6 } }, cloud, base, { st });
+  assert.deepEqual(ids(later.put.bus__favorites).filter((x) => x !== "S9").sort(), ["B", "C", "N"]);
+  assert.equal(later.put.bus__saved_home, "새집|5|6");
+  assert.equal(later.put.bus__saved_work, undefined);
+  // 계정이 비어 있어도 앞사람 것을 보내지 않음
+  const none = merge(drop, {}, base, { st });
+  assert.deepEqual([none.put, none.local.favStops, none.local.home], [{}, [], null]);
+});

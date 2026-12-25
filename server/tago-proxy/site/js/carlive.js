@@ -90,7 +90,8 @@ export async function withLive(r, io, ms = LIVE_TIMEOUT_MS) {
 }
 
 /** 화면 안내 글: 지금 속도를 얼마나 넣었는지 */
-export function liveNote(live) {
+export function liveNote(live, at = null, now = Date.now()) {
   const pct = live && live.all ? Math.round((live.m / live.all) * 100) : 0;
-  return pct >= 1 ? `길의 ${pct}%는 지금 도로 속도로, 나머지는 제한속도로 어림한 시간이에요` : "시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요";
+  const min = at == null ? 0 : Math.floor((now - at) / 60000);
+  return pct >= 1 ? `길의 ${pct}%는 ${min >= 20 ? min + "분 전" : "지금"} 도로 속도로, 나머지는 제한속도로 어림한 시간이에요` : "시간은 제한속도로 어림해서 지금 막힘은 반영되지 않아요";
 }

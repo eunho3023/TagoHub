@@ -15,8 +15,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent
 CACHE = HERE / "cache" / "ibk"
 OUT = ROOT / "server/tago-proxy/site/amenity/ibk"
-BRCODE = "http://apis.data.go.kr/B190021/branchinfo/brcode"
-DETAILS = "http://apis.data.go.kr/B190021/branchinfo/details"
+BRCODE = "https://apis.data.go.kr/B190021/branchinfo/brcode"
+DETAILS = "https://apis.data.go.kr/B190021/branchinfo/details"
 VWORLD = "https://api.vworld.kr/req/address"
 DAY = 86400
 # 지점이 아닌 곳 (본점 부서·지역본부·병무청 발급소 같은 출장 창구)

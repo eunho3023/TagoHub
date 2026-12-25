@@ -5,7 +5,7 @@
 // - 주변 편의점·카페·음식점·약국·병원: 소상공인시장진흥공단 상가(상권)정보 반경 검색 (2026-11-24부터, 은행은 상가정보에 없어 브이월드 장소로, 2026-12-22)
 // 결과는 웹·앱이 같이 쓰는 모양으로 정리해 돌려주고 Cloudflare 임시 저장에 둠. 요청한 사람은 함께 저장하지 않음
 
-import { encodeKey } from "./proxy.js";
+import { encodeKey, safeError } from "./proxy.js";
 import { noteUse } from "./usage.js";
 import { MOVED } from "./moved.js";
 
@@ -440,13 +440,13 @@ export function pubRequest(pathname, search) {
       async run(env, get, ctx) {
         let failed = null;
         const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))
-          .catch((e) => { failed = String((e && e.message) || e).slice(0, 60); return null; });
+          .catch((e) => { failed = safeError(e, 60); return null; });
         // 지도 가운데가 있으면 그 둘레 20km 도 같이 찾음: 전국에 많은 이름("하이마트")은 전국 30곳에 가까운 곳이 안 들어 있었음 (2026-12-17)
         // 브이월드가 5분 안에 실패했으면(점검 중) 상가정보 이름 찾기를 브이월드 답을 기다리지 않고 함께 시작 (브이월드 실패에만 9초쯤 걸림)
         const flags = typeof caches !== "undefined" ? caches.default : null, downKey = new Request("https://cache.tagohub/pub2flag/vwdown");
         const down = flags ? await flags.match(downKey).catch(() => null) : null;
         let serr;
-        const byName = () => storesByName(env, get, q, at, ctx).catch((e) => { serr = String((e && e.message) || e).slice(0, 60); return []; });
+        const byName = () => storesByName(env, get, q, at, ctx).catch((e) => { serr = safeError(e, 60); return []; });
         const canName = at && !box && env.DATA_GO_KR_KEY;
         const early = down && canName ? byName() : null;
         const [body, around] = await Promise.all([ask(q), at && !box ? ask(q, boxAround(at[0], at[1], 20)) : null]);
@@ -973,6 +973,6 @@ export async function handlePub(request, url, env, ctx, { fetcher = fetch, limit
     if (cache) ctx.waitUntil(cache.put(key, out.clone()));
     return out;
   } catch (e) {
-    return new Response(JSON.stringify({ error: "upstream", detail: String(e && e.message || e).slice(0, 80) }), { status: 502, headers: HEADERS });
+    return new Response(JSON.stringify({ error: "upstream", detail: safeError(e) }), { status: 502, headers: HEADERS });
   }
 }

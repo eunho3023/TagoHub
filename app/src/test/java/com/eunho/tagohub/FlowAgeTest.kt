@@ -25,6 +25,11 @@ class FlowAgeTest {
     fun oldAfterTwentyMinutes() {
         assertFalse(FlowAge.isOld(FlowAge.time("202612220911")!!, now))
         assertTrue(FlowAge.isOld(FlowAge.time("202612220910")!!, now))
+        assertFalse(FlowAge.isOld(FlowAge.time("202612220935")!!, now))   // 시계가 조금 어긋난 것
+        assertTrue(FlowAge.isOld(FlowAge.time("202612222355")!!, now))    // 미래
+        assertTrue(FlowAge.isOld(FlowAge.read("925")!!, now))             // 못 읽는 시각
+        assertNull(FlowAge.read(""))
+        assertNull(FlowAge.read("null"))
     }
 
     @Test

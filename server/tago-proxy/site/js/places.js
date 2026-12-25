@@ -3,7 +3,7 @@
 // 모두 공공 자료만 (2026-12-22 부터 카카오 예비 없음).
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText } from "./core.js";
-import { EXFLOW_COLORS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
+import { EXFLOW_COLORS, FLOW_OLD_MS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
 import { localPlaces, placeKey, withinKm } from "./placefallback.js";
 import { rough, roughRange, sortPlaces, tripSpot, meters } from "./rough.js";
 import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
@@ -32,7 +32,7 @@ const addWalks = now("addWalks"), kindText = now("kindText"), liveNote = now("li
 
 export const MY_PLACE = "내 위치";
 /** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */
-const slowLines = (o) => (o.live?.m ? o.roads : []).filter((x) => (x.state === 1 || x.state === 3) && x.pts.length > 1).map((x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.state === 1 ? 3 : 2], width: 5 }));
+const slowLines = (o) => (o.live?.m && Date.now() - o.at < FLOW_OLD_MS ? o.roads : []).filter((x) => (x.state === 1 || x.state === 3) && x.pts.length > 1).map((x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.state === 1 ? 3 : 2], width: 5 }));
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
 export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {}, carOpt: "recommend", sort: "best" };
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
@@ -41,6 +41,7 @@ const CAR_OPTS = [["recommend", "추천"], ["notoll", "무료도로"], ["nomotor
 const MAX_VIAS = 5;
 /** 경유지마다 대중교통 갈아타기 여유 (앱 TripController.joinVia 와 같게 3분) */
 const VIA_BUFFER_S = 180;
+const CAR_RENEW_MS = 5 * 60000;
 const MODES = [["transit", "대중교통"], ["car", "자동차"], ["walk", "도보"], ["bicycle", "자전거"]];
 const MODE_COLOR = { car: "#2563eb", walk: "#16A34A", bicycle: "#E08A00" };
 const MODE_ICON = { transit: "bus", car: "car", walk: "walk", bicycle: "bike" };
@@ -163,7 +164,7 @@ async function car() {
   const legs = await Promise.all(legsOf().map(async ([a, b]) => withLive(await findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE, await Promise.all([restKind(a), restKind(b)])), LIVE_IO)));
   if (legs.every(Boolean)) {
     return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), hwNote: highwayNote(legs), plain: legs.some((x) => x.plain),
-      roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
+      at: Date.now(), roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
       tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false,
       // 회전 안내: 구간마다 출발·도착을 빼고 이어 붙임 (경유지 도착은 경유로)
       guides: legs.flatMap((x, i) => x.guides.filter((g) => g.type !== 100 && (g.type !== 101 || i === legs.length - 1))
@@ -214,6 +215,7 @@ export function startDirections(to) {
 
 /** 지금 보이는 길찾기 화면 다시 그리기: 시간을 받는 사이 화면이 새로 만들어져도 받은 시간이 보이게 (예전엔 "…"에 멈춤, 2026-12-25) */
 let drawNow = null;
+let keepView = false;   // 자동차 시간만 새로 넣을 때 확대해 둔 지도를 그대로
 export function directionsScreen(root, p, ctx) {
   let alive = true, seq = 0;
   // 움직임: 출발·도착 바꾸기 단추 돌기, 수단 탭 밑줄이 옮겨 가는 출발점, 처음 보이는 목록만 차례로 떠오르게
@@ -229,9 +231,25 @@ export function directionsScreen(root, p, ctx) {
     draw();
   };
   const sig = () => JSON.stringify([dir.from, ...dir.vias, dir.to].map((x) => x && [x.lat, x.lng]));
+  /** 자동차 시간은 5분 지나면 지금 도로 속도로 다시 (받는 동안은 있던 것 그대로). 예전엔 몇 시간 전 속도를 "지금 도로 속도"라고 했음 (2026-12-25) */
+  function renewCar() {
+    const o = dir.other.car, key = sig(), opt = dir.carOpt;
+    if (!o || o.none || o.plain || o.renewing || !(Date.now() - o.at > CAR_RENEW_MS)) return;
+    o.renewing = true;
+    car().then((r) => { if (r && !r.none && (r.live?.m || Date.now() - o.at > FLOW_OLD_MS) && dir.other.car === o && sig() === key && opt === dir.carOpt) { dir.other.car = r; return true; } return false; })
+      .catch(() => false).then((changed) => {
+        // 못 바꿨으면 있던 것을 두고, 20분이 넘었을 때 한 번만 글을 "몇 분 전"으로
+        if (!changed && (o.told || Date.now() - o.at < FLOW_OLD_MS)) return;
+        o.told = true;
+        if (dir.mode !== "car" || dir.editing) return;
+        keepView = true;
+        try { drawNow?.(); } finally { keepView = false; }
+      }).finally(() => { setTimeout(() => { o.renewing = false; }, CAR_RENEW_MS); });
+  }
   /** 자동차·도보·자전거 시간도 함께 받음 (수단 칩에 시간, 앱 PlanList 처럼) */
   function loadOthers() {
     const key = sig();
+    renewCar();
     for (const k of ["car", "walk", "bicycle"]) {
       if (k in dir.other) continue;
       dir.other[k] = null;
@@ -412,11 +430,11 @@ export function directionsScreen(root, p, ctx) {
     const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : kindText(o, dir.mode);
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${o.hwNote ? note(o.hwNote) : ""}${forced}${turns}` +
-      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길" : "자전거도로"}을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요`) + `</div>`;
+      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live, o.at)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길" : "자전거도로"}을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
     MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);
     MapView.dots(endDots());
-    MapView.fit([...o.pts, ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
+    if (!keepView) MapView.fit([...o.pts, ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
   }
   async function places() {
     const out = root.querySelector("#pl");
@@ -456,6 +474,7 @@ export function directionsScreen(root, p, ctx) {
   // 실시간 도착 문구는 화면을 다시 그리지 않고 30초마다 글자만 새로 (지난 만큼 줄이고, 오래되면 "n분 전 실시간 자료")
   // 보고 있는 경로의 첫 버스는 그때마다 새로 받음: 기점에 선 버스가 떠났는지·늦는지 (앱은 20초마다)
   const waitTimer = setInterval(async () => {
+    if (alive && !document.hidden && dir.mode === "car" && !dir.editing) renewCar();
     if (!alive || document.hidden || !dir.routes) return;
     if (dir.mode === "transit" && dir.picked != null) await freshenLive(dir.routes[dir.picked], { stopAt, arrivals: (s) => cardArrivals(s, { patience: 8000 }) });
     if (!alive || !dir.routes) return;

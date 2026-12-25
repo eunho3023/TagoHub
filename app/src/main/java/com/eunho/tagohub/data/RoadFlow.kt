@@ -177,6 +177,9 @@ object RoadFlow {
     @Volatile private var index: Set<String>? = null
     private val shapes = HashMap<String, List<Link>>()
     private val speedMemo = HashMap<String, Speeds>()
+    private val emptyTiles = HashSet<String>()
+    /** 시내 도로 칸이 늦는지 ([late] 에 합침) */
+    @Volatile private var townLate = false
 
     /** 칸 하나의 속도. [got] 받은 때, [at] 측정한 때 */
     private class Speeds(val got: Long, val at: Long, val map: Map<String, Int>)
@@ -217,13 +220,17 @@ object RoadFlow {
     }
 
     private suspend fun townFeatures(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
+        townLate = false
         if (!wantsTown(s, w, n, e)) return emptyList()
         val have = townIndex ?: parseIndex(get("data/files/road_links_city/index.json")).also { if (it.isNotEmpty()) townIndex = it }
         if (have.isEmpty()) return emptyList()
         val keys = tilesIn(s, w, n, e, have, TOWN_TILES_MAX, TOWN_TILE)
         return coroutineScope {
-            val speeds = keys.map(::townParent).distinct().associateWith { async { tileSpeeds(it, city = true).first } }
+            val speeds = keys.map(::townParent).distinct().associateWith { async { tileSpeeds(it, city = true) } }
             keys.map { k -> async { townLinks(k) to speeds.getValue(townParent(k)).await() } }.awaitAll()
+        }.let { got ->
+            townLate = got.any { (ls, sp) -> ls.isNotEmpty() && sp.second }
+            got.map { (ls, sp) -> ls to sp.first }
         }.let { parts -> withContext(Dispatchers.Default) { parts.flatMap { (ls, sp) -> if (sp == null) emptyList() else lines(ls.filter { speedOf(it, sp.map) != null }, sp, "시내 도로 소통") } } }
     }
 
@@ -243,9 +250,14 @@ object RoadFlow {
         val text = get("w/its/roadflow?tile=$tile" + if (city) "&city=1" else "")
         val sp = parseSpeeds(text)
         val now = System.currentTimeMillis()
-        val best = if (sp.isNotEmpty()) Speeds(now, FlowAge.time(parseTime(text)) ?: now, sp).also { synchronized(speedMemo) { speedMemo[key] = it } } else memo
+        val best = if (sp.isNotEmpty()) Speeds(now, FlowAge.read(parseTime(text)) ?: now, sp).also { synchronized(speedMemo) { speedMemo[key] = it } } else memo
         val fresh = best?.takeIf { !FlowAge.isOld(it.at, now) }
-        return fresh to (fresh == null && (best != null || text == null))
+        // 답은 왔는데 속도가 하나도 없는 것이 두 번 이어지면 늦는 것으로 (첫 번은 중계가 준비 중일 수 있음, 웹 topis.js roadEmpty)
+        // 측정 시각은 새것인데 그 칸에 속도 온 길이 없는 것은 늦는 것이 아님
+        val current = text != null && sp.isEmpty() && FlowAge.read(parseTime(text))?.let { !FlowAge.isOld(it, now) } == true
+        val empty = text != null && sp.isEmpty() && !current
+        val again = synchronized(emptyTiles) { if (empty) !emptyTiles.add(key) else { emptyTiles.remove(key); false } }
+        return fresh to (fresh == null && !current && (best != null || text == null || again))
     }
 
     /** 칸의 지금 속도 (오래됐거나 못 받으면 null, [CarLive]) */
@@ -255,12 +267,12 @@ object RoadFlow {
     suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
         if (n - s > MAX_SPAN * 1.6 || e - w > MAX_SPAN * 2) { late = false; return emptyList() }
         val keys = tilesIn(s, w, n, e, tileIndex())
-        if (keys.isEmpty()) { late = false; return townFeatures(s, w, n, e) }
+        if (keys.isEmpty()) return townFeatures(s, w, n, e).also { late = townLate }
         val (perTile, town) = coroutineScope {
             val t = async { townFeatures(s, w, n, e) }
             keys.map { k -> async { tileLinks(k) to tileSpeeds(k) } }.awaitAll() to t.await()
         }
-        late = perTile.any { (ls, sp) -> ls.isNotEmpty() && sp.second }
+        late = townLate || perTile.any { (ls, sp) -> ls.isNotEmpty() && sp.second }
         return withContext(Dispatchers.Default) {
             perTile.flatMap { (ls, got) -> got.first?.let { lines(ls, it) }.orEmpty() } + town
         }

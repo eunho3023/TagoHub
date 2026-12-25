@@ -6,5 +6,12 @@ export function flowTime(t) {
   const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(String(t || ""));
   return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4] - 9, +m[5]) : null;
 }
-/** 아직 보여 줄 만한 소통인지. 측정 시각이 없으면 받은 때([got])로 */
-export const flowFresh = (t, got, now = Date.now()) => now - (flowTime(t) ?? got ?? 0) < FLOW_OLD_MS;
+/**
+ * 아직 보여 줄 만한 소통인지. 측정 시각이 아예 없으면 받은 때([got])로.
+ * 시각이 있는데 못 읽거나 10분 넘게 미래면 늦은 자료로: 제공처가 모양을 바꾼 채 멈추면 옛 정체가 끝없이 지금 것으로 보임 (2026-12-25)
+ */
+export const flowFresh = (t, got, now = Date.now()) => {
+  const at = t == null || t === "" ? got ?? 0 : flowTime(t);
+  return at != null && now - at < FLOW_OLD_MS && at - now <= FLOW_AHEAD_MS;
+};
+const FLOW_AHEAD_MS = 10 * 60000;

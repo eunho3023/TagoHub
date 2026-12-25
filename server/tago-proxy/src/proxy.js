@@ -128,7 +128,7 @@ export const RELAY_ONLY = {
 export const HOST_PATHS = {
   "apis.data.go.kr": ["1613000", "1360000", "4641000", "4810000", "6260000", "6290000", "6300000", "6310000", "6410000",
     "B551177", "B551178", "B551457", "B551982", "B552584", "B553881", "B554035"],
-  "openapi.kric.go.kr": ["openapi"],
+  "openapi.kric.go.kr": ["openapi/trainUseInfo"],
   "swopenapi.seoul.go.kr": ["api/subway"],
   "t-data.seoul.go.kr": ["apig/apiman-gateway/tapi"],
   "data.ex.co.kr": ["openapi", "exopenapi"],
@@ -147,6 +147,31 @@ export const KEY_NAMES = [
   "KMA_HUB_KEY", "KEPCO_API_KEY", "ITS_API_KEY", "UTIC_API_KEY",
 ];
 export const PLACEHOLDER = /TAGOHUB_([A-Z_]+?_KEY)/g;
+/**
+ * 기관마다 채워 줄 키 (2026-12-25). 예전엔 어느 기관에 물어도 어느 키든 채워서, 앱 토큰을 뽑은 사람이
+ * 다른 기관의 키를 엉뚱한 곳에 보내게 할 수 있었음. 앱에 새 자료를 넣으면 여기에도 더함
+ */
+const DATA_KEYS = ["TAGO_SERVICE_KEY", "KLID_BUS_KEY", "KAC_API_KEY"];
+export const HOST_KEYS = {
+  "apis.data.go.kr": DATA_KEYS, "ws.bus.go.kr": DATA_KEYS,
+  "openapi.kric.go.kr": ["KRIC_SUBWAY_KEY"], "swopenapi.seoul.go.kr": ["SEOUL_SUBWAY_KEY"], "t-data.seoul.go.kr": ["SEOUL_SIGNAL_KEY"],
+  "data.ex.co.kr": ["EX_API_KEY"], "apihub.kma.go.kr": ["KMA_HUB_KEY"], "bigdata.kepco.co.kr": ["KEPCO_API_KEY"],
+  "openapi.its.go.kr": ["ITS_API_KEY"], "www.utic.go.kr": ["UTIC_API_KEY"], "tsihub.utic.go.kr": ["UTIC_API_KEY"],
+};
+/** https 를 안 주는 곳 (2026-12-25 확인). 나머지는 앱이 http 로 보내도 https 로 물음: 키가 암호화 없이 나가지 않게 */
+export const PLAIN_HOSTS = new Set(["ws.bus.go.kr", "swopenapi.seoul.go.kr", "tsihub.utic.go.kr"]);
+/** 밖으로 내보낼 오류 글: 키가 들어 있을 수 있는 주소를 지우고 자름 */
+export const safeError = (e, max = 80) => String((e && e.message) || e).replace(/https?:\/\/\S*/gi, "").trim().slice(0, max);
+/** 기관이 보낸 글에 우리 키가 섞여 있으면(오류 화면이 요청 주소를 되돌려 적는 곳) 지움 */
+export function hideKeys(text, env, names = KEY_NAMES) {
+  let t = String(text);
+  for (const n of names) {
+    const v = (env[n] || "").trim();
+    if (v) for (const x of new Set([v, encodeKey(v), encodeURIComponent(v), decodeKey(v)])) if (x) t = t.split(x).join("***");
+  }
+  return t;
+}
+const decodeKey = (v) => { try { return decodeURIComponent(v); } catch { return v; } };
 
 /** "/h/https/apis.data.go.kr/1613000/..." → { scheme, host, path }. 허락하지 않은 것이면 null */
 export function hostTarget(pathname) {
@@ -155,13 +180,13 @@ export function hostTarget(pathname) {
   const path = m[3] || "/";
   if (path.includes("..") || path.includes("//") || /%2e|%2f|%5c/i.test(path)) return null;
   if (!HOST_PATHS[m[2]].some((p) => path === "/" + p || path.startsWith("/" + p + "/"))) return null;
-  return { scheme: m[1], host: m[2], path };
+  return { scheme: PLAIN_HOSTS.has(m[2]) ? m[1] : "https", host: m[2], path };
 }
 
-/** 글자 안의 자리표시를 비밀 값으로 바꿈. [encode] 면 주소에 넣을 수 있게 인코딩. 없는 키를 쓰면 그 이름을 던짐 */
-export function fillKeys(text, env, encode) {
+/** 글자 안의 자리표시를 비밀 값으로 바꿈. [encode] 면 주소에 넣을 수 있게 인코딩. 없는 키나 [allowed] 에 없는 키를 쓰면 그 이름을 던짐 */
+export function fillKeys(text, env, encode, allowed = KEY_NAMES) {
   return text.replace(PLACEHOLDER, (_, name) => {
-    const v = KEY_NAMES.includes(name) ? env[name] : undefined;
+    const v = allowed.includes(name) ? env[name] : undefined;
     if (!v) throw new Error("missing " + name);
     return encode ? encodeKey(v) : v.trim();
   });
@@ -290,18 +315,46 @@ export function exFlowGrade(r) {
   return mine;
 }
 
+// ── 측정 시각 "202612222035"(한국 시각) ──
+/** → ms. 모양이 다르거나 [now] 보다 10분 넘게 미래면 null (잘못된 값 하나가 전체를 새것으로 만들지 않게) */
+export function kstMs(t, now = Infinity) {
+  const m = /^(20\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(String(t || ""));
+  if (!m) return null;
+  const v = Date.UTC(+m[1], m[2] - 1, +m[3], +m[4] - 9, +m[5]);
+  return v > now + 10 * 60000 ? null : v;
+}
+/** 읽을 수 있는 것 중 가장 새 시각의 글자 (없으면 null) */
+export function newestTime(list, now = Date.now()) {
+  let best = null, ms = -Infinity;
+  const seen = new Set();
+  for (const t of list) {
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    const v = kstMs(t, now);
+    if (v != null && v > ms) { ms = v; best = t; }
+  }
+  return best;
+}
+const BEHIND_MS = 20 * 60000;
+/** 가장 새 줄보다 20분 넘게 뒤처졌거나, 다른 줄은 시각이 있는데 이 줄만 못 읽는지 */
+export const behind = (t, newest) => t !== newest && newest != null && !(Math.abs(kstMs(newest) - (kstMs(t) ?? -Infinity)) <= BEHIND_MS);
+
 /**
  * 웹 고속도로 소통 (/w/ex/flow): 한국도로공사 실시간 구간 소통(odtraffic/trafficAmountByRealtime)은 쪽 수와 상관없이
  * 전국 약 8천 건(2.2MB)을 한 번에 줌 → 검지기마다 [등급, 속도, 구간 번호] 와 구간 이름만 남김 (약 수백 KB).
  * 등급 1 원활·2 서행·3 정체, 0(자료 없음)은 뺌. 같은 검지기가 여럿이면 나쁜 등급(같으면 느린 것). 등급은 [exFlowGrade]
  */
-export function exFlowCompact(body) {
+export function exFlowCompact(body, now = Date.now()) {
   const root = JSON.parse(body);
   if (String(root.code || "").toUpperCase() !== "SUCCESS") throw new Error(root.message || root.code || "응답 오류");
   const rows = Array.isArray(root.list) ? root.list : [];
   const v = {}, z = {};
-  let t = null;
+  // 가장 새 측정 시각 (첫 줄 검지기만 멈춰 있어도 전체를 옛 자료로 보지 않게). 그보다 20분 넘게 뒤처진 줄은 뺌:
+  // 검지기 하나가 아침 정체에서 멈추면 밤에도 그 구간이 빨강이었음 (2026-12-25). 자료 전체가 평소에도 15~20분 늦게 와서 지금 시각과는 비교하지 않음
+  const atOf = (r) => (r.stdDate && r.stdHour ? String(r.stdDate) + String(r.stdHour) : null);
+  const t = newestTime(rows.map(atOf), now);
   for (const r of rows) {
+    if (behind(atOf(r), t)) continue;
     const g = exFlowGrade(r), id = String(r.vdsId || "").trim();
     if (!g || id.length < 6) continue;
     const sp = parseInt(r.speed, 10);
@@ -310,9 +363,6 @@ export function exFlowCompact(body) {
     const zone = String(r.conzoneId || "").trim();
     v[id] = [g, Number.isFinite(sp) ? sp : null, zone];
     if (zone && !z[zone]) z[zone] = [String(r.routeName || "").trim(), String(r.conzoneName || "").trim()];
-    // 가장 새 측정 시각 (첫 줄 검지기만 멈춰 있어도 전체를 옛 자료로 보지 않게)
-    const at = r.stdDate && r.stdHour ? String(r.stdDate) + String(r.stdHour) : null;
-    if (at && (!t || at > t)) t = at;
   }
   return { t, v, z };
 }

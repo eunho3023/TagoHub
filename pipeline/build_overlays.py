@@ -96,8 +96,8 @@ def jobs(utic_key: str, its_key: str):
     today = datetime.date.today()
     week_ago = today - datetime.timedelta(days=7)
     if utic_key:
-        yield "ov_utic_incidents.xml", "http://www.utic.go.kr/guide/imsOpenData.do?" + urllib.parse.urlencode({"key": utic_key})
-        yield "ov_utic_road_risk.json", "http://www.utic.go.kr/guide/getRoadAccJson.do?" + urllib.parse.urlencode({"key": utic_key})
+        yield "ov_utic_incidents.xml", "https://www.utic.go.kr/guide/imsOpenData.do?" + urllib.parse.urlencode({"key": utic_key})
+        yield "ov_utic_road_risk.json", "https://www.utic.go.kr/guide/getRoadAccJson.do?" + urllib.parse.urlencode({"key": utic_key})
     if its_key:
         yield "ov_its_events.xml", its_url("eventInfo", its_key, type="all", eventType="all")
         yield "ov_its_disasters.xml", its_url(
@@ -145,7 +145,7 @@ def col_name(i: int) -> str:
 def build_safety(utic_key: str) -> bytes:
     """tsdmsOpenData.do (엑셀 여러 개가 든 zip) → 앱이 쓰는 점 목록 JSON.
     열 규칙은 앱의 UticSafetyRowParser 와 같음: B=Y 만, M 경도, N 위도, A id, O/P 설명, G/D 주소. 첫 줄은 제목."""
-    raw = fetch("http://www.utic.go.kr/guide/tsdmsOpenData.do?" + urllib.parse.urlencode({"key": utic_key}), timeout=180)
+    raw = fetch("https://www.utic.go.kr/guide/tsdmsOpenData.do?" + urllib.parse.urlencode({"key": utic_key}), timeout=180)
     if raw[:2] != b"PK":
         raise ValueError("zip 이 아님: " + raw[:120].decode("utf-8", errors="replace"))
     points = []

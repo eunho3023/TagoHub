@@ -13,9 +13,9 @@ const { linkSpeed, splitHalf, neighbourChains, flowSegments, roadGrade, roadTile
 test("고속도로 소통 응답 줄이기: 검지기마다 나쁜 등급(같으면 느린 것), 등급 0 은 뺌, 구간 이름", () => {
   const o = exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [
     { vdsId: "0010VDE00100", grade: "1", speed: "90", conzoneId: "Z1", routeName: "경부선", conzoneName: "구서IC-영락IC", stdDate: "20261208", stdHour: "2035" },
-    { vdsId: "0010VDE00100", grade: "2", speed: "50", conzoneId: "Z1" },
-    { vdsId: "0010VDE00200", grade: "0", speed: "0", conzoneId: "Z1" },
-  ] }));
+    { vdsId: "0010VDE00100", grade: "2", speed: "50", conzoneId: "Z1", stdDate: "20261208", stdHour: "2035" },
+    { vdsId: "0010VDE00200", grade: "0", speed: "0", conzoneId: "Z1", stdDate: "20261208", stdHour: "2035" },
+  ] }), Date.UTC(2026, 11, 8, 11, 40));
   assert.deepEqual(o.v, { "0010VDE00100": [2, 50, "Z1"] });
   assert.deepEqual(o.z.Z1, ["경부선", "구서IC-영락IC"]);
   assert.equal(o.t, "202612082035");
@@ -179,6 +179,9 @@ test("오래된 소통 지우기: 측정 20분 넘으면 뺌, 시각이 없으�
   assert.equal(flowFresh("202612220910", now, now), false);   // 방금 받았어도 측정이 20분 전이면
   assert.equal(flowFresh(null, now - FLOW_OLD_MS + 1, now), true);
   assert.equal(flowFresh(null, now - FLOW_OLD_MS, now), false);
+  assert.equal(flowFresh("925", now, now), false);              // 모양이 바뀌어 못 읽음
+  assert.equal(flowFresh("202612222355", now, now), false);     // 미래
+  assert.equal(flowFresh("202612220935", now, now), true);      // 시계가 조금 어긋난 것
   const s = { a: 80 }, v = { d: [1, 80, "Z"] };
   assert.deepEqual(freshHighway({ t: "202612220925", s, vt: "202612220925", v }, now, now), { s, v });
   assert.deepEqual(freshHighway({ t: "202612220800", s, vt: "202612220925", v }, now, now), { s: null, v });
@@ -191,6 +194,24 @@ test("오래된 소통 지우기: 측정 20분 넘으면 뺌, 시각이 없으�
 test("고속도로 소통 줄이기: 측정 시각은 가장 새 줄 것", () => {
   const row = (id, h) => ({ vdsId: id, grade: "1", speed: "90", conzoneId: "Z1", stdDate: "20261222", stdHour: h });
   assert.equal(exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [row("0010VDE00100", "0300"), row("0010VDE00200", "0925"), row("0010VDE00300", "0920")] })).t, "202612220925");
+});
+
+test("멈춘 검지기의 옛 속도는 빼고, 자료 전체가 늦은 것은 시각만 남겨 화면이 알아보게 (2026-12-25)", () => {
+  const row = (id, h, speed = "15", d = "20261225") => ({ vdsId: id, grade: "3", speed, shareRatio: "40", trafficAmout: "30", conzoneId: "Z1", stdDate: d, stdHour: h });
+  const now = Date.UTC(2026, 11, 25, 13, 20);   // 한국 22:20
+  const f = (list) => exFlowCompact(JSON.stringify({ code: "SUCCESS", list }), now);
+  const a = f([row("0010VDE00100", "1000"), row("0010VDE00200", "2200", "90"), row("0010VDE00300", "2145", "90"), { ...row("0010VDE00400", ""), stdHour: null }]);
+  assert.equal(a.t, "202612252200");
+  assert.deepEqual(Object.keys(a.v), ["0010VDE00200", "0010VDE00300"]);
+  // 모두 같이 늦으면 (평소 15~20분, 멈추면 몇 시간) 줄은 그대로 두고 t 로 화면이 판단
+  const b = f([row("0010VDE00100", "1000"), row("0010VDE00200", "1000")]);
+  assert.equal(b.t, "202612251000");
+  assert.equal(Object.keys(b.v).length, 2);
+  // 미래로 잘못 찍힌 줄 하나가 전체 시각이 되지 않음
+  assert.equal(f([row("0010VDE00100", "2355"), row("0010VDE00200", "2200")]).t, "202612252200");
+  // 자정을 넘긴 직후의 23:55 는 뒤처진 것이 아님
+  const c = exFlowCompact(JSON.stringify({ code: "SUCCESS", list: [row("0010VDE00100", "2355"), row("0010VDE00200", "0005", "90", "20261226")] }), Date.UTC(2026, 11, 25, 15, 10));
+  assert.equal(Object.keys(c.v).length, 2);
 });
 
 test("시내 도로: 앞뒤 링크([앞, 뒤])로 끊긴 곳을 잇고 짧은 구간 색을 맞춤", () => {

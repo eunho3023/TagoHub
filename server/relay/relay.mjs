@@ -285,12 +285,17 @@ async function loadRoadIds(fetcher = fetch) {
   return pending;
 }
 
+/** "202612251405"(한국 시각) ↔ ms */
+const kstTime = (t) => Date.UTC(+t.slice(0, 4), t.slice(4, 6) - 1, +t.slice(6, 8), +t.slice(8, 10) - 9, +t.slice(10, 12));
+const kstText = (ms) => new Date(ms + 9 * 3600000).toISOString().replace(/\D/g, "").slice(0, 12);
+
 /**
  * trafficInfo JSON 글 → {t, s, r}: s 는 길 이름에 "고속도로"가 든 줄, r 은 [ids](링크 → 칸)에 든 링크를 {칸: {링크: 시속}} 로.
  * 큰 글을 통째로 풀지 않고 한 줄씩 정규식으로. [ids] 가 없으면 r 없음
  */
-export function compactItsFlow(text, ids = null) {
-  const s = {}, r = {};
+export function compactItsFlow(text, ids = null, now = Date.now()) {
+  const last = kstText(now + 10 * 60000);   // 이보다 미래인 시각은 잘못된 값
+  const s = {}, r = {}, got = [];
   let t = null;
   const re = /\{[^{}]*?"roadName"\s*:\s*"([^"]*)"[^{}]*?\}/g;
   for (const m of text.matchAll(re)) {
@@ -304,9 +309,15 @@ export function compactItsFlow(text, ids = null) {
     const sp = /"speed"\s*:\s*"?([\d.]+)"?/.exec(row);
     if (!sp) continue;
     const v = Math.round(parseFloat(sp[1]));
-    if (hw) s[id[1]] = v; else (r[tile] || (r[tile] = {}))[id[1]] = v;
     const c = /"createdDate"\s*:\s*"?(\d{12})/.exec(row);
-    if (c && (!t || c[1] > t)) t = c[1];   // 가장 새 시각 (한 링크만 멈춰 있어도 칸 전체를 옛 자료로 보지 않게)
+    got.push([hw, tile, id[1], v, c ? c[1] : null]);
+    if (c && c[1] <= last && (!t || c[1] > t)) t = c[1];   // 가장 새 시각 (한 링크만 멈춰 있어도 칸 전체를 옛 자료로 보지 않게)
+  }
+  // 가장 새 링크보다 20분 넘게 뒤처진 링크는 뺌: 멈춘 링크의 옛 속도가 지금 색·길찾기 시간에 섞이지 않게 (2026-12-25)
+  const from = t && kstText(kstTime(t) - 20 * 60000);
+  for (const [hw, tile, id, v, c] of got) {
+    if (from && !(c >= from && c <= last)) continue;
+    if (hw) s[id] = v; else (r[tile] || (r[tile] = {}))[id] = v;
   }
   return ids ? { t, s, r } : { t, s };
 }
@@ -436,8 +447,8 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
         return { status: 200, headers, body: JSON.stringify(out) };
       }
       const ids = await loadRoadIds();
-      // 도로가 없는 칸(바다 등)은 묻지 않음
-      if (ids && !flowKeys(ids).has(tile)) return { status: 200, headers, body: JSON.stringify({ t: null, s: {}, h: {} }) };
+      // 도로가 없는 칸(바다 등)은 묻지 않음. 시내 도로만 있는 칸(제주 서쪽 252_67)은 물음 (2026-12-25, 늘 빈 답이었음)
+      if (ids && !flowKeys(ids).has(tile) && !flowKeys(ids).has(TOWN + tile)) return { status: 200, headers, body: JSON.stringify({ t: null, s: {}, h: {} }) };
       const out = await itsFlow(target, tile, fetcher);
       log(`국도·지방도 소통 ${tile} ${Object.keys(out.s).length}개 ${Date.now() - t0}ms`);
       return { status: 200, headers: { ...headers, ...(out.roads ? {} : { "X-Relay-Pending": "1" }) }, body: JSON.stringify(url.searchParams.get("city") === "1" ? { t: out.t, s: out.c || {} } : { t: out.t, s: out.s, h: out.h }) };

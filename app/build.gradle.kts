@@ -57,8 +57,8 @@ android {
         applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 20
-        versionName = "1.9"
+        versionCode = 21
+        versionName = "1.10"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
@@ -83,8 +83,6 @@ android {
         buildConfigField("String", "KMA_HUB_KEY", "\"${apiKey("KMA_HUB_KEY")}\"")
         // 한국전력 전력데이터 개방포털 인증키 (전기차 충전소 위치·상태)
         buildConfigField("String", "KEPCO_API_KEY", "\"${apiKey("KEPCO_API_KEY")}\"")
-        // 기상청 CCTV 기반 도로날씨 인증키 (공공데이터포털 RoadWthrInfoService)
-        buildConfigField("String", "KMA_ROAD_KEY", "\"${localProps.getProperty("KMA_ROAD_KEY", "")}\"")
         // 국가교통정보센터는 9443 포트라 Cloudflare 가 못 부름 → 서버가 국내 중계를 거쳐 물음
         buildConfigField("String", "ITS_API_KEY", "\"${apiKey("ITS_API_KEY")}\"")
         // CCTV 영상 중계 서버 (집 PC, tools/cctv_proxy.py). 비워 두면 원래 영상 주소로 직접 재생
@@ -163,9 +161,18 @@ android {
         buildConfigField("boolean", "SLIM", slim.toString())
         buildConfigField("boolean", "NAVI", (!store).toString())
     }
+    // 웹 자료를 만들 때만 쓰고 앱은 읽지 않는 파일 (이용 조건을 확인할 자료도 줄어듦, 2026-12-25)
+    androidResources { ignoreAssetsPatterns += listOf("!bus_route_shapes_fix.tsv", "!subway_lines.json", "!subway_official.tsv") }
     if (slim) {
         androidResources { ignoreAssetsPatterns += "!bus_stops.db" }
         packaging { jniLibs { useLegacyPackaging = true } }
+    }
+}
+
+// 공개용은 중계 서버 주소가 없으면 만들지 않음: 없으면 기관 인증키가 앱에 그대로 들어가 누구나 꺼낼 수 있음 (2026-12-25)
+tasks.configureEach {
+    if (name == "preReleaseBuild") doFirst {
+        require(proxyOn) { "local.properties 에 TAGO_PROXY_URL·TAGO_PROXY_TOKEN 이 없어 공개용을 만들지 않아요 (인증키가 앱에 들어감)" }
     }
 }
 

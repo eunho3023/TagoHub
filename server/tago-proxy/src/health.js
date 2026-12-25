@@ -4,7 +4,7 @@
 // 키·토큰은 응답·기록에 넣지 않음.
 
 import { readKey, D1_DAILY_READS, writeKey, D1_DAILY_WRITES, WRITE_ROOM } from "./d1count.js";
-import { encodeKey, seoulArrivalUrl } from "./proxy.js";
+import { encodeKey, exUrl, kstMs, newestTime, seoulArrivalUrl } from "./proxy.js";
 
 const DG = "https://apis.data.go.kr/";
 /** 공공데이터포털·기관이 키·한도 문제를 200 응답 안에 적어 보내는 말 */
@@ -30,8 +30,23 @@ export function reason(status, body) {
   return null;
 }
 
+/** 한국도로공사 답에서 가장 새 측정 시각 (ms). 줄이 하나도 없으면 undefined, 못 읽으면 null. 글이 커서(2MB 넘음) JSON 으로 풀지 않고 앞부분만 봄 */
+const exTime = (b, now) => {
+  const s = b.slice(0, 60000), times = [];
+  for (const m of s.matchAll(/\{[^{}]*\}/g)) {
+    const d = /"stdDate"\s*:\s*"?(\d{8})/.exec(m[0]), h = /"stdHour"\s*:\s*"?(\d{4})/.exec(m[0]);
+    if (d && h) times.push(d[1] + h[1]);
+  }
+  if (!times.length) return /"(?:vdsId|conzoneId)"/.test(s) ? null : undefined;
+  return kstMs(newestTime(times, now));
+};
+/** 측정 시각이 이보다 오래되면 제공처가 멈춘 것 (한국도로공사는 평소에도 15~20분 늦게 옴) */
+export const LATE_MS = 45 * 60000;
+
 /**
- * 확인할 곳. url(env) 가 null 이면(키 없음) 건너뜀. ok(body) 는 200 이고 오류 말이 없을 때 내용까지 맞는지
+ * 확인할 곳. url(env) 가 null 이면(키 없음) 건너뜀. ok(body) 는 200 이고 오류 말이 없을 때 내용까지 맞는지.
+ * time(body, now): 자료의 측정 시각(ms). 답은 정상(200)인데 옛 자료를 계속 주는 것을 알아봄 (2026-12-24 도로공사 정체가 두 시간 전에서 멈췄는데 점검은 정상이었음).
+ * undefined 면 시각을 안 봄(정체 구간이 하나도 없음)
  */
 export const CHECKS = [
   {
@@ -115,16 +130,46 @@ export const CHECKS = [
     // 무료 키는 하루 300번뿐인데 29분마다 물으면 점검만으로 약 50번을 씀 → 정상이면 3시간에 한 번 (2026-12-23)
     everyMs: 3 * 3600 * 1000,
   },
+  {
+    name: "ex_flow", label: "고속도로 소통 (한국도로공사)",
+    url: (e) => e.EX_API_KEY && exUrl("odtraffic/trafficAmountByRealtime", "1", e.EX_API_KEY),
+    init: { headers: { "User-Agent": "Mozilla/5.0 (compatible; TagoHub/1.0)", Accept: "application/json" } },
+    ok: (b) => /"code"\s*:\s*"SUCCESS"/i.test(b), time: (b, now) => exTime(b, now) ?? null,
+  },
+  {
+    name: "ex_jam", label: "고속도로 정체 구간 (한국도로공사)",
+    url: (e) => e.EX_API_KEY && exUrl("odtraffic/trafficAmountByCongest", "1", e.EX_API_KEY),
+    init: { headers: { "User-Agent": "Mozilla/5.0 (compatible; TagoHub/1.0)", Accept: "application/json" } },
+    // 막히는 곳이 몇 없을 때는 멈춘 검지기 하나만 남을 수 있어(새벽) 줄이 10개 넘을 때만 시각을 봄. 자료 전체가 멈춘 것은 ex_flow 가 봄
+    ok: (b) => /"code"\s*:\s*"SUCCESS"/i.test(b), time: (b, now) => ((b.match(/"vdsId"/g) || []).length >= 10 ? exTime(b, now) : undefined),
+  },
+  {
+    // 서울역 둘레 작은 네모만 (국내 중계로)
+    name: "its_flow", label: "도로 소통 (국가교통정보센터)",
+    url: (e) => e.ITS_API_KEY && "https://openapi.its.go.kr:9443/trafficInfo?" + new URLSearchParams({ apiKey: e.ITS_API_KEY.trim(), type: "all", drcType: "all", minX: "126.96", maxX: "126.98", minY: "37.54", maxY: "37.56", getType: "json" }),
+    ok: (b) => /"items"\s*:\s*\[\s*\{/.test(b),
+    time: (b, now) => kstMs(newestTime([...b.matchAll(/"createdDate"\s*:\s*"?(\d{12})/g)].map((m) => m[1]), now)),
+  },
 ];
 
 /** 키 글자를 지움 (기록·응답에 키가 남지 않게) */
 function scrub(text, env) {
   let t = String(text || "");
-  for (const k of [env.DATA_GO_KR_KEY, env.SEOUL_SUBWAY_KEY, env.VWORLD_KEY, env.OPINET_KEY]) {
+  for (const k of [env.DATA_GO_KR_KEY, env.SEOUL_SUBWAY_KEY, env.VWORLD_KEY, env.OPINET_KEY, env.EX_API_KEY, env.ITS_API_KEY, env.SGIS_KEY, env.SGIS_SECRET]) {
     const v = (k || "").trim();
     if (v) t = t.split(v).join("").split(encodeKey(v)).join("").split(encodeURIComponent(v)).join("");
   }
   return t.slice(0, 120);
+}
+
+/** 자료의 측정 시각이 멈췄으면 그 까닭 (아니면 null) */
+function lateWhy(c, body, now) {
+  if (!c.time) return null;
+  const at = c.time(body, now);
+  if (at === undefined) return null;
+  if (at === null) return "자료의 측정 시각을 읽지 못함";
+  const min = Math.round((now - at) / 60000);
+  return now - at > LATE_MS ? `옛 자료를 계속 줌 (${min >= 120 ? Math.floor(min / 60) + "시간" : min + "분"} 전 것에서 멈춤)` : null;
 }
 
 /** 한 곳 확인 → {ok, msg, ms} (키 없으면 null) */
@@ -137,7 +182,7 @@ export async function checkOne(c, env, fetcher = fetch, now = () => Date.now()) 
     const r = await fetcher(url, { ...(init || {}), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
     const body = await r.text();
     // 내용이 다르면 응답 앞부분을 같이 남김 (무엇이 왔는지 알 수 있게, 키는 scrub 이 지움)
-    const why = reason(r.status, body) || (c.ok(body) ? null : "응답 내용이 예상과 다름: " + body.replace(/<\?xml[^>]*>/, "").replace(/\s+/g, " ").trim().slice(0, 60));
+    const why = reason(r.status, body) || (c.ok(body) ? null : "응답 내용이 예상과 다름: " + body.replace(/<\?xml[^>]*>/, "").replace(/\s+/g, " ").trim().slice(0, 60)) || lateWhy(c, body, now());
     return { ok: !why, msg: why ? scrub(why, env) : "", ms: now() - t0 };
   } catch (e) {
     return { ok: false, msg: scrub("연결 실패: " + (e && e.name === "TimeoutError" ? "15초 안에 답 없음" : (e && e.message) || e), env), ms: now() - t0 };
