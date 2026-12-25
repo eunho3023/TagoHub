@@ -126,6 +126,14 @@ export async function upstreamFetch(target, init = {}, env = {}, { fetcher = fet
     // gzip: 중계(server/relay/relay.mjs pack)가 큰 답을 압축해 보냄 (노트북 업로드가 느림). Workers fetch 가 받으면서 풂
     const res = await hedgedFetch(base + "/f?u=" + encodeURIComponent(target), { headers: { ...(init.headers || {}), "Accept-Encoding": "gzip", "X-Relay-Key": env.RELAY_KEY } },
       { fetcher, hedgeMs, tries, totalMs }).catch((e) => { err = e; return null; });
+    // 424 + X-Relay-Upstream 0: 중계는 살아 있고 기관에 못 닿음 (relay.mjs handle). 늦은 것이면 504 로 끝내고,
+    // 접속부터 안 된 것이면 중계를 꺼진 것으로 보지 않은 채 이번 요청만 바로 물음
+    const failed = res && res.headers.get("X-Relay-Upstream") === "0" ? res.headers.get("X-Relay-Error") : null;
+    if (failed) {
+      fails = 0;
+      if (failed === "timeout") return tag(new Response("upstream timeout", { status: 504 }), "kr-relay", "timeout");
+      return tag(await hedgedFetch(target, init, { fetcher, tries: directTries, totalMs: DIRECT_TOTAL_MS }), "direct", "upstream " + failed);
+    }
     if (res && res.headers.get("X-Relay-Upstream")) {
       fails = 0;
       const out = new Response(res.body, res);

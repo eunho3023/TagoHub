@@ -1,7 +1,9 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { upstreamFetch, handleRelay, relayUrl, _reset } from "../src/krrelay.js";
-import { handle, allowedTarget, cronOnce, askUpstream, flaky, pack, retry, pacer, limited } from "../../relay/relay.mjs";
+import tls from "node:tls";
+import { X509Certificate } from "node:crypto";
+import { MISSING_CA, addMissingCa, handle, allowedTarget, cronOnce, askUpstream, flaky, pack, retry, pacer, limited } from "../../relay/relay.mjs";
 import { gunzipSync } from "node:zlib";
 
 /** kr_relay 표 하나만 흉내 내는 D1 */
@@ -105,7 +107,8 @@ test("PC 중계: 열쇠·허락한 호스트만, 기관 답에 X-Relay-Upstream"
   assert.equal(ok.headers["X-Relay-Upstream"], "200");
   assert.equal(ok.body.toString(), "<ok/>");
   const fail = await handle(req(DG, KEY), KEY, async () => { throw new Error("x"); });
-  assert.equal(fail.status, 502);
+  assert.equal(fail.status, 424);   // 502 는 Cloudflare 터널이 제 오류 화면으로 바꿔 머리글이 사라짐
+  assert.equal(fail.headers["X-Relay-Error"], "connect");
   assert.equal(fail.headers["X-Relay-Upstream"], "0");   // 중계는 살아 있음 (기관 쪽 문제)
   assert.equal(allowedTarget("https://apis.data.go.kr:8443/x"), false);
 });
@@ -131,6 +134,38 @@ test("중계가 기관 오류(X-Relay-Upstream 0)를 내도 중계는 살아 있
   assert.equal((await upstreamFetch(DG, {}, env, { fetcher, hedgeMs: 10 })).status, 504);
   await upstreamFetch(DG, {}, env, { fetcher, hedgeMs: 10 });
   assert.ok(seen.every((u) => u.includes("trycloudflare")));   // 바로 묻기로 넘어가지 않음
+});
+
+test("기관 접속이 안 되면(424 connect) 이번만 바로 묻고, 중계는 계속 씀", async () => {
+  _reset();
+  const db = fakeDb();
+  db.set({ url: "https://abc-def.trycloudflare.com", at: Date.now() });
+  const env = { DB: db, RELAY_KEY: KEY };
+  let relayAsked = 0;
+  const fetcher = async (u) => {
+    if (!u.includes("trycloudflare")) return new Response("direct");
+    relayAsked++;
+    return new Response("x", { status: 424, headers: { "X-Relay-Upstream": "0", "X-Relay-Error": "connect" } });
+  };
+  for (let i = 0; i < 6; i++) {
+    const r = await upstreamFetch(DG, {}, env, { fetcher, hedgeMs: 10 });
+    assert.equal(await r.text(), "direct");
+    assert.equal(r.headers.get("X-Relay-Why"), "upstream connect");
+  }
+  assert.equal(relayAsked, 6);   // 예전엔 세 번 뒤 30초 동안 중계를 건너뜀
+  const late = async (u) => { assert.ok(u.includes("trycloudflare")); return new Response("x", { status: 424, headers: { "X-Relay-Upstream": "0", "X-Relay-Error": "timeout" } }); };
+  assert.equal((await upstreamFetch(DG, {}, env, { fetcher: late, hedgeMs: 10 })).status, 504);
+});
+
+test("제주 버스정보가 빼고 보내는 중간 인증서: Node 가 믿는 루트로 서명됨, 기본 인증서는 그대로 두고 더함", () => {
+  const c = new X509Certificate(MISSING_CA);
+  const root = tls.rootCertificates.map((p) => new X509Certificate(p)).find((r) => r.subject === c.issuer);
+  assert.ok(root && c.verify(root.publicKey) && c.ca);
+  assert.ok(new Date(c.validTo) > new Date("2036-01-01"));
+  let set = null;
+  assert.equal(addMissingCa({ getCACertificates: () => ["a", "b"], setDefaultCACertificates: (v) => { set = v; } }), true);
+  assert.deepEqual(set, ["a", "b", MISSING_CA]);
+  assert.equal(addMissingCa({}), false);
 });
 
 test("중계가 전혀 답이 없으면 504 로 끝냄 (바로 묻기로 더 기다리지 않음)", async () => {
@@ -221,7 +256,7 @@ test("노트북 중계: 공공데이터포털이 늦으면 하나 더 물어 먼
   const never = (u, init) => new Promise((_, j) => init.signal.addEventListener("abort", () => j(new Error("abort"))));
   await assert.rejects(askUpstream(DG, {}, never, { hedgeMs: 5, tries: 2, totalMs: 40 }), (e) => e.name === "TimeoutError");
   const req = { url: "/f?u=" + encodeURIComponent(DG), method: "GET", headers: { "x-relay-key": KEY } };
-  assert.equal((await handle(req, KEY, never, { hedgeMs: 5, tries: 2, totalMs: 40 })).status, 504);
+  assert.equal((await handle(req, KEY, never, { hedgeMs: 5, tries: 2, totalMs: 40 })).headers["X-Relay-Error"], "timeout");
   const ok = await handle(req, KEY, slowUpstream([[300, BAD], [5, "fine"]]), { hedgeMs: 20, tries: 3, totalMs: 1000 });
   assert.equal(ok.body.toString(), "fine");
   assert.equal(ok.headers["X-Relay-Tries"], "2");

@@ -24,12 +24,61 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import dns from "node:dns";
 import net from "node:net";
+import tls from "node:tls";
 
 // IPv4 먼저 (2026-12-20): 집 노트북은 IPv6 인터넷이 없는데(로컬 주소만) 주소 조회가 IPv6 를 먼저 줘서 가끔 연결이 실패했음.
 // 터널 확인(/health)이 실패하면 멀쩡한 터널을 끄고 새로 열었고, 새 주소 알림(register)도 실패해 타볼까가 닫힌 옛 주소로 물음 →
 // 브이월드·공공데이터포털이 바로 묻기로 넘어가 실패 (3시간에 터널 13번 다시 띄움, 알림 14번 실패)
 dns.setDefaultResultOrder("ipv4first");
 if (typeof net.setDefaultAutoSelectFamily === "function") net.setDefaultAutoSelectFamily(true);
+
+/**
+ * 제주 버스정보(bus.jeju.go.kr)는 중간 인증서(Sectigo DV R36)를 빼고 보내서 Node 가 접속을 거절함 (UNABLE_TO_VERIFY_LEAF_SIGNATURE).
+ * 브라우저·curl 은 스스로 찾아 채우므로 됐고, 중계만 12월 22일 기록부터 한 번도 성공하지 못했음 (2026-12-25).
+ * 인증서 검사는 그대로 두고 빠진 것만 더함: 공개 인증서이고 Node 가 믿는 루트(Sectigo R46)로 서명됨 (시험이 확인), 2036-03-21 까지
+ */
+export const MISSING_CA = `-----BEGIN CERTIFICATE-----
+MIIGTDCCBDSgAwIBAgIQOXpmzCdWNi4NqofKbqvjsTANBgkqhkiG9w0BAQwFADBf
+MQswCQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQD
+Ey1TZWN0aWdvIFB1YmxpYyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBSNDYw
+HhcNMjEwMzIyMDAwMDAwWhcNMzYwMzIxMjM1OTU5WjBgMQswCQYDVQQGEwJHQjEY
+MBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTcwNQYDVQQDEy5TZWN0aWdvIFB1Ymxp
+YyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gQ0EgRFYgUjM2MIIBojANBgkqhkiG9w0B
+AQEFAAOCAY8AMIIBigKCAYEAljZf2HIz7+SPUPQCQObZYcrxLTHYdf1ZtMRe7Yeq
+RPSwygz16qJ9cAWtWNTcuICc++p8Dct7zNGxCpqmEtqifO7NvuB5dEVexXn9RFFH
+12Hm+NtPRQgXIFjx6MSJcNWuVO3XGE57L1mHlcQYj+g4hny90aFh2SCZCDEVkAja
+EMMfYPKuCjHuuF+bzHFb/9gV8P9+ekcHENF2nR1efGWSKwnfG5RawlkaQDpRtZTm
+M64TIsv/r7cyFO4nSjs1jLdXYdz5q3a4L0NoabZfbdxVb+CUEHfB0bpulZQtH1Rv
+38e/lIdP7OTTIlZh6OYL6NhxP8So0/sht/4J9mqIGxRFc0/pC8suja+wcIUna0HB
+pXKfXTKpzgis+zmXDL06ASJf5E4A2/m+Hp6b84sfPAwQ766rI65mh50S0Di9E3Pn
+2WcaJc+PILsBmYpgtmgWTR9eV9otfKRUBfzHUHcVgarub/XluEpRlTtZudU5xbFN
+xx/DgMrXLUAPaI60fZ6wA+PTAgMBAAGjggGBMIIBfTAfBgNVHSMEGDAWgBRWc1hk
+lfmSGrASKgRieaFAFYghSTAdBgNVHQ4EFgQUaMASFhgOr872h6YyV6NGUV3LBycw
+DgYDVR0PAQH/BAQDAgGGMBIGA1UdEwEB/wQIMAYBAf8CAQAwHQYDVR0lBBYwFAYI
+KwYBBQUHAwEGCCsGAQUFBwMCMBsGA1UdIAQUMBIwBgYEVR0gADAIBgZngQwBAgEw
+VAYDVR0fBE0wSzBJoEegRYZDaHR0cDovL2NybC5zZWN0aWdvLmNvbS9TZWN0aWdv
+UHVibGljU2VydmVyQXV0aGVudGljYXRpb25Sb290UjQ2LmNybDCBhAYIKwYBBQUH
+AQEEeDB2ME8GCCsGAQUFBzAChkNodHRwOi8vY3J0LnNlY3RpZ28uY29tL1NlY3Rp
+Z29QdWJsaWNTZXJ2ZXJBdXRoZW50aWNhdGlvblJvb3RSNDYucDdjMCMGCCsGAQUF
+BzABhhdodHRwOi8vb2NzcC5zZWN0aWdvLmNvbTANBgkqhkiG9w0BAQwFAAOCAgEA
+YtOC9Fy+TqECFw40IospI92kLGgoSZGPOSQXMBqmsGWZUQ7rux7cj1du6d9rD6C8
+ze1B2eQjkrGkIL/OF1s7vSmgYVafsRoZd/IHUrkoQvX8FZwUsmPu7amgBfaY3g+d
+q1x0jNGKb6I6Bzdl6LgMD9qxp+3i7GQOnd9J8LFSietY6Z4jUBzVoOoz8iAU84OF
+h2HhAuiPw1ai0VnY38RTI+8kepGWVfGxfBWzwH9uIjeooIeaosVFvE8cmYUB4TSH
+5dUyD0jHct2+8ceKEtIoFU/FfHq/mDaVnvcDCZXtIgitdMFQdMZaVehmObyhRdDD
+4NQCs0gaI9AAgFj4L9QtkARzhQLNyRf87Kln+YU0lgCGr9HLg3rGO8q+Y4ppLsOd
+unQZ6ZxPNGIfOApbPVf5hCe58EZwiWdHIMn9lPP6+F404y8NNugbQixBber+x536
+WrZhFZLjEkhp7fFXf9r32rNPfb74X/U90Bdy4lzp3+X1ukh1BuMxA/EEhDoTOS3l
+7ABvc7BYSQubQ2490OcdkIzUh3ZwDrakMVrbaTxUM2p24N6dB+ns2zptWCva6jzW
+r8IWKIMxzxLPv5Kt3ePKcUdvkBU/smqujSczTzzSjIoR5QqQA6lN1ZRSnuHIWCvh
+JEltkYnTAH41QJ6SAWO66GrrUESwN/cgZzL4JLEqz1Y=
+-----END CERTIFICATE-----`;
+/** 믿는 인증서에 빠진 중간 인증서를 더함. 옛 Node(22.19·24.5 전)는 못 해서 false */
+export function addMissingCa(t = tls) {
+  if (typeof t.setDefaultCACertificates !== "function") return false;
+  t.setDefaultCACertificates([...t.getCACertificates("default"), MISSING_CA]);
+  return true;
+}
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PORT = 8792;
@@ -416,9 +465,12 @@ export async function handle(req, key, fetcher = fetch, hedge = {}) {
     log(`${new URL(target).pathname.split("/").slice(0, 3).join("/")} ${r.status}${flaky(r.status, r.body) ? " 탈남" : ""} ${Date.now() - t0}ms ${r.tries}번`);
     return { status: r.status, headers: { "Content-Type": r.type || "application/octet-stream", "X-Relay-Upstream": String(r.status), "X-Relay-Tries": String(r.tries) }, body: r.body };
   } catch (e) {
-    log(`실패 ${e.name} ${Date.now() - t0}ms`);
-    // 중계는 살아 있고 기관이 늦거나 끊김: X-Relay-Upstream 0 (타볼까가 중계를 꺼진 것으로 보지 않게)
-    return { status: e.name === "TimeoutError" ? 504 : 502, headers: { "X-Relay-Upstream": "0" }, body: "relay upstream failed" };
+    const slow = e.name === "TimeoutError";
+    log(`실패 ${new URL(target).hostname} ${e.name}${e.cause && e.cause.code ? " " + e.cause.code : ""} ${Date.now() - t0}ms`);
+    // 중계는 살아 있고 기관이 늦거나 끊김: X-Relay-Upstream 0 (타볼까가 중계를 꺼진 것으로 보지 않게).
+    // 502·504 로 보내면 Cloudflare 터널이 제 오류 화면으로 바꿔 머리글이 사라짐 → 중계가 꺼진 것으로 보고 다른 기관까지 30초씩
+    // 바로 묻기로 갔음 (2026-12-25). 그래서 424 로 보내고 까닭은 X-Relay-Error 에
+    return { status: 424, headers: { "X-Relay-Upstream": "0", "X-Relay-Error": slow ? "timeout" : "connect" }, body: "relay upstream failed" };
   }
 }
 
@@ -591,6 +643,7 @@ function startTunnel(key) {
 
 function main() {
   toFile = true;
+  if (!addMissingCa()) log("Node 가 옛 판이라 제주 버스정보 중간 인증서를 못 더함");
   // 왜 꺼졌는지 남김 (기록 없이 꺼지면 원인을 알 수 없었음)
   process.on("uncaughtException", (e) => { log(`멈춤: ${e && e.stack ? e.stack.split(String.fromCharCode(10))[0] : e}`); process.exit(1); });
   process.on("exit", (code) => { try { appendFileSync(join(LOG_DIR, new Date().toISOString().slice(0, 10) + ".log"), `${new Date().toISOString()} 끝남 (${code})` + String.fromCharCode(10)); } catch { /* 무시 */ } });
