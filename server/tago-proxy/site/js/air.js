@@ -1,8 +1,9 @@
 // 항공: 국내선·국제선 시간표(서버에 올린 운항 파일, 인천공항 국제선은 들어 있지 않아 "인천공항 운항"으로) + 한국공항공사 실시간 운항, 공항 화면(실시간 혼잡도·출발·도착·기본 정보), 인천공항 운항.
-import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, tryLater } from "./core.js";
+import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, scheduleDay, pad2, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note, sectionHead, chips } from "./ui.js";
 import { go } from "./nav.js";
 import { clock } from "./subway.js";
+import { liveInfo, gateWait, nextBuses, allBuses } from "./liveinfo.js";
 import { RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, bindDate, pickRows, sortBar, pickSub } from "./trips.js";
 
 const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
@@ -211,15 +212,50 @@ export function airScreen(root, chipsHtml) {
 }
 
 // ── 공항 화면 ──
+/** 출국장 대기: 20분부터 주황, 40분부터 빨강 */
+const waitColor = (min) => levelColor(min >= 40 ? 4 : min >= 20 ? 3 : 1);
 export function airportScreen(root, p) {
   const code = p.id, icn = code === ICN;
-  let alive = true, tab = icn ? 1 : 0, info, lv, fl;
+  let alive = true, tab = icn ? 1 : 0, info, lv, fl, il, ib, area = "서울", bq = "";
   const today = ymd();
   function draw() {
     if (!alive) return;
-    const tabs = ["실시간", "출발", "도착", "공항 정보"].map((l, i) => ({ label: l, i })).filter((t) => !icn || t.i === 1 || t.i === 2);
-    let h = header(info?.name || p.name || code, info?.address || null, { back: true }) + chips(tabs.map((t) => ({ label: t.label, on: tab === t.i, run: () => { tab = t.i; draw(); } })));
+    const tabs = ["실시간", "출발", "도착", "공항 정보", "공항버스"].map((l, i) => ({ label: l, i })).filter((t) => (icn ? t.i !== 3 : t.i !== 4));
+    let h = header(info?.name || p.name || (icn ? "인천국제공항" : code), info?.address || null, { back: true }) + chips(tabs.map((t) => ({ label: t.label, on: tab === t.i, run: () => { tab = t.i; if (icn) icnLoad(); draw(); } })));
     const line = (l, r, c) => `<div class="row"><span class="grow">${esc(l)}</span>${r ? `<b style="${c ? "color:" + c : ""}">${esc(r)}</b>` : ""}</div>`;
+    if (tab === 0 && icn) {
+      if (il === undefined) { root.innerHTML = h + note("실시간 정보를 불러오는 중..."); return; }
+      if (!il || (!il.gates.length && !il.lots.length)) { root.innerHTML = h + note("실시간 정보를 받지 못했어요. " + tryLater()); return; }
+      for (const t of ["T1", "T2"]) {
+        const g = il.gates.filter((x) => x.t === t), l = il.lots.filter((x) => x.name.startsWith(t));
+        if (g.length) h += sectionHead(`제${t[1]}터미널 출국장 대기`) + `<div class="list">${g.map((x) => `<div class="row"><span class="grow"><b>${x.gate}번 출국장</b><small>${esc(`${x.people.toLocaleString()}명 대기 · 운영 ${x.hours}`)}</small></span><b style="color:${waitColor(x.max)}">${gateWait(x)}</b></div>`).join("")}</div>`;
+        if (l.length) h += sectionHead(`제${t[1]}터미널 주차 빈자리`) + `<div class="list">${l.map((x) => line(x.name.slice(3), x.free ? x.free.toLocaleString() + "대" : "만차", x.free ? null : levelColor(4))).join("")}</div>`;
+      }
+      root.innerHTML = h + note("인천국제공항공사 실시간 자료예요. 운영하지 않는 출국장은 빼고 보여요.");
+      return;
+    }
+    if (tab === 4) {
+      if (ib === undefined) { root.innerHTML = h + note("공항버스를 불러오는 중..."); return; }
+      if (!ib) { root.innerHTML = h + note("공항버스 정보를 받지 못했어요. " + tryLater()); return; }
+      const areas = ["서울", "경기", "인천", "강원", "충청", "전라", "경상"].filter((a) => ib.list.some((x) => x.area === a));
+      // 치는 동안 입력칸은 그대로 두고 아래만 바꿈 (한글 조합이 끊기지 않게)
+      root.innerHTML = h + `<div class="searchbox"><input id="bq" type="search" placeholder="버스 번호·내리는 곳" value="${esc(bq)}" autocomplete="off"></div><div id="busbody"></div>`;
+      const inp = root.querySelector("#bq"), box = root.querySelector("#busbody");
+      const term = (n, ts, at, w, nowMin) => { const next = nextBuses(ts[w], nowMin); return !ts[w].length ? "" : `<small>제${n}터미널${at ? ` (${esc(at)})` : ""} <b class="wk">${next.length ? next.join(" · ") : "오늘 끝"}</b></small>`; };
+      const all = (n, ts) => ["평일", "주말"].map((d, i) => (ts[i].length ? `<p><b>제${n}터미널 ${d}</b> ${allBuses(ts[i]).join(" · ")}</p>` : "")).join("");
+      const fill = () => {
+        const q = bq.replace(/\s/g, ""), now = seoulNow(), nowMin = now.h * 60 + now.mi, w = scheduleDay() >= 6 ? 1 : 0;
+        const shown = ib.list.filter((x) => (q ? (x.name + x.route).replace(/\s/g, "").includes(q) : x.area === area));
+        box.innerHTML = (q ? "" : chips(areas.map((a) => ({ label: a, on: a === area, run: () => { area = a; fill(); } })))) +
+          (shown.length ? `<div class="list">${shown.map((x) => `<div class="row col"><span class="flexrow"><b class="grow">${esc(x.name)}</b>${x.fare ? `<b>${x.fare.toLocaleString()}원</b>` : ""}</span>
+            ${x.route ? `<small>${esc(x.route)}</small>` : ""}${term(1, x.t1, x.p1, w, nowMin)}${term(2, x.t2, x.p2, w, nowMin)}<small>${esc([x.cls, x.co].filter(Boolean).join(" · "))}</small>
+            ${x.t1.some((t) => t.length) || x.t2.some((t) => t.length) ? `<details class="lift"><summary>시간표 모두 보기</summary>${all(1, x.t1)}${all(2, x.t2)}</details>` : ""}</div>`).join("")}</div>` : note("찾는 공항버스가 없어요")) +
+          note("인천공항에서 떠나는 시각이에요 (인천국제공항공사). 어른 요금이고, 바뀔 수 있으니 타기 전에 운수사에 확인해 주세요.");
+      };
+      fill();
+      inp.oninput = () => { bq = inp.value; fill(); };
+      return;
+    }
     if (tab === 0) {
       if (!lv) { root.innerHTML = h + note("실시간 정보를 불러오는 중..."); return; }
       if (lv.all != null || lv.levels.some((x) => x != null)) h += sectionHead("출국장 혼잡도" + (lv.time ? ` · ${lv.time}시 기준` : "")) + `<div class="list">${line("전체", levelLabel(lv.all), levelColor(lv.all))}${lv.levels.map((x, i) => (x != null ? line("ABC"[i] + " 구역", levelLabel(x), levelColor(x)) : "")).join("")}</div>`;
@@ -257,7 +293,11 @@ export function airportScreen(root, p) {
     staticInfo(code).then((x) => { info = x; draw(); }).catch(() => { info = null; draw(); });
     live(code).then((x) => { lv = x; if (tab === 0) draw(); });
   } else info = null;
-  status(code, today).then((x) => { fl = x; if (tab === 1 || tab === 2) draw(); }).catch(() => { fl = []; draw(); });
+  function icnLoad() {
+    if (tab === 0) liveInfo("icn").then((x) => { il = x || il || null; if (tab === 0) draw(); });
+    if (tab === 4 && !ib) liveInfo("icnbus").then((x) => { ib = x; if (tab === 4) draw(); });
+  }
+  status(code, today).then((x) => { fl = x; if (tab === 1 || tab === 2) draw(); }).catch(() => { fl = []; if (tab === 1 || tab === 2) draw(); });
   draw();
   return () => { alive = false; };
 }

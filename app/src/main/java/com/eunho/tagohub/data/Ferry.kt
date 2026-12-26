@@ -5,7 +5,10 @@ import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.core.MiniJson
 import com.eunho.tagohub.core.TagoResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import java.time.LocalDate
@@ -33,6 +36,8 @@ object Ferry {
         /** 출항전·출항중·완료 … */
         val state: String,
         val reason: String?,
+        /** 내일 "통제 예보(기상악화)" ([LiveInfo.withForecast]) */
+        val forecast: String? = null,
     )
 
     private fun Any?.str() = this?.toString()?.trim().orEmpty()
@@ -103,14 +108,14 @@ object Ferry {
             )
         }.sortedBy { it.dep }
 
-    /** "통제(풍랑주의보)" / "운항 안 함" / "운항 완료" / null(출항 전 정상) */
+    /** "통제(풍랑주의보)" / "운항 안 함" / "운항 완료" / "통제 예보(기상악화)" / null(출항 전 정상) */
     fun status(s: Sailing): String? = when (s.kind) {
         "통제" -> "통제" + (s.reason?.let { "($it)" } ?: "")
         "비운" -> "운항 안 함" + (s.reason?.let { "($it)" } ?: "")
         else -> when (s.state) {
             "완료" -> "운항 완료"
             "출항중" -> "운항 중"
-            else -> if (s.kind == "증회" || s.kind == "증선") s.kind else null
+            else -> s.forecast ?: if (s.kind == "증회" || s.kind == "증선") s.kind else null
         }
     }
 
@@ -180,7 +185,14 @@ object FerryClient {
         val today = LocalDate.now()
         if (date.isBefore(today) || date.isAfter(today.plusDays(1))) error("여객선 운항 스케줄은 오늘과 내일만 볼 수 있어요")
         val ports = ports().associateBy { it.code }
-        val out = Ferry.trips(sailings(date), lines(), ports, dep, arr, date)
+        // 내일 편은 통제 예보도 얹음 (운항 자료는 "정상"인데 예보는 통제인 편이 있음, 2026-12-27)
+        val day = date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+        // 함께 받고, 예보가 늦으면 기다리지 않음
+        val all = coroutineScope {
+            val fc = if (date.isAfter(today)) async { withTimeoutOrNull(5000) { LiveInfo.ferry() } } else null
+            LiveInfo.withForecast(sailings(date), day, fc?.await())
+        }
+        val out = Ferry.trips(all, lines(), ports, dep, arr, date)
         // 출항지 근처 바다 상태 (오늘 편만: 관측은 지금 값)
         val p = ports[dep]
         val sea = if (out.isNotEmpty() && date == today && p?.lat != null && p.lng != null)

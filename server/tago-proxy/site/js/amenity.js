@@ -86,7 +86,7 @@ export function nearOf(list, lat, lng, maxM = CARD_NEAR_M, per = CARD_PER_KIND) 
   return (list || []).map((x) => ({ x, m: Math.round(Math.hypot((x.lat - lat) * 110540, (x.lng - lng) * 111320 * cos)) }))
     .filter((v) => v.m <= Math.max(maxM, CARD_FAR[v.x.kind] || 0)).sort((a, b) => a.m - b.m)
     .filter((v) => (count[v.x.kind] = (count[v.x.kind] || 0) + 1) <= per)
-    .map(({ x, m }) => ({ kind: x.kind, name: x.name, lines: x.lines, m }));
+    .map(({ x, m }) => ({ kind: x.kind, name: x.name, lines: x.lines, lat: x.lat, lng: x.lng, m }));
 }
 /** 지도에서 고른 곳 둘레의 카드 종류 (화장실·주차장·졸음쉼터·전동휠체어 충전기·정비소 등) */
 export async function cardPlacesNear(lat, lng) {

@@ -2,6 +2,7 @@
 // - 공공데이터포털 키를 앱 대신 서버(비밀 값 DATA_GO_KR_KEY)에 둠 → 앱을 뜯어봐도 키가 없음
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
+import { liveSources, shapeLive } from "./liveinfo.js";
 import { RELAY_ONLY, cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hideKeys, safeError, HOST_KEYS, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, handleEdges, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
@@ -295,6 +296,7 @@ async function web(request, url, env, ctx) {
   if (url.pathname.startsWith("/w/bus/time/")) { const [area, id] = url.pathname.slice("/w/bus/time/".length).split("/"); return handleBusTime(area, id, ctx, area === "jeju" ? (u, i) => upstreamFetch(u, i || {}, env) : fetch, url.searchParams.get("no")); }   // 제주만 국내 중계로 (Cloudflare 에서 바로 물으면 504)
   if (url.pathname.startsWith("/w/bus/")) return busWeb(request, url, env, ctx);
   if (url.pathname.startsWith("/w/icn/")) return icnWeb(request, url, env, ctx);
+  if (url.pathname.startsWith("/w/live/")) return liveWeb(request, url, env, ctx);
   const r = webRequest(url.pathname, url.search);
   if (!r) return new Response("not allowed", { status: 404, headers: WEB_HEADERS });
   if (env.WEB_LIMIT) {
@@ -858,6 +860,25 @@ async function icnWeb(request, url, env, ctx) {
   const raw = env.DATA_GO_KR_KEY;
   return cachedJson(request, env, ctx, "https://cache.tagohub/" + r.cacheKey, raw ? r.url.replace("KEY", encodeKey(raw)) : null, r.ttl,
     (b) => /"resultCode"\s*:\s*"00"/.test(b));
+}
+
+/** 지하철 알림·인천공항·장애인콜택시·여객선 예보 (src/liveinfo.js). 기관 응답은 cachedJson 에 저장하고, 정리는 물을 때마다 (오래된 값을 그때그때 거름) */
+async function liveWeb(request, url, env, ctx) {
+  const name = url.pathname.slice("/w/live/".length), src = liveSources(name);
+  if (!src) return new Response("not allowed", { status: 404, headers: WEB_HEADERS });
+  const raw = env.DATA_GO_KR_KEY, got = {};
+  let limited = null, quota = null;
+  await Promise.all(Object.entries(src).map(async ([k, x]) => {
+    const res = await cachedJson(request, env, ctx, "https://cache.tagohub/" + x.cacheKey, raw ? x.url.replace("KEY", encodeKey(raw)) : null, x.ttl, x.ok);
+    if (res.status === 429) limited = res;
+    const text = await res.text();
+    got[k] = res.ok ? text : null;
+    // 하루 한도 초과는 이름을 그대로 (웹이 "밤 12시 뒤" 안내를 하게, site/js/core.js tryLater)
+    if (!res.ok && text.includes("LIMITED_NUMBER_OF_SERVICE")) quota = text;
+  }));
+  const body = shapeLive(name, got);
+  if (!body) return limited || new Response(quota || "{\"code\":\"ERROR\",\"message\":\"upstream failed\"}", { status: 502, headers: { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS } });
+  return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "public, max-age=60", ...WEB_HEADERS } });
 }
 
 /** 웹 지도 범위 버스 (proxy.js klidWebRequest). 키는 KLID_BUS_KEY(없으면 공공데이터포털 키). 정상(K0)만 저장 */

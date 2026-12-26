@@ -9,6 +9,7 @@ import { hereStores, shopsHtml } from "./stores.js";
 import { addrLine, roadOnly } from "./addrline.js";
 import { stationsAt } from "./placestations.js";
 import { trainStations, trainFrom } from "./trips.js";
+import { liveInfo, waitOf, waitText } from "./liveinfo.js";
 import { cardPlacesNear, CARD_NAMES, restNear, roadsideStop, addressOnly, tapSlack } from "./amenity.js";
 import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace, routeEngine } from "./places.js";
@@ -563,6 +564,14 @@ MapView.onContext((ll) => {
   let near = [];
   const slack = tapSlack(MapView.metersPerPx());
   const nearby = cardPlacesNear(place.lat, place.lng).then((v) => { near = v; }).catch(() => {});
+  // 이동지원센터면 장애인콜택시 대기 건수도 (좌표는 안 보내고 전국 것을 받아 여기서 고름, 2026-12-27)
+  nearby.then(async () => {
+    const c = near.filter((x) => x.kind === "mobility");
+    if (!c.length) return;
+    const list = (await liveInfo("calltaxi"))?.list;
+    c.forEach((x) => { x.wait = waitOf(list, x, x.lines.join(" ")); });
+    if (c.some((x) => x.wait)) fill();
+  });
   // 휴게소면 주유 가격·편의시설·대표 메뉴 (휴게소 층의 카드와 같은 내용, 2026-12-22 사용자)
   let rest = null, restHtml = "";
   const resting = naming.then(restAll).then((all) => {
@@ -611,7 +620,7 @@ MapView.onContext((ll) => {
     // 휠체어 충전기는 자리 설명(예: 1층 현관 · 동시 2대), 정비소는 전화. 15m 넘으면 거리
     // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
     const desc = (x) => String((x.kind === "repair" ? x.lines[1] : x.lines[0]) || "").split(" · ").filter((s) => s && s !== x.name).join(" · ");
-    const nearHtml = near.map((x) => x === nap && !desc(x) ? "" : `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}</small>`).join("");
+    const nearHtml = near.map((x) => x === nap && !desc(x) ? "" : `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${desc(x) ? " · " + esc(desc(x)) : ""}${x.wait ? ` · <b class="wk">${esc(waitText(x.wait))}</b>` : ""}</small>`).join("");
     pickCard.innerHTML = `<div class="pickbody"><b>${esc(road || place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}${lotHtml}${stHtml}` +
       (rest ? `<div class="restin">${restHtml}</div>` : "") + nearHtml + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;

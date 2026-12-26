@@ -3,6 +3,7 @@
 import { getText, esc, ymd, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note } from "./ui.js";
 import { clock } from "./subway.js";
+import { liveInfo, withForecast } from "./liveinfo.js";
 import { tripList, duration, RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, pickTop, drawPicker, nameHit, nameStarts, bindDate, fullSido, sidoMatch, pickRows, sortBar, pickSub } from "./trips.js";
 
 let dataP = null;
@@ -82,13 +83,13 @@ export async function ferryPorts() {
   for (const x of by.values()) x.rows.sort((a, b) => (a.ctrl !== b.ctrl ? (a.ctrl ? -1 : 1) : a.time < b.time ? -1 : 1));
   return [...by.values()];
 }
-/** "통제(풍랑주의보)" / "운항 안 함" / "운항 완료" / null (앱 Ferry.status) */
+/** "통제(풍랑주의보)" / "운항 안 함" / "운항 완료" / "통제 예보(기상악화)" / null (앱 Ferry.status) */
 function status(s) {
   if (s.kind === "통제") return "통제" + (s.reason ? `(${s.reason})` : "");
   if (s.kind === "비운") return "운항 안 함" + (s.reason ? `(${s.reason})` : "");
   if (s.state === "완료") return "운항 완료";
   if (s.state === "출항중") return "운항 중";
-  return s.kind === "증회" || s.kind === "증선" ? s.kind : null;
+  return s.forecast || (s.kind === "증회" || s.kind === "증선" ? s.kind : null);
 }
 /** dep 에서 출항해 arr 에 들르는 그날 운항 (도착 시각은 arr 이 종착이고 소요 시간을 알 때만) */
 function trips(list, lines, dep, arr) {
@@ -111,11 +112,20 @@ export function ferryScreen(root, chipsHtml) {
   let alive = true, list = null, failed = false, data = null;
   ferryData().then((d) => { data = d; if (alive) (ferry.searched && !ferry.editing ? load() : draw()); }).catch(() => { failed = true; draw(); });
   const search = () => { ferry.searched = true; ferry.editing = null; RecentRoutes.add("ferry", ferry.dep, ferry.arr); load(); };
+  let seq = 0;
   const load = async () => {
+    const my = ++seq;
     list = null; failed = false; draw();
     if (!ferry.dep || !ferry.arr || !data) return;
-    try { list = trips(await sailings(ymd(dayOf(ferry))), data.lines, ferry.dep.code, ferry.arr.code); } catch (e) { failed = true; list = []; }
-    draw();
+    const day = ymd(dayOf(ferry)), dep = ferry.dep.code, arr = ferry.arr.code, tomorrow = ferry.day === 1;
+    let all;
+    try { all = await sailings(day); } catch (e) { if (my === seq) { failed = true; list = []; draw(); } return; }
+    if (my !== seq) return;   // 그사이 날짜·항구를 바꿈
+    list = trips(all, data.lines, dep, arr); draw();
+    // 내일 편은 통제 예보도 얹음 (15144520: 운항 자료는 "정상"인데 예보는 통제인 편이 있음, 2026-12-27). 늦게 와도 운항 목록은 먼저 보임
+    if (!tomorrow) return;
+    const fc = await liveInfo("ferry");
+    if (fc && my === seq && alive && !ferry.editing) { list = trips(withForecast(all, day, fc), data.lines, dep, arr); draw(); }
   };
   const redraw = () => { if (ferry.searched && !ferry.editing) load(); else draw(); };
   function draw() {

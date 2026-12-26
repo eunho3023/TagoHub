@@ -11,6 +11,7 @@ import { pickSearchRow, parseStations, lineMatches, stationNorm as groupNorm } f
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { directions } from "./subwaydirs.js";
 import { parseOfficial } from "./subwayofficial.js";
+import { liveInfo, noticesOf } from "./liveinfo.js";
 import { newStations, withNew, fixEnds, noteOf } from "./subwaynew.js";
 import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
 
@@ -285,6 +286,9 @@ export function stationScreen(root, p) {
   let nb = null;
   let alive = true, fresh = null, tab = 0, day = dayCode(scheduleDay()), noSat = null, all = false, up = null, down = null, failed = false, live = undefined, liveAt = 0, liveFailed = false, congDay = ["W", "W", "W", "W", "W", "S", "U"][scheduleDay() - 1];
   const realtime = !!lineIdOf(s);
+  // 서울교통공사가 낸 이 노선의 지금 알림 (무정차·지연, 2026-12-27)
+  let alerts = [];
+  if (realtime) liveInfo("metro").then((x) => { alerts = noticesOf(x?.list, s.line); if (alive && alerts.length) draw(); });
   const timers = [];
   const segs = (list, cur, set) => `<div class="segs">${list.map(([k, l]) => `<button class="${k === cur ? "on" : ""}" ${act(() => { set(k); draw(); })}>${l}</button>`).join("")}</div>`;
   const loadSched = async () => {
@@ -339,7 +343,7 @@ export function stationScreen(root, p) {
   async function draw() {
     if (!alive) return;
     let h = header(s.name, s.line, { back: true, star: { on: Favorites.hasStation(s), toggle: () => { Favorites.toggleStation(s); draw(); } } }) +
-      lineSwitch() + stripHtml() + chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
+      alertHtml(alerts) + lineSwitch() + stripHtml() + chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
     if (tab === 1) {
       h += segs([["W", "평일"], ["S", "토요일"], ["U", "일요일"]], congDay, (k) => (congDay = k));
       root.innerHTML = h + `<div id="c">${note("혼잡도를 불러오는 중...")}</div>`;
@@ -472,6 +476,9 @@ const subwayLines = () => (linesP ||= cachedText("data/files/subway_lines.json")
 /** 역 화면 → 그 역의 서울 실시간 노선 ID (없으면 null) */
 export const seoulLineOf = (s) => lineIdOf(s);
 
+/** 지하철 알림 상자 (끝난 알림은 회색으로) */
+const alertHtml = (list) => list.map((x) => `<div class="metroalert${x.done ? " done" : ""}"><b>${esc(x.title)}</b><small>${esc(x.text)}</small><small>${esc(`${new Date(x.at + 9 * 3600e3).toISOString().slice(11, 16)} 서울교통공사 알림`)}</small></div>`).join("");
+
 export function lineScreen(root, p, ctx) {
   if (String(p.id || "").startsWith("m:")) return metroLineScreen(root, p, ctx);
   let alive = true, L = null, adj = null, trains = null, gotAt = 0, failed = false, fitted = false, poll = null, moveT = null;
@@ -535,6 +542,7 @@ export function lineScreen(root, p, ctx) {
     root.innerHTML = header(L.name, focus ? `${focus}역에서 연 노선` : "실시간 열차 위치", { back: true }) +
       `<div class="map-slot"></div><div class="under-map"><div id="status" class="status"></div><button class="link pad" id="lrefresh">↻ 새로고침</button><div id="stops" class="list"></div></div>`;
     ctx.useMap(root.querySelector(".map-slot"));
+    liveInfo("metro").then((x) => { if (alive) root.querySelector("#status")?.insertAdjacentHTML("beforebegin", alertHtml(noticesOf(x?.list, L.name))); });
     // 새로고침 (버스 노선 화면처럼): 누르자마자 "다시 받는 중"으로, 받는 대로 그림
     root.querySelector("#lrefresh").addEventListener("click", () => {
       const st = root.querySelector("#status b");
