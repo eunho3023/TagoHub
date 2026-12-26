@@ -53,8 +53,8 @@ const later = (load, name) => (root, p, ctx) => {
   });
   return () => { alive = false; done?.(); };
 };
-const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js");
-const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip");
+const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js"), COACH = () => import("./coachmap.js");
+const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip"), coachMap = later(COACH, "coachMap");
 
 /** 화면 이름 → 그리는 함수 (root, params, ctx) → 정리 함수 */
 const SCREENS = {
@@ -79,6 +79,7 @@ const SCREENS = {
   favs: favsScreen,
   trainstation: trainStation,
   traintrip: trainTrip,
+  coachmap: coachMap,
   timefixes: more.timefixScreen,
 };
 /** 다른 모듈이 화면을 더함 (지하철·기차 등) */

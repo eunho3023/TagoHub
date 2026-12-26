@@ -98,6 +98,10 @@ fun TimetablePane(
     idleText: String,
     /** 최근 조회를 저장하는 이름 (시간표 종류마다 다르게) */
     recentKey: String = pickerNoun + gradeAllLabel,
+    /** 고속·시외: 오늘 조회면 버스 위치 지도를 여는 단추 (글, 열 수 있는지, 열기) */
+    mapLabel: String? = null,
+    canMap: (com.eunho.tagohub.data.Place?, com.eunho.tagohub.data.Place?) -> Boolean = { _, _ -> false },
+    onMap: (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place) -> Unit = { _, _ -> },
 ) {
     val dep by c.dep.collectAsStateWithLifecycle()
     val arr by c.arr.collectAsStateWithLifecycle()
@@ -235,6 +239,15 @@ fun TimetablePane(
                     item { PillChip(if (viaTransfer) "환승" else "직통", viaTransfer, { optionTab = 1 }, dropdown = true) }
                     item { PillChip("조회옵션", false, { optionTab = 2 }, dropdown = true) }
                 }
+            }
+            val from = dep
+            val to = arr
+            if (mapLabel != null && from != null && to != null && date == java.time.LocalDate.now() && remember(from, to) { canMap(from, to) }) {
+                Text(
+                    "$mapLabel ›",
+                    Modifier.fillMaxWidth().clickable { onMap(from, to) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary,
+                )
             }
             Row(
                 Modifier.fillMaxWidth().clickable { sorting = true }.padding(horizontal = 16.dp, vertical = 8.dp),

@@ -36,6 +36,8 @@ export function ttlFor(path) {
   const p = path.toLowerCase();
   // 울산 BIS 도착 (웹 /w/bus/ulsan 과 같은 저장을 씀)
   if (p.includes("6310000/bis/getbusarrivalinfo")) return ULSAN_TTL;
+  // 고속버스 지금 있는 곳: 기관 자료가 약 15분마다 바뀌어 5초마다 물을 까닭이 없음 (한도 하루 10,000건). 60 미만이라 지난 자료로 대신하지 않음
+  if (p.includes("expbusarrinfo/getexpbusarrprdtinfo")) return 55;
   // 서울 버스(ws.bus.go.kr): buspos = 버스 위치, getStationByUid = 정류장 도착
   // 부산 stopArrByBstopid·광주 arriveInfo·여수 getArrInfoByStopID 는 이름에 arrival 이 없어 60초 저장되고 있었음 (도착이 최대 1분 늦게 보임)
   if (/arvl|buslc|location|arrival|arrive|arrinfo|arrby|realtime|position|buspos|stationbyuid|businfobyrouteid/.test(p)) return 5;
@@ -220,6 +222,8 @@ export const WEB_OPS = {
   "1613000/TrainInfo/GetStrtpntAlocFndTrainInfo": ["depPlaceId", "arrPlaceId", "depPlandTime"],
   // 고속·시외버스: 출발 → 도착 그날 버스 (등급·요금), 시외버스 터미널 찾기
   "1613000/ExpBusInfo/GetStrtpntAlocFndExpbusInfo": ["depTerminalId", "arrTerminalId", "depPlandTime"],
+  // 고속버스 지금 있는 곳(이름)·도착 예정 (지도 #/coachmap). 터미널 번호는 위 터미널 ID(NAEK021)의 뒤 세 자리
+  "1613000/ExpBusArrInfo/GetExpBusArrPrdtInfo": ["depTmnCd", "arrTmnCd"],
   "1613000/SuburbsBusInfo/GetStrtpntAlocFndSuberbsBusInfo": ["depTerminalId", "arrTerminalId", "depPlandTime"],
   "1613000/SuburbsBusInfo/GetSuberbsBusTrminlList": ["terminalNm"],
   // 연안여객선 그날 운항 스케줄 (한국해양교통안전공단, 하루 700편 남짓을 한 번에, 1분 저장). 앱 data/Ferry.kt 와 같은 자료
@@ -234,6 +238,7 @@ const WEB_VALUE = {
   dailyTypeCode: /^0[123]$/, upDownTypeCode: /^[UD]$/,
   depPlaceId: /^NAT\d{6}$/, arrPlaceId: /^NAT\d{6}$/, depPlandTime: /^20\d{6}$/,
   depTerminalId: /^NA[A-Z0-9]{3,10}$/, arrTerminalId: /^NA[A-Z0-9]{3,10}$/, terminalNm: /^[가-힣A-Za-z0-9 ()·.-]{1,20}$/,
+  depTmnCd: /^\d{3}$/, arrTmnCd: /^\d{3}$/,
   rlvtYmd: /^20\d{6}$/,
 };
 /** 한 번에 받는 개수 (지하철 역 시간표는 하루치가 수백 개라 한 쪽에) */

@@ -2,6 +2,7 @@
 
 package com.eunho.tagohub.ui.coach
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +61,7 @@ import com.eunho.tagohub.ui.timetable.TimetablePane
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 
 enum class CoachMode(val label: String) { Express("고속버스"), Suburb("시외버스"), Live("고속 실시간") }
 
@@ -133,6 +135,8 @@ fun CoachScreen(vm: CoachViewModel = viewModel()) {
     }
     val mode by vm.mode.collectAsStateWithLifecycle()
     val accent = if (mode == CoachMode.Suburb) ModeColor.Suburb else ModeColor.Coach
+    var leg by remember { mutableStateOf<CoachLeg?>(null) }
+    leg?.let { CoachMapDialog(it) { leg = null } }
 
     Column(Modifier.fillMaxSize()) {
         ChoiceTabs(
@@ -146,18 +150,20 @@ fun CoachScreen(vm: CoachViewModel = viewModel()) {
             CoachMode.Express -> TimetablePane(
                 vm.express, ModeColor.Coach, "터미널", "전체 등급",
                 "출발·도착 터미널을 고르면 배차 시간표가 표시돼요.",
+                mapLabel = "지금 버스 위치를 지도에서 보기", canMap = ::canMap, onMap = { d, a -> leg = CoachLeg(true, d, a) },
             )
             CoachMode.Suburb -> TimetablePane(
                 vm.suburb, ModeColor.Suburb, "터미널", "전체 등급",
                 "출발·도착 터미널을 고르면 배차 시간표가 표시돼요.",
+                mapLabel = "지금 어디쯤인지 지도에서 보기 (시간표 기준)", canMap = ::canMap, onMap = { d, a -> leg = CoachLeg(false, d, a) },
             )
-            CoachMode.Live -> LivePane(vm)
+            CoachMode.Live -> LivePane(vm) { leg = it }
         }
     }
 }
 
 @Composable
-private fun LivePane(vm: CoachViewModel) {
+private fun LivePane(vm: CoachViewModel, onMap: (CoachLeg) -> Unit) {
     val dep by vm.liveDep.collectAsStateWithLifecycle()
     val arr by vm.liveArr.collectAsStateWithLifecycle()
     val state by vm.live.collectAsStateWithLifecycle()
@@ -198,6 +204,16 @@ private fun LivePane(vm: CoachViewModel) {
                 Icon(Icons.Filled.Refresh, contentDescription = "새로고침")
             }
         }
+        // 이 탭의 터미널 번호(세 자리)는 시간표 터미널 ID(NAEK…)의 뒤 세 자리
+        val from = dep?.let { it.copy(id = "NAEK" + it.id) }
+        val to = arr?.let { it.copy(id = "NAEK" + it.id) }
+        if (from != null && to != null && remember(from, to) { canMap(from, to) }) {
+            Text(
+                "지금 버스 위치를 지도에서 보기 ›",
+                Modifier.fillMaxWidth().clickable { onMap(CoachLeg(true, from, to)) }.padding(horizontal = 16.dp, vertical = 12.dp),
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary,
+            )
+        }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         LoadView(
             state,
@@ -231,6 +247,9 @@ private fun LivePane(vm: CoachViewModel) {
 @Composable
 private fun ExpArrivalRow(a: ExpArrival) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
+    // 기관 자료가 몇십 분 멈춰 있기도 해서(2026-12-26) 남은 시간은 도착 예정 시각에서 다시 셈하고, 위치는 언제 것인지 함께 적음
+    val left = a.arrPredict?.let { ChronoUnit.MINUTES.between(java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")), it).toInt() }
+    val seen = a.remainMinutes?.let { m -> a.arrPredict?.minusMinutes(m.toLong()) }
     // 기차·항공과 같은 카드(common.RideCard). 고속버스만의 정보는 아래 한 줄에만 담는다
     com.eunho.tagohub.ui.common.RideCard(
         accent = ModeColor.Coach,
@@ -243,11 +262,11 @@ private fun ExpArrivalRow(a: ExpArrival) {
         badgeColor = ModeColor.Coach,
         code = a.corp,
         dimmed = a.arrived,
-        headNote = if (a.arrived) null else a.remainMinutes?.let { Fmt.minutes(it) + " 후" } ?: a.remainText,
+        headNote = if (a.arrived) null else left?.let { if (it > 0) Fmt.minutes(it) + " 후" else "곧 도착" } ?: a.remainText,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                if (a.arrived) "도착 완료" else "현재 " + (a.location ?: "위치 미상"),
+                if (a.arrived) "도착 완료" else (seen?.let { TagoTime.hm(it) + " " } ?: "현재 ") + (a.location ?: "위치 미상"),
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = variant,
