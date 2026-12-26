@@ -48,6 +48,8 @@ data class DriveRoute(
     val roads: List<DriveRoad> = emptyList(),
     /** 통행료 내는 구간을 지나는지 (모르면 null) */
     val tollRoad: Boolean? = null,
+    /** 통행료 어림 ([CarToll]). 모르면 null */
+    val toll: CarToll.Fare? = null,
     /** 표준노드링크에 도로가 없는 곳(섬 등)이라 도로중심선으로 찾은 길: 일방통행·회전 금지를 모르고 시속 30km 로 어림 */
     val plain: Boolean = false,
     /** 링크마다의 구간 ([CarLive] 가 지금 속도를 넣는 데 씀) */

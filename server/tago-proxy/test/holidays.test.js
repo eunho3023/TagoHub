@@ -9,6 +9,10 @@ test("공휴일·대체공휴일은 휴일, 보통 평일은 아님", () => {
   assert.equal(isHoliday(2026, 9, 25), true);    // 추석
   assert.equal(isHoliday(2026, 10, 5), true);    // 개천절 대체공휴일
   assert.equal(isHoliday(2027, 2, 9), true);     // 설날 대체공휴일
+  assert.equal(isHoliday(2028, 5, 1), true);     // 노동절(월)
+  assert.equal(isHoliday(2028, 7, 17), true);    // 제헌절(월)
+  assert.equal(isHoliday(2027, 5, 3), true);     // 노동절(토) 대체공휴일
+  assert.equal(isHoliday(2027, 7, 19), true);    // 제헌절(토) 대체공휴일
   assert.equal(isHoliday(2026, 12, 16), false);
   assert.equal(scheduleIso(2026, 9, 25, 5), 7);  // 금요일이지만 일요일 시간표
   assert.equal(scheduleIso(2026, 12, 16, 3), 3);

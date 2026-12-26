@@ -18,6 +18,8 @@ import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
 import { autoFrom, MY_PLACE } from "./autofrom.js";
 import { roadsideAt } from "./roadlayers.js";
+import { carToll, sumTolls } from "./cartoll.js";
+import { addTransfers, doorText } from "./subwaytransfer.js";
 import { addressOnly } from "./amenity.js";
 
 // 길찾기 계산(약 100KB)은 처음 찾을 때 받음. 첫 화면이 뜬 뒤 한가할 때 app.js 가 미리 받아 두므로 보통은 기다리지 않음
@@ -177,9 +179,11 @@ async function car() {
   const opt = dir.carOpt;
   const legs = await Promise.all(legsOf().map(async ([a, b]) => withLive(await findDrive([a.lat, a.lng], [b.lat, b.lng], opt, BASE, await Promise.all([restKind(a), restKind(b)])), LIVE_IO)));
   if (legs.every(Boolean)) {
+    // 통행료는 이 기기에서 표를 찾아 셈 (지난 요금소를 서버로 보내지 않음)
+    await Promise.all(legs.map(async (x) => { if (x.toll && x.parts) x.fare = await carToll(x.parts); }));
     return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), hwNote: highwayNote(legs), plain: legs.some((x) => x.plain),
       at: Date.now(), roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
-      tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false,
+      tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false, fare: sumTolls(legs),
       // 회전 안내: 구간마다 출발·도착을 빼고 이어 붙임 (경유지 도착은 경유로)
       guides: legs.flatMap((x, i) => x.guides.filter((g) => g.type !== 100 && (g.type !== 101 || i === legs.length - 1))
         .map((g) => (g.type === 101 && i < legs.length - 1 ? { ...g, guidance: "경유지" } : g))) };
@@ -194,6 +198,9 @@ const basisTag = (r) => { const b = basisOf(r); return `<span class="tbadge ${b}
 /** "약 " (기다림을 어림한 경로만): 어림한 시간을 정해진 시간처럼 보이지 않게 */
 const about = (r) => (/^(live|sched)$/.test(basisOf(r)) ? "" : "약 ");
 const rangeText = (r) => { const g = rangeOf(r); return g ? `기다림에 따라 ${duration(g[0])}~${duration(g[1])}` : ""; };
+/** 지하철 갈아타기 안내 (빨리 갈아타는 칸·문, 엘리베이터 길은 눌러서 펼침) */
+const changeHtml = (c, si) => `${c.doors.length ? `<small class="live">${esc(`${doorText(c.doors)}에서 내리면 ${c.to} 갈아타기가 빨라요`)}</small>` : ""}${c.lift.length
+  ? `<details class="lift" data-ch="${si}"${c.open ? " open" : ""}><summary>엘리베이터로 ${esc(c.to)} 갈아타기</summary><ol>${c.lift.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></details>` : ""}`;
 const walkText = (r) => `도보 ${duration(Math.ceil(walkSec(r) / 60))}`;
 const won = (n) => n.toLocaleString("ko-KR") + "원";
 /** 출발·도착 점과 가장 가까운 길 사이(길이 없는 곳): 옅고 가는 점선 */
@@ -352,7 +359,7 @@ export function directionsScreen(root, p, ctx) {
         ${r.steps.map((s, si) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "TRAIN" ? "train" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
           s.type === "WALKING" ? `${distText(s.distance)} 걷기 (약 ${Math.ceil(s.time / 60)}분)${s.guidance ? `<small>${esc(s.guidance)}</small>` : ""}${s.straight ? `<small class="warnline">걷는 길을 찾지 못해 직선으로 표시했어요. 거리와 시간이 실제와 다를 수 있어요</small>` : s.passage ? `<small class="warnline">역 출구·통로 자료가 없어 직선거리로 어림했어요</small>` : s.detour ? `<small class="warnline">역·건물 안 통로는 자료에 없어 바깥 길로 계산했어요. 실제로는 더 가까울 수 있어요</small>` : ""}` :
-          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : "") + (s.dest ? ` ${s.dest}행` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" || s.type === "TRAIN" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}"${s.live ? ` data-w="${dir.picked}:${si}"` : ""}>${esc(waitText(s))}</small>` : ""}${s.straight ? `<small class="warnline">도로를 찾지 못한 구간은 직선으로 표시했어요</small>` : ""}`}</span></div>`).join("")}
+          `<b>${esc((s.vehicles[0] || s.guidance || "") + (s.vehicles.length > 1 ? `  (또는 ${s.vehicles.slice(1, 4).join(", ")})` : "") + (s.dest ? ` ${s.dest}행` : ""))}</b><small>${esc(`${s.stops[0] || ""} → ${s.stops[s.stops.length - 1] || ""} · ${Math.max(0, s.stops.length - 1)}${s.type === "SUBWAY" || s.type === "TRAIN" ? "개 역" : "정거장"} · 약 ${Math.ceil(s.time / 60)}분`)}</small>${waitText(s) ? `<small class="${s.live || s.sched != null ? "live" : ""}"${s.live ? ` data-w="${dir.picked}:${si}"` : ""}>${esc(waitText(s))}</small>` : ""}${s.straight ? `<small class="warnline">도로를 찾지 못한 구간은 직선으로 표시했어요</small>` : ""}${s.change ? changeHtml(s.change, si) : ""}`}</span></div>`).join("")}
         <div class="step end"><span class="sico" style="--c:#D7262E">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.to.name)}</b><small>도착</small></span></div>
         ${note(timeNote(r))}</div>`;
       root.innerHTML = html;
@@ -365,6 +372,8 @@ export function directionsScreen(root, p, ctx) {
         ...r.steps.filter((s) => s.points.length >= 2).map((s) => ({ pts: s.points, color: stepColor(s.type), width: s.type === "WALKING" ? 4 : 6, dash: s.type === "WALKING" })),
         ...r.steps.flatMap((s) => s.gaps || []).map((g) => GAP_LINE(g)),
       ]);
+      root.querySelectorAll("details[data-ch]").forEach((d) => d.addEventListener("toggle", () => { r.steps[d.dataset.ch].change.open = d.open; }));
+      addTransfers(r).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
       walkSteps(r, BASE).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
       const shown = () => alive && dir.routes?.[dir.picked] === r;
       busShapes(r).then((ch) => {
@@ -443,9 +452,9 @@ export function directionsScreen(root, p, ctx) {
       return;
     }
     const forced = dir.mode === "car" && dir.carOpt === "notoll" && o.tollRoad ? note("유료도로를 안 지나고는 갈 수 없거나 아주 멀리 돌아야 해서, 유료 구간이 들어 있어요") : "";
-    const extra = dir.mode === "car" ? (o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : kindText(o, dir.mode);
+    const extra = dir.mode === "car" ? (o.fare ? `통행료 약 ${won(o.fare.won)}${o.fare.more ? " + 다른 유료도로" : ""}` : o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : kindText(o, dir.mode);
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
-    root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${o.hwNote ? note(o.hwNote) : ""}${forced}${turns}` +
+    root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${o.fare ? note("통행료는 한국도로공사 요금표의 승용차(1종) 정상 요금이에요. 경차·전기차·출퇴근·주말 할인과 할증은 넣지 않아 실제와 다를 수 있어요." + (o.fare.more ? " 터널·다리처럼 요금표에 없는 유료도로 요금은 따로 내요." : "")) : ""}${o.hwNote ? note(o.hwNote) : ""}${forced}${turns}` +
       note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live, o.at)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길" : "자전거도로"}을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
     MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);

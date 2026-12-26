@@ -265,6 +265,19 @@ def sokcho_all():
     return got, len(got)
 
 
+def gimhae_all():
+    """김해: 공공데이터포털 운행시간표(pipeline/static_routes/gimhae/deps.csv, 만드는 도구 build_gimhae_deps.py)에서. 받을 것 없음.
+    휴일 시트에 없는 노선(도시형·진례·한림버스)은 휴일에 안 다니는 것이라 exact"""
+    sys.path.insert(0, str(pathlib.Path(__file__).parent))
+    import build_data
+    got = {}
+    for rid, d in build_data.static_deps(build_data.STATIC_ROUTES / "gimhae" / "deps.csv").items():
+        got[rid] = {**d, "source": "김해시 시내버스 운행시간표 (공공데이터포털)"}
+        if not d.get("holi"):
+            got[rid].update(holi=[], exact=True)
+    return got, len(got)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True, help="public/data 폴더")
@@ -274,10 +287,10 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     dest = pathlib.Path(a.out) / "times"
     dest.mkdir(parents=True, exist_ok=True)
-    for area, name, fetch_all in (("cheonan", "천안", cheonan_all), ("gumi", "구미", gumi_all), ("andong", "안동", andong_all), ("geoje", "거제", geoje_all), ("gangneung", "강릉", gangneung_all), ("sokcho", "속초", sokcho_all), ("jecheon", "제천", jecheon_all), ("miryang", "밀양", miryang_all)):
+    for area, name, fetch_all in (("cheonan", "천안", cheonan_all), ("gumi", "구미", gumi_all), ("andong", "안동", andong_all), ("geoje", "거제", geoje_all), ("gangneung", "강릉", gangneung_all), ("sokcho", "속초", sokcho_all), ("jecheon", "제천", jecheon_all), ("miryang", "밀양", miryang_all), ("gimhae", "김해", gimhae_all)):
         kept = CACHE / f"{area}.json"
-        # 강릉은 저장소 파일이라 늘 새로 만듦
-        age = (time.time() - kept.stat().st_mtime) / 86400 if kept.exists() and area not in ("gangneung", "sokcho") else None
+        # 강릉·속초·김해는 저장소 파일이라 늘 새로 만듦
+        age = (time.time() - kept.stat().st_mtime) / 86400 if kept.exists() and area not in ("gangneung", "sokcho", "gimhae") else None
         if age is not None and age < a.max_age_days:
             print(f"  {name} 배차시간표: {age:.1f}일 전에 받은 것 사용 ({a.max_age_days:g}일마다 새로 받음)")
         else:

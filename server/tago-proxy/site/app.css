@@ -846,6 +846,9 @@ a.mini { display: inline-flex; align-items: center; }
 [data-theme="dark"] .tbadge.mix, [data-theme="dark"] .tbadge.est { color: #fbbf5c; background: #3a2a0b; border-color: #6b4a12; }
 .basis { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; padding: 0 16px 12px; }
 .basis small { flex: 1 1 200px; line-height: 1.5; }
+.lift { font-size: calc(13px * var(--fs)); color: var(--muted); }
+.lift summary { padding: 8px 0; min-height: 40px; box-sizing: border-box; cursor: pointer; color: var(--primary); }
+.lift ol { margin: 0; padding: 0 0 4px 20px; line-height: 1.6; }
 .basisrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .besttags { display: flex; flex-wrap: wrap; gap: 4px 10px; }
 .besttags i { font-style: normal; font-size: calc(12px * var(--fs)); font-weight: 800; color: var(--primary); }
