@@ -1,7 +1,7 @@
 // 대중교통 경로 견주기: 무엇으로 맞춘 시간인지(실시간·시간표·배차 어림), 기다림에 따른 시간 범위, 걷는 시간, 줄 세우기.
 // 앱 data/TransitPick.kt 와 같은 규칙. 화면·통신 없이 (테스트도 불러옴)
 
-const rides = (r) => r.steps.filter((s) => s.type === "BUS" || s.type === "SUBWAY");
+const rides = (r) => r.steps.filter((s) => s.type === "BUS" || s.type === "SUBWAY" || s.type === "TRAIN");
 const known = (s) => !!s.live || s.sched != null;
 
 export const BASIS = { live: "실시간 반영", sched: "시간표 기준", mix: "일부 어림", est: "배차로 어림" };

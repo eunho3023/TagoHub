@@ -24,7 +24,7 @@ object TransitLive {
     /** 실시간으로 고칠 수 있는 경로인지 (공공 자료, 첫 구간이 버스, 아직 안 고침) */
     fun eligible(p: TripPlan): Boolean {
         val leg = p.legs.firstOrNull() ?: return false
-        return !leg.subway && leg.liveStopId != null && p.estWaitSec != null && p.fixedMinutes != null && p.firstWaitSec == null
+        return !leg.station && leg.liveStopId != null && p.estWaitSec != null && p.fixedMinutes != null && p.firstWaitSec == null
     }
 
     /**
@@ -60,12 +60,19 @@ object TransitLive {
         return slots.takeIf { it.size == p.walkPaths?.size }
     }
 
-    /** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음 */
-    fun inStation(p: TripPlan, slot: Int) = p.legs.getOrNull(slot - 1)?.subway == true && p.legs.getOrNull(slot)?.subway == true
+    /** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음. 기차역과 지하철역은 아주 가까울 때만 (웹 transitwalk.js inStation 과 같음) */
+    private const val STATION_HALL_M = 300.0
+    fun inStation(p: TripPlan, slot: Int): Boolean {
+        val a = p.legs.getOrNull(slot - 1) ?: return false
+        val b = p.legs.getOrNull(slot) ?: return false
+        if (!a.station || !b.station) return false
+        if (a.subway && b.subway) return true
+        return TransitRouter.meters(a.alightLat ?: return true, a.alightLng ?: return true, b.boardLat ?: return true, b.boardLng ?: return true) <= STATION_HALL_M
+    }
 
     /** 이 걷기는 어림을 그대로 둘지: 가까운 지하철역인데 바깥 길로는 멀리 돌아야 함 */
     fun isPassage(p: TripPlan, slot: Int, meters: Int, far: Double) =
-        far <= PASSAGE_M && isDetour(meters, far) && (p.legs.getOrNull(slot - 1)?.subway == true || p.legs.getOrNull(slot)?.subway == true)
+        far <= PASSAGE_M && isDetour(meters, far) && (p.legs.getOrNull(slot - 1)?.station == true || p.legs.getOrNull(slot)?.station == true)
 
     /**
      * 걷기를 실제 길([walks], 걷는 선 차례, 못 찾은 것은 null)로 바꾸고 달라진 만큼 총 시간도 고침 (웹 transitwalk.js walkSteps 와 같음, 2026-12-22:
@@ -92,7 +99,7 @@ object TransitLive {
 
     /**
      * 앞에서부터 따라가며 탈것마다 기다림을 시간표로 다시 맞춤 (웹 transitroute.js retime 과 같음, 2026-12-22).
-     * [times] (구간 → 그 정류장 공식 시간표 시각, 하루 중 분; 없으면 null) 가 있는 버스는 그 뒤 첫 차, 지하철은 [trains] 역 시간표.
+     * [times] (구간 → 그 정류장 공식 시간표 시각, 하루 중 분; 없으면 null) 가 있는 버스는 그 뒤 첫 차, 지하철은 [trains] 역 시간표, 기차는 열차 시간표(앞이 늦으면 다음 열차로).
      * 첫 버스를 실시간으로 맞췄으면 그것은 그대로. 바뀐 게 없으면 받은 그대로, 3시간 안에 탈 차가 없으면 null
      */
     fun retime(p: TripPlan, nowSec: Int, times: (TripLeg) -> List<Int>?, trains: TransitRouter.Timetable?): TripPlan? {
@@ -103,6 +110,16 @@ object TransitLive {
             if (i == 0 && p.firstWaitSec != null) { t = p.firstWaitSec + leg.rideSec; return@mapIndexed leg }
             t += leg.walkBeforeSec + if (i > 0) TransitRouter.TRANSFER_EXTRA_S.toInt() else 0
             val at = nowSec + t
+            if (leg.train) {
+                val (o, dep) = RailRouter.take(leg.trainOptions, at, p.legs.getOrNull(i - 1)?.train == true) ?: return null
+                val ride = o.arr - o.dep; val wait = dep - at
+                delta += wait - leg.waitSec!! + ride - leg.rideSec
+                if (i == 0) firstWait = wait
+                t += wait + ride
+                val now = leg.copy(waitSec = wait, schedSec = Math.floorMod(dep, 86400))
+                return@mapIndexed if (o.label == leg.routeNo) now else now.copy(routeId = "${TransitPlan.ID_PREFIX}RAIL:${o.label}", routeNo = o.label, rideSec = ride,
+                    meters = o.meters.toDouble(), stops = o.stops.size - 1, path = o.path, pathNames = o.stops, trainDest = o.dest)
+            }
             val dep: Int? = if (leg.subway) {
                 val a = leg.liveStopId; val z = leg.liveAlightId
                 if (a == null || z == null) null else when (val d = TransitRouter.nextTrain(trains, a, z, at)) { null -> return null; -1 -> null; else -> d }
@@ -119,12 +136,17 @@ object TransitLive {
         return p.copy(legs = legs, fixedMinutes = max(1, ceil((fixed * 60 + delta) / 60.0).toInt()), estWaitSec = firstWait)
     }
 
+    /** 첫 구간이 기차·시외버스면 갈아탈 버스는 한참 뒤라, 지금 도착 정보를 보여 주지 않음 */
+    fun farRide(p: TripPlan) = p.legs.firstOrNull()?.let { it.train || it.intercity } == true
+
     /** 배차가 이보다 뜸하면(초) 시간표를 확인하라고 덧붙임 */
     const val RARE_S = 2400
     /** 구간 기다림 문구: "14:20쯤 도착 (배차시간표)" · "08:42 출발 (시간표)" · "배차 약 8분". 모르면 null (웹 waitText 와 같음) */
     fun legWaitText(leg: TripLeg): String? {
         leg.schedSec?.let { s ->
-            val c = "%02d:%02d".format(s / 3600 % 24, s / 60 % 60)
+            fun clock(s: Int) = "%02d:%02d".format(s / 3600 % 24, s / 60 % 60)
+            val c = clock(s)
+            if (leg.train) return "$c 출발 → ${clock(s + leg.rideSec)} 도착 (열차 시간표)"
             return if (leg.subway) "$c 출발 (시간표)" else "${c}쯤 도착 (배차시간표)"
         }
         if (leg.headSec <= 0) return null

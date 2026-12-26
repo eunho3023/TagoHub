@@ -5,6 +5,8 @@
 // 앱 data/TransitRouter.kt 와 같은 규칙.
 
 import { fareOf } from "./transitfare.js";
+import { clockKST } from "./railtrains.js";
+import { RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
 
 export const TILE = 0.5;
 export const KIND = { BUS: 0, EXPRESS: 1, AIRPORT: 2, SUBWAY: 3 };
@@ -334,12 +336,13 @@ export function subwayTimes(r, lookup, nowSec) {
 }
 /**
  * 경로를 처음부터 따라가며 탈것마다 기다림을 시각표로 다시 맞춤 (앞 구간이 바뀌면 뒤 환승 시각도 달라지므로 한꺼번에).
- * 지하철은 역 시간표(lookup). 버스는 s.times(그 정류장 공식 시간표 시각, 하루 중 분)가 있으면 그 뒤 첫 차, 실시간(s.live)이면 그대로.
+ * 지하철은 역 시간표(lookup), 기차는 열차 시간표(railroute.takeTrain, 앞이 늦으면 다음 열차로). 버스는 s.times(그 정류장 공식 시간표 시각, 하루 중 분)가 있으면 그 뒤 첫 차, 실시간(s.live)이면 그대로.
  * 3시간 안에 탈 차가 없으면 r.missed
  */
 export function retime(r, nowSec, lookup) {
   // 걷기 단계를 끼우기 전에는 첫 걷기가 r.access 에만 있음
   let t = r.steps[0]?.type === "WALKING" ? 0 : r.access || 0, rides = 0, changed = false;
+  let prev = null;   // 바로 앞에 탄 것 (기차끼리 갈아타면 여유를 더 둠)
   const take = (s, at, dep) => {
     const wait = Math.round(dep - at), sched = ((dep % 86400) + 86400) % 86400;
     if (wait === s.wait && sched === s.sched) return;
@@ -349,6 +352,7 @@ export function retime(r, nowSec, lookup) {
   r.missed = false;
   for (const s of r.steps) {
     if (s.type === "WALKING") { t += s.time || 0; continue; }
+    if (s.type === "VIA") { t += s.time || 0; rides = 0; prev = null; continue; }   // 경유지에서는 새로 떠남
     if (rides++ > 0) t += TRANSFER_EXTRA_S;
     if (s.type === "BUS" && !s.live && s.times?.length) {
       const at = nowSec + t;
@@ -356,6 +360,12 @@ export function retime(r, nowSec, lookup) {
       for (const m of s.times) for (const v of [m * 60, m * 60 - 86400, m * 60 + 86400]) if (v >= at && v < dep) dep = v;
       if (dep - at <= 3 * 3600) take(s, at, dep); else r.missed = true;
     }
+    if (s.type === "TRAIN") {
+      const was = s.train, time = s.time || 0, at = nowSec + t, dep = takeTrain(s, at, prev === "TRAIN");
+      if (dep == null) r.missed = true;
+      else { r.totalTime += s.time - time; take(s, at, dep); if (was !== s.train) changed = true; }
+    }
+    prev = s.type;
     if (s.type === "SUBWAY" && lookup && s.stopIds?.length >= 2) {
       const a = s.stopIds[0], z = s.stopIds[s.stopIds.length - 1];
       const deps = lookup.get(a);
@@ -382,22 +392,44 @@ export function retime(r, nowSec, lookup) {
 /** 한국 시각 하루 중 초 */
 export const kstDaySec = (ms = Date.now()) => Math.floor(((ms / 1000 + 9 * 3600) % 86400 + 86400) % 86400);
 
+let railP = null;
+/** 열차 시간표·역·선로 모양 (기차를 찾을 만큼 멀 때 한 번 받음, 못 받으면 null) */
+function loadRail(base, text) {
+  const get = text || ((p) => fetch(base + p).then((r) => (r.ok ? r.text() : Promise.reject(new Error(p)))));
+  return (railP ||= Promise.all([get("data/files/train_timetable.tsv"), get("data/files/train_stations.tsv"), Promise.resolve(get("data/files/rail_paths.tsv")).catch(() => "")])
+    .then(([t, s, p]) => railData(t, s, p)).catch(() => { railP = null; return null; }));
+}
+/** 기차 말고 버스·지하철로 a → b [위도, 경도] 가장 나은 하나 (없으면 null) */
+export function groundRoute(net, a, b, sec, lookup) {
+  const from = { lat: a[0], lng: a[1] }, to = { lat: b[0], lng: b[1] };
+  const rs = raptor(net, from, to, sec).map((r) => toRoute(net, r, sec, from));
+  rs.forEach((r) => subwayTimes(r, lookup, sec));
+  return rs.filter((r) => !r.missed).sort((x, y) => score(x) - score(y))[0] || null;
+}
+
 /**
  * from·to {lat, lng} → {status, routes} (걷기 단계는 부른 쪽이 addWalks 로).
  * status: OK · NO_RESULTS(근처 정류장·길 없음) · FAR(너무 멂) · NO_DATA(자료를 못 받음)
  */
-export async function findTransit(from, to, base = "", nowMs = Date.now()) {
+export async function findTransit(from, to, base = "", nowMs = Date.now(), text = null) {
   const km = meters(from.lat, from.lng, to.lat, to.lng) / 1000;
   if (km > MAX_KM) return { status: "FAR", routes: [] };
   if (km < 0.3) return { status: "EQUAL_POINTS", routes: [] };
+  const railWait = km >= RAIL_MIN_KM ? loadRail(base, text) : null;
   const have = await loadIndex(base);
   if (!have) return { status: "NO_DATA", routes: [] };
   const tiles = (await Promise.all(tilesFor(from, to, have).map((k) => loadTile(k, base)))).filter(Boolean);
-  if (!tiles.length) return { status: "NO_RESULTS", routes: [] };
+  if (!tiles.length && !railWait) return { status: "NO_RESULTS", routes: [] };
   const net = buildNet(tiles);
   // 지하철 시간표 (지하철이 있는 칸만, 못 받으면 배차 어림 그대로)
   const subs = await Promise.all(tilesFor(from, to, have.sub).map((k) => loadTile("sub_" + k, base)));
   const lookup = subLookup(subs), now = kstDaySec(nowMs);
-  const routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
+  let routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
+  const rail = await railWait;
+  if (rail) {
+    const got = railRoutes(rail, dayTrains(rail, clockKST(nowMs).iso), [from.lat, from.lng], [to.lat, to.lng], now,
+      { reach: (a, b, sec) => groundRoute(net, a, b, sec, lookup), walkSec, retime: (r) => retime(r, now, lookup) });
+    routes = mergeRail(got, routes, pickRoutes);
+  }
   return { status: routes.length ? "OK" : "NO_RESULTS", routes, lookup };
 }

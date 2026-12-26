@@ -45,7 +45,7 @@ object TransitRouter {
     private const val RAD = Math.PI / 180
     fun meters(aLat: Double, aLng: Double, bLat: Double, bLng: Double) =
         hypot((aLat - bLat) * KY, (aLng - bLng) * 111320 * cos((aLat + bLat) / 2 * RAD))
-    private fun walkSec(m: Double) = m * DETOUR / WALK_MPS
+    internal fun walkSec(m: Double) = m * DETOUR / WALK_MPS
 
     /** 조각 하나 (서버 JSON 그대로): stops [id, 이름, 위도e5, 경도e5], pats [노선ID, 종류, 이름, 긴이름, 배차, 첫차, 막차, [정류장], [구간초]] */
     class TileData(val stops: List<StopRow>, val pats: List<PatRow>)
@@ -237,7 +237,7 @@ object TransitRouter {
         else -> p.name
     }
 
-    private fun walkStep(guidance: String, m: Double, a: LatLng, b: LatLng): TransitPlan.Step {
+    internal fun walkStep(guidance: String, m: Double, a: LatLng, b: LatLng): TransitPlan.Step {
         val d = (m * DETOUR).roundToInt()
         return TransitPlan.Step("WALKING", guidance, d, (d / WALK_MPS).roundToInt(), emptyList(), emptyList(), listOf(a, b))
     }
@@ -372,6 +372,10 @@ object TransitRouter {
         return out.sortedBy(::score)
     }
 
+    /** 기차 말고 버스·지하철로 a → b 가장 나은 하나 (없으면 null) */
+    fun ground(net: Net, a: LatLng, b: LatLng, sec: Int, tt: Timetable?): TransitPlan.Route? =
+        raptor(net, a.lat, a.lng, b.lat, b.lng, sec).mapNotNull { toRoute(net, it, a, b, tt, sec) }.minByOrNull(::score)
+
     /** 출발·도착을 덮는 조각들: 70km 안이면 둘을 감싼 칸 전부, 멀면 두 끝 둘레만 */
     fun tilesFor(from: LatLng, to: LatLng, have: Set<String>? = null): List<String> {
         fun t(v: Double) = floor(v / TILE).toInt()
@@ -417,7 +421,7 @@ object TransitRouter {
     /**
      * 공공 자료로 대중교통 경로. (결과 코드, 경로들). 결과 코드: OK · NO_RESULTS · FAR(너무 멂) · EQUAL_POINTS · NO_DATA(자료를 못 받음)
      */
-    suspend fun find(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, nowMs: Long = System.currentTimeMillis()): Pair<String, List<TripPlan>> {
+    suspend fun find(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, nowMs: Long = System.currentTimeMillis(), trains: Boolean = true): Pair<String, List<TripPlan>> {
         val km = meters(fromLat, fromLng, toLat, toLng) / 1000
         if (km > MAX_KM) return "FAR" to emptyList()
         if (km < 0.3) return "EQUAL_POINTS" to emptyList()
@@ -446,11 +450,18 @@ object TransitRouter {
             withContext(Dispatchers.Default) {
                 val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts)
                 lastTrains = tt
-                plan(buildNet(tiles), from, to, kstDaySec(nowMs), tt)
+                val net = buildNet(tiles); val now = kstDaySec(nowMs)
+                val base = plan(net, from, to, now, tt)
+                // 기차 (KTX·ITX·무궁화 …): 멀 때만
+                val rail = if (trains && km >= RailRouter.MIN_KM) RailTrains.load() else null
+                if (rail == null) base else {
+                    val day = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).dayOfWeek.value
+                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, day), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
+                }
             }
         }
         val plans = TransitPlan.dedupe(routes.mapNotNull { r ->
-            TransitPlan.toPlan(r, SOURCE + if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철은 역 시간표" else "")
+            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철은 역 시간표" else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
         })
         return (if (plans.isEmpty()) "NO_RESULTS" else "OK") to plans
     }

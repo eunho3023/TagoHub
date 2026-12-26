@@ -10,7 +10,7 @@ const bare = (id) => { const v = String(id || ""); return v.length >= 5 && v.sta
 const cleanNo = (no) => String(no || "").replace(/\s/g, "").replace(/번$/, "");
 
 /** 경로의 첫 탈것 단계 번호 (없으면 -1) */
-export const firstRide = (r) => r.steps.findIndex((s) => s.type === "BUS" || s.type === "SUBWAY");
+export const firstRide = (r) => r.steps.findIndex((s) => s.type === "BUS" || s.type === "SUBWAY" || s.type === "TRAIN");
 /** 출발해서 첫 탈것 타는 곳까지 걷는 초 */
 export const accessSec = (r) => { const i = firstRide(r); return i < 0 ? 0 : r.steps.slice(0, i).reduce((a, s) => a + (s.time || 0), 0); };
 
@@ -75,6 +75,7 @@ export const STALE_SEC = 120;
 /** 배차가 이보다 뜸하면 시간표를 확인하라고 덧붙임 */
 export const RARE_S = 2400;
 export function waitText(s, now = Date.now()) {
+  if (s.type === "TRAIN" && s.sched != null) return `${hhmm(s.sched)} 출발 → ${hhmm(s.sched + s.time)} 도착 (열차 시간표)`;
   if (s.sched != null) return s.type === "BUS" ? `${hhmm(s.sched)}쯤 도착 (배차시간표)` : `${hhmm(s.sched)} 출발 (시간표)`;
   if (s.live) {
     // 받은 뒤 지난 만큼 줄여 보여 줌. 2분 넘게 지났으면 몇 분 전 자료인지 함께 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 숫자 그대로 멈춰 있었음)
@@ -135,7 +136,7 @@ export const LONG_WAIT_S = 1200;
  * 첫 탈것은 집에서 시간을 맞춰 나갈 수 있어 보지 않음. 앱 TransitLive.longWait 와 같음
  */
 export function longWait(r) {
-  const rides = r.steps.filter((s) => s.type === "BUS" || s.type === "SUBWAY").slice(1);
+  const rides = r.steps.filter((s) => s.type === "BUS" || s.type === "SUBWAY" || s.type === "TRAIN").slice(1);
   const name = (s) => (s.vehicles?.[0] || (s.type === "BUS" ? "버스" : "지하철"));
   const known = rides.filter((s) => (s.sched != null || s.live) && s.wait >= LONG_WAIT_S).sort((a, b) => b.wait - a.wait)[0];
   if (known) return `${name(known)} 갈아탈 때 약 ${Math.round(known.wait / 60)}분 기다려요`;
@@ -147,8 +148,10 @@ export function longWait(r) {
 export function timeNote(r) {
   const live = r.steps.some((s) => s.live && s.live.depart == null), origin = r.steps.some((s) => s.live?.depart != null), sched = r.steps.some((s) => s.type === "SUBWAY" && s.sched != null), bus = r.steps.some((s) => s.type === "BUS" && s.sched != null);
   const guess = r.steps.some((s) => (s.type === "BUS" && !s.live && s.sched == null) || (s.type === "SUBWAY" && s.sched == null));
-  const ro = live && !origin && !bus && !sched ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
-  const done = [live ? "첫 버스는 실시간 도착" : "", origin ? "첫 버스는 기점 출발 시각표" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? "지하철은 역 시간표(평일 기준)" : ""].filter(Boolean).join(", ");
+  const train = r.steps.some((s) => s.type === "TRAIN");
+  const ro = live && !origin && !bus && !sched && !train ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
+  const done = [live ? "첫 버스는 실시간 도착" : "", origin ? "첫 버스는 기점 출발 시각표" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? "지하철은 역 시간표(평일 기준)" : "", train ? "기차는 열차 시간표" : ""].filter(Boolean).join(", ");
   return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
-    (done ? (guess ? `${done}${ro} 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}${ro} 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요");
+    (done ? (guess ? `${done}${ro} 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}${ro} 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요") +
+    (train ? ". 기차는 한국철도공사 시간표의 계획 시각이라 오늘의 지연·매진은 들어 있지 않아요. 표는 코레일에서 따로 확인해 주세요" : "");
 }

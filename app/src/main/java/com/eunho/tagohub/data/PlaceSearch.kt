@@ -37,8 +37,8 @@ object PlaceSearch {
 /** 대중교통 경로: 공공 자료(국가교통DB 전국 GTFS, [TransitRouter])로만 찾음 */
 object TransitSearch {
     /** 경로가 없거나 실패하면 결과 코드([TransitPlan.message])와 함께 빈 목록 */
-    suspend fun find(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double): Pair<String, List<TripPlan>> = try {
-        TransitRouter.find(fromLat, fromLng, toLat, toLng)
+    suspend fun find(fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, nowMs: Long = System.currentTimeMillis(), trains: Boolean = true): Pair<String, List<TripPlan>> = try {
+        TransitRouter.find(fromLat, fromLng, toLat, toLng, nowMs, trains)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
