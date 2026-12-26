@@ -50,6 +50,8 @@ fun AirportInfoSheet(initial: String?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val all = remember { AirportInfo.all(context) }
     var current by remember { mutableStateOf(initial?.let { AirportInfo.match(all, it) } ?: all.firstOrNull()) }
+    // 인천은 한국공항공사 공항이 아니라 목록에 없음 → 따로 ([IcnSections], 2026-12-27)
+    var icn by remember { mutableStateOf(initial?.contains("인천") == true) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         if (all.isEmpty()) {
             Text("공항 정보를 불러오지 못했어요.", Modifier.padding(24.dp))
@@ -57,7 +59,14 @@ fun AirportInfoSheet(initial: String?, onDismiss: () -> Unit) {
         }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                all.forEach { a -> FilterChip(selected = current?.short == a.short, onClick = { current = a }, label = { Text(a.short) }) }
+                FilterChip(selected = icn, onClick = { icn = true }, label = { Text("인천") })
+                all.forEach { a -> FilterChip(selected = !icn && current?.short == a.short, onClick = { current = a; icn = false }, label = { Text(a.short) }) }
+            }
+            if (icn) {
+                Spacer(Modifier.height(10.dp))
+                Text("인천국제공항  ICN", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                IcnSections()
+                return@Column
             }
             val a = current ?: return@Column
             Spacer(Modifier.height(10.dp))
@@ -148,7 +157,7 @@ fun AirportInfoSheet(initial: String?, onDismiss: () -> Unit) {
     }
 }
 
-private fun levelColor(level: Int?): Color = when (level) {
+internal fun levelColor(level: Int?): Color = when (level) {
     1 -> Color(0xFF027A48)
     2 -> Color(0xFFB54708)
     3 -> Color(0xFFD92D20)
@@ -210,7 +219,7 @@ private fun LiveSection(info: AirportLiveInfo?, onRefresh: () -> Unit) {
 }
 
 @Composable
-private fun LiveLine(label: String, value: String, color: Color) {
+internal fun LiveLine(label: String, value: String, color: Color) {
     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.Top) {
         Text(label, Modifier.padding(end = 12.dp), fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(value, Modifier.weight(1f), fontSize = 14.sp, color = color, fontWeight = if (color != Color.Unspecified) FontWeight.Bold else null)
@@ -218,7 +227,7 @@ private fun LiveLine(label: String, value: String, color: Color) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
+internal fun Section(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         Text(title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(bottom = 4.dp))

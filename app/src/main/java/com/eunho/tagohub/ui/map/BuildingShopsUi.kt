@@ -130,12 +130,15 @@ fun PlaceStations(vm: MapViewModel, p: MapViewModel.PickedPlace) {
 @Composable
 fun PlaceNearAmenity(lat: Double, lng: Double) {
     val near by produceState<List<com.eunho.tagohub.data.Amenity.Near>>(emptyList(), lat, lng) { value = runCatching { com.eunho.tagohub.data.Amenity.cardNear(lat, lng) }.getOrDefault(emptyList()) }
+    // 이동지원센터면 장애인콜택시 대기 건수도 (좌표는 안 보내고 전국 것을 받아 여기서 고름, 2026-12-27)
+    val taxis by produceState<List<com.eunho.tagohub.data.LiveInfo.Taxi>>(emptyList(), near) { if (near.any { it.layer == "amenity_mobility" }) value = com.eunho.tagohub.data.LiveInfo.taxis() }
     if (near.isEmpty()) return
     Column(Modifier.padding(top = 4.dp, end = 10.dp)) {
         for (x in near) {
+            val wait = if (x.layer == "amenity_mobility") com.eunho.tagohub.data.LiveInfo.taxiOf(taxis, lat, lng, x.desc)?.text else null
             val kind = com.eunho.tagohub.data.Amenity.CARD_NAMES[x.layer] ?: ""
             Text(
-                listOfNotNull(kind, x.name + if (x.m >= 15) " ${x.m}m" else "", x.desc.ifBlank { null }).joinToString(" · "),
+                listOfNotNull(kind, x.name + if (x.m >= 15) " ${x.m}m" else "", x.desc.ifBlank { null }, wait).joinToString(" · "),
                 // 졸음쉼터는 주소만 있는 자리라 크게 (2026-12-24 사용자 "졸음쉼터인데 주소만 나와")
                 style = if (x.layer == "amenity_drowsy") MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelSmall,
                 color = if (x.layer == "amenity_drowsy") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,

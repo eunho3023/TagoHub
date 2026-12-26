@@ -277,6 +277,13 @@ export const QUOTA_LABELS = {
   "6290000/gj_bis": "광주 버스",
   "4641000/nosun": "전주 버스 노선",
   "B551982/pbdo_v2": "전국 공영자전거",
+  "B551982/tsdo_v3": "장애인콜택시 현황",
+  "B553766/ntce": "서울 지하철 알림",
+  "B554035/tmr": "여객선 내일 예보",
+  "B551177/statusOfDepartureCongestion": "인천공항 1터미널 출국장",
+  "B551177/statusOfDepartureCongestionT2": "인천공항 2터미널 출국장",
+  "B551177/StatusOfParking": "인천공항 주차",
+  "B551177/BusInformation": "인천공항 버스",
 };
 
 /** 주소·경로 → "기관번호/서비스" (apis.data.go.kr 만, 아니면 null) */

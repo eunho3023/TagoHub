@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -458,6 +459,22 @@ private fun FacilitiesTab(d: StationDetail) {
 
 // ───────────────────────── 실시간 도착 ─────────────────────────
 
+/** 지하철 알림 상자 (끝난 알림은 회색 테두리) */
+@Composable
+private fun MetroAlert(n: com.eunho.tagohub.data.LiveInfo.Notice) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.material3.OutlinedCard(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (n.done) cs.outlineVariant else cs.error),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(n.title, style = MaterialTheme.typography.titleSmall)
+            Text(n.text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            Text("${n.clock} 서울교통공사 알림", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        }
+    }
+}
+
 @Composable
 private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick: ((SubwayArrival) -> Unit)?) {
     val state by d.arrivals.collectAsStateWithLifecycle()
@@ -470,7 +487,14 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
     val availableLines = (lines as? Load.Ok)?.value.orEmpty()
     val color = subwayLineColor(selectedLine?.routeName ?: d.group.displayLines.first())
 
+    // 서울교통공사가 낸 이 역 노선의 지금 알림 (무정차·지연, 2026-12-27)
+    val alerts by androidx.compose.runtime.produceState<List<com.eunho.tagohub.data.LiveInfo.Notice>>(emptyList(), d.group) {
+        value = emptyList()   // 앞 역의 알림이 남지 않게
+        if (d.realtime) value = com.eunho.tagohub.data.LiveInfo.noticesOf(com.eunho.tagohub.data.LiveInfo.notices(), d.group.displayLines)
+    }
     Column(Modifier.fillMaxSize()) {
+        // 여럿이면 이 안에서 밀어 봄 (도착 목록 자리를 다 차지하지 않게)
+        if (alerts.isNotEmpty()) Column(Modifier.heightIn(max = 130.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) { alerts.forEach { MetroAlert(it) } }
         if (!d.realtime) {
             Text(
                 "실시간 도착 대신 오늘 운행 시간표를 표시해요.",

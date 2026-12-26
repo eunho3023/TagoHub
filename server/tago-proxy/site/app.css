@@ -848,6 +848,11 @@ a.mini { display: inline-flex; align-items: center; }
 .basis small { flex: 1 1 200px; line-height: 1.5; }
 .lift { font-size: calc(13px * var(--fs)); color: var(--muted); }
 .lift summary { padding: 8px 0; min-height: 40px; box-sizing: border-box; cursor: pointer; color: var(--primary); }
+.lift p { margin: 0 0 6px; line-height: 1.6; }
+.metroalert { margin: 8px 16px; padding: 10px 12px; border: 1px solid var(--soon); border-radius: 12px; }
+.metroalert b, .metroalert small { display: block; line-height: 1.45; }
+.metroalert small { color: var(--muted); }
+.metroalert.done { border-color: var(--line, #ccc); opacity: .8; }
 .lift ol { margin: 0; padding: 0 0 4px 20px; line-height: 1.6; }
 .basisrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .besttags { display: flex; flex-wrap: wrap; gap: 4px 10px; }
