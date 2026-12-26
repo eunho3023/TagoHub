@@ -476,9 +476,9 @@ class MarkerBitmaps(private val density: Float) {
 
     /**
      * 마커를 눌렀을 때 마커 위에 뜨는 말풍선: 흰 둥근 상자 + 제목 + ">" (누르면 자세히).
-     * 아래 끝이 마커 중심이 되도록 [liftDp] 만큼 투명 여백을 두고 anchor (0.5, 1) 로 놓는다.
+     * 아래 끝이 마커 중심이 되도록 [liftDp] 만큼 투명 여백을 두고 anchor (0.5, 1) 로 놓는다. [arrow] 가 false 면 이름만 (누를 것이 없을 때)
      */
-    fun callout(title: String, liftDp: Float = 16f): Bitmap {
+    fun callout(title: String, liftDp: Float = 16f, arrow: Boolean = true): Bitmap {
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = ink
             textSize = px(14f)
@@ -486,7 +486,7 @@ class MarkerBitmaps(private val density: Float) {
         val shown = android.text.TextUtils.ellipsize(title, android.text.TextPaint(text), px(220f), android.text.TextUtils.TruncateAt.END).toString()
         val tw = text.measureText(shown)
         val padH = px(14f)
-        val chevron = px(16f)
+        val chevron = if (arrow) px(16f) else 0f
         val boxW = tw + padH * 2 + chevron
         val boxH = px(36f)
         val pointer = px(6f)
@@ -512,6 +512,7 @@ class MarkerBitmaps(private val density: Float) {
         }
         c.drawPath(tri, fill)
         c.drawText(shown, left + padH, rect.centerY() - (text.ascent() + text.descent()) / 2, text)
+        if (!arrow) return b
         stroke.color = Color.rgb(120, 124, 130)
         stroke.strokeWidth = px(1.8f)
         stroke.strokeCap = Paint.Cap.ROUND

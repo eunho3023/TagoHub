@@ -16,21 +16,16 @@ import android.view.animation.DecelerateInterpolator
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
-import com.eunho.tagohub.BuildConfig
 import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.PathMath
 import com.eunho.tagohub.data.Shapes
-import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
 import org.osmdroid.tileprovider.MapTileProviderBasic
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.FolderOverlay
@@ -61,7 +56,7 @@ class VWorldCanvas(
     private val main = Handler(Looper.getMainLooper())
     private val icons = MarkerBitmaps(density)
     // 브이월드 키: init 에서 처음 지도 그림을 고를 때 바로 쓰므로 init 보다 위에 (아래에 두면 그때 아직 null 이라 앱이 켜지자마자 튕김)
-    private val vworldKey = BuildConfig.VWORLD_KEY.replace(Regex("[^A-Za-z0-9-]"), "")
+    private val vworldKey = VWorldTiles.key
     private val mapView: MapView
 
     override val view get() = mapView
@@ -214,15 +209,7 @@ class VWorldCanvas(
     private val reportLater = Runnable { onMoveEnd() }
 
     init {
-        // 지도 그림 받기: 앱 이름을 알리고(OpenStreetMap 규칙), 브이월드는 등록한 서비스 주소(타볼까 웹)로 키를 확인하므로 그 주소를 Referer 로
-        Configuration.getInstance().apply {
-            load(ctx, ctx.getSharedPreferences("osmdroid", Context.MODE_PRIVATE))
-            userAgentValue = ctx.packageName
-            additionalHttpRequestProperties["Referer"] = REFERER
-            // 그림 저장은 앱 안 폴더에 (저장소 권한 없이)
-            osmdroidBasePath = java.io.File(ctx.filesDir, "osmdroid")
-            osmdroidTileCache = java.io.File(ctx.cacheDir, "osmdroid-tiles")
-        }
+        VWorldTiles.configure(ctx)
         mapView = MapView(ctx).apply {
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
@@ -280,16 +267,7 @@ class VWorldCanvas(
     // ───────────────────────── 지도 그림 ─────────────────────────
 
 
-    private fun vworld(layer: String, ext: String) = object : OnlineTileSourceBase("vworld-$layer", MIN_ZOOM.toInt(), 19, 256, ".$ext", arrayOf("https://api.vworld.kr/req/wmts/1.0.0/"), "© 브이월드(국토교통부)") {
-        override fun getTileURLString(index: Long): String =
-            "${baseUrl}$vworldKey/$layer/${MapTileIndex.getZoom(index)}/${MapTileIndex.getY(index)}/${MapTileIndex.getX(index)}.$ext"
-    }
-
-    private fun baseSource() = when {
-        vworldKey.isBlank() -> TileSourceFactory.MAPNIK
-        base == BaseMap.Satellite -> vworld("Satellite", "jpeg")
-        else -> vworld("Base", "png")
-    }
+    private fun baseSource() = if (vworldKey.isNotBlank() && base == BaseMap.Satellite) VWorldTiles.layer("Satellite", "jpeg") else VWorldTiles.base()
 
     override fun setBase(type: BaseMap) {
         if (base == type) return
@@ -303,7 +281,7 @@ class VWorldCanvas(
         hybrid?.let { mapView.overlays.remove(it); it.onDetach(mapView) }
         hybrid = null
         if (base == BaseMap.Satellite && vworldKey.isNotBlank()) {
-            val provider = MapTileProviderBasic(mapView.context, vworld("Hybrid", "png"))
+            val provider = MapTileProviderBasic(mapView.context, VWorldTiles.layer("Hybrid", "png"))
             hybrid = TilesOverlay(provider, mapView.context).apply {
                 loadingBackgroundColor = Color.TRANSPARENT
                 loadingLineColor = Color.TRANSPARENT
@@ -1008,8 +986,8 @@ class VWorldCanvas(
         private val NEW_ROAD_IC = 0xFFB87514.toInt()
         private val NEW_ROAD_JC = 0xFFC8502D.toInt()
         private const val GLIDE_MS = 1_200L
-        private const val MIN_ZOOM = 6.0
-        private const val MAX_ZOOM = 19.0
+        private const val MIN_ZOOM = VWorldTiles.MIN_ZOOM
+        private const val MAX_ZOOM = VWorldTiles.MAX_ZOOM
         private const val TRAIN_MAX_SCALE_M = 499.0
         private const val ROUTE_LINE_WIDTH_DP = 8f
         /** 정류장 점이 보이는 배율 (웹 지도와 같게 15) */
@@ -1018,8 +996,6 @@ class VWorldCanvas(
         private const val STATION_NAME_ZOOM = 15.0
         private const val ROUTE_PIN_ZOOM = 12.0
         private const val ROUTE_NAME_ZOOM = 16.0
-        /** 브이월드 키를 등록한 서비스 주소 (웹 타볼까) */
-        private const val REFERER = "https://tabolkka.pages.dev/"
         private val STOP_COLOR = 0xFF2563EB.toInt()
         private val STOP_SELECTED = 0xFFD7262E.toInt()
         private val TRANSFER_RING = 0xFF333F4F.toInt()

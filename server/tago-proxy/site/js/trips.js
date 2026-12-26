@@ -413,7 +413,7 @@ function terminals() {
   if (!termP) termP = cachedText("data/files/coach_terminals.tsv").then((t) => {
     const seen = new Set();
     return groupTerminals(t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 3 && f[0].startsWith("NA")).map((f) => ({ id: f[0], name: f[1].trim(), region: fullSido(f[2]), lat: parseFloat(f[3]), lng: parseFloat(f[4]) })).filter((x) => !seen.has(x.id) && seen.add(x.id)));
-  });
+  }).catch((e) => { termP = null; throw e; });
   return termP;
 }
 const express = (t) => t.id.startsWith("NAEK");
@@ -441,7 +441,7 @@ async function coachPair(path, depId, arrId, day) {
   return rows.map((r) => {
     const d = planMinute(r.depplandtime); if (d == null) return null;
     let a = planMinute(r.arrplandtime); if (a != null && a < d) a += 1440;
-    return { depMin: d, arrMin: a, grade: (r.gradenm || "").trim() || "일반", fare: parseInt(r.charge, 10) > 0 ? parseInt(r.charge, 10) : null };
+    return { pair: [depId, arrId], depMin: d, arrMin: a, grade: (r.gradenm || "").trim() || "일반", fare: parseInt(r.charge, 10) > 0 ? parseInt(r.charge, 10) : null };
   }).filter((x) => x && !seen.has(x.depMin + "|" + x.grade) && seen.add(x.depMin + "|" + x.grade)).sort((a, b) => a.depMin - b.depMin);
 }
 // 국토교통부가 0편이면(시외는 당일만·고속은 3일만 주고 빠진 터미널도 있음) 국가교통DB 평일 시간표 (coachweekday.js)
@@ -466,11 +466,20 @@ async function coachAll(dep, arr, day) {
   return wk;
 }
 
+/** 지도(coachmap.js)에 쓸 것: 터미널 코드로 두 터미널과 오늘 시간표. 모르는 터미널이거나 자리를 모르면 null (터미널 표를 못 받으면 오류) */
+export async function coachToday(depId, arrId) {
+  const l = await terminals(), of = (id) => l.find((x) => x.ids.includes(id)), dep = of(depId), arr = of(arrId);
+  if (!dep || !arr || ![dep.lat, dep.lng, arr.lat, arr.lng].every(Number.isFinite)) return null;
+  let trips = [], failed = false;
+  try { trips = await coachAll(dep, arr, ymd()); } catch (e) { failed = true; }
+  return { dep, arr, express: express(dep) && express(arr), trips, failed, pairs: codePairs(dep.ids, arr.ids) };
+}
+
 const coach = blank();
 export function coachScreen(root, chipsHtml) {
   const MAX = 30;
   let alive = true, trips = null, failed = false, list = [], extra = [], seq = 0, wkDb = null, showAll = false, reachMemo = null;
-  terminals().then((l) => { list = l; if (coach.editing) draw(); }).catch(() => {});
+  terminals().then((l) => { list = l; if (coach.editing || (coach.searched && trips)) draw(); }).catch(() => {});
   // 이어지는 곳만 보이기에 쓰는 평일 기준표 (못 받으면 거르지 않음)
   weekdayDb().then((d) => { wkDb = d; if (alive && coach.editing) draw(); }).catch(() => {});
   /** 지금 고르는 쪽에 보일 터미널 코드들 (반대쪽을 골랐고 그 터미널이 표에 있을 때만, 아니면 null) */
@@ -525,9 +534,13 @@ export function coachScreen(root, chipsHtml) {
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (!trips.length) return done(note(`${coach.dep.name} → ${coach.arr.name} 그날 버스가 없어요`));
     const wk = trips[0].weekday;
+    // 오늘 것만: 지금 어디쯤인지 (coachmap.js). 자리를 아는 터미널끼리만
+    const at = (x) => list.find((t) => idsOf(x, list).some((i) => t.ids.includes(i)) && Number.isFinite(t.lat));
+    const mapBtn = !coach.day && at(coach.dep) && at(coach.arr)
+      ? `<button class="link pad" ${act(() => go("coachmap", at(coach.dep).id + "~" + at(coach.arr).id))}>${express(coach.dep) ? "지금 버스 위치를 지도에서 보기" : "지금 어디쯤인지 지도에서 보기 (시간표 기준)"} ›</button>` : "";
     const r = tripList(root, trips, nowMin(coach), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + (x.weekday ? "약 " : "") + clock(x.arrMin) : ""}</b>${x.arrMin != null ? `<small>${x.weekday ? "약 " : ""}${duration(x.arrMin - x.depMin)}${x.route ? " · " + esc(x.route) : ""}</small>` : ""}</span>
       <span class="right"><b class="sm">${esc(x.grade)}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done((wk ? note(`국토교통부 시간표에 이 날 편이 없어 ${WEEKDAY_SOURCE} 기준 시간표를 보여 드려요. 실제와 다를 수 있으니 터미널에 확인하세요.`) : "") + r.html);
+    done((wk ? note(`국토교통부 시간표에 이 날 편이 없어 ${WEEKDAY_SOURCE} 기준 시간표를 보여 드려요. 실제와 다를 수 있으니 터미널에 확인하세요.`) : "") + mapBtn + r.html);
     r.after();
   }
   coach.searched && coach.dep && coach.arr ? load() : draw();
