@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reason, checkOne, healthCron, healthDue, handleHealth, CHECKS, HEALTH_EVERY_MS, quotaService, noteQuota, clearQuota, extraChecks, kstMidnight, _resetQuotaMemo, routeChangesCheck } from "../src/health.js";
+import { reason, checkOne, healthCron, healthDue, handleHealth, CHECKS, HEALTH_EVERY_MS, quotaService, noteQuota, clearQuota, extraChecks, kstMidnight, _resetQuotaMemo, routeChangesCheck, settleDoubts } from "../src/health.js";
 
 test("고장 이유: 키 문제·한도 초과·제공처 오류를 사람이 읽을 말로", () => {
   assert.equal(reason(401, "Unauthorized"), "인증 실패 (키 확인 필요: HTTP 401)");
@@ -231,6 +231,37 @@ test("새벽에 오는 지하철이 없다는 답(INFO-200)은 고장이 아님"
   const say = (code) => checkOne(c, { SEOUL_SUBWAY_KEY: "k" }, async () => new Response(`{"status":500,"code":"${code}","message":"x"}`));
   assert.equal((await say("INFO-200")).ok, true);
   assert.equal((await say("INFO-100")).ok, false);
+});
+
+test("정체 구간이 몇 건뿐이어도 고속도로 소통이 같이 멈췄으면 고장으로 (2026-12-26)", async () => {
+  const now = Date.UTC(2026, 11, 26, 12, 32);   // 한국 21:32
+  const body = (n, h) => JSON.stringify({ code: "SUCCESS", list: Array(n).fill({ vdsId: "0010VDE00100", stdDate: "20261226", stdHour: h, speed: "30" }) });
+  const both = async (flow, jam) => {
+    const names = ["ex_flow", "ex_jam"], say = { ex_flow: flow, ex_jam: jam };
+    const got = await Promise.all(names.map(async (n) => { const c = CHECKS.find((x) => x.name === n); return [c, await checkOne(c, { EX_API_KEY: "exkey" }, async () => say[n], () => now)]; }));
+    return Object.fromEntries(settleDoubts(got).map(([c, r]) => [c.name, r]));
+  };
+  const R = (b, s = 202) => new Response(b, { status: s });
+  const stuck = await both(R(body(5, "1941")), R(body(2, "1942")));   // 실제로 이렇게 왔음
+  assert.equal(stuck.ex_flow.ok, false);
+  assert.equal(stuck.ex_jam.ok, false);
+  assert.equal(stuck.ex_jam.msg, "옛 자료를 계속 줌 (110분 전 것에서 멈춤)");
+  assert.equal((await both(R(body(5, "1941")), R(body(0, "")))).ex_jam.ok, false);   // 멈춘 날 빈 답도 믿지 않음
+  assert.equal((await both(R(body(50, "2115")), R(body(1, "0800")))).ex_jam.ok, true);   // 소통은 새것: 멈춘 검지기 하나만 남은 것
+  assert.equal((await both(R(body(50, "2115")), R(body(0, "")))).ex_jam.ok, true);       // 막히는 곳이 없음
+  assert.equal((await both(R(body(5, "1941")), R(body(2, "2120")))).ex_jam.ok, true);    // 정체는 새것
+  assert.equal((await both(R("", 502), R(body(2, "1942")))).ex_jam.ok, true);            // 소통을 못 받아 견줄 수 없음
+});
+
+test("예약 점검이 정체 구간 고장까지 기록함", async () => {
+  const wrote = {};
+  const stmt = (sql) => ({ sql, bind: (...a) => ({ a }), run: async () => ({}), all: async () => ({ results: [] }) });
+  const env = { EX_API_KEY: "exkey", DB: { prepare: stmt, batch: async (l) => { for (const { a } of l) wrote[a[0]] = a; } } };
+  const t = new Date(Date.now() + 9 * 3600000 - 2 * 3600000 - 60000).toISOString().replace(/\D/g, "");
+  const r = await healthCron(env, async () => new Response(JSON.stringify({ code: "SUCCESS", list: [{ vdsId: "1", stdDate: t.slice(0, 8), stdHour: t.slice(8, 12), speed: "30" }] }), { status: 202 }), 0);
+  assert.deepEqual(r.failed.filter((n) => n.startsWith("ex_")).sort(), ["ex_flow", "ex_jam"]);
+  assert.equal(wrote.ex_jam[1], 0);
+  assert.match(wrote.ex_jam[2], /^옛 자료를 계속 줌 \(2시간/);
 });
 
 test("우리나라 밖 위치 알아보기 (지도가 바다에 멈추지 않게)", async () => {
