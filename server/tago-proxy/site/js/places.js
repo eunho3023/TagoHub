@@ -16,6 +16,7 @@ import { toKorean, similar, weak, TIP } from "./suggest.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
 import { currentLocation } from "./alight.js";
+import { autoFrom, MY_PLACE } from "./autofrom.js";
 import { roadsideAt } from "./roadlayers.js";
 import { addressOnly } from "./amenity.js";
 
@@ -30,11 +31,11 @@ const now = (name) => (...a) => (R ? R[name](...a) : "");
 const addWalks = now("addWalks"), kindText = now("kindText"), liveNote = now("liveNote"), rideLine = now("rideLine"), walkHint = now("walkHint"),
   waitText = now("waitText"), timeNote = now("timeNote"), longWait = now("longWait"), kstDaySec = now("kstDaySec");
 
-export const MY_PLACE = "내 위치";
+export { MY_PLACE };
 /** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */
 const slowLines = (o) => (o.live?.m && Date.now() - o.at < FLOW_OLD_MS ? o.roads : []).filter((x) => (x.state === 1 || x.state === 3) && x.pts.length > 1).map((x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.state === 1 ? 3 : 2], width: 5 }));
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
-export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, mode: "transit", other: {}, carOpt: "recommend", sort: "best" };
+export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, locating: null, mode: "transit", other: {}, carOpt: "recommend", sort: "best" };
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
 const CAR_OPTS = [["recommend", "추천"], ["notoll", "무료도로"], ["nomotorway", "고속도로 제외"], ["shortest", "최단거리"]];
 /** 경유지 최대 (앱과 같음) */
@@ -196,21 +197,18 @@ export function pickPlace(kind, pl) {
   dir.q = ""; changed();
   dir.editing = !dir.from ? "from" : !dir.to ? "to" : null;
   const redraw = () => { if (location.hash.startsWith("#/navi")) window.dispatchEvent(new Event("hashchange")); else go("navi"); };
+  if (kind === "to") fillFrom(redraw);
   redraw();
-  if (!dir.from && kind === "to") {
-    currentLocation().then((here) => {
-      if (here && !dir.from) { dir.from = { name: MY_PLACE, lat: here[0], lng: here[1], address: null }; dir.editing = null; changed(); redraw(); }
-    });
-  }
 }
+
+/** 도착만 정했으면 출발을 내 위치로 (autofrom.js) */
+const fillFrom = (redraw) => { autoFrom(dir, currentLocation, () => { changed(); redraw(); }); };
 
 /** 홈·집/회사에서: 도착은 고른 곳, 출발은 내 위치 (못 받으면 출발을 고르게) */
 export function startDirections(to) {
   Object.assign(dir, { to, from: null, vias: [], editing: "from", q: "", routes: null, picked: null, other: {} });
+  fillFrom(() => window.dispatchEvent(new Event("hashchange")));
   go("navi");
-  currentLocation().then((here) => {
-    if (here && !dir.from) { dir.from = { name: MY_PLACE, lat: here[0], lng: here[1], address: null }; dir.editing = null; changed(); window.dispatchEvent(new Event("hashchange")); }
-  });
 }
 
 /** 지금 보이는 길찾기 화면 다시 그리기: 시간을 받는 사이 화면이 새로 만들어져도 받은 시간이 보이게 (예전엔 "…"에 멈춤, 2026-12-25) */
@@ -222,12 +220,14 @@ export function directionsScreen(root, p, ctx) {
   let swapSpin = false, lastMode = -1, enteredList = null, enteredDetail = null, movedMap = null;
   // 지도에서 고르기: 지도를 누른 자리 [위도, 경도]와 그 이름·주소
   let picking = false, pickAt = null, pickName = null, pickSeq = 0;
-  const box = (k, title, place) => `<button class="pbox ${dir.editing === k ? "on" : ""}" ${act(() => { dir.editing = k; dir.q = ""; draw(); })}><small>${title}</small><b>${esc(place?.name || "장소 찾기")}</b></button>`;
+  const box = (k, title, place) => `<button class="pbox ${dir.editing === k ? "on" : ""}" ${act(() => { dir.editing = k; dir.q = ""; draw(); })}><small>${title}</small><b>${esc(place?.name || (k === "from" && dir.locating === "wait" && !dir.editing ? "내 위치 확인 중…" : "장소 찾기"))}</b></button>`;
   const use = (pl) => {
     if (dir.editing === "via") { if (dir.vias.length < MAX_VIAS) dir.vias.push(pl); }
     else if (dir.editing === "from") dir.from = pl; else dir.to = pl;
     dir.editing = dir.editing === "from" && !dir.to ? "to" : null;
     dir.q = ""; changed();
+    // 도착을 골랐는데 출발이 없으면 내 위치로. 받는 사이 다른 화면에 다녀왔어도 지금 화면을 다시 그림
+    if (dir.to && !dir.from) fillFrom(() => drawNow?.());
     draw();
   };
   const sig = () => JSON.stringify([dir.from, ...dir.vias, dir.to].map((x) => x && [x.lat, x.lng]));
@@ -303,6 +303,7 @@ export function directionsScreen(root, p, ctx) {
     if (swapSpin) { swapSpin = false; requestAnimationFrame(() => root.querySelector(".pboxes .swap")?.classList.add("spin")); }
     if (dir.editing && picking) { drawPick(html); return; }
     if (dir.editing) {
+      if (dir.editing === "from" && dir.locating === "fail") html += note("내 위치를 받지 못했어요. 출발지를 골라 주세요");
       html += `<div class="searchbox"><input id="pq" type="search" placeholder="${dir.editing === "from" ? "출발" : dir.editing === "via" ? "경유지" : "도착"} 장소·주소·역 이름" value="${esc(dir.q)}" autocomplete="off"></div>` +
         `<button class="link pad" ${act(() => { picking = true; pickAt = null; pickName = null; draw(); })}>지도에서 고르기</button><div id="pl"></div>`;
       root.innerHTML = html;
@@ -311,7 +312,7 @@ export function directionsScreen(root, p, ctx) {
       places();
       return;
     }
-    if (!dir.from || !dir.to) { root.innerHTML = html + note("출발·도착 장소를 골라 주세요"); return; }
+    if (!dir.from || !dir.to) { root.innerHTML = html + note(dir.locating === "wait" ? "내 위치를 출발지로 정하는 중이에요" : "출발·도착 장소를 골라 주세요"); return; }
     // 수단 고르기: 받은 수단은 걸리는 시간도 (앱처럼)
     // 수단 탭: 아이콘·이름 아래 걸리는 시간, 고른 탭 밑줄이 옆으로 미끄러져 옮겨 감 (지난 자리 --x0 → 지금 --x)
     const mi = MODES.findIndex(([k]) => k === dir.mode);

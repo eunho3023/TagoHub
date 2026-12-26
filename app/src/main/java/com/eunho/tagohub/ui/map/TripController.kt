@@ -134,6 +134,8 @@ class TripController(
     private val canvas: () -> MapCanvas?,
     /** 내 위치 (없으면 null) */
     private val me: () -> LatLng?,
+    /** 내 위치를 아직 모를 때 휴대폰에서 한 번 받음 (권한이 없거나 못 받으면 null) */
+    private val locate: suspend () -> LatLng?,
     /** 지금 지도 중심 */
     private val center: () -> LatLng?,
     private val busy: MutableStateFlow<Int>,
@@ -351,13 +353,16 @@ class TripController(
         canvas()?.setTrip(segments, vias.map { TripMark(it.lat, it.lng, "경", MARK_TRANSFER) } + TripMark(dest.lat, dest.lng, "도", MARK_END))
     }
 
+    /** 출발 자리: 고른 출발지, 비었으면 내 위치(모르면 한 번 받음), 그래도 없으면 지도 중심 (2026-12-26 사용자 "자동으로 내 위치로") */
+    private suspend fun startPoint(): LatLng? = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: locate() ?: center()
+
     private fun drive() {
         val d = dest.value ?: return
-        val o = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: center()
         rideJob?.cancel()
         note.value = "자동차 길찾기"
         rideJob = scope.launch {
             ridePlan.value = Load.Loading
+            val o = startPoint()
             if (o == null) {
                 ridePlan.value = Load.Fail("출발 위치를 확인할 수 없어요. 출발지를 선택해주세요.")
                 return@launch
@@ -397,11 +402,11 @@ class TripController(
     /** 자전거(bicycle)·도보 경로: 공공 도로중심선 */
     private fun ride(bicycle: Boolean) {
         val d = dest.value ?: return
-        val o = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: center()
         rideJob?.cancel()
         note.value = if (bicycle) "자전거 경로" else "도보 경로"
         rideJob = scope.launch {
             ridePlan.value = Load.Loading
+            val o = startPoint()
             if (o == null) {
                 ridePlan.value = Load.Fail("출발 위치를 확인할 수 없어요. 출발지를 선택해주세요.")
                 return@launch
@@ -557,7 +562,7 @@ class TripController(
         canvas()?.setTrip(emptyList(), emptyList())
         planJob = scope.launch {
             plans.value = Load.Loading
-            val o = origin.value ?: me()?.let { PlanPoint("내 위치", null, it.lat, it.lng) }
+            val o = origin.value ?: (me() ?: locate())?.let { PlanPoint("내 위치", null, it.lat, it.lng) }
                 ?: center()?.let { PlanPoint("지도 중심", null, it.lat, it.lng) }
             if (o == null) {
                 plans.value = Load.Fail("출발지를 정해주세요.")
