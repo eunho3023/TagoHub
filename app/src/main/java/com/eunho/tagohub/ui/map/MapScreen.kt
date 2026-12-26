@@ -3579,6 +3579,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                     if (leg.stops > 0) "${leg.stops}${if (leg.station) "개 역" else "정류장"} 이동" else if (leg.meters > 0) "약 ${"%.1f".format(leg.meters / 1000)}km 이동" else "이동",
                     "${leg.alightName}${if (leg.station) "역" else ""} 하차")
             }
+            if (leg.subway) item { SubwayChange(leg, p.legs.getOrNull(i + 1), color) }
             item {
                 // 내릴 곳 좌표: 구간이 직접 주거나, 없으면 정류장 DB 에서
                 val alight = remember(leg) {
@@ -3627,6 +3628,27 @@ private fun StepRow(icon: androidx.compose.ui.graphics.vector.ImageVector, color
                 color = if (highlight) color else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal,
             )
+        }
+    }
+}
+
+/** 지하철 → 지하철 갈아타기 안내: 빨리 갈아타는 칸·문, 엘리베이터 길(눌러서 펼침). 자료가 없으면 아무것도 안 그림 */
+@Composable
+private fun SubwayChange(leg: com.eunho.tagohub.data.TripLeg, next: com.eunho.tagohub.data.TripLeg?, color: Color) {
+    val g by produceState<com.eunho.tagohub.data.SubwayTransfer.Guide?>(null, leg, next) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.eunho.tagohub.data.SubwayTransfer.of(leg, next) }
+    }
+    val guide = g ?: return
+    val to = next?.routeNo.orEmpty()
+    Column(Modifier.padding(start = 58.dp, end = 16.dp, bottom = 6.dp)) {
+        if (guide.doors.isNotEmpty()) Text("${com.eunho.tagohub.data.SubwayTransfer.doorText(guide.doors)}에서 내리면 $to 갈아타기가 빨라요",
+            style = MaterialTheme.typography.bodySmall.merge(Tnum), color = color, fontWeight = FontWeight.Bold)
+        if (guide.lift.isNotEmpty()) {
+            var open by remember(leg) { mutableStateOf(false) }
+            TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) { Text("엘리베이터로 $to 갈아타기 ${if (open) "접기" else "보기"}") }
+            if (open) guide.lift.forEachIndexed { n, t ->
+                Text("${n + 1}. $t", Modifier.padding(vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
