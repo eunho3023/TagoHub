@@ -209,7 +209,7 @@ export function trafficLayer(onChange) {
   const anyOn = () => !!chip || list.some(([k]) => L(k));
   let on = anyOn();
   let alive = true, visible = [], acc = [], accAt = 0, bikes = [], bikeAt = 0, bikeGot = 0, parks = [], parkSeq = 0;
-  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], liveSigs = [], bursts = [], burstAt = 0, jamList = [], jamAt = 0, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
+  let cctvs = [], rests = [], gases = [], gasSeq = 0, events = [], eventAt = 0, risks = [], riskAt = 0, sigs = [], liveSigs = [], bursts = [], burstAt = 0, jamList = [], jamAt = 0, jamLate = false, dams = [], damAt = 0, rivers = [], riverAt = 0, ferries = [], ferryAt = 0, warns = null, warnAt = 0;
   // 고속도로 소통: 지금 등급(2분마다)과 그린 선 (화면을 0.5도 칸으로 넓힌 범위·등급 시각·비킴이 같으면 지난번 선 그대로)
   let exNow = null, exStatic = null, exAt = 0, exGot = 0, exFail = false, exKey = "", exFlow = null;
   // 국도·지방도 소통: 칸마다 모양(한 번)·속도(2분마다), 그린 선은 칸·시각·비킴이 같으면 그대로
@@ -261,9 +261,9 @@ export function trafficLayer(onChange) {
       el.classList.toggle("late", !!(g && g.failed));
     }
   };
-  /** 레이어 [k] 를 받았는지(ok). 새로 못 받은 채 오래됐으면 clear 로 지움 */
-  const mark = (k, ok, clear = null) => {
-    got[k] = ok ? { at: Date.now() } : { at: got[k] && got[k].at, failed: true };
+  /** 레이어 [k] 를 받았는지(ok). 새로 못 받은 채 오래됐으면 clear 로 지움. late: 받았지만 기관 자료가 모두 옛것 */
+  const mark = (k, ok, clear = null, late = false) => {
+    got[k] = ok ? { at: Date.now() } : { at: got[k] && got[k].at, failed: true, late };
     if (!ok && clear && Date.now() - (got[k].at || 0) > DROP_MS) { clear(); if (alive) onChange(); }
     drawGot();
   };
@@ -409,7 +409,7 @@ export function trafficLayer(onChange) {
     }
     if (L("jam") && MapView.zoom() >= EXROAD_ZOOM && now - jamAt > 120000) {
       jamAt = now;
-      jams().then((v) => { jamList = v.filter((x) => x.lat != null); mark("jam", true); }).catch(() => { jamList = []; jamAt = now - 60000; mark("jam", false); }).finally(() => { if (alive) onChange(); });
+      jams().then((v) => { jamList = v.filter((x) => x.lat != null); jamLate = false; mark("jam", true); }).catch((e) => { jamList = []; jamAt = now - 60000; jamLate = e?.message === "old"; mark("jam", false, null, jamLate); }).finally(() => { if (alive) onChange(); });
     }
     // 실시간 신호 교차로 (서울·울산): 한 번만
     if (L("signal") && MapView.zoom() >= SIG_ZOOM && !liveSigs.length) spots().then((v) => { if (v.length && v !== liveSigs) { liveSigs = v; if (alive) onChange(); } });
@@ -566,6 +566,8 @@ export function trafficLayer(onChange) {
       const got = visible.map((l) => speeds.get(l.id)).filter(Boolean);
       if (got.length && got.every((s) => Date.now() - (s[2] || 0) >= SPEED_KEEP_MS)) return true;
     }
+    // 정체 목록이 멈춤. 도로 소통도 켜 두었고 그것은 새것이면 알리지 않음 (앱 ExMapLayers.tellCongestLate 와 같게, 2026-12-26)
+    if (L("jam") && jamLate && z >= EXROAD_ZOOM && !(L("exflow") && freshHighway(exNow, exGot))) return true;
     if (!L("exflow") || z < EXFLOW_ZOOM) return false;
     if (z >= ROADFLOW_ZOOM && roadKeys.some((k) => (roadShapes.get(k) || []).length && !roadFresh(k) && (roadNow.has(k) || roadFail.has(k)))) return true;
     if (z >= TOWNFLOW_ZOOM && townKeys.some((k) => (townShapes.get(k) || []).length && !townFresh(k) && (townNow.has(townParent(k)) || townFail.get(townParent(k)) > 1))) return true;

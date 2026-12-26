@@ -49,5 +49,6 @@ test("레이어 받은 때 한 줄 (앱 LayerGot.note 와 같음)", async () => 
   assert.equal(layerNote({ at: 1000 }, 1000 + 180000), "3분 전 받음");
   assert.equal(layerNote({ at: 1000, failed: true }, 1000 + 720000), "연결 지연 · 12분 전");
   assert.equal(layerNote({ failed: true }), "받지 못했어요");
+  assert.equal(layerNote({ at: 1000, failed: true, late: true }, 20000), "기관 자료가 늦어지고 있어요");   // 도로공사가 옛 정체만 줌 (2026-12-26)
   assert.equal(layerNote(null), "");
 });

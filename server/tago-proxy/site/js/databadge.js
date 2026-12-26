@@ -40,6 +40,7 @@ export function dataBadge(kind, at = null, now = Date.now()) {
 /** 레이어 고르기 창의 받은 때 한 줄 (앱 LayerGot.note 와 같음): "방금 받음" · "3분 전 받음" · "연결 지연 · 12분 전" · "받지 못했어요" */
 export function layerNote(got, now = Date.now()) {
   if (!got) return "";
+  if (got.late) return "기관 자료가 늦어지고 있어요";   // 우리는 받았지만 모두 옛것이라 지도에서 뺌
   if (!got.at) return got.failed ? "받지 못했어요" : "";
   const s = Math.max(0, Math.floor((now - got.at) / 1000));
   const ago = s < 60 ? "방금" : s < 3600 ? Math.floor(s / 60) + "분 전" : Math.floor(s / 3600) + "시간 전";
