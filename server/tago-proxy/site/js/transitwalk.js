@@ -15,7 +15,7 @@ export function walkStep(a, b, guidance) {
 export function addWalks(steps, from, to) {
   const out = [];
   let at = [from.lat, from.lng], atName = from.name || "출발지", prevType = null;
-  const stopWord = (s) => (s.type === "SUBWAY" ? "역" : " 정류장");
+  const stopWord = (s) => (s.type === "SUBWAY" || s.type === "TRAIN" ? "역" : " 정류장");
   for (const s of steps) {
     const p0 = s.points[0];
     if (s.type !== "WALKING" && p0 && prevType !== "WALKING" && meters(at, p0) >= 30) {
@@ -142,8 +142,14 @@ export async function coachRoads(r, base, drive = findDrive) {
   return changed;
 }
 
-/** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음 */
-export const inStation = (steps, i) => steps[i - 1]?.type === "SUBWAY" && steps[i + 1]?.type === "SUBWAY";
+/** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음. 기차역과 지하철역은 아주 가까울 때만 (서대전 ↔ 오룡처럼 떨어진 역은 길로 걸음) */
+export const STATION_HALL_M = 300;
+const railway = (s) => s?.type === "SUBWAY" || s?.type === "TRAIN";
+export const inStation = (steps, i) => {
+  const a = steps[i - 1], b = steps[i + 1], s = steps[i];
+  if (!railway(a) || !railway(b)) return false;
+  return (a.type === "SUBWAY" && b.type === "SUBWAY") || !s.from || meters(s.from, s.to) <= STATION_HALL_M;
+};
 /** 바깥 길이 직선의 이 배를 넘고 이만큼(m) 넘게 돌면, 역·건물 안 통로가 자료에 없어서일 수 있다고 알림 */
 export const DETOUR_X = 3, DETOUR_M = 400;
 export const isDetour = (m, far) => m > far * DETOUR_X && m - far > DETOUR_M;
@@ -163,7 +169,7 @@ export async function walkSteps(r, base, find = findRide) {
     changed = true;
     if (!w) { s.straight = true; return; }
     const far = meters(s.from, s.to), detour = isDetour(w.m, far);
-    if (detour && far <= PASSAGE_M && (r.steps[i - 1]?.type === "SUBWAY" || r.steps[i + 1]?.type === "SUBWAY")) { s.passage = true; s.rough = false; return; }
+    if (detour && far <= PASSAGE_M && (railway(r.steps[i - 1]) || railway(r.steps[i + 1]))) { s.passage = true; s.rough = false; return; }
     r.totalTime = Math.max(1, r.totalTime + w.sec - s.time);
     if (r.totalDistance != null) r.totalDistance += w.m - s.distance;
     Object.assign(s, { points: w.pts, gaps: w.gaps, distance: w.m, time: w.sec, rough: false, detour });

@@ -172,9 +172,15 @@ data class TripLeg(
     val waitSec: Int? = null,
     val headSec: Int = 0,
     val schedSec: Int? = null,
+    /** 기차 구간 (KTX·ITX·무궁화 …, [RailRouter]): 탈 수 있는 열차들과 행선지 */
+    val train: Boolean = false,
+    val trainOptions: List<RailRouter.Option> = emptyList(),
+    val trainDest: String? = null,
 ) {
+    /** 역에서 타는 것 (지하철·기차) */
+    val station: Boolean get() = subway || train
     /** 시외·고속버스 구간 (노선 종류에 '시외'·'고속'). 아니면 시내버스 */
-    val intercity: Boolean get() = !subway && vehicleType?.let { "시외" in it || "고속" in it } == true
+    val intercity: Boolean get() = !station && vehicleType?.let { "시외" in it || "고속" in it } == true
 }
 
 /** 출발지 → (걷기) → 버스 1~2개 (환승 시 걸어서 갈아탈 수 있음) → (걷기) → 도착지 */

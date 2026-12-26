@@ -3361,12 +3361,13 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, index: Int = 0, 
 
 /** 대중교통 결과 종류 필터 */
 private enum class PlanKind(val label: String) {
-    All("전체"), Bus("버스"), Subway("지하철"), Coach("시외·고속");
+    All("전체"), Bus("버스"), Subway("지하철"), Train("기차"), Coach("시외·고속");
 
     fun matches(p: TripPlan): Boolean = when (this) {
         All -> true
-        Bus -> p.legs.none { it.subway }
+        Bus -> p.legs.none { it.station }
         Subway -> p.legs.any { it.subway }
+        Train -> p.legs.any { it.train }
         Coach -> p.legs.any { it.intercity }
     }
 }
@@ -3456,8 +3457,8 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
                 if (i > 0) Text("›", color = variant)
                 if (!leg.subway) {
                     Icon(
-                        if (leg.intercity) androidx.compose.material.icons.Icons.Filled.AirportShuttle else Icons.Filled.DirectionsBus,
-                        contentDescription = if (leg.intercity) "시외·고속버스" else "시내버스",
+                        if (leg.train) Icons.Filled.Train else if (leg.intercity) androidx.compose.material.icons.Icons.Filled.AirportShuttle else Icons.Filled.DirectionsBus,
+                        contentDescription = if (leg.train) "기차" else if (leg.intercity) "시외·고속버스" else "시내버스",
                         tint = variant, modifier = Modifier.size(16.dp),
                     )
                 }
@@ -3472,7 +3473,9 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             p.legs.drop(1).takeIf { it.isNotEmpty() }?.joinToString(", ") { it.boardName }?.let { "$it 환승" },
             (if (p.stops > 0) "${p.stops}정류장" else "") + if (p.rideMeters > 0) " (${"%.1f".format(p.rideMeters / 1000)}km)" else "",
             p.firstWaitSec?.let { com.eunho.tagohub.data.TransitLive.firstWaitText(it, p.firstWaitAt, now, p.firstAtOrigin, p.firstDepartMin) }
-                ?: p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { (if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
+                ?: p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { (if (l.train) l.routeNo + " " else if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
+            // 버스·지하철로 역에 가는 경로도 기차 출발 시각을 바로 보이게
+            p.legs.firstOrNull { it.train }?.takeIf { it !== p.legs.first() }?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { l.routeNo + " " + it } },
             p.fare?.let { "요금 " + fareText(p, it) },
             p.source,
         ).filter { it.isNotBlank() }
@@ -3534,30 +3537,34 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
+        if (p.legs.any { it.train }) item {
+            Text("기차는 한국철도공사 시간표의 계획 시각이라 오늘의 지연·매진은 들어 있지 않아요. 표는 코레일에서 따로 확인해 주세요.",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         listOfNotNull(com.eunho.tagohub.data.TransitLive.longWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
         item {
             StepRow(Icons.AutoMirrored.Filled.DirectionsWalk, MaterialTheme.colorScheme.onSurfaceVariant,
-                "${origin?.name ?: "출발지"}에서 걷기", "${p.walkStartM.toInt()}m  ${p.origin.name} 정류장까지")
+                "${origin?.name ?: "출발지"}에서 걷기", "${p.walkStartM.toInt()}m  ${p.origin.name}${if (p.legs.first().train) "역" else " 정류장"}까지")
         }
         p.legs.forEachIndexed { i, leg ->
             val color = legColor(leg, i)
             val arrivals = if (i == 0) live?.first else live?.transfer
             val prev = p.legs.getOrNull(i - 1)
-            if (prev != null && prev.alightName != leg.boardName && (p.transferWalkM > 0 || leg.subway != prev.subway)) {
+            if (prev != null && prev.alightName != leg.boardName && (p.transferWalkM > 0 || leg.subway != prev.subway || leg.train != prev.train)) {
                 item {
                     StepRow(Icons.AutoMirrored.Filled.DirectionsWalk, MaterialTheme.colorScheme.onSurfaceVariant,
                         "환승: 걸어서 갈아타기", "${prev.alightName} → ${leg.boardName}")
                 }
             }
             item {
-                StepRow(if (leg.subway) Icons.Filled.DirectionsSubway else if (leg.intercity) androidx.compose.material.icons.Icons.Filled.AirportShuttle else Icons.Filled.DirectionsBus, color,
-                    (if (i == 0) "" else "환승  ") + (if (leg.subway) "${leg.routeNo} 탑승  ${leg.boardName}역" else "${(listOf(leg.routeNo) + leg.alternatives).joinToString(" · ")}번 ${if (leg.intercity) "시외·고속버스" else "시내버스"} 탑승  ${leg.boardName}") +
+                StepRow(if (leg.train) Icons.Filled.Train else if (leg.subway) Icons.Filled.DirectionsSubway else if (leg.intercity) androidx.compose.material.icons.Icons.Filled.AirportShuttle else Icons.Filled.DirectionsBus, color,
+                    (if (i == 0) "" else "환승  ") + (if (leg.station) "${leg.routeNo}${leg.trainDest?.let { " ($it 행)" }.orEmpty()} 탑승  ${leg.boardName}역" else "${(listOf(leg.routeNo) + leg.alternatives).joinToString(" · ")}번 ${if (leg.intercity) "시외·고속버스" else "시내버스"} 탑승  ${leg.boardName}") +
                         (if (i == 1) p.transferRemark?.let { " ($it)" }.orEmpty() else ""),
                     when {
-                        leg.subway && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
+                        leg.station && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
                         leg.subway -> "실시간 도착은 지도에서 역 자리를 꾹 누르면 볼 수 있어요"
                         i > 0 && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
-                        i > 1 -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "갈아탈 때 정류장에서 확인"
+                        i > 1 || (i == 1 && com.eunho.tagohub.data.TransitLive.farRide(p)) -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "갈아탈 때 정류장에서 확인"
                         live == null -> "도착 정보 확인 중"
                         arrivals.isNullOrEmpty() -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "지금 오는 버스 정보가 없어요"
                         else -> arrivals.take(2).joinToString("   ") { a ->
@@ -3569,8 +3576,8 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
             }
             item {
                 StepRow(Icons.Filled.Place, color,
-                    if (leg.stops > 0) "${leg.stops}정류장 이동" else if (leg.meters > 0) "약 ${"%.1f".format(leg.meters / 1000)}km 이동" else "이동",
-                    "${leg.alightName}${if (leg.subway) "역" else ""} 하차")
+                    if (leg.stops > 0) "${leg.stops}${if (leg.station) "개 역" else "정류장"} 이동" else if (leg.meters > 0) "약 ${"%.1f".format(leg.meters / 1000)}km 이동" else "이동",
+                    "${leg.alightName}${if (leg.station) "역" else ""} 하차")
             }
             item {
                 // 내릴 곳 좌표: 구간이 직접 주거나, 없으면 정류장 DB 에서
@@ -3578,12 +3585,12 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                     val la = leg.alightLat
                     val ln = leg.alightLng
                     // 탄 곳~내릴 곳 정류장 (앱 정류장 자료에 노선 순번이 있을 때만: 남은 정거장·진행 막대)
-                    val legStops = if (leg.subway || leg.fromSeq >= leg.toSeq) emptyList() else runCatching {
+                    val legStops = if (leg.station || leg.fromSeq >= leg.toSeq) emptyList() else runCatching {
                         com.eunho.tagohub.data.StopDb.peek()?.routeStops(leg.routeId).orEmpty()
                             .filter { it.ord in leg.fromSeq..leg.toSeq && it.lat != null && it.lng != null }
                             .map { com.eunho.tagohub.data.LatLng(it.lat!!, it.lng!!) }
                     }.getOrDefault(emptyList())
-                    if (la != null && ln != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, la, ln, leg.subway, leg.routeNo, legStops)
+                    if (la != null && ln != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, la, ln, leg.station, leg.routeNo, legStops)
                     else com.eunho.tagohub.data.StopDb.peek()?.byId(leg.alightStopId)?.let { s ->
                         if (s.lat != null && s.lng != null) com.eunho.tagohub.guidance.AlightAlert.Target(leg.alightName, s.lat!!, s.lng!!, leg.subway, leg.routeNo, legStops) else null
                     }
@@ -3599,7 +3606,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
 }
 
 /** 구간 색: 지하철은 노선 색, 버스는 구간 순서 색 */
-private fun legColor(leg: TripLeg, i: Int): Color = if (leg.subway) subwayLineColor(leg.routeNo) else LegColors[i % LegColors.size]
+private fun legColor(leg: TripLeg, i: Int): Color = if (leg.train) Color(TripController.RAIL_COLOR) else if (leg.subway) subwayLineColor(leg.routeNo) else LegColors[i % LegColors.size]
 
 @Composable
 private fun StepRow(icon: androidx.compose.ui.graphics.vector.ImageVector, color: Color, title: String, sub: String, highlight: Boolean = false) {

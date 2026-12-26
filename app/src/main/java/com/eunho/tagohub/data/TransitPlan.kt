@@ -2,7 +2,7 @@ package com.eunho.tagohub.data
 
 /**
  * 대중교통 길찾기 결과의 꼴 ([TransitRouter] 가 공공 자료로 만든 경로 → 화면의 [TripPlan]).
- * 단계 종류는 BUS · SUBWAY · WALKING, 거리 m, 시간 초.
+ * 단계 종류는 BUS · SUBWAY · TRAIN · WALKING, 거리 m, 시간 초.
  */
 object TransitPlan {
     data class Vehicle(val name: String, val type: String?)
@@ -12,23 +12,26 @@ object TransitPlan {
         val stopIds: List<String> = emptyList(), val routeId: String? = null, val waitSec: Int? = null,
         /** 배차(초, 모르면 0), 시간표로 맞춘 출발 시각(하루 중 초) */
         val headSec: Int = 0, val sched: Int? = null,
+        /** 기차: 같은 두 역을 바로 가는 그날 열차들 (앞이 늦으면 다음 열차로, [RailRouter.take]) */
+        val options: List<RailRouter.Option> = emptyList(),
     )
     data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>)
 
     /** 앱 길찾기 결과로. 버스·지하철 단계 = 구간, 걷기 단계 = 출발·환승·도착 걷기 (실제 경로 포함) */
     fun toPlan(r: Route, source: String): TripPlan? {
-        val rides = r.steps.filter { it.type == "BUS" || it.type == "SUBWAY" }
+        val rides = r.steps.filter { it.type == "BUS" || it.type == "SUBWAY" || it.type == "TRAIN" }
         if (rides.isEmpty()) return null
         // 탈것마다 바로 앞에 걷는 초
         var walked = 0
         val before = r.steps.mapNotNull { s -> if (s.type == "WALKING") { walked += s.time; null } else walked.also { walked = 0 } }
         val legs = rides.mapIndexed { n, s ->
             val sub = s.type == "SUBWAY"
+            val train = s.type == "TRAIN"
             val no = s.vehicles.firstOrNull()?.name ?: s.guidance ?: if (sub) "지하철" else "버스"
             val board = s.stops.firstOrNull() ?: ""
             val alight = s.stops.lastOrNull() ?: ""
             TripLeg(
-                routeId = "$ID_PREFIX${if (sub) "SUB" else "BUS"}:$no",
+                routeId = "$ID_PREFIX${if (sub) "SUB" else if (train) "RAIL" else "BUS"}:$no",
                 routeNo = no,
                 boardStopId = "$ID_PREFIX$board",
                 boardName = board,
@@ -38,7 +41,7 @@ object TransitPlan {
                 stops = (s.stops.size - 1).coerceAtLeast(0),
                 meters = s.distance.toDouble(),
                 rideSec = s.time,
-                subway = sub,
+                subway = sub, train = train, trainOptions = s.options, trainDest = s.options.firstOrNull { it.label == no }?.dest,
                 boardLat = s.points.firstOrNull()?.lat, boardLng = s.points.firstOrNull()?.lng,
                 alightLat = s.points.lastOrNull()?.lat, alightLng = s.points.lastOrNull()?.lng,
                 path = s.points.takeIf { it.size >= 2 },
@@ -75,7 +78,7 @@ object TransitPlan {
      * 지도에 경로가 그려지는(모든 구간에 좌표가 있는) 것을 먼저, 그다음 빠른 것. 순서는 처음 나온 자리를 유지.
      */
     fun dedupe(plans: List<TripPlan>): List<TripPlan> {
-        fun key(p: TripPlan) = p.legs.joinToString(">") { (if (it.subway) "S:" else "B:") + it.routeNo }
+        fun key(p: TripPlan) = p.legs.joinToString(">") { (if (it.subway) "S:" else if (it.train) "T:" + it.boardName else "B:") + it.routeNo }
         val best = plans.groupBy(::key).mapValues { (_, same) ->
             same.sortedWith(compareBy({ p -> if (p.legs.all { it.path != null }) 0 else 1 }, { it.minutes })).first()
         }

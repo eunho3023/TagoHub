@@ -70,6 +70,9 @@ class RailTrains(
         }
     }
 
+    /** 맞춘 역 이름의 좌표 (위도, 경도) */
+    fun coordOf(name: String): Pair<Double, Double> = coords.getValue(name)
+
     private fun dist(a: String, b: String): Double {
         val p = coords.getValue(a)
         val q = coords.getValue(b)

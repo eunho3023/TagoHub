@@ -60,7 +60,8 @@ class ReminderReceiver : BroadcastReceiver() {
         val work = hw.work
         if (home == null || work == null) return // 집이나 회사가 지워졌으면 다음에 다시 설정할 때까지 쉼
         val nowMin = now.hour * 60 + now.minute
-        val (_, plans) = TransitSearch.find(home.lat, home.lng, work.lat, work.lng)
+        // 기차는 정해진 시각에만 떠나 걸리는 시간이 물을 때마다 줄어듦 → 나갈 시각이 계속 밀려 알림이 늦으므로 버스·지하철로만 셈
+        val (_, plans) = TransitSearch.find(home.lat, home.lng, work.lat, work.lng, trains = false)
         val travel = plans.minOfOrNull { it.minutes }
         if (travel == null) {
             // 길찾기 실패: 도착 시각 전이면 10분 뒤 다시, 아니면 다음 평일

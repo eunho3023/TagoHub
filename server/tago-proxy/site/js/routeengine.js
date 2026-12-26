@@ -3,5 +3,6 @@ export { findRide, kindText } from "./walkroute.js";
 export { findDrive } from "./carroute.js";
 export { withLive, liveNote } from "./carlive.js";
 export { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwalk.js";
-export { findTransit, kstDaySec } from "./transitroute.js";
+export { findTransit, kstDaySec, retime } from "./transitroute.js";
+export { dropSameTrains, cloneStep, rideKey } from "./railroute.js";
 export { refineWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";
