@@ -22,12 +22,12 @@ object CityTimetable {
     private val AREAS = mapOf(
         "USB" to "ulsan", "CAB" to "cheonan", "CWB" to "changwon", "DGB" to "daegu",
         "JEB" to "jeju", "JJB" to "jinju", "GMB" to "gumi", "JUB" to "jeonju",
-        "ADB" to "andong", "GJB" to "geoje", "GNB" to "gangneung", "SKB" to "sokcho", "JCB" to "jecheon", "MYB" to "miryang",
+        "ADB" to "andong", "GJB" to "geoje", "GNB" to "gangneung", "SKB" to "sokcho", "JCB" to "jecheon", "MYB" to "miryang", "GHB" to "gimhae",
     )
     /** 노선 번호가 있어야 받을 수 있는 지역 */
     private val NEEDS_NO = setOf("daegu", "jeju")
     /** 서버가 못 받아 배포 때 받아 둔 자료 조각이 있는 지역 */
-    private val STATIC_ONLY = setOf("andong", "geoje", "gangneung", "sokcho", "jecheon", "miryang")
+    private val STATIC_ONLY = setOf("andong", "geoje", "gangneung", "sokcho", "jecheon", "miryang", "gimhae")
     private val STATIC = setOf("cheonan", "gumi") + STATIC_ONLY
     private const val TTL_MS = 60 * 60_000L
 

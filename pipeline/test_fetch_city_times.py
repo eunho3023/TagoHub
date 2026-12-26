@@ -1,6 +1,6 @@
 import unittest
 
-from fetch_city_times import clock_list, parse_cheonan_html, parse_jecheon, miryang_lines, parse_miryang, JECHEON
+from fetch_city_times import clock_list, gimhae_all, parse_cheonan_html, parse_jecheon, miryang_lines, parse_miryang, JECHEON
 
 
 class CheonanTimesTest(unittest.TestCase):
@@ -44,6 +44,19 @@ class MiryangTimesTest(unittest.TestCase):
                f"<td style='a'>{p(['1', '2'])}</td><td style='b'>{p(['06:40 (밀양역출발)', '11:40'])}</td><td>{p(['07:10', '12:10'])}</td></tr></tbody></table>"
         self.assertEqual(parse_miryang(html), [400, 700])
         self.assertEqual(parse_miryang("<table></table>"), [])
+
+    def test_gimhae(self):
+        from build_gimhae_deps import rows
+        sheets = [("가야IBS(평일)", [["1-1번  (코드 6)", "", "", ""], ["회차", "순위", "상행시간", "하행시간"],
+                                  ["1", "1", "0.25", "0.29166666"], ["1", "2", "", "0.22916666"]]),
+                  ("가야IBS(일,공휴일)", [["1-1번  (코드 6)"], ["1", "1", "0.27083333", ""]])]
+        # 왕복 한 줄은 상행만, 하행만 있는 줄은 종점 출발
+        self.assertEqual(rows(sheets), [("1-1", "6", "1", "06:00", "평일, 토요일"), ("1-1", "6", "2", "05:30", "평일, 토요일"), ("1-1", "6", "1", "06:30", "일요일")])
+        got, n = gimhae_all()
+        self.assertGreaterEqual(n, 60)
+        self.assertEqual(got["6"]["weekday"][-1], 22 * 60 + 30)
+        self.assertNotIn("exact", got["6"])
+        self.assertTrue(got["164"]["exact"] and got["164"]["holi"] == [])   # 진례버스는 휴일에 안 다님
 
 
 class CertFallbackTest(unittest.TestCase):
