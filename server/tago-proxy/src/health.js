@@ -48,6 +48,7 @@ export const LATE_MS = 45 * 60000;
  * 확인할 곳. url(env) 가 null 이면(키 없음) 건너뜀. ok(body) 는 200 이고 오류 말이 없을 때 내용까지 맞는지.
  * time(body, now): 자료의 측정 시각(ms). 답은 정상(200)인데 옛 자료를 계속 주는 것을 알아봄 (2026-12-24 도로공사 정체가 두 시간 전에서 멈췄는데 점검은 정상이었음).
  * undefined 면 시각을 안 봄(정체 구간이 하나도 없음)
+ * few(body): 줄이 적어 그 자료만으로는 멈췄다고 할 수 없는지. 그때는 doubt 에만 적고, withLate 에 적은 곳도 옛 자료면 같이 고장으로 ([settleDoubts])
  */
 export const CHECKS = [
   {
@@ -141,8 +142,10 @@ export const CHECKS = [
     name: "ex_jam", label: "고속도로 정체 구간 (한국도로공사)",
     url: (e) => e.EX_API_KEY && exUrl("odtraffic/trafficAmountByCongest", "1", e.EX_API_KEY),
     init: { headers: { "User-Agent": "Mozilla/5.0 (compatible; TagoHub/1.0)", Accept: "application/json" } },
-    // 막히는 곳이 몇 없을 때는 멈춘 검지기 하나만 남을 수 있어(새벽) 줄이 10개 넘을 때만 시각을 봄. 자료 전체가 멈춘 것은 ex_flow 가 봄
-    ok: (b) => /"code"\s*:\s*"SUCCESS"/i.test(b), time: (b, now) => ((b.match(/"vdsId"/g) || []).length >= 10 ? exTime(b, now) : undefined),
+    // 막히는 곳이 몇 없을 때는 멈춘 검지기 하나만 남을 수 있어(새벽) 줄이 10개가 안 되면 혼자서는 고장으로 보지 않고, 전국 소통(ex_flow)도 멈췄을 때만.
+    // 예전엔 아예 안 봐서 둘 다 19:41 에서 멈춘 날 2건만 오는 정체가 "정상"으로 나왔음 (2026-12-26)
+    ok: (b) => /"code"\s*:\s*"SUCCESS"/i.test(b), time: exTime,
+    few: (b) => (b.match(/"vdsId"/g) || []).length < 10, withLate: "ex_flow",
   },
   {
     // 서울역 둘레 작은 네모만 (국내 중계로)
@@ -167,13 +170,13 @@ function scrub(text, env) {
 function lateWhy(c, body, now) {
   if (!c.time) return null;
   const at = c.time(body, now);
-  if (at === undefined) return null;
+  if (at === undefined) return c.few ? "정체 구간이 하나도 없다고 옴 (고속도로 소통 자료도 멈춰 있어 믿을 수 없음)" : null;
   if (at === null) return "자료의 측정 시각을 읽지 못함";
   const min = Math.round((now - at) / 60000);
   return now - at > LATE_MS ? `옛 자료를 계속 줌 (${min >= 120 ? Math.floor(min / 60) + "시간" : min + "분"} 전 것에서 멈춤)` : null;
 }
 
-/** 한 곳 확인 → {ok, msg, ms} (키 없으면 null) */
+/** 한 곳 확인 → {ok, msg, ms} (키 없으면 null). 옛 자료라서 실패면 late: true, 옛것 같지만 줄이 적어 혼자 못 정하면 ok 에 doubt: 까닭 */
 export async function checkOne(c, env, fetcher = fetch, now = () => Date.now()) {
   const url = c.url(env);
   if (!url) return null;
@@ -183,11 +186,20 @@ export async function checkOne(c, env, fetcher = fetch, now = () => Date.now()) 
     const r = await fetcher(url, { ...(init || {}), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined });
     const body = await r.text();
     // 내용이 다르면 응답 앞부분을 같이 남김 (무엇이 왔는지 알 수 있게, 키는 scrub 이 지움)
-    const why = reason(r.status, body) || (c.ok(body) ? null : "응답 내용이 예상과 다름: " + body.replace(/<\?xml[^>]*>/, "").replace(/\s+/g, " ").trim().slice(0, 60)) || lateWhy(c, body, now());
-    return { ok: !why, msg: why ? scrub(why, env) : "", ms: now() - t0 };
+    const why = reason(r.status, body) || (c.ok(body) ? null : "응답 내용이 예상과 다름: " + body.replace(/<\?xml[^>]*>/, "").replace(/\s+/g, " ").trim().slice(0, 60));
+    const late = why ? null : lateWhy(c, body, now());
+    if (late && c.few && c.few(body)) return { ok: true, msg: "", ms: now() - t0, doubt: late };
+    return { ok: !why && !late, msg: why || late ? scrub(why || late, env) : "", ms: now() - t0, ...(late ? { late: true } : {}) };
   } catch (e) {
     return { ok: false, msg: scrub("연결 실패: " + (e && e.name === "TimeoutError" ? "15초 안에 답 없음" : (e && e.message) || e), env), ms: now() - t0 };
   }
+}
+
+/** 혼자 못 정한 곳(doubt)을 같은 제공처의 다른 자료(withLate)로 정함: 그쪽도 옛 자료면 고장. results: [[확인할 곳, 결과], …] (결과를 고쳐 씀) */
+export function settleDoubts(results) {
+  const late = new Set(results.filter(([, r]) => r && r.late).map(([c]) => c.name));
+  for (const [c, r] of results) if (r && r.doubt && late.has(c.withLate)) { r.ok = false; r.msg = r.doubt; r.late = true; }
+  return results;
 }
 
 async function ensure(db) {
@@ -226,6 +238,7 @@ export async function healthCron(env, fetcher = fetch, retryMs = 2000, used = ()
     await new Promise((ok) => setTimeout(ok, retryMs));
     await Promise.all(again.map(async (x) => { x[1] = await checkOne(x[0], env, fetcher); }));
   }
+  settleDoubts(results);
   const stmts = [];
   for (const [c, r] of results) {
     // 우리 서버의 요청 수 한도에 걸려 못 물은 것은 그 기관의 고장이 아님 → 적지 않고 지난 기록 그대로
