@@ -1680,6 +1680,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         repo = repo,
         canvas = { canvas },
         me = { me?.let { LatLng(it.first, it.second) } },
+        locate = {
+            // 이 위치는 휴대폰 안에서 길을 찾는 데만 씀
+            val app = getApplication<Application>()
+            if (!com.eunho.tagohub.ui.bus.hasLocationPermission(app)) null
+            else runCatching { com.eunho.tagohub.ui.bus.currentLocation(app) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull()
+                ?.let { setMe(it.latitude, it.longitude, center = false); LatLng(it.latitude, it.longitude) }
+        },
         center = { lastView?.let { LatLng(it.first, it.second) } },
         busy = busy,
         homeWork = com.eunho.tagohub.data.HomeWorkStore(prefs),
