@@ -16,6 +16,8 @@ import kotlin.math.roundToInt
 class DrivePart(
     val a: Long, val b: Long, val rank: Int, val ramp: Boolean, val spd: Int, val name: String,
     val m: Double, val sec: Double, val wait: Double, val pts: List<LatLng>,
+    /** 통행료를 내는 링크인지 ([CarToll]) */
+    val toll: Boolean = false,
 )
 
 /**

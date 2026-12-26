@@ -1,5 +1,7 @@
 package com.eunho.tagohub.data
 
+import com.eunho.tagohub.core.MiniJson
+
 /**
  * 지하철 갈아타기 안내: 빨리 갈아타는 칸·문과 엘리베이터 길 (앱 파일 subway_transfer.json, pipeline/build_transfer.py).
  * 국토교통부 철도역 빠른 환승 정보·환승 이동경로 정보. 웹 subwaytransfer.js 와 같은 규칙

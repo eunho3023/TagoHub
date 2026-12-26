@@ -681,7 +681,7 @@ internal fun DriveRoutePanel(
                             val alt = alts[o]
                             val sec = if (on) plan.durationSeconds else alt?.durationSeconds
                             val meters = if (on) plan.distanceMeters else alt?.distanceMeters
-                            val tollRoad = if (on) plan.drive?.tollRoad else alt?.tollRoad
+                            val drive = if (on) plan.drive else alt
                             val ink = if (on) Color.White else MaterialTheme.colorScheme.onSurface
                             val sub = if (on) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                             Surface(
@@ -698,8 +698,8 @@ internal fun DriveRoutePanel(
                                     if (meters != null) {
                                         val fare = buildList {
                                             add(NavText.short(meters.toDouble()))
-                                            // 요금이 얼마인지는 모르고, 유료 구간을 지나는지만 앎 (CarRouter)
-                                            add(com.eunho.tagohub.data.CarRouter.tollText(tollRoad))
+                                            // 요금표로 셈한 통행료, 모르면 유료 구간을 지나는지만 (CarToll)
+                                            add(com.eunho.tagohub.data.CarRouter.tollText(drive))
                                         }
                                         Text(fare.joinToString(" · "), fontSize = 12.sp, color = sub, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
                                     }
@@ -707,6 +707,7 @@ internal fun DriveRoutePanel(
                             }
                         }
                     }
+                    plan.drive?.toll?.let { Text(com.eunho.tagohub.data.CarToll.note(it), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     com.eunho.tagohub.data.CarRouter.highwayNote(plan.drive)?.let {
                         Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     }

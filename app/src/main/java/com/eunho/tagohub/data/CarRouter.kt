@@ -264,6 +264,7 @@ object CarRouter {
     }
 
     /** 요금 자리에 쓰는 말 (금액은 공공 자료에 없음) */
+    fun tollText(r: DriveRoute?) = r?.toll?.let(CarToll::text) ?: tollText(r?.tollRoad)
     fun tollText(tollRoad: Boolean?) = when (tollRoad) { true -> "유료도로 지나요"; false -> "통행료 없음"; null -> "통행료 정보 없음" }
 
     private class Item(val f: Double, val i: Int)
@@ -455,7 +456,7 @@ object CarRouter {
         }
         val steps = parts.mapIndexed { i, p ->
             val wait = if (i == 0) 0.0 else parts[i - 1].l.let { q -> turnWait(q, p.l, g.outs(q.b).count { L[it].b != q.a }) }
-            DrivePart(p.l.a, p.l.b, p.l.rank, p.l.ramp, p.l.spd, p.l.name, p.m, p.sec, wait, p.pts)
+            DrivePart(p.l.a, p.l.b, p.l.rank, p.l.ramp, p.l.spd, p.l.name, p.m, p.sec, wait, p.pts, p.l.toll == true)
         }
         return DriveRoute(meters.roundToInt(), sec.roundToInt(), pts, guides = guides(parts, g), roads = roads, tollRoad = toll, parts = steps)
     }
@@ -624,7 +625,9 @@ object CarRouter {
             if (dist(p, q) > MAX_M) return null
             leg(base, p, q, option, if (i == 0) heading else null) ?: return null
         }
-        if (legs.size == 1) return legs[0]
+        // 통행료는 이 기기에서 표를 찾아 셈. 운전 중 다시 찾은 길은 들어온 요금소를 모르므로 안 셈
+        val fare = if (heading == null) CarToll.of(legs) else null
+        if (legs.size == 1) return legs[0].copy(toll = fare)
         // 경유지: 구간을 이어 붙이고, 가운데 구간의 출발 안내는 빼고 도착 안내는 경유지로
         val guides = ArrayList<DriveGuide>()
         legs.forEachIndexed { i, r ->
@@ -639,7 +642,7 @@ object CarRouter {
         return DriveRoute(
             legs.sumOf { it.distanceMeters }, legs.sumOf { it.durationSeconds }, legs.flatMap { it.points },
             guides = guides, roads = legs.flatMap { it.roads },
-            tollRoad = if (legs.any { it.tollRoad == true }) true else if (legs.any { it.tollRoad == null }) null else false,
+            tollRoad = if (legs.any { it.tollRoad == true }) true else if (legs.any { it.tollRoad == null }) null else false, toll = fare,
             plain = legs.any { it.plain }, hwFrom = legs.first().hwFrom, hwTo = legs.last().hwTo,
             // 섬처럼 도로중심선으로 찾은 구간이 섞이면 지금 속도를 넣지 않음 (구간 시간을 모름)
             parts = if (legs.any { it.plain }) emptyList() else legs.flatMap { it.parts },

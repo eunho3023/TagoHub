@@ -318,7 +318,7 @@ function search(g, a, b, opt, sa, sb) {
   const toll = parts.some((p) => p.l.toll) ? true : parts.some((p) => p.l.toll == null) ? null : false;
   const gaps = [[a, pts[0]], [pts[pts.length - 1], b]].filter(([p, q]) => dist(p, q) >= 1);
   // 구간마다 노드·제한속도로 어림한 시간 (carlive.js 가 지금 속도로 바꿔 셈)
-  const legs = parts.map((p, i) => ({ a: p.l.a, b: p.l.b, rank: p.l.rank, ramp: !!p.l.ramp, spd: p.l.spd, name: p.l.name, m: p.m, sec: opt === "shortest" ? linkCost(p.l, p.m, "recommend") : p.sec, wait: wait(p, i), pts: p.pts }));
+  const legs = parts.map((p, i) => ({ a: p.l.a, b: p.l.b, rank: p.l.rank, ramp: !!p.l.ramp, toll: !!p.l.toll, spd: p.l.spd, name: p.l.name, m: p.m, sec: opt === "shortest" ? linkCost(p.l, p.m, "recommend") : p.sec, wait: wait(p, i), pts: p.pts }));
   return { r: { pts, m: Math.round(m), sec: Math.round(sec), guides: guidesOf(parts, g), roads: roadsOf(parts), gaps, toll, parts: legs } };
 }
 
