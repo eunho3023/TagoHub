@@ -27,6 +27,7 @@ export function trainCardHtml(x, act = null) {
   const list = groups.filter((g) => g.rows.length).map((g) => `<small class="stopshead">${esc(g.title || "정차역")}</small><ol class="trainstops">${g.rows.map((r) =>
     `<li class="${r.past ? "past" : r.next ? "next" : ""}${sel && String(r.no) === String(sel.t.no) && r.i === sel.i ? " sel" : ""}"${c && !r.past ? ` ${pick(r)}` : ""}>${r.time ? `<span>${esc(r.time)}</span>` : ""}${esc(r.name)}</li>`).join("")}</ol>`).join("");
   const src = x.live ? "서울 열린데이터광장 실시간 위치예요 (30초마다 받고, 사이엔 달리는 쪽으로 옮겨 그려요)"
+    : x.lateAll ? "실시간이 아니에요. 계획 시각에 운영자가 고친 오늘 지연을 더한 자리예요 (오늘 하루)."
     : x.userLate ? "실시간이 아니에요. 계획 시각에 직접 고친 오늘 지연을 더한 자리예요 (이 기기에만, 오늘 하루)."
     : x.avgLate ? "실시간이 아니에요. 계획 시각에 이 열차의 최근 2주 평균 지연을 더한 자리예요 (오늘 늦거나 빠르면 아래에서 고칠 수 있어요)."
     : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요.";
@@ -42,13 +43,13 @@ function picking(c) {
 
 /**
  * 오늘 지연 고치기 (간선 열차, 사용자 요청 2026-12-10): 고른 역부터 − / + 1분씩, 정시, 평균대로.
- * 앞에서 늦다가 가면서 정시가 될 수 있어 역마다 고침. 고친 값은 이 기기에 오늘 하루만 (trainlate.js)
+ * 앞에서 늦다가 가면서 정시가 될 수 있어 역마다 고침. 고친 값은 오늘 하루만, 개발자 로그인이면 모두에게 · 아니면 이 기기에 (trainlate.js)
  */
 function lateCtlHtml(c, { t, i }, act) {
   const name = t.names[i], min = t.late[i] || 0, put = (v) => c.set(t.no, name, Math.max(0, v));
   const btn = (label, fn, cls = "") => `<button class="pillbtn${cls}" ${act(fn)}>${esc(label)}</button>`;
   return `<div class="latectl"><small>오늘 지연 고치기 · ${c.trains.length > 1 ? `${esc(t.no)} ` : ""}<b>${esc(name)}</b>부터 ${min > 0 ? `${min}분 늦음` : "정시"}${t.user ? "" : t.avg ? " (최근 2주 평균)" : ""}</small>` +
     `<div class="flexrow">${btn("−", () => put(min - 1))}<span class="latemin">${min}분</span>${btn("+", () => put(min + 1))}` +
-    `${btn("정시", () => put(0), t.user && min === 0 ? " on" : "")}${t.user ? btn(t.avg ? "평균대로" : "되돌리기", () => c.reset(t.no)) : ""}</div>` +
-    `<small>아래 정차역을 누르면 그 역부터 고쳐요</small></div>`;
+    `${btn("정시", () => put(0), t.user && min === 0 ? " on" : "")}${t.user && t.reset !== false ? btn(t.avg ? "평균대로" : "되돌리기", () => c.reset(t.no)) : ""}</div>` +
+    `<small>아래 정차역을 누르면 그 역부터 고쳐요${c.forAll ? ". 고치면 웹과 앱의 모든 사용자에게 오늘 하루 보여요" : ""}</small>${c.error ? `<small class="err" role="alert">${esc(c.error)}</small>` : ""}</div>`;
 }

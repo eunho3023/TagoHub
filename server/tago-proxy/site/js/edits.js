@@ -34,12 +34,18 @@ export async function setAdminKey(k) {
   try { localStorage.setItem(ADMIN_KEY, k); } catch (e) { /* 못 씀 */ }
   return true;
 }
-const EMPTY = { v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {} };
+const EMPTY = { v: 0, bus: {}, rail: {}, stop: {}, station: {}, group: {}, place: {}, train: {}, bustime: {}, late: {} };
 
 const POLL_MS = 15000;
 const listeners = new Set();
 /** 고친 것이 바뀌면 부름 (돌려준 함수로 그만 받기) */
 export function onChange(f) { listeners.add(f); return () => listeners.delete(f); }
+// 오늘 열차 지연만 바뀐 것은 따로 알림 (지도·노선 화면이 다시 받지 않게, 열차만 다시 그림: trainlate.js)
+const lateListeners = new Set();
+export function onLate(f) { lateListeners.add(f); return () => lateListeners.delete(f); }
+const lateKey = (d) => JSON.stringify((d && d.late) || {});
+const restKey = (d) => JSON.stringify({ ...d, v: 0, late: 0 });
+let saves = 0; // 저장한 횟수: 목록을 받는 사이 저장했으면 그 답은 옛것이라 버림
 const notify = () => listeners.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
 
 // 받은 목록을 이 브라우저에 저장해 두고, 다음에 열 때는 그것으로 바로 그림 (서버 확인은 뒤에서, 바뀌었으면 다시 그림)
@@ -59,15 +65,18 @@ export function ready(force = false) {
   }
   if (!force && data && Date.now() - at < POLL_MS) return Promise.resolve(data);
   if (loading) return loading;
-  const q = data ? "?v=" + encodeURIComponent(data.v) : "";
+  const s0 = saves, q = data ? "?v=" + encodeURIComponent(data.v) : "";
   loading = fetch(BASE + "w/edits" + q, { cache: "no-store" })
     .then(async (r) => (r.status === 204 ? data : r.ok ? { ...EMPTY, ...(await r.json()) } : data || EMPTY))
     .catch(() => data || EMPTY)
     .then((d) => {
-      const changed = data != null && d !== data && d.v !== data.v;
+      if (saves !== s0 && data) d = data;
+      const fresh = data != null && d !== data && d.v !== data.v;
+      const changed = fresh && restKey(d) !== restKey(data), late = fresh && lateKey(d) !== lateKey(data);
       if (d !== data && d !== EMPTY) persist(d);
       data = d; at = Date.now(); loading = null;
       if (changed) notify();
+      if (late) lateListeners.forEach((f) => { try { f(); } catch (e) { console.error(e); } });
       return d;
     });
   return loading;
@@ -92,6 +101,21 @@ export function groupFix(id) { const g = groupEdits(); return (id && Array.isArr
 /** 승인된 기차 시간표 고침: 열차 번호 → [[역, 도착분|null, 출발분|null], …] (없으면 null) */
 export function trainFix(no) { return (data && no != null && data.train && data.train[String(no)]) || null; }
 export function trainFixes() { return (data && data.train) || {}; }
+/** 운영자가 고친 오늘 열차 지연 {열차 번호: {역: 분}} ([day] = 한국 날짜 YYYY-MM-DD, 지난 날 것은 뺌) */
+export function lates(day) { return Object.fromEntries(Object.entries((data && data.late) || {}).filter(([, x]) => x && x.d === day && x.p).map(([no, x]) => [no, x.p])); }
+/** 관리자: 오늘 지연을 모두에게 저장. [m] = {열차 번호: {역: 분} | null(지우기)} */
+export async function saveLates(day, m) {
+  const r = await fetch(BASE + "w/edits", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json", ...(await authHeaders()) }, body: JSON.stringify({ kind: "late", id: "today", data: { d: day, m } }) });
+  if (!r.ok) throw new Error(r.status === 429 ? "잠시 뒤에 다시 고쳐 주세요" : r.status === 403 ? "개발자만 모두에게 보이게 고칠 수 있어요. 다시 로그인해 주세요" : "저장하지 못했어요 (" + r.status + ")");
+  const res = await r.json().catch(() => ({}));
+  saves++;
+  if (!data) return;
+  data.late = { ...data.late };
+  for (const [no, p] of Object.entries(m)) { if (p) data.late[no] = { d: day, p }; else delete data.late[no]; }
+  // 판 번호는 올리지 않음: 그 사이 다른 기기가 고친 것까지 다음 확인 때 받음
+  persist(data);
+  return res;
+}
 /** 승인된 버스 기점 출발 시각 고침: 노선 id → {weekday, sat, holi: [분], exact?} (없으면 null) */
 export function busTimeFix(id) { return (data && id && data.bustime && data.bustime[id]) || null; }
 
@@ -136,6 +160,7 @@ export async function save(kind, id, payload) {
   if (!r.ok) throw new Error(r.status === 429 ? "잠시 뒤에 다시 저장해 주세요" : r.status === 403 ? "관리자만 고칠 수 있어요. 설정에서 관리자 키를 확인해 주세요" : "저장하지 못했어요 (" + r.status + ")");
   // 방금 고친 것을 이 화면에 바로 반영 (서버 판 번호도 맞춰 다시 받지 않게)
   const res = await r.json().catch(() => ({}));
+  saves++;
   if (data) {
     if (kind === "bus" || kind === "rail") { if (payload) data[kind][id] = encodePolyline(payload); else delete data[kind][id]; }
     else if (payload) (data[kind] ||= {})[id] = payload; else if (data[kind]) delete data[kind][id];

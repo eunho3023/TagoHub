@@ -126,13 +126,16 @@ data class TrainView(
 )
 
 /** 정차역 하나: 운행일 0시부터 초 (자정 넘으면 86400 넘음). 첫 역은 도착 = 출발 */
-data class TimedStop(val name: String, val arrSec: Int, val depSec: Int)
+data class TimedStop(val name: String, val arrSec: Int, val depSec: Int, /** 지연을 더하기 전 계획 시각 */ val planArrSec: Int = arrSec, val planDepSec: Int = depSec, /** 늦은 분 */ val late: Int = 0, /** 지연을 고칠 때 쓰는 역 이름 (못 고치면 null) */ val lateKey: String? = null)
+
+/** 간선 열차 지연: [avg] 최근 2주 평균 기록이 있는지, [user] 사람이 고친 것인지, [from] 누가 고쳤는지, [canReset] 되돌릴 수 있는지, [forAll] 고치면 모든 사용자에게 보이는지 */
+data class TimedLate(val no: String, val avg: Boolean, val user: Boolean, val from: com.eunho.tagohub.data.TrainLate.From?, val canReset: Boolean, val forAll: Boolean)
 
 /**
  * 시간표 열차의 출발역 → 종착역과 정차역 (웹 topis.js 열차 카드와 같음).
  * [clock]: 지금이 이 열차 운행일 0시부터 몇 초인지 (창이 떠 있는 동안 다시 셈)
  */
-data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val clock: () -> Int)
+data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, val clock: () -> Int)
 
 /** 버스 탭 / 지하철 탭 — 같은 지도 화면을 레이어만 다르게 */
 /** Transit = 버스·지하철을 한 지도에 (정류장·역·버스·열차 모두) */
@@ -2384,20 +2387,22 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** KTX·ITX·무궁화 (id "r:번호"): 시간표의 모든 정차역과 도착·출발 시각 */
-    private fun railTrainView(id: String): TrainView? {
+    private fun railTrainView(id: String, open: TimedTrain? = null): TrainView? {
         val rail = com.eunho.tagohub.data.RailTrains.peek() ?: return null
         val no = id.removePrefix("r:")
-        val (run, m) = rail.running(no, LocalDateTime.now()) ?: return null
-        val t = run.train ?: return null
+        // [open]: 이미 열어 둔 창. 지연을 줄여 벌써 도착한 것이 된 열차도 새 시각과 "운행이 끝났어요"로 바꿈
+        val (run, m) = rail.running(no, LocalDateTime.now())
+            ?: open?.clock?.invoke()?.let { sec -> rail.runOf(no, LocalDateTime.now(), sec >= 86_400)?.let { it to sec / 60.0 } } ?: return null
+        if (run.train == null) return null
         val pair = rail.positions(LocalDateTime.now()).firstOrNull { it.no == no && it.coupled.isNotEmpty() }   // 중련이면 두 번호를 함께
         val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
-        val stops = t.stops.indices.map { k ->
-            TimedStop(com.eunho.tagohub.data.RailTrains.display(t.stops[k].first), (if (k == 0) t.stops[k].second else t.arr(k)) * 60, t.stops[k].second * 60)
-        }
+        val stops = rail.stopsOf(run).map { TimedStop(it.name, it.arr * 60, it.dep * 60, it.planArr * 60, it.planDep * 60, it.late, it.key) }
+        val live = rail.liveOf(run)
+        val late = com.eunho.tagohub.data.TrainLate.let { TimedLate(no, live?.avg == true, live?.user == true, it.from(no), it.canReset(no), com.eunho.tagohub.data.MapEdits.admin.value) }
         return TrainView(
             lineId = "rail", lineName = run.kind, dest = pair?.dests ?: run.destName, trainId = id, trainNo = pair?.let { "${it.nos} 중련" } ?: no, status = null, path = emptyList(),
             focusNorm = null, trainAtNorm = null,
-            timed = TimedTrain(run.kind, railKindColor(run.kind), stops) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
+            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
         )
     }
 
@@ -2454,6 +2459,24 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (n == v) return
         trainView.value = n
         pushTrainPath()
+    }
+
+    /** 간선 열차 지연을 고침: 고른 역부터 [min] 분 늦게 (중련이면 함께). 개발자 로그인이면 모두에게, 아니면 이 기기에만 */
+    fun putTrainLate(no: String, station: String, min: Int) { com.eunho.tagohub.data.RailTrains.peek()?.let { com.eunho.tagohub.data.TrainLate.put(it, no, station, min) } }
+    fun clearTrainLate(no: String) { com.eunho.tagohub.data.RailTrains.peek()?.let { com.eunho.tagohub.data.TrainLate.clear(it, no) } }
+
+    init {
+        // 평균 지연을 받았거나 누가(이 화면·웹·다른 기기) 지연을 고치면 열차 자리와 열린 열차 창을 다시
+        viewModelScope.launch {
+            com.eunho.tagohub.data.TrainLate.version.collect { v ->
+                val rail = com.eunho.tagohub.data.RailTrains.peek()
+                if (v == 0L || rail == null) return@collect
+                withContext(Dispatchers.Default) { com.eunho.tagohub.data.TrainLate.applyTo(rail) }
+                updateRailTrains()
+                val open = trainView.value?.trainId?.takeIf { it.startsWith("r:") }
+                if (open != null) railTrainView(open, trainView.value?.timed)?.let { trainView.value = it }
+            }
+        }
     }
 
     /** 역 상세의 실시간 도착 "~행"을 누름 → 그 열차가 지금 있는 역부터 행선지까지 */
@@ -3482,7 +3505,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 com.eunho.tagohub.core.AppState.awaitMapVisible()
                 val b = lastBox ?: box
-                railPins = withContext(Dispatchers.Default) { railTrainPins(rail, b, LocalDateTime.now()) }
+                com.eunho.tagohub.data.TrainLate.loadAvg()
+                railPins = withContext(Dispatchers.Default) { com.eunho.tagohub.data.TrainLate.applyTo(rail); railTrainPins(rail, b, LocalDateTime.now()) }
                 pushTrains()
                 com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
             }

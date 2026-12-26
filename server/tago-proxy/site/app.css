@@ -333,6 +333,8 @@ small.blue { color: var(--primary); }
 .radio-btns { justify-content: flex-end; padding: 0 10px 10px; gap: 4px; }
 .radio-btns .mini { border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; text-decoration: none; }
 /* 열차 카드 오늘 지연 고치기 (trainpick.js) */
+.err { color: #b42318; }
+[data-theme="dark"] .err { color: #f5a199; }
 .latectl { margin: 8px 0 4px; }
 .latectl .flexrow, .picked-train .latectl .flexrow { gap: 6px; margin-top: 4px; flex-wrap: wrap; }
 .pillbtn.on { background: var(--text); color: var(--surface); border-color: var(--text); }
