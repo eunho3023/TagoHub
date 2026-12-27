@@ -1,6 +1,7 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.CoachGroups
+import com.eunho.tagohub.data.CoachTerminalGeo
 import com.eunho.tagohub.data.CoachWeekday
 import com.eunho.tagohub.data.Place
 import com.eunho.tagohub.data.Trip
