@@ -65,10 +65,12 @@ export const KINDS = {
   // 교통약자 이동지원센터 (특별교통수단 예약 전화·앱, 170여 곳)
   mobility: {
     pk: "15028207", tile: false,
+    // 의왕시 센터가 위도·경도 1도씩 틀린 줄(강원도 산속)로 한 번 더 올라와 있음
+    keep: (r) => !(/의왕/.test(t(r.TFCWKER_MVMN_CNTER_NM)) && +r.LATITUDE > 38),
     row: (r) => {
       const rc = span(r.WEEKDAY_RCEPT_OPEN_HHMM, r.WEEKDAY_RCEPT_COLSE_HHMM), op = span(r.WEEKDAY_OPER_OPEN_HHMM, r.WEEKDAY_OPER_COLSE_HHMM);
       return [t(r.TFCWKER_MVMN_CNTER_NM) || "교통약자 이동지원센터",
-        line(t(r.RCEPT_PHONE_NUMBER) && `예약 ${t(r.RCEPT_PHONE_NUMBER)}`, dash(r.APP_SVC_NM) && `앱 ${t(r.APP_SVC_NM)}`, rc && `접수 ${rc}`, op && `운행 ${op}`),
+        line(t(r.RCEPT_PHONE_NUMBER) && `예약 ${t(r.RCEPT_PHONE_NUMBER).replace(/^000-(?=1\d{3}-)/, "")}`, dash(r.APP_SVC_NM) && `앱 ${t(r.APP_SVC_NM)}`, rc && `접수 ${rc}`, op && `운행 ${op}`),
         line(dash(r.USE_CHARGE).slice(0, 40), num(r.CAR_HOLD_CO) > 0 ? `차량 ${num(r.CAR_HOLD_CO)}대` : "")];
     },
   },
@@ -181,6 +183,9 @@ export function addMissing(list, extra, m = 400) {
   return list.concat(extra.filter((x) => list.every((y) => far(x, y))));
 }
 
+/** 표준데이터에 없는 이동지원센터: 서울 장애인콜택시 (서울시설공단, 2026-12-28 확인) */
+export const MOBILITY_EXTRA = [["서울시설공단 장애인콜택시", 37.571623, 127.036088, "예약 1588-4388 · 접수 24시간 · 운행 24시간", ""]];
+
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("build_amenities.mjs")) {
   const pick = process.argv.slice(2);
   for (const kind of Object.keys(KINDS).filter((k) => !pick.length || pick.includes(k))) {
@@ -202,6 +207,11 @@ if (process.argv[1]?.replace(/\\/g, "/").endsWith("build_amenities.mjs")) {
     if (kind === "drowsy") {
       const all = addMissing(tiles.get("all") || [], JSON.parse(readFileSync(new URL("drowsy_extra.json", import.meta.url), "utf8")));
       console.log(`국도 등 표준데이터에 없는 쉼터 ${all.length - (tiles.get("all") || []).length}곳 더함`);
+      tiles.set("all", all);
+      all.forEach((p) => seen.add(`${p[0]}|${p[1]}|${p[2]}`));
+    }
+    if (kind === "mobility") {
+      const all = addMissing(tiles.get("all") || [], MOBILITY_EXTRA);
       tiles.set("all", all);
       all.forEach((p) => seen.add(`${p[0]}|${p[1]}|${p[2]}`));
     }

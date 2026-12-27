@@ -249,6 +249,25 @@ def build(dom, intl, old_schedule="", old_airlines="", old_airports="", today=No
     return lines, al, ap, stat
 
 
+# 한국공항공사 자료에 없는 편: 파라타항공 양양~상하이 푸둥 (2026-12-21 취항, 월·금 밤에 떠나 다음 날 새벽에 돌아옴)
+EXTRA = [
+    "I\tPTA\tWE813\tYNY\tPVG\t23:45\t02:00\t월금\t2026-12-21\t2027-02-12",
+    "I\tPTA\tWE814\tPVG\tYNY\t03:00\t06:15\t화토\t2026-12-22\t2027-02-13",
+]
+# 자료의 출발 시각이 실은 부산 도착 시각이라 빼는 편: 제주항공 비엔티안 → 부산 (새벽에 떠나 08:00 에 부산에 닿음)
+WRONG = {("7C2484", "VTE", "08:00")}
+
+
+def patch(lines, today=None):
+    """[EXTRA] 를 넣고(자료에 이미 있거나 끝난 편은 말고) [WRONG] 을 뺌"""
+    today = today or dt.date.today().isoformat()
+    row = [l.split("\t") for l in lines]
+    have = {f[2] for f in row}
+    got = ["\t".join(f) for f in row if (f[2], f[3], f[5]) not in WRONG]
+    got += [l for l in EXTRA if l.split("\t")[2] not in have and l.split("\t")[9] >= today]
+    return sorted(got, key=lambda l: (l.split("\t")[0], l.split("\t")[2], l.split("\t")[8]))
+
+
 def main():
     key = read_key()
     if not key:
@@ -262,6 +281,7 @@ def main():
     print(f"API: 국내선 {len(dom)}개, 국제선 {len(intl)}개, 인천 국내선 {len(icn)}편", flush=True)
     rd = lambda n: (OUT / n).read_text(encoding="utf-8") if (OUT / n).exists() else ""
     lines, al, ap, stat = build(dom, intl, rd("air_schedule.tsv"), rd("air_airlines.tsv"), rd("air_airports.tsv"), icn=icn)
+    lines = patch(lines)
     if stat["D"] < 1000:
         sys.exit(f"국내선이 너무 적어 파일을 바꾸지 않음 ({stat['D']}개)")
     (OUT / "air_schedule.tsv").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")

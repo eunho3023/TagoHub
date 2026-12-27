@@ -148,6 +148,10 @@ LINKS = {"NAEK606": ["NAEK700"], "NAEK400": ["NAEK312", "NAEK395"], "NAEK500": [
                                      "NAEK335", "NAEK341", "NAEK359", "NAEK363")}}
 
 
+# GTFS(2025-03) 뒤에 옮긴 정류장: 정류장 이름 → 새 자리. 성주 시외버스는 2026-10-01 창의문화센터 버스대합실로 옮김
+MOVED = {"성주[성주]": (35.91658, 128.28541)}
+
+
 def write(path, groups, trips, spots=None, filled=()):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"V\t{VERSION}\n")
@@ -156,6 +160,7 @@ def write(path, groups, trips, spots=None, filled=()):
         for tid, others in sorted(LINKS.items()):
             f.write(f"L\t{tid}\t{','.join(others)}\n")
         for n, (la, lo, rest, name) in sorted((spots or {}).items()):
+            la, lo = MOVED.get(name, (la, lo))
             f.write(f"S\t{n}\t{la:.5f},{lo:.5f}\t{'R' if rest else ''}\t{name}\n")
         for name, legs in trips:
             f.write(f"T\t{name}\t{';'.join(f'{s}@{d}@{a}' for s, d, a in legs)}\n")

@@ -14,6 +14,7 @@
 """
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
@@ -128,7 +129,21 @@ def ferry_files(k):
             "n": r.get("nvg_seawy_nm") or rt.get("nvg_seawy_nm") or "", "c": 1 if rt.get("seawy_se_cd") == "2" else 0,
             "f": int(float(rt.get("fwd_nvg_req_hr") or 0)), "r": int(float(rt.get("rev_nvg_req_hr") or 0)), "s": []})
         line["s"].append([r["portcl_cd"], (r.get("fwd_stp_yn") or "Y") + (r.get("rev_stp_yn") or "Y")])
-    return ports, lines
+    return drop_ports(ports, lines)
+
+
+# 이제 배가 서지 않는데 공단 자료에 남아 있는 항구: 인천 신도 (2026-07-14 신도평화대교 개통 뒤 삼목~장봉 배가 바로 감. 전남 신도 F074·H094 는 다님)
+CLOSED_PORTS = {"D053"}
+
+
+def drop_ports(ports, lines, gone=CLOSED_PORTS):
+    """안 서는 항구를 목록과 항로에서 뺌. 남는 항구가 둘이 안 되는 항로는 없앰"""
+    out = {}
+    for k, v in lines.items():
+        s = [x for x in v["s"] if x[0] not in gone]
+        if len(s) == len(v["s"]) or len({x[0] for x in s}) > 1:
+            out[k] = {**v, "s": s, "n": v["n"] if len(s) == len(v["s"]) else v["n"].replace("(신도)", "")}
+    return [p for p in ports if p[0] not in gone], out
 
 
 PARKING = "https://apis.data.go.kr/B553881/Parking_v1"
@@ -226,6 +241,26 @@ def fix_rest(rows, path=REST_EXTRA):
     return list(out.values())
 
 
+PLACES_EXTRA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "places_extra.tsv")
+
+
+def fix_places(places, path=PLACES_EXTRA):
+    """좌표가 빈 영업소에 좌표를 넣고, 아직 없는 새 영업소·나들목을 보탬 (places_extra.tsv)"""
+    for line in open(path, encoding="utf-8"):
+        if line.startswith("#") or not line.strip():
+            continue
+        kind, cd, name, route, no, lat, lng = line.rstrip("\r\n").split("\t")
+        if kind == "gate":      # 통행료표에만 씀
+            continue
+        rows, c, n = (places["ex_toll"], "unitCode", "unitName") if kind == "toll" else (places["ex_ic"], "icCode", "icName")
+        old = next((r for r in rows if r[c].strip() == cd or r[n].strip() == name and r["routeNo"].strip() == no), None)
+        if old is None:
+            rows.append({c: cd, n: name, "routeNo": no, "routeName": route, "xValue": lng, "yValue": lat})
+        elif not re.match(r"3\d", old.get("yValue") or ""):
+            old.update(xValue=lng, yValue=lat)
+    return places
+
+
 # 도로공사 좌표가 다른 휴게소 자리로 되어 있는 곳: 우리 좌표를 씀
 WRONG_REST = {"000509", "000510", "000499", "000500"}
 
@@ -240,6 +275,7 @@ def main():
         places = {"ex_rest": fix_rest(ex_all(ex, "/openapi/locationinfo/locationinfoRest")),
                   "ex_toll": ex_all(ex, "/openapi/locationinfo/locationinfoUnit"),
                   "ex_ic": ex_all(ex, "/openapi/locationinfo/locationinfoIc")}
+        fix_places(places)
         write("ex_places.json", places, min(len(v) for v in places.values()), 50)
     air = air_routes(key("KAC_API_KEY", "TAGO_SERVICE_KEY"))
     write("air_routes.json", {"response": {"body": {"totalCount": len(air), "items": {"item": air}}}}, len(air), 100)

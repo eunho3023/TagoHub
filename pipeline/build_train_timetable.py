@@ -151,6 +151,28 @@ def build_lines(days):
     return lines
 
 
+# 정해진 날까지만 서는 임시 정차: 역 → 마지막 날 (코레일 공지. ITX-청춘 백양리역, 2027-02-14 까지. korail_official.py extra 로 넣음)
+TEMP_STOPS = {"백양리": dt.date(2027, 2, 14)}
+
+
+def end_temp_stops(lines, today, temp=TEMP_STOPS):
+    """기간이 지난 임시 정차 역을 열차 줄에서 뺌 → (줄들, 고친 줄 수)"""
+    gone = {n for n, last in temp.items() if today > last}
+    out, fixed = [], 0
+    for line in lines:
+        f = line.split("\t")
+        st = f[3].split(";") if len(f) > 3 else []
+        keep = [i for i, s in enumerate(st) if s.rsplit("@", 1)[0] not in gone]
+        if len(keep) < len(st):
+            f[3] = ";".join(st[i] for i in keep)
+            if len(f) > 4 and f[4]:
+                arr = f[4].split(";")
+                f[4] = ";".join(arr[i] for i in keep)
+            line, fixed = "\t".join(f), fixed + 1
+        out.append(line)
+    return out, fixed
+
+
 def days_of(remark):
     """운행요일 표기 → 요일 글자 집합"""
     r = remark[2:] if remark.startswith("실적") else remark
@@ -420,6 +442,8 @@ def main(argv=None):
         print("요일별 [넣음, 뺌]:", count, f"새 줄 {new}")
         lines, fixed = align_couples(lines, runs)
         print("시각을 맞춘 중련:", fixed)
+        lines, ended = end_temp_stops(lines, today)
+        print("임시 정차가 끝난 줄:", ended)
         write_lines(args.out, lines)
         return
     days = []

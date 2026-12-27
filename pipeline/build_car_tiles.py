@@ -122,6 +122,23 @@ def short_joins(links, keep, most=JOIN_M):
 SOON = [(("아산청주고속도로", "익산평택고속도로"), (36.823, 126.900, 36.8650, 126.9709))]
 
 
+# 노드링크에는 남아 있지만 이제 차가 못 다니는 길: 이어지는 노드 차례 (2026-12-28 서울시 발표로 확인)
+BLOCKED = [
+    (1210047403, 1210467100, 1210045000),               # 잠수교 남쪽 방향 (2026-10-26 부터 보행 전용)
+    (1210045100, 1210467200, 1210047402),               # 잠수교 북쪽 방향
+    (1010015901, 1010134800, 1010019101),               # 서소문고가차도 (2026 철거)
+    (1010019102, 1120138000, 1010015902),
+    (1140030401, 1140031001),                           # 국회대로 홍익병원앞 지하차도 (2026-10-31 폐쇄, 땅 위 길은 다님)
+    (1140031002, 1140030402),
+]
+
+
+def blocked(links, ways=BLOCKED):
+    """막힌 길의 링크 번호. 노드링크가 고쳐져 그 링크가 없어지면 저절로 빈 것"""
+    pairs = {p for w in ways for p in zip(w, w[1:])}
+    return {lid for lid, v in links.items() if (v[0], v[1]) in pairs}
+
+
 def not_open(links, soon=SOON):
     """아직 안 연 길의 링크 번호. 이미 다니는 길(다른 이름·익산평택 본선)은 남김"""
     out = set()
@@ -145,8 +162,10 @@ def main():
     a = ap.parse_args()
     t0 = time.time()
     links, turns = read_links(a.nodelink)
-    if a.without_soon:
-        for lid in not_open(links):
+    off = blocked(links) | (not_open(links) if a.without_soon else set())
+    if off:
+        print(f"막힌 길·아직 안 연 길 {len(off)}개 뺌", flush=True)
+        for lid in off:
             del links[lid]
         turns = [t for t in turns if t[0] in links and t[2] in links]
     print(f"링크 {len(links):,} · 회전 {len(turns):,} 읽음 ({time.time() - t0:.0f}초)", flush=True)

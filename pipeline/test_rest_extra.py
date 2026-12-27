@@ -20,3 +20,13 @@ assert got["000595"]["unitName"] == "춘향(완주)휴게소"   # 빠진 곳
 for r in got.values():
     assert 33 < float(r["yValue"]) < 39 and 125 < float(r["xValue"]) < 130, r
 print("ALL PASSED")
+
+# 좌표가 빈 영업소 채우기·새 나들목 보태기·안 서는 항구 빼기
+pl = b.fix_places({"ex_toll": [{"unitCode": "334 ", "unitName": "신원", "routeNo": "014", "yValue": "", "xValue": ""},
+                               {"unitCode": "335 ", "unitName": "합천호", "routeNo": "014", "yValue": "35.6", "xValue": "128.1"}], "ex_ic": []})
+t = {r["unitCode"].strip(): r for r in pl["ex_toll"]}
+assert t["334"]["yValue"] == "35.57374" and t["335"]["yValue"] == "35.6"
+assert any(r["icName"] == "남광주IC" for r in pl["ex_ic"])
+ports, lines = b.drop_ports([["D052", "삼목"], ["D053", "신도"], ["D054", "장봉"]],
+                            {"1": {"n": "삼목장봉(신도)", "s": [["D052", "YY"], ["D053", "YY"], ["D054", "YY"]]}, "2": {"n": "삼목신도", "s": [["D052", "YY"], ["D053", "YY"], ["D052", "YY"]]}})
+assert [p[0] for p in ports] == ["D052", "D054"] and list(lines) == ["1"] and lines["1"]["n"] == "삼목장봉" and len(lines["1"]["s"]) == 2

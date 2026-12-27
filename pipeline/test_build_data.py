@@ -91,6 +91,7 @@ def test_full_build():
         assert db.execute("SELECT no, start_name FROM gbis_routes WHERE id='GGB216000070'").fetchone() == ("1200", "원시역1번출구")  # 707-1 → 1200
         assert db.execute("SELECT v FROM meta WHERE k='version'").fetchone()[0] == "202610200300"
         assert db.execute("SELECT COUNT(*) FROM timetable WHERE city='38030'").fetchone()[0] == 3585   # 손으로 넣은 진주 시간표 그대로
+        assert db.execute("SELECT COUNT(*) FROM timetable WHERE city='24'").fetchone()[0] == 0      # 광주 2026-10-31 개편 전 시간표
         db.close()
         m = bd.package(out, "202610200300", complete, added)
         assert m["file"] == "bus_stops.db.gz"                       # Release 에 같은 이름으로 덮어 올림
@@ -842,23 +843,37 @@ def test_shared_stop_ids():
     """한 번호를 두 정류장이 함께 쓰는 노선(청양): 이어지는 쪽을 고르고, 정류장 표 자리와 노선 줄을 바로잡음. 혼자 멀리 튀는 정류장은 뺌"""
     def s(o, sid, nm, la, ln):
         return {"nodeord": o, "nodeid": sid, "nodenm": nm, "gpslati": la, "gpslong": ln}
-    A = [s(i, f"C{i}", f"가{i}", 36.35 + i / 1000, 126.6) for i in range(1, 5)]
+    A = [s(i, f"C{i}", f"가{i}", 36.35 + i / 200, 126.6) for i in range(1, 5)]
     mixed = [A[0], s(1, "C1", "나1", 36.55, 126.87), s(2, "C2", "나2", 36.51, 126.84), A[1], A[2], A[3]]
     assert [x["nodenm"] for x in bd.smooth_stops(mixed)] == ["가1", "가2", "가3", "가4"]
     assert bd.smooth_stops(A) is A
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE stops(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, no TEXT, city TEXT)")
     db.execute("CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT, name TEXT, lat REAL, lng REAL, updown TEXT, PRIMARY KEY(route_id, seq))")
-    db.executemany("INSERT INTO stops VALUES(?,?,?,?,NULL,'34350')", [("C1", "옛이름", 36.9, 126.9), *[(f"C{i}", f"가{i}", 36.35 + i / 1000, 126.6) for i in (2, 3, 4)], ("X", "먼곳", 37.07, 127.6)])
+    db.executemany("INSERT INTO stops VALUES(?,?,?,?,NULL,'34350')", [("C1", "옛이름", 36.9, 126.9), *[(f"C{i}", f"가{i}", 36.35 + i / 200, 126.6) for i in (2, 3, 4)], ("X", "먼곳", 36.5, 126.6)])
     B = [s(1, "C1", "나1", 36.55, 126.87), s(2, "C9", "나9", 36.551, 126.87)]
     for rid, seq in (("R1", ["C1", "C2", "X", "C3", "C4"]), ("R2", ["C1", "C2", "C3"]), ("R3", ["C1"])):
         db.executemany("INSERT INTO route_stops VALUES(?,?,?,'',NULL,NULL,NULL)", [(rid, i, x) for i, x in enumerate(seq, 1)])
     tago = {"34350": {"routes": {"R1": {"stops": A[:2]}, "R2": {"stops": A[:3]}, "R3": {"stops": B}}}}
     assert bd.settle_shared_ids(db, tago) == (1, 1, 0)   # X 는 25km 넘게 떨어져야 뺌
-    assert db.execute("SELECT name, lat FROM stops WHERE id = 'C1'").fetchone() == ("가1", 36.351)
+    assert db.execute("SELECT name, lat FROM stops WHERE id = 'C1'").fetchone() == ("가1", 36.355)
     assert db.execute("SELECT name, lat FROM route_stops WHERE route_id = 'R3'").fetchone() == ("나1", 36.55)
     db.execute("UPDATE stops SET lat = 36.8 WHERE id = 'X'")
     assert bd.settle_shared_ids(db, tago)[2] == 1 and db.execute("SELECT count(*) FROM route_stops WHERE stop_id = 'X'").fetchone() == (0,)
+
+
+def test_moved_stop():
+    """정류장 표와 60m 넘게 다르면 옮긴 정류장. 국토부 자료가 옛 자리를 가리키는 곳은 그대로"""
+    keep = sorted(bd.SAME_SPOT)[0]
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE stops(id TEXT PRIMARY KEY, name TEXT, lat REAL, lng REAL, no TEXT, city TEXT)")
+    db.execute("CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT, name TEXT, lat REAL, lng REAL, updown TEXT, PRIMARY KEY(route_id, seq))")
+    ids = ["M1", "M2", keep]
+    db.executemany("INSERT INTO stops VALUES(?,'곳',36.0,127.0,NULL,'1')", [(i,) for i in ids])
+    at = {"M1": 36.001, "M2": 36.0004, keep: 36.001}      # 110m · 44m · 110m
+    stops = [{"nodeord": n, "nodeid": i, "nodenm": "곳", "gpslati": at[i], "gpslong": 127.0} for n, i in enumerate(ids, 1)]
+    bd.settle_shared_ids(db, {"1": {"routes": {"R": {"stops": stops}}}})
+    assert dict(db.execute("SELECT id, lat FROM stops")) == {"M1": 36.001, "M2": 36.0, keep: 36.0}
 
 
 def test_clean_times():
@@ -1139,6 +1154,6 @@ def test_route_changes():
 
 
 if __name__ == "__main__":
-    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_county_bis_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh, test_clean_no, test_route_changes):
+    for t in (test_incomplete_stops_refetched, test_tsb_stops_written, test_kotsa_timetable_real, test_busy_server_waits_and_retries, test_only_normal_responses_cached, test_real_tago_route_list, test_key_error_stops_immediately, test_helpers, test_daily_limit_partial, test_keyword_fallback_when_full_list_empty, test_full_build, test_prune_unserved, test_unserved_trust_per_city, test_jeonju_served_walk, test_jeju_routes_written, test_gbis_stops_written, test_gbis_stops_use_stored_after_limit, test_files_written, test_tsb_info_written, test_jeonju_retry_failed, test_incheon_info_and_tidy, test_jeonju_urls_direct_first, test_jeju_ssl_context_has_intermediate, test_jeonju_gives_up_when_all_fail, test_jeonju_time_budget, test_carry_jeonju_from_previous_db, test_fill_only_missing_routes, test_resolve_times, test_drop_empty_dups, test_resolve_types, test_local_times, test_city_times, test_kotsa_twin_and_weekend, test_static_city_times, test_county_bis_times, test_add_route_only_stops, test_gangneung_routes, test_fill_route_stop_coords, test_seoul_and_gyeonggi_refresh, test_clean_no, test_route_changes, test_shared_stop_ids, test_moved_stop, test_clean_times):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")

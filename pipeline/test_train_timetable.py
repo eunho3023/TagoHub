@@ -123,6 +123,12 @@ class BuildLines(unittest.TestCase):
                                "400\tKTX\t실적금\t서울@540;대전@600"])
         self.assertEqual(b.align_couples(out, runs), (out, []))      # 두 번 돌려도 그대로
 
+    def test_temporary_stops_end_after_the_last_day(self):
+        lines = ["2007\tITX-청춘\t실적평일\t가평@590;백양리@595;춘천@608\t589;594;608", "2008\tITX-청춘\t실적평일\t춘천@600;가평@620"]
+        self.assertEqual(b.end_temp_stops(lines, dt.date(2027, 2, 14)), (lines, 0))
+        out, n = b.end_temp_stops(lines, dt.date(2027, 2, 15))
+        self.assertEqual((out, n), (["2007\tITX-청춘\t실적평일\t가평@590;춘천@608\t589;608", lines[1]], 1))
+
     def test_fetch_day_reads_every_page_until_the_total(self):
         pages = {1: [{"trn_no": "1"}] * 2, 2: [{"trn_no": "2"}]}
 
