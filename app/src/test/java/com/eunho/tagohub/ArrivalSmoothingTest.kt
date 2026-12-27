@@ -77,6 +77,19 @@ class PassedByPositionTest {
         assertEquals(false, p.passed(listOf(3, 40), listOf(41)))     // 순환 노선: 정류장이 두 번 나와 판단 안 함
     }
 
+    /** 천안: 이미 지나간 버스가 "1정류장 전 186초"로 몇 분씩 남았음 (2026-12-27 측정) */
+    @Test
+    fun laggingCitiesAreFixedByPosition() {
+        fun a(id: String, prev: Int?, sec: Int) = BusArrival(id, "11", null, null, prev, sec)
+        val gone = a("CAB285000006", 1, 186); val second = a("CAB285000006", 9, 900); val near = a("CAB285000223", 6, 600)
+        val other = a("BSB520000000", 1, 186); val unknown = a("CAB285000104", 2, 200)
+        val ords = mapOf("CAB285000006" to (listOf(20) to listOf(22, 11)), "CAB285000223" to (listOf(20) to listOf(17)), "BSB520000000" to (listOf(20) to listOf(22)), "CAB285000104" to (listOf(20) to emptyList()))
+        assertEquals(listOf(other, unknown, a("CAB285000223", 3, 300), second), p.fix(listOf(gone, other, unknown, near, second), p.CLAIM_MAX, ords))
+        // 카드: 멀리 있다고 한 것은 보지 않음
+        assertEquals(listOf(gone, unknown), p.firsts(listOf(gone, unknown, near, second), p.CARD_CLAIM_MAX))
+        assertEquals(listOf(true, true, false, false), listOf("JUB305001619", "SJB293000275", "GGB204000046", "TSB").map(p::lagging))
+    }
+
     /** 곡성-원달 봉조입구(18): 버스는 3정류장 지난 압록사거리(21)인데 도착 정보는 "정류장 도착"으로 계속 남았음 */
     @Test
     fun busFewStopsPastIsPassed() {

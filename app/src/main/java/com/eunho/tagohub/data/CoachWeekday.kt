@@ -71,6 +71,12 @@ object CoachWeekday {
         return db.term.filter { (id, t) -> id !in depIds && t.any { it in stops } }.keys
     }
 
+    /** 이 터미널에 서는 편이 표에 하나도 없는지: 국토교통부에도 0편이면 다니는지 알 수 없는 곳 (웹 coachweekday.js noTimetable 과 같음) */
+    fun noTimetable(db: Db, ids: Collection<String>): Boolean {
+        val set = ids.flatMap { db.term[it].orEmpty() }.toSet()
+        return set.isEmpty() || db.trips.none { (_, legs) -> legs.split(';').any { it.substringBefore('@').toInt() in set } }
+    }
+
     /** 출발 터미널에서 타서 도착 터미널에서 내리는 편, 출발 순 */
     fun runs(db: Db, depId: String, arrId: String): List<Run> = runs(db, listOf(depId), listOf(arrId))
 

@@ -11,7 +11,7 @@ import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
-import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable, weekdayVias } from "./coachweekday.js";
+import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -533,7 +533,10 @@ export function coachScreen(root, chipsHtml) {
     const done = (html) => { root.innerHTML = h + html; bindDate(root, coach, MAX, redraw); };
     if (failed) return done(note("시간표를 받지 못했어요. " + tryLater()));
     if (!trips) return done(note("시간표를 불러오는 중..."));
-    if (!trips.length) return done(note(`${coach.dep.name} → ${coach.arr.name} 그날 버스가 없어요`));
+    if (!trips.length) {
+      const none = wkDb && [coach.dep, coach.arr].find((x) => noTimetable(wkDb, idsOf(x, list)));
+      return done(note(none ? `${none.name}은(는) 공개된 시간표가 없어요. 버스가 다니는지, 몇 시에 있는지 터미널에 확인하세요.` : `${coach.dep.name} → ${coach.arr.name} 그날 버스가 없어요`));
+    }
     const wk = trips[0].weekday;
     // 오늘 것만: 지금 어디쯤인지 (coachmap.js). 자리를 아는 터미널끼리만
     const at = (x) => list.find((t) => idsOf(x, list).some((i) => t.ids.includes(i)) && Number.isFinite(t.lat));

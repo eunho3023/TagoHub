@@ -14,6 +14,32 @@ object PassedByPosition {
      */
     const val JUST_PASSED_STOPS = APPROACH_STOPS
 
+    /**
+     * 도착 예측이 버스 위치보다 늦게 바뀌는 것을 재서 확인한 지역 (노선 ID 앞 세 글자). 웹 busdata.js LAGGING 과 같게.
+     * 까닭과 잰 값도 그곳에. 재지 않은 지역은 넣지 않음: 정류장 순번이 어긋나면 오는 버스가 사라짐 (사용자 보고 2026-12-07)
+     */
+    private val LAGGING = setOf("JUB", "PHB", "MPB", "CAB", "SJB", "CJB", "WJB", "CHB", "ASB", "ISB", "SCB", "YEB", "GMB", "KUB", "GYB", "JJB", "JCB")
+    fun lagging(routeId: String) = routeId.length > 3 && routeId.substring(0, 3) in LAGGING && routeId[3].isDigit()
+
+    /** 이만큼(정류장)까지 남았다고 한 첫 버스를 위치로 확인. 홈 카드·길찾기는 여러 정류장을 한꺼번에 봐서 가까운 것만 */
+    const val CLAIM_MAX = 10
+    const val CARD_CLAIM_MAX = 3
+
+    /** 위치로 확인할 줄: 노선마다 첫 버스 */
+    fun firsts(list: List<BusArrival>, claimMax: Int): List<BusArrival> = list
+        .filter { a -> a.prevStops?.let { it <= claimMax } == true && !a.waiting && !a.departing && lagging(a.routeId) }
+        .groupBy { it.routeId }.map { (_, l) -> l.minBy { it.arrSeconds ?: Int.MAX_VALUE } }
+
+    /** [ords] 노선 → (이 정류장 순번들, 버스 순번들). 지난 버스는 빼고 더 가까이 온 버스는 줄임, 모르는 노선은 그대로 */
+    fun fix(list: List<BusArrival>, claimMax: Int, ords: Map<String, Pair<List<Int>, List<Int>>>): List<BusArrival> {
+        val firsts = firsts(list, claimMax)
+        return list.mapNotNull { a ->
+            val (stop, buses) = ords[a.routeId]?.takeIf { it.second.isNotEmpty() && firsts.any { f -> f === a } } ?: return@mapNotNull a
+            if (verdict(stop, buses, a.prevStops) != Verdict.KEEP) return@mapNotNull null
+            closer(stop, buses, a.prevStops, a.arrSeconds)?.let { (k, sec) -> a.copy(prevStops = k, arrSeconds = sec ?: a.arrSeconds) } ?: a
+        }.sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
+    }
+
     enum class Verdict { KEEP, AT_STOP, PASSED }
 
     /**

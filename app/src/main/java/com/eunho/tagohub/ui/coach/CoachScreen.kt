@@ -58,7 +58,10 @@ import com.eunho.tagohub.ui.common.Tnum
 import com.eunho.tagohub.ui.theme.ModeColor
 import com.eunho.tagohub.ui.timetable.TimetableController
 import com.eunho.tagohub.ui.timetable.TimetablePane
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import com.eunho.tagohub.data.CoachWeekday
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
@@ -86,6 +89,13 @@ class CoachViewModel : ViewModel() {
         tripLoader = { d, a, date, g -> repo.suburbTrips(d.id, a.id, date, g?.id, d.name, a.name) },
         geo = com.eunho.tagohub.data.CoachTerminalGeo,
     )
+
+    /** 시간표가 공개되지 않은 터미널이면 그 안내 ("운행편이 없어요"는 안 다니는 것처럼 보였음, 2026-12-27) */
+    suspend fun noTimetableNote(express: Boolean, d: Place, a: Place): String? = withContext(Dispatchers.IO) {
+        val db = CoachWeekday.db() ?: return@withContext null
+        listOf(d, a).firstOrNull { CoachWeekday.noTimetable(db, if (express) repo.expTerminalIds(it.id) else listOf(it.id)) }
+            ?.let { "${it.name}은(는) 공개된 시간표가 없어요. 버스가 다니는지, 몇 시에 있는지 터미널에 확인하세요." }
+    }
 
     // ── 고속버스 실시간 도착 (ExpBusArrInfo: 별도 터미널 코드 체계) ──
     val liveDep = MutableStateFlow<Place?>(null)
@@ -150,12 +160,12 @@ fun CoachScreen(vm: CoachViewModel = viewModel()) {
             CoachMode.Express -> TimetablePane(
                 vm.express, ModeColor.Coach, "터미널", "전체 등급",
                 "출발·도착 터미널을 고르면 배차 시간표가 표시돼요.",
-                mapLabel = "지금 버스 위치를 지도에서 보기", canMap = ::canMap, onMap = { d, a -> leg = CoachLeg(true, d, a) },
+                mapLabel = "지금 버스 위치를 지도에서 보기", canMap = ::canMap, onMap = { d, a -> leg = CoachLeg(true, d, a) }, emptyNote = { d, a -> vm.noTimetableNote(true, d, a) },
             )
             CoachMode.Suburb -> TimetablePane(
                 vm.suburb, ModeColor.Suburb, "터미널", "전체 등급",
                 "출발·도착 터미널을 고르면 배차 시간표가 표시돼요.",
-                mapLabel = "지금 어디쯤인지 지도에서 보기 (시간표 기준)", canMap = ::canMap, onMap = { d, a -> leg = CoachLeg(false, d, a) },
+                mapLabel = "지금 어디쯤인지 지도에서 보기 (시간표 기준)", canMap = ::canMap, onMap = { d, a -> leg = CoachLeg(false, d, a) }, emptyNote = { d, a -> vm.noTimetableNote(false, d, a) },
             )
             CoachMode.Live -> LivePane(vm) { leg = it }
         }

@@ -102,6 +102,8 @@ fun TimetablePane(
     mapLabel: String? = null,
     canMap: (com.eunho.tagohub.data.Place?, com.eunho.tagohub.data.Place?) -> Boolean = { _, _ -> false },
     onMap: (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place) -> Unit = { _, _ -> },
+    /** 운행편이 없을 때 보일 다른 글 (시간표가 공개되지 않은 터미널), null 이면 "운행편이 없어요" */
+    emptyNote: suspend (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place) -> String? = { _, _ -> null },
 ) {
     val dep by c.dep.collectAsStateWithLifecycle()
     val arr by c.arr.collectAsStateWithLifecycle()
@@ -113,6 +115,8 @@ fun TimetablePane(
     val historyMap by c.history.collectAsStateWithLifecycle()
     val notes by c.delayNotes.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf<Boolean?>(null) } // true 출발, false 도착
+    var emptyText by remember(dep, arr) { mutableStateOf<String?>(null) }
+    LaunchedEffect(dep, arr) { val d = dep; val a = arr; if (d != null && a != null) emptyText = emptyNote(d, a) }
 
     var searched by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(TripSort.Dep) }
@@ -273,6 +277,7 @@ fun TimetablePane(
                     history = historyMap,
                     onHistory = if (c.supportsHistory) c::toggleHistory else null,
                     notes = notes,
+                    emptyText = emptyText,
                     footer = if (c.supportsTransfer) ({ TransferFooter(c, accent) }) else null,
                 )
             }
@@ -343,6 +348,7 @@ fun TripList(
     onHistory: ((Trip) -> Unit)? = null,
     /** 기차: 카드마다 지난주 도착 지연 요약 (열차번호 → 요약) */
     notes: Map<String, DelayNote> = emptyMap(),
+    emptyText: String? = null,
     /** 기차: 목록 아래에 붙는 환승 경로. 있으면 운행편이 하나도 없어도 목록 화면을 보여줌 */
     footer: (@Composable () -> Unit)? = null,
 ) {
@@ -350,7 +356,7 @@ fun TripList(
         state,
         onRetry = onRetry,
         isEmpty = { it.isEmpty() && footer == null },
-        emptyText = "해당 날짜에 운행편이 없어요.",
+        emptyText = emptyText ?: "해당 날짜에 운행편이 없어요.",
         idle = { MessageBox(idleText) },
     ) { trips ->
         val now = remember(trips) { LocalDateTime.now() }
