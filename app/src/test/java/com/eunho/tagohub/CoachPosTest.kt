@@ -2,6 +2,7 @@ package com.eunho.tagohub
 
 import com.eunho.tagohub.data.CoachPos
 import com.eunho.tagohub.data.CoachPos.How
+import com.eunho.tagohub.data.CoachWeekday
 import com.eunho.tagohub.data.ExpArrival
 import com.eunho.tagohub.data.LatLng
 import org.junit.Assert.assertEquals
@@ -45,6 +46,11 @@ class CoachPosTest {
         assertNull(CoachPos.otherWay(listOf(bus.copy(place = "가운데IC")), places, line))
     }
 
+    @Test fun 다른_길도_서는_정류장은_차례대로_거침() {
+        fun s(lat: Double, rest: Boolean = false) = CoachWeekday.Spot(LatLng(lat, 127.0), rest)
+        assertEquals(listOf(s(36.9), CoachWeekday.Spot(LatLng(36.5, 127.2), true), s(36.2)), CoachPos.wayStops(listOf(s(36.9), s(36.7, true), s(36.2)), LatLng(36.5, 127.2), line))
+    }
+
     @Test fun 방금_자료면_그_지점_오래되면_어림() {
         val rows = listOf(row(1080, kst(26, 20, 0), 60, "가운데IC"))
         val x = at(rows, ms(19, 1)).single()
@@ -62,7 +68,8 @@ class CoachPosTest {
         assertEquals(LatLng(36.5, 127.2), at(rows, ms(19, 0)).single().at)
         val side = CoachPos.measure(listOf(a, LatLng(36.5, 127.2), b))
         val z = at(rows, ms(19, 30), lines = listOf(line, side)).single()
-        assertEquals(36.25, z.at.lat, 0.002); assertEquals(127.1, z.at.lng, 0.002)
+        assertEquals(36.25, z.at.lat, 0.002); assertEquals(127.1, z.at.lng, 0.002); assertEquals(1, z.way)
+        assertEquals(-1, at(rows, ms(19, 0)).single().way)
     }
 
     @Test fun 시간표는_자료_뒤에_떠난_버스만() {

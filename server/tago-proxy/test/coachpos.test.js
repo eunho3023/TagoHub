@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { placeKey, parsePlaces, measure, pointAt, nearestOn, readLive, placeOf, otherWay, coachBuses, joinLive, kstMin, roadVia, trimSpur } from "../site/js/coachpos.js";
+import { placeKey, parsePlaces, measure, pointAt, nearestOn, readLive, placeOf, otherWay, wayStops, coachBuses, joinLive, kstMin, roadVia, trimSpur } from "../site/js/coachpos.js";
 import { ttlFor, webRequest } from "../src/proxy.js";
 
 // 남북으로 곧은 길 (위도 1도 ≈ 110km): 37도 → 36도. 앱 CoachPosTest 와 같은 값
@@ -42,6 +42,11 @@ test("이름의 자리: 같은 이름이 여러 곳이면 길에 가까운 곳, 
   assert.equal(otherWay([{ place: "가운데IC" }], places, line), null);
 });
 
+test("다른 길도 버스가 서는 정류장은 차례대로 거침 (휴게소는 뺌)", () => {
+  const s = (lat, rest = false) => ({ lat, lng: 127, rest });
+  assert.deepEqual(wayStops([s(36.9), s(36.7, true), s(36.2)], [36.5, 127.2], line), [s(36.9), { lat: 36.5, lng: 127.2, rest: true }, s(36.2)]);
+});
+
 const at = (rows, now, more = {}) => coachBuses({ live: rows && readLive(rows), trips: [], lines: [line], places, nowMs: now, driveMin: 100, ...more });
 
 test("방금 자료면 그 지점, 오래된 자료면 도착 예정까지 고르게 어림", () => {
@@ -61,7 +66,7 @@ test("모르는 이름은 시각으로, 길에서 먼 지점은 그 자리에", 
   // 그쪽 길도 찾았으면 그 길 위에
   const side = measure([A, [36.5, 127.2], B]);
   const [z] = at([row("18:00", "2026-12-26 20:00", "01시간 00분", "옆길JC")], KST(26, 19, 30), { lines: [line, side] });
-  assert.equal(z.how, "moved"); near(z.at[0], 36.25); near(z.at[1], 127.1);
+  assert.equal(z.how, "moved"); assert.equal(z.way, 1); near(z.at[0], 36.25); near(z.at[1], 127.1);
 });
 
 test("시간표: 자료 시각 뒤에 떠난 버스만 채우고, 실시간이 없으면 모두", () => {

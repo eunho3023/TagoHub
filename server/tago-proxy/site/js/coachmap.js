@@ -6,7 +6,7 @@ import { MapView } from "./map.js";
 import { routeEngine } from "./places.js";
 import { coachToday } from "./trips.js";
 import { WEEKDAY_SOURCE } from "./coachweekday.js";
-import { measure, parsePlaces, readLive, otherWay, coachBuses, joinLive, kstMin, roadVia } from "./coachpos.js";
+import { measure, parsePlaces, readLive, otherWay, wayStops, coachBuses, joinLive, kstMin, roadVia, nearestOn, ON_LINE_M } from "./coachpos.js";
 import { dist } from "./walkroute.js";
 
 const LIVE = "#D7262E", PLAN = "#8A94A6", ROAD = "#2F7CF6";
@@ -45,7 +45,9 @@ export function coachMap(root, p, ctx) {
     const seen = new Map();
     list.forEach((b) => { const k = `${b.dep}|${b.grade}|${b.corp}`, n = seen.get(k) || 0; seen.set(k, n + 1); b.id = `co:${k}|${n}`; });
     if (sel && !list.some((b) => b.id === sel)) sel = null;
-    MapView.lines(lines.map((l, i) => ({ pts: l.pts, color: i ? "#7FAEF9" : ROAD, width: i ? 3 : 4, dash: !road })));
+    // 둘째 길은 그 길로 간 버스가 지금 있을 때만 (까닭 없이 길이 둘로 보이지 않게)
+    const both = list.some((b) => b.way === 1);
+    MapView.lines(lines.slice(0, both ? 2 : 1).map((l, i) => ({ pts: l.pts, color: i ? "#7FAEF9" : ROAD, width: i ? 3 : both ? 5 : 4, dash: !road })).reverse());   // 겹치는 곳은 기본 길이 위 (굵기가 바뀌면 새로 그려져 위로 옴)
     MapView.dots([
       { id: "co-a", lat: info.dep.lat, lng: info.dep.lng, color: "#16A34A", ring: "#fff", r: 7, label: info.dep.name },
       { id: "co-b", lat: info.arr.lat, lng: info.arr.lng, color: "#111827", ring: "#fff", r: 7, label: info.arr.name },
@@ -66,6 +68,7 @@ export function coachMap(root, p, ctx) {
     if (info.failed) h += note("오늘 시간표를 받지 못했어요. " + tryLater());
     else if (wk) h += note(planDays().includes(0) ? `오늘 시간표가 없어 ${WEEKDAY_SOURCE} 시간표로 그렸어요.` : `오늘 시간표가 없고 가진 것은 ${WEEKDAY_SOURCE} 시간표뿐이라, 쉬는 날에는 그리지 않아요.`);
     if (!road) h += note("찻길을 찾지 못해 곧은 선 위에 그렸어요.");
+    if (both) h += note("옅은 선은 다른 길로 간 버스가 달리는 길이에요.");
     // 쉬는 날이라 안 그린 것은 "없다"고 하지 않음
     const hidden = wk && !planDays().includes(0);
     if (!list.length) h += hidden || (info.express && !tried) ? "" : note("지금 달리고 있는 버스가 없어요.");
@@ -80,10 +83,11 @@ export function coachMap(root, p, ctx) {
     const via = otherWay(live.buses, places, lines[0]);
     if (!via) return;
     asked = true;
-    const { findDrive } = await routeEngine(), a = lines[0].pts[0], b = lines[0].pts[lines[0].pts.length - 1];
-    const [x, y] = await Promise.all([findDrive(a, via, "recommend", BASE, [false, true]), findDrive(via, b, "recommend", BASE, [true, false])]).catch(() => []);
-    if (!alive || !x || !y || x.m + y.m > lines[0].len * 1.5) return;
-    lines = [lines[0], measure([...x.pts, ...y.pts])];
+    const { findDrive } = await routeEngine(), first = lines[0];
+    const r = await roadVia([info.dep.lat, info.dep.lng], [info.arr.lat, info.arr.lng], wayStops(info.vias, via, first), (p, q, rest) => findDrive(p, q, "recommend", BASE, rest)), l = r && measure(r.pts);
+    // 그 지점까지 가는 길을 못 찾아 건너뛰었으면 그리지 않음
+    if (!alive || !l || lines[0] !== first || l.len > first.len * 1.5 || nearestOn(l, via).d > ON_LINE_M) return;
+    lines = [first, l];
     draw();
   };
   const loadLive = async () => {

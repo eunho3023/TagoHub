@@ -130,18 +130,18 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
             AppState.pause(60_000)
         }
     }
+    var vias by remember(leg) { mutableStateOf<List<CoachWeekday.Spot>>(emptyList()) }
     // 두 터미널 사이 길 (못 찾으면 곧은 선으로 두고, 두 번 더 찾아봄)
     LaunchedEffect(leg) {
         val a = CoachTerminalGeo.pointOf(leg.dep)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         val b = CoachTerminalGeo.pointOf(leg.arr)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         if (leg.express) places = withContext(Dispatchers.IO) { CoachPos.places() }
         // 버스가 실제로 서는 곳을 차례로 거치는 길 (승용차에 빠른 길로만 그리면 전주→센트럴시티가 호남제일문을 비켜 갔음, 2026-12-27)
-        val vias = withContext(Dispatchers.IO) { CoachWeekday.db()?.let { CoachWeekday.vias(it, if (leg.express) repo.expTerminalIds(leg.dep.id) else listOf(leg.dep.id), if (leg.express) repo.expTerminalIds(leg.arr.id) else listOf(leg.arr.id)) }.orEmpty() }
+        vias = withContext(Dispatchers.IO) { CoachWeekday.db()?.let { CoachWeekday.vias(it, if (leg.express) repo.expTerminalIds(leg.dep.id) else listOf(leg.dep.id), if (leg.express) repo.expTerminalIds(leg.arr.id) else listOf(leg.arr.id)) }.orEmpty() }
         for (tryNo in 0..2) {
             val way = withContext(Dispatchers.Default) {
-                val drive: suspend (LatLng, LatLng, Boolean, Boolean) -> CoachPos.Leg? = { p, q, x, y -> quietly { CarRouter.coach(p, q, x, y) }?.let { CoachPos.Leg(it.points, it.distanceMeters, it.durationSeconds) } }
-                (if (vias.isEmpty()) null else CoachPos.roadVia(a, b, vias, drive))
-                    ?: drive(a, b, false, false)?.takeIf { it.pts.size > 1 && it.m <= CarRouter.dist(a, b) * FAR_X }?.let { CoachPos.Way(it.pts, it.sec) }
+                (if (vias.isEmpty()) null else CoachPos.roadVia(a, b, vias, ::driveLeg))
+                    ?: driveLeg(a, b, false, false)?.takeIf { it.pts.size > 1 && it.m <= CarRouter.dist(a, b) * FAR_X }?.let { CoachPos.Way(it.pts, it.sec) }
             }
             road = way != null
             driveMin = (way?.sec ?: 0) / 60.0
@@ -183,9 +183,9 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
                     CoachPos.otherWay(buses, places, first)?.let { via ->
                         asked = true
                         quietly {
-                            val x = CarRouter.coach(a, via, false, true)
-                            val y = CarRouter.coach(via, b, true, false)
-                            if (x == null || y == null || x.distanceMeters + y.distanceMeters > first.len * 1.5) null else CoachPos.measure(x.points + y.points)
+                            // 그 지점까지 가는 길을 못 찾아 건너뛰었으면 그리지 않음
+                            CoachPos.roadVia(a, b, CoachPos.wayStops(vias, via, first), ::driveLeg)?.let { CoachPos.measure(it.pts) }
+                                ?.takeIf { it.len <= first.len * 1.5 && CoachPos.nearestOn(it, via).d <= CoachPos.ON_LINE_M }
                         }
                     }
                 }
@@ -219,6 +219,9 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
         }
     }
 
+    // 둘째 길은 그 길로 간 버스가 지금 있을 때만 (까닭 없이 길이 둘로 보이지 않게)
+    val both = list.orEmpty().any { it.second.way == 1 }
+
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         // 밝은 화면에서는 시계·배터리 글씨를 어둡게 (이 창은 따로라 앱 테마의 설정이 닿지 않음)
         val dark = LocalDarkTheme.current
@@ -236,12 +239,12 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
                     }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
-                    CoachMapView(leg, lines, road, list.orEmpty(), selected, live?.snap) { selected = if (selected == it) null else it }
+                    CoachMapView(leg, lines, both, road, list.orEmpty(), selected, live?.snap) { selected = if (selected == it) null else it }
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            notes(leg, live, liveFail, tried, trips, tripsFailed, weekday, 0 in days, road, lines != null, list?.size, now).forEach {
+                            notes(leg, live, liveFail, tried, trips, tripsFailed, weekday, 0 in days, road, lines != null, list?.size, both, now).forEach {
                                 Text(it, Modifier.padding(vertical = 3.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -272,12 +275,15 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
     }
 }
 
+private suspend fun driveLeg(p: LatLng, q: LatLng, fromRest: Boolean, toRest: Boolean): CoachPos.Leg? =
+    quietly { CarRouter.coach(p, q, fromRest, toRest) }?.let { CoachPos.Leg(it.points, it.distanceMeters, it.durationSeconds) }
+
 /** 안 되면 null (화면을 닫아 그만둔 것은 그대로 그만둠) */
 private suspend fun <T> quietly(run: suspend () -> T?): T? = try { run() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
 
 private fun notes(
     leg: CoachLeg, live: CoachPos.Live?, liveFail: Boolean, tried: Boolean, trips: List<Trip>?, tripsFailed: Boolean,
-    weekday: Boolean, drawn: Boolean, road: Boolean, ready: Boolean, count: Int?, now: Long,
+    weekday: Boolean, drawn: Boolean, road: Boolean, ready: Boolean, count: Int?, both: Boolean, now: Long,
 ): List<String> = buildList {
     if (trips == null || !ready) { add("시간표와 길을 불러오는 중..."); return@buildList }
     val snap = live?.snap
@@ -291,13 +297,14 @@ private fun notes(
     if (tripsFailed) add("오늘 시간표를 받지 못했어요.")
     else if (weekday) add(if (drawn) "오늘 시간표가 없어 ${CoachWeekday.SOURCE} 시간표로 그렸어요." else "오늘 시간표가 없고 가진 것은 ${CoachWeekday.SOURCE} 시간표뿐이라, 쉬는 날에는 그리지 않아요.")
     if (!road) add("찻길을 찾지 못해 곧은 선 위에 그렸어요.")
+    if (both) add("옅은 선은 다른 길로 간 버스가 달리는 길이에요.")
     // 쉬는 날이라 안 그린 것은 "없다"고 하지 않음
     if (count == null || count == 0) { if ((!leg.express || tried) && !(weekday && !drawn)) add("지금 달리고 있는 버스가 없어요.") } else add("지금 ${count}대")
 }
 
 /** 이 화면만의 작은 지도: 길 + 두 터미널 + 버스 */
 @Composable
-private fun CoachMapView(leg: CoachLeg, lines: List<CoachPos.Line>?, road: Boolean, buses: List<Pair<String, CoachPos.Pos>>, selected: String?, snap: Long?, onPick: (String) -> Unit) {
+private fun CoachMapView(leg: CoachLeg, lines: List<CoachPos.Line>?, both: Boolean, road: Boolean, buses: List<Pair<String, CoachPos.Pos>>, selected: String?, snap: Long?, onPick: (String) -> Unit) {
     val ctx = LocalContext.current
     val density = ctx.resources.displayMetrics.density
     val icons = remember { MarkerBitmaps(density) }
@@ -330,10 +337,10 @@ private fun CoachMapView(leg: CoachLeg, lines: List<CoachPos.Line>?, road: Boole
         setInfoWindow(null)
         setOnMarkerClickListener { _, _ -> tap(); true }
     }
-    LaunchedEffect(lines) {
+    LaunchedEffect(lines, both) {
         val all = lines ?: return@LaunchedEffect
         lineLayer.items.clear(); endLayer.items.clear()
-        all.asReversed().forEach { l ->
+        all.take(if (both) 2 else 1).asReversed().forEach { l ->
             val pts = l.pts.map { GeoPoint(it.lat, it.lng) }
             val main = l === all[0]
             lineLayer.add(Polyline(map).apply {
