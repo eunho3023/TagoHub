@@ -90,8 +90,10 @@ export async function status(code, day) {
   return out;
 }
 
-async function live(code) {
-  const safe = (p) => p.then((t) => rows(JSON.parse(t))).catch(() => []);
+/** 공항 실시간 정보. 하나도 못 받으면 failed (정보가 없는 공항과 가림) */
+export async function live(code) {
+  let asked = 0, missed = 0;
+  const safe = (p) => { asked++; return p.then((t) => rows(JSON.parse(t))).catch(() => { missed++; return []; }); };
   const v = { GMP: "v1", CJU: "v1", PUS: "v2", CJJ: "v2", TAE: "v2" }[code];
   const [cong, proc, lots] = await Promise.all([
     v ? safe(getText("w/kac/airport-congestion/" + v)) : [], safe(getText("w/kac/airport-process-time/v1")), safe(getText("w/kac/parking-congestion/info")),
@@ -99,6 +101,7 @@ async function live(code) {
   const c = cong.find((m) => m.IATA_APCD === code), p = proc.find((m) => m.IATA_APCD === code);
   const n = (x) => (x == null || x === "" ? null : parseInt(x, 10));
   return {
+    failed: missed === asked,
     time: S(c?.PRC_HR), levels: ["A", "B", "C"].map((k) => n(c?.[`CGDR_${k}_LVL`])), all: n(c?.CGDR_ALL_LVL),
     processTime: S(p?.PRC_HR), processOpen: p ? n(p.OPR_STS_CD) === 1 : null, processSec: n(p?.STY_TCT_AVG_ALL),
     lots: LOT_AIRPORT[code] ? lots.filter((m) => String(m.airportKor || "").startsWith(LOT_AIRPORT[code])).map((m) => [S(m.parkingAirportCodeName), S(m.parkingCongestion), S(m.parkingCongestionDegree)]).filter((x) => x[0]) : [],
@@ -258,6 +261,7 @@ export function airportScreen(root, p) {
     }
     if (tab === 0) {
       if (!lv) { root.innerHTML = h + note("실시간 정보를 불러오는 중..."); return; }
+      if (lv.failed) { root.innerHTML = h + note("실시간 정보를 받지 못했어요. " + tryLater()); return; }
       if (lv.all != null || lv.levels.some((x) => x != null)) h += sectionHead("출국장 혼잡도" + (lv.time ? ` · ${lv.time}시 기준` : "")) + `<div class="list">${line("전체", levelLabel(lv.all), levelColor(lv.all))}${lv.levels.map((x, i) => (x != null ? line("ABC"[i] + " 구역", levelLabel(x), levelColor(x)) : "")).join("")}</div>`;
       if (lv.processSec != null || lv.processOpen != null) h += sectionHead("출국 소요시간" + (lv.processTime ? ` · ${lv.processTime}시 기준` : "")) + `<div class="list">${line("보안검색까지 평균", lv.processOpen === false ? "운영 안 함" : lv.processSec != null ? `약 ${Math.max(1, Math.round(lv.processSec / 60))}분` : null)}</div>`;
       if (lv.lots.length) h += sectionHead("주차장") + `<div class="list">${lv.lots.map(([n, a, b]) => line(n, [a, b].filter(Boolean).join(" · ") || null)).join("")}</div>`;
@@ -275,6 +279,7 @@ export function airportScreen(root, p) {
       root.innerHTML = h;
       return;
     }
+    if (fl === null) { root.innerHTML = h + note("실시간 운항 정보를 받지 못했어요. " + tryLater()); return; }
     if (!fl) { root.innerHTML = h + note("실시간 운항을 불러오는 중..."); return; }
     const dep = tab === 1, seen = new Set();
     const list = fl.filter((f) => f.departure === dep && !f.codeshare && !seen.has(f.flight + f.scheduled) && seen.add(f.flight + f.scheduled)).sort((a, b) => (a.scheduled || "99").localeCompare(b.scheduled || "99"));
@@ -291,13 +296,17 @@ export function airportScreen(root, p) {
   }
   if (!icn) {
     staticInfo(code).then((x) => { info = x; draw(); }).catch(() => { info = null; draw(); });
-    live(code).then((x) => { lv = x; if (tab === 0) draw(); });
+    liveLoad();
   } else info = null;
   function icnLoad() {
     if (tab === 0) liveInfo("icn").then((x) => { il = x || il || null; if (tab === 0) draw(); });
     if (tab === 4 && !ib) liveInfo("icnbus").then((x) => { ib = x; if (tab === 4) draw(); });
   }
-  status(code, today).then((x) => { fl = x; if (tab === 1 || tab === 2) draw(); }).catch(() => { fl = []; if (tab === 1 || tab === 2) draw(); });
+  function liveLoad() { live(code).then((x) => { lv = x; if (tab === 0) draw(); }); }
+  // 못 받은 것(null)과 오늘 편이 없는 것(빈 목록)을 가림
+  function flLoad() { status(code, today).then((x) => { fl = x; if (tab === 1 || tab === 2) draw(); }).catch(() => { fl = null; if (tab === 1 || tab === 2) draw(); }); }
+  flLoad();
+  const offReturn = onReturn(() => { if (!alive) return; if (fl === null) flLoad(); if (lv?.failed) liveLoad(); });
   draw();
-  return () => { alive = false; };
+  return () => { alive = false; offReturn(); };
 }

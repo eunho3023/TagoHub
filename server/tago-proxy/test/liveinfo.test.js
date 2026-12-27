@@ -65,3 +65,15 @@ test("하나도 못 받으면 null, 일부만 받으면 받은 것만", () => {
   assert.equal(shapeLive("calltaxi", { use: "{}", centers: null }, now), null);
   assert.equal(noticesOf([{ lines: ["5호선"] }], "5 호선").length, 1); assert.equal(noticesOf([{ lines: ["5호선"] }], "신분당선").length, 0);
 });
+test("공항 실시간: 못 받은 것과 정보가 없는 공항을 가림", async () => {
+  globalThis.ResizeObserver ??= globalThis.MutationObserver ??= class { observe() {} disconnect() {} };
+  const { live, status } = await import("../site/js/air.js"), old = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+    assert.equal((await live("CJU")).failed, true);
+    await assert.rejects(status("ICN", "20261228"));
+    globalThis.fetch = async () => new Response(JSON.stringify({ response: { header: { resultCode: "00" }, body: { items: [], totalCount: 0 } } }), { status: 200 });
+    assert.equal((await live("CJU")).failed, false);
+    assert.deepEqual(await status("ICN", "20261228"), []);
+  } finally { globalThis.fetch = old; }
+});
