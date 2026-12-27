@@ -62,6 +62,12 @@ test("이어지는 터미널: 출발에서 갈 수 있는 곳 / 도착으로 올
   assert.deepEqual([...reachable(db, ["B"], false)].sort(), ["A", "D"]);
   assert.deepEqual([...reachable(db, ["A"], false)].sort(), ["E"]);
   assert.equal(reachable(db, ["Z"]), null);
+  // 표보다 나중에 생긴 노선(L)은 양쪽 방향으로 이어짐: 전주역 ↔ 부산
+  const d2 = parseWeekday("M\tA\t1\nM\tB\t2\nL\tN\tA\nT\tr\t1@600@600;2@650@640");
+  assert.deepEqual([...reachable(d2, ["N"])], ["A"]);
+  assert.deepEqual([...reachable(d2, ["A"])].sort(), ["B", "N"]);
+  assert.deepEqual([...reachable(d2, ["A"], false)], ["N"]);
+  assert.equal(noTimetable(d2, ["N"]), false);
   // 표에 번호가 없거나, 번호는 있어도 서는 편이 없으면 시간표를 모르는 곳
   db.term.set("X", new Set([99]));
   assert.deepEqual([["A"], ["C"], ["Z", "C"], ["Z"], ["X"]].map((x) => noTimetable(db, x)), [false, false, false, true, true]);

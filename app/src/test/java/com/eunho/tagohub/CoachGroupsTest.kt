@@ -46,6 +46,10 @@ class CoachGroupsTest {
         val reach = CoachGroups.expand(all, CoachWeekday.reachable(db, codes)!!)
         assertTrue("NAEK020" in reach && "NAEK021" in reach && "NAEK602" !in reach)
         assertEquals(null, CoachWeekday.reachable(db, listOf("NAEK999")))
+        // 평일표보다 나중에 생긴 노선(L): 전주역 ↔ 부산
+        assertEquals(setOf("NAEK700"), CoachWeekday.reachable(db, listOf("NAEK606")))
+        assertTrue("NAEK606" in CoachWeekday.reachable(db, listOf("NAEK700"))!!)
+        assertEquals(false, CoachWeekday.noTimetable(db, listOf("NAEK606")))
         assertEquals(listOf(false, false, true), listOf("전주(602)_수수료", "통합단말", "전주").map { CoachGroups.real(Place("NAEK913", it)) })
         for (c in codes) assertTrue(c, CoachWeekday.trips(db, CoachGroups.ids(all, c), CoachGroups.ids(all, "NAEK020"), "전주", "센트럴시티", LocalDate.of(2026, 12, 28)).size > 20)
     }
