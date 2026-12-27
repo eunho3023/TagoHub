@@ -91,7 +91,7 @@ export async function status(code, day) {
 }
 
 /** 공항 실시간 정보. 하나도 못 받으면 failed (정보가 없는 공항과 가림) */
-export async function live(code) {
+async function live(code) {
   let asked = 0, missed = 0;
   const safe = (p) => { asked++; return p.then((t) => rows(JSON.parse(t))).catch(() => { missed++; return []; }); };
   const v = { GMP: "v1", CJU: "v1", PUS: "v2", CJJ: "v2", TAE: "v2" }[code];
