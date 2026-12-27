@@ -9,7 +9,7 @@ TAGO 의 터미널 목록(고속 ExpBusInfo, 시외 SuburbsBusInfo)에는 위치
   python pipeline/build_terminal_geo.py [--check 예전.tsv]     # local.properties 의 TAGO_SERVICE_KEY, VWORLD_KEY 사용
 
 출력 형식(탭 구분, 한 줄에 한 터미널): ID  이름  시·도  위도  경도   (위치를 못 찾으면 위도·경도 비움)
-그다음 build_coach_weekday.py (좌표로 GTFS 와 잇는 요일표)도 다시 만든다.
+그다음 build_coach_stops.py (목록에 없던 정류소 채우기)와 build_coach_weekday.py (좌표로 GTFS 와 잇는 요일표)도 다시 만든다.
 """
 import collections
 import concurrent.futures
@@ -51,6 +51,7 @@ JUNK = re.compile(r"^통합단말$|_수수료$")
 GONE = {"NAEK124", "NAEK458"}
 # 이름 그대로는 못 찾거나 다른 지역이 잡히는 곳: ID → 찾을 곳. "g:이름@시군" 은 GTFS 정류장, "p:이름@주소에 든 말" 은 브이월드 장소,
 # "-시·도" 는 어디인지 몰라 위치를 비우고 시·도만. 근거: 노선 순서(NAEK92x·93x 는 경부고속도로 정류장이 차례로), 시외 ID 의 우편번호, 터미널 이름
+# 고창(NAEK635·NAI5643301)은 2025-07-07 부터 읍내리 675-2 임시터미널 (새 터미널 2027년 말 예정), 대전역(동광장) 시외 정류소는 2026-04-07 부터
 ALIAS = dict(l.split(None, 1) for l in """
 NAEK045 p:문산역@파주시
 NAEK046 p:운정역@파주시
@@ -170,6 +171,7 @@ NAEK618 -전북
 NAEK621 g:전북혁신도시@완주
 NAEK622 g:지방행정연수원@완주
 NAEK626 p:덕과면사무소@남원시
+NAEK635 c:35.43801,126.69419@전북
 NAEK644 g:강진@임실
 NAEK701 g:부산@부산
 NAEK703 g:부산서부@부산
@@ -263,8 +265,10 @@ NAI4809501 g:해운대@부산
 NAI5153601 p:남산시외버스정류소입구@창원시
 NAI5204401 p:도항주공@함안군
 NAI5325101 p:고현버스터미널@고현천로
+NAI3460401 c:36.33369,127.43718@대전
 NAI5493401 g:전주@전주
 NAI5535901 g:한일장신대@완주
+NAI5643301 c:35.43801,126.69419@전북
 NAI5760601 p:성삼재휴게소@구례군
 NAI5880301 g:대광@신안
 """.strip().splitlines())
@@ -386,8 +390,9 @@ def main():
             old[r[0]] = r
     # 앱·웹이 쓰는 터미널(지금 파일의 ID)만. TAGO 목록 전체는 시내 정류장까지 3천 곳이 넘어(2026-12) 다 넣지 않음
     names = {r[0]: r for r in terminals()}
-    rows = [names.get(l[0]) or [l[0], l[1], "", "고속" if l[0].startswith("NAEK") else "시외"]
-            for l in (x.split("\t") for x in OUT.read_text(encoding="utf-8").splitlines() if x)]
+    lines = [x.split("\t") for x in OUT.read_text(encoding="utf-8").splitlines() if x]
+    filled = [l for l in lines if len(l) >= 6]                  # build_coach_stops.py 가 GTFS 정류장으로 채운 줄은 그대로 둠
+    rows = [names.get(l[0]) or [l[0], l[1], "", "고속" if l[0].startswith("NAEK") else "시외"] for l in lines if len(l) < 6]
     rows = [r for r in rows if not JUNK.search(r[1]) and r[0] not in GONE]
     stops = gtfs_stops()
     by = collections.defaultdict(list)
@@ -453,7 +458,7 @@ def main():
             if d > 800 or o[2] != region:
                 print(f"다름 {d / 1000:.1f}km", tid, name, region, pos[3], f"{pos[0]:.5f},{pos[1]:.5f}", "| 예전", o[2:])
     if "--dry" not in sys.argv:
-        OUT.write_text("\n".join("\t".join(r) for r in out) + "\n", encoding="utf-8", newline="\n")
+        OUT.write_text("\n".join("\t".join(r) for r in out + filled) + "\n", encoding="utf-8", newline="\n")
     print(len(out), "개 터미널", dict(how), {k: dict(v.most_common(4)) for k, v in vote.items() if k.startswith("NAEK")})
 
 

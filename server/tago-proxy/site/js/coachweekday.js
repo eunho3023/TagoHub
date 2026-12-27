@@ -97,6 +97,8 @@ export function codePairs(depIds, arrIds, max = 30) {
   for (const d of depIds) for (const a of arrIds) if (d !== a && out.length < max) out.push([d, a]);
   return out;
 }
+/** 국토교통부에 물을 수 있는 번호인지. NAG… 는 국토교통부 터미널 목록에 없는 정류소라 평일 기준표에만 있음 (pipeline/build_coach_stops.py) */
+export const inTago = (id) => !String(id).startsWith("NAG");
 /** 조합마다 받은 편들을 합침: 같은 출발 시각·등급은 하나 (요금·도착 시각이 있는 것을 남김), 출발 시각 차례 */
 export function mergeTrips(lists) {
   const by = new Map();

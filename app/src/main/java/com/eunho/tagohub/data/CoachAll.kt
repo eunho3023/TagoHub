@@ -57,6 +57,7 @@ object CoachAll {
         val spots = HashMap<Int, Spot>()
         val express = HashSet<Int>()
         val intercity = HashSet<Int>()
+        val filled = HashSet<Int>()
         weekday.lineSequence().forEach { line ->
             val f = line.split('\t')
             when {
@@ -64,13 +65,15 @@ object CoachAll {
                     val p = f[2].split(',')
                     spots[f[1].toInt()] = Spot(LatLng(p[0].toDouble(), p[1].toDouble()), stopName(f.getOrNull(4)), TAG.find(f.getOrNull(4).orEmpty())?.groupValues?.get(1).orEmpty())
                 }
-                f[0] == "M" && f.size >= 3 -> (if (f[1].startsWith("NAEK")) express else intercity) += f[2].split(',').mapNotNull { it.toIntOrNull() }
+                // "+" 는 시외로도 고르게 덧붙인 번호: 고속 터미널과 겹치면 고속·시외를 가릴 때 세지 않음 (아래 filled)
+                f[0] == "M" && f.size >= 3 -> (if (f[1].startsWith("NAEK")) express else if (f.getOrNull(3)?.trim() == "+") filled else intercity) += f[2].split(',').mapNotNull { it.toIntOrNull() }
                 f[0] == "T" && f.size >= 3 -> {
                     val legs = f[2].split(';').map { it.split('@') }
                     trips += Trip(IntArray(legs.size) { legs[it][0].toInt() }, IntArray(legs.size) { legs[it][1].toInt() }, IntArray(legs.size) { legs[it][2].toInt() })
                 }
             }
         }
+        intercity += filled - express
         val paths = HashMap<Long, String>()
         pathText.lineSequence().forEach { line ->
             val t = line.indexOf('\t')

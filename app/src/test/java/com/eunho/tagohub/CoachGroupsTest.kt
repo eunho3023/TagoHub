@@ -51,6 +51,14 @@ class CoachGroupsTest {
         assertTrue("NAEK606" in CoachWeekday.reachable(db, listOf("NAEK700"))!!)
         assertEquals(false, CoachWeekday.noTimetable(db, listOf("NAEK606")))
         assertEquals(listOf(false, false, true), listOf("전주(602)_수수료", "통합단말", "전주").map { CoachGroups.real(Place("NAEK913", it)) })
+        // 시간표에 서는데 목록에 없던 정류소 (2026-12-27: 976곳): 앱 파일로 고를 수 있고, 국토교통부 번호가 없으면(NAG) 평일표로 나옴
+        val inter = CoachTerminalGeo.listOf(f("coach_terminals.tsv"), false)
+        assertTrue(inter.size > 1300 && inter.none { it.id.startsWith("NAEK") } && inter.map { it.id }.distinct().size == inter.size)
+        for (n in listOf("동서울", "춘천", "속초", "창녕", "산청", "원지(산청)", "무극(음성)", "양평")) assertTrue(n, inter.any { it.name == n })
+        val yp = inter.first { it.name == "양평" }.id
+        assertTrue(yp.startsWith("NAG") && !CoachWeekday.noTimetable(db, listOf(yp)) && CoachWeekday.reachable(db, listOf(yp))!!.isNotEmpty())
+        val same = CoachTerminalGeo.withLocal(listOf(Place("NAI1", "가"), Place("NAI1", "나")), false)
+        assertEquals(listOf("가"), same.map { it.name })
         for (c in codes) assertTrue(c, CoachWeekday.trips(db, CoachGroups.ids(all, c), CoachGroups.ids(all, "NAEK020"), "전주", "센트럴시티", LocalDate.of(2026, 12, 28)).size > 20)
     }
 }
