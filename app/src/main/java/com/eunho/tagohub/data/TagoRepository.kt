@@ -408,8 +408,10 @@ class TagoRepository(private val api: TagoApi) {
 
     // ───────────────────────── 고속버스 ─────────────────────────
 
-    private suspend fun expTerminals(): List<Place> = cached("expTerminals") {
-        all { p, n -> api.expTerminals(null, p, n) }.map(Mappers::terminal).filter { it.id.isNotBlank() && CoachGroups.real(it) }
+    /** 국토교통부 목록 + 앱 파일. 목록을 못 받아도 앱 파일의 터미널로 (받은 것만 저장해 둠) */
+    private suspend fun expTerminals(): List<Place> {
+        val live = attempt { cached("expTerminals") { all { p, n -> api.expTerminals(null, p, n) }.map(Mappers::terminal).filter { it.id.isNotBlank() && CoachGroups.real(it) } } }
+        return CoachTerminalGeo.withLocal(live.getOrDefault(emptyList()), true).ifEmpty { live.getOrThrow() }
     }
 
     /** 같은 고속버스 터미널의 번호 모두 (목록을 못 받으면 그 번호 하나) */
@@ -457,9 +459,8 @@ class TagoRepository(private val api: TagoApi) {
     // ───────────────────────── 시외버스 ─────────────────────────
 
     suspend fun suburbTerminalPlaces(q: String) = run {
-        val list = cached("suburbTerminals") {
-            all { p, n -> api.suburbTerminals(null, p, n) }.map(Mappers::terminal).filter { it.id.isNotBlank() }
-        }
+        val live = attempt { cached("suburbTerminals") { all { p, n -> api.suburbTerminals(null, p, n) }.map(Mappers::terminal).filter { it.id.isNotBlank() } } }
+        val list = CoachTerminalGeo.withLocal(live.getOrDefault(emptyList()), false).ifEmpty { live.getOrThrow() }
         if (list.isEmpty() && q.isNotBlank()) {
             all(listOf(100)) { p, n -> api.suburbTerminals(q, p, n) }.map(Mappers::terminal)
         } else search(list, q)
@@ -471,9 +472,11 @@ class TagoRepository(private val api: TagoApi) {
 
     suspend fun suburbTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = "") =
         weekdayIfEmpty(run {
-            all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
+            // NAG… 는 국토교통부 목록에 없는 정류소라 물을 수 없음 (평일 기준표로)
+            if (listOf(dep, arr).any { it.startsWith("NAG") }) emptyList()
+            else all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
                 .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
-        }, listOf(dep), listOf(arr), date, grade, depName, arrName)
+        }, listOf(dep), listOf(arr), date, grade.takeIf { listOf(dep, arr).none { it.startsWith("NAG") } }, depName, arrName)   // NAG 는 평일표뿐이라 등급을 골라도 보여 줌
 
     // ───────────────────────── 고속버스 실시간 도착 ─────────────────────────
 

@@ -50,7 +50,11 @@ class TimetableController(
         val fixed = (if (pickDep) arr.value else dep.value) ?: return base
         connectedIds?.let { load ->
             val ids = runCatching { load(fixed, !pickDep) }.getOrNull() ?: return base
-            return (base as? TagoResult.Success)?.let { TagoResult.Success(it.data.filter { p -> p.id in ids }) } ?: base
+            return (base as? TagoResult.Success)?.let {
+                // 이름으로 찾았는데 이어진 곳이 하나도 없으면 찾은 곳을 그대로 (표가 만들어진 뒤 새로 생긴 노선일 수 있음, 2026-12-27 전주역)
+                val near = it.data.filter { p -> p.id in ids }
+                TagoResult.Success(if (near.isEmpty() && q.isNotBlank()) it.data.filter { p -> p.id != fixed.id } else near)
+            } ?: base
         }
         val loader = connectedNames ?: return base
         val names = runCatching { loader(fixed, !pickDep) }.getOrNull() ?: return base

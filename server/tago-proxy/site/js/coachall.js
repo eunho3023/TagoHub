@@ -12,11 +12,11 @@ export const stopName = (s) => String(s || "").replace(/<.*?>|\[.*?\]/g, "").tri
 
 /** 두 파일 → { trips: [{ s: 정류장번호들, d: 떠나는 분들, a: 닿는 분들 }], spots, term: 정류장번호 → 터미널ID들, paths } */
 export function coachNet(weekday, pathText) {
-  const trips = [], spots = new Map(), term = new Map(), paths = new Map();
+  const trips = [], spots = new Map(), term = new Map(), filled = new Set(), paths = new Map();
   for (const line of String(weekday).split(/\r?\n/)) {
     const f = line.split("\t");
     if (f[0] === "S") { const [lat, lng] = f[2].split(",").map(Number); spots.set(+f[1], { at: [lat, lng], name: stopName(f[4]), tag: /<(고속|시외)>/.exec(f[4] || "")?.[1] || "" }); }
-    else if (f[0] === "M") for (const n of f[2].split(",")) (term.get(+n) || term.set(+n, []).get(+n)).push(f[1]);
+    else if (f[0] === "M") { for (const n of f[2].split(",")) (term.get(+n) || term.set(+n, []).get(+n)).push(f[1]); if (f[3] === "+") filled.add(f[1]); }
     else if (f[0] === "T") {
       const s = [], d = [], a = [];
       for (const x of f[2].split(";")) { const p = x.split("@"); s.push(+p[0]); d.push(+p[1]); a.push(+p[2]); }
@@ -24,7 +24,7 @@ export function coachNet(weekday, pathText) {
     }
   }
   for (const line of String(pathText).split(/\r?\n/)) { const k = line.indexOf("\t"); if (k > 0) paths.set(line.slice(0, k), line.slice(k + 1)); }
-  return { trips, spots, term, paths, lines: new Map() };
+  return { trips, spots, term, filled, paths, lines: new Map() };
 }
 /** 두 정류장 사이 길 (처음 쓸 때 풂). 길을 못 찾은 구간은 곧은 선, 자리를 모르면 null */
 export function legLine(net, a, b) {
@@ -37,17 +37,20 @@ export function legLine(net, a, b) {
   }
   return l;
 }
+const isExpress = (id) => id.startsWith("NAEK");   // 시외는 NAI(국토교통부 번호)·NAG(국토교통부 목록에 없어 정류장 번호로 만든 것)
 /** "고속"·"시외", 자료로 알 수 없으면 "" : 터미널 이름의 <고속>·<시외>, 아니면 양 끝이 한 가지 터미널로만 쓰일 때 (서울경부-부산처럼 둘 다 쓰는 곳이 6,336편) */
 export function kindOf(net, t) {
   const a = t.s[0], b = t.s[t.s.length - 1], tag = net.spots.get(a)?.tag || net.spots.get(b)?.tag;
   if (tag) return tag;
-  const has = (k) => [a, b].every((n) => (net.term.get(n) || []).some((x) => x.startsWith(k))), ex = has("NAEK"), inter = has("NAI");
+  // 고속 터미널에 시외로도 고르게 덧붙인 번호(filled)는 세지 않음: 세면 센트럴시티→광주 같은 고속버스가 "고속·시외"가 됨
+  const idsAt = (n) => { const l = net.term.get(n) || []; return l.some(isExpress) ? l.filter((x) => !net.filled.has(x)) : l; };
+  const has = (want) => [a, b].every((n) => idsAt(n).some((x) => isExpress(x) === want)), ex = has(true), inter = has(false);
   return ex === inter ? "" : ex ? "고속" : "시외";
 }
 /** 터미널 번호 짝 (고속끼리·시외끼리만) → [출발, 도착] 또는 null */
 export function endsOf(net, t) {
   const A = net.term.get(t.s[0]) || [], B = net.term.get(t.s[t.s.length - 1]) || [];
-  for (const kind of kindOf(net, t) === "시외" ? ["NAI"] : ["NAEK", "NAI"]) { const a = A.find((x) => x.startsWith(kind)), b = B.find((x) => x.startsWith(kind)); if (a && b) return [a, b]; }
+  for (const want of kindOf(net, t) === "시외" ? [false] : [true, false]) { const a = A.find((x) => isExpress(x) === want), b = B.find((x) => isExpress(x) === want); if (a && b) return [a, b]; }
   return null;
 }
 /** 이 편이 [min](0시부터 분, 소수)에 어디쯤인지 { k: 지난 정류장 차례, f: 다음 정류장까지 간 비율 } 또는 null (안 달림) */

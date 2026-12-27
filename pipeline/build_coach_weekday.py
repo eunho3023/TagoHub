@@ -13,10 +13,11 @@
   (우리 이름에 "시외"/"고속" 이 들어 있으면 그쪽을 따른다: NAEK609 전주시외 = 전주<시외>)
   (전주 고속·시외 터미널은 312m 떨어진 다른 터미널). 이름에 "복합" 이 들어간 터미널은 MATCH_M 안 모두 (유성복합 = 유성 고속·시외).
   고른 곳에서 SAME_M 안의 다른 정류장도 같은 곳으로 본다.
+  build_coach_stops.py 가 채운 줄(여섯째 칸이 있음)은 그 칸의 GTFS 정류장과 바로 잇는다.
 
 결과 (app/src/main/assets/coach_weekday.tsv, 웹은 data/files 로 그대로):
   V	202503
-  M	터미널ID	정류장번호,…
+  M	터미널ID	정류장번호,…	+ 또는 없음      (+ 는 build_coach_stops.py 가 채운 것: 고속 터미널과 겹치면 고속·시외를 가릴 때 세지 않음)
   T	노선 이름	정류장번호@출발분@도착분;…      (분은 그날 0시부터, 자정 넘으면 1440 이상)
   S	정류장번호	위도,경도	R 또는 빈칸	이름      (서는 곳 모두의 자리. R 은 고속도로 휴게소. 버스 위치 지도가 실제로 거치는 곳으로 길을 그리고, 달리는 버스를 모두 그릴 때 이름을 씀, 2026-12-27)
 
@@ -79,7 +80,7 @@ def match(terminals, stops):
     return out
 
 
-def build(gtfs_dir, terminals):
+def build(gtfs_dir, terminals, exact=None):
     """→ (터미널 묶음, 운행 [(노선 이름, [(정류장번호, 출발분, 도착분)…])…], 정류장 {번호: (위도, 경도, 휴게소인지, 이름)})"""
     routes = {r["route_id"]: r["route_short_name"].strip() for r in rows(os.path.join(gtfs_dir, "routes.txt")) if r["route_id"].startswith(PREFIX)}
     trips = {t["trip_id"]: t["route_id"] for t in rows(os.path.join(gtfs_dir, "trips.txt")) if t["route_id"] in routes}
@@ -101,6 +102,10 @@ def build(gtfs_dir, terminals):
     index = {s[0]: i for i, s in enumerate(stops)}
     numbered = [(index[s[0]], s[1], s[2], s[3]) for s in stops]
     groups = match(terminals, numbered)
+    for tid, sids in (exact or {}).items():
+        got = sorted({index[s] for s in sids if s in index})
+        if got:
+            groups[tid] = got
     out = []
     seen = set()
     for tid in sorted(times, key=lambda t: (trips[t], t)):
@@ -120,7 +125,7 @@ def read_terminals(path=TERMINALS):
     with open(path, encoding="utf-8") as f:
         for line in f:
             p = line.rstrip("\n").split("\t")
-            if len(p) >= 5 and p[0].startswith("NA"):
+            if len(p) == 5 and p[0].startswith("NA"):
                 try:
                     out.append((p[0], p[1].strip(), float(p[3]), float(p[4])))
                 except ValueError:
@@ -128,16 +133,26 @@ def read_terminals(path=TERMINALS):
     return out
 
 
+def read_exact(path=TERMINALS):
+    """build_coach_stops.py 가 채운 줄: 여섯째 칸의 GTFS 정류장과 바로 이음 → {터미널ID: [GTFS 정류장 ID…]}"""
+    with open(path, encoding="utf-8") as f:
+        return {p[0]: p[5].split(";") for p in (line.rstrip("\n").split("\t") for line in f) if len(p) >= 6 and p[5]}
+
+
 # GTFS(2025-03) 보다 나중에 생긴 고속버스 노선: 국토교통부 API(ExpBusInfo)에 편이 있는 것만. 화면의 "갈 수 있는 곳" 목록에서 빠지지 않게
 # 전주역(첫마중센터) ↔ 부산: 하루 11편 (2026-12-27 확인, 사용자 보고). 새 GTFS 에 들어오면 지울 것
-LINKS = {"NAEK606": ["NAEK700"]}
+# 나머지: 전국 점검에서 2026-12-28 편이 있었던 구간 (정선·원주의료진흥원·세종2청사·세종아름동·동아방송대·평택굿모닝병원·가톨릭관동대강릉·
+# 삼척해변·정선남면환승·천안종합운동장·아산서부 ↔ 서울경부, 청주 ↔ 보령·당진, 광주 ↔ 홍천, 서산 ↔ 전주)
+LINKS = {"NAEK606": ["NAEK700"], "NAEK400": ["NAEK312", "NAEK395"], "NAEK500": ["NAEK242"], "NAEK393": ["NAEK602"],
+         **{t: ["NAEK010"] for t in ("NAEK163", "NAEK179", "NAEK203", "NAEK221", "NAEK222", "NAEK223", "NAEK248",
+                                     "NAEK335", "NAEK341", "NAEK359", "NAEK363")}}
 
 
-def write(path, groups, trips, spots=None):
+def write(path, groups, trips, spots=None, filled=()):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"V\t{VERSION}\n")
         for tid in sorted(groups):
-            f.write(f"M\t{tid}\t{','.join(map(str, groups[tid]))}\n")
+            f.write(f"M\t{tid}\t{','.join(map(str, groups[tid]))}{'\t+' if tid in filled else ''}\n")
         for tid, others in sorted(LINKS.items()):
             f.write(f"L\t{tid}\t{','.join(others)}\n")
         for n, (la, lo, rest, name) in sorted((spots or {}).items()):
@@ -151,8 +166,9 @@ def main(argv=None):
     gtfs = argv[0] if argv else DEFAULT_GTFS
     if not os.path.exists(os.path.join(gtfs, "stop_times.txt")):
         raise SystemExit(f"{gtfs} 에 GTFS(stop_times.txt 등)가 없습니다. 국가교통DB 자료 압축을 그 폴더에 풀어 주세요.")
-    groups, trips, spots = build(gtfs, read_terminals())
-    write(OUT, groups, trips, spots)
+    exact = read_exact()
+    groups, trips, spots = build(gtfs, read_terminals(), exact)
+    write(OUT, groups, trips, spots, exact)
     print(f"터미널 {len(groups)}곳 연결, 정류장 {len(spots)}곳, 운행 {len(trips)}회 → {OUT} ({os.path.getsize(OUT) // 1024}KB)")
 
 

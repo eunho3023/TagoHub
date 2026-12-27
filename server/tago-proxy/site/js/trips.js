@@ -11,7 +11,7 @@ import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
-import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
+import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -430,7 +430,9 @@ async function coachTrips(dep, arr, day) {
   const path = express(dep) && express(arr) ? "w/dg/1613000/ExpBusInfo/GetStrtpntAlocFndExpbusInfo" : !express(dep) && !express(arr) ? "w/dg/1613000/SuburbsBusInfo/GetStrtpntAlocFndSuberbsBusInfo" : null;
   if (!path) return [];
   const groups = await terminals().catch(() => []);
-  const got = await Promise.allSettled(codePairs(idsOf(dep, groups), idsOf(arr, groups)).map(([d, a]) => coachPair(path, d, a, day)));
+  const pairs = codePairs(idsOf(dep, groups).filter(inTago), idsOf(arr, groups).filter(inTago));
+  if (!pairs.length) return [];
+  const got = await Promise.allSettled(pairs.map(([d, a]) => coachPair(path, d, a, day)));
   const ok = got.filter((g) => g.status === "fulfilled").map((g) => g.value);
   if (!ok.length) throw (got[0] && got[0].reason) || new Error("no trips");
   return mergeTrips(ok);
@@ -503,13 +505,16 @@ export function coachScreen(root, chipsHtml) {
     let h = header("타볼까", "고속·시외버스 시간표") + chipsHtml;
     if (coach.editing) {
       const forward = coach.editing === "arr", other = forward ? coach.dep : coach.arr, q = coach.q.replace(/ /g, ""), seen = new Set();
-      const reach = reachSet(other, forward);
+      let reach = reachSet(other, forward);
       // 묶음의 코드가 하나라도 이미 나왔으면 뺌 (검색으로 더 받은 시외 터미널이 목록의 묶음과 겹칠 때)
-      const shown = [...list, ...groupTerminals(extra)].filter((x) => { const ids = x.ids || [x.id]; if (ids.some((i) => seen.has(i))) return false; ids.forEach((i) => seen.add(i)); return true; })
-        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || (express(x) === express(other) && x.id !== other.id))
-        .filter((x) => !reach || (x.ids || [x.id]).some((i) => reach.has(i)));
+      const found = [...list, ...groupTerminals(extra)].filter((x) => { const ids = x.ids || [x.id]; if (ids.some((i) => seen.has(i))) return false; ids.forEach((i) => seen.add(i)); return true; })
+        .filter((x) => !q || nameHit(x.name, q) || sidoMatch(x.region, q)).filter((x) => !other || (express(x) === express(other) && x.id !== other.id));
+      let shown = found.filter((x) => !reach || (x.ids || [x.id]).some((i) => reach.has(i)));
+      // 이름으로 찾았는데 표에 이어지지 않은 곳이면 없는 것처럼 두지 않고 보여 줌: 2025년 3월 뒤에 생긴 노선일 수 있음 (사용자 보고 2026-12-27 전주역)
+      const past = !!(q && reach && !shown.length && found.length);
+      if (past) { shown = found; reach = null; }
       // 이어지는 곳만 보이는 중이면 알리고 모두 보기 (평일 기준표가 오래돼 빠진 노선이 있을 수 있음)
-      const reachNote = other && wkDb && (reach || showAll) ? `<p class="note">${reach ? `${esc(other.name)}${forward ? "에서 갈 수 있는" : "(으)로 올 수 있는"} 곳만 보여요 (${WEEKDAY_SOURCE} 노선) · ` : "모든 터미널을 보여요 · "}<button class="link" ${act(() => { showAll = !showAll; draw(); })}>${reach ? "모두 보기" : "갈 수 있는 곳만"}</button></p>` : "";
+      const reachNote = past ? `<p class="note">${WEEKDAY_SOURCE} 노선에는 ${esc(other.name)}${forward ? "에서 가는" : "(으)로 오는"} 버스가 없던 곳이에요. 그 뒤 새로 생겼을 수 있으니 골라서 확인해 보세요.</p>` : other && wkDb && (reach || showAll) ? `<p class="note">${reach ? `${esc(other.name)}${forward ? "에서 갈 수 있는" : "(으)로 올 수 있는"} 곳만 보여요 (${WEEKDAY_SOURCE} 노선) · ` : "모든 터미널을 보여요 · "}<button class="link" ${act(() => { showAll = !showAll; draw(); })}>${reach ? "모두 보기" : "갈 수 있는 곳만"}</button></p>` : "";
       const rank = (a, b) => (nameStarts(a.name, q) ? 0 : 1) - (nameStarts(b.name, q) ? 0 : 1) || (express(a) ? 0 : 1) - (express(b) ? 0 : 1) || a.name.length - b.name.length;
       const inp = drawPicker(root, coach, h + pickTop(coach, coach.dep?.name, coach.arr?.name, redraw), `<input id="q" type="search" placeholder="${coach.editing === "dep" ? "출발" : "도착"} 터미널 이름·초성" value="${esc(coach.q)}" autocomplete="off">`,
         `${reachNote}${sortBar(draw)}<div class="list">${pickRows(shown, q, (x) => x.region, rank, (x, d) => `<button class="row" ${act(() => {

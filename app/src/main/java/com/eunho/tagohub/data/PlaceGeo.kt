@@ -60,6 +60,24 @@ object CoachTerminalGeo : PlaceGeo {
 
     override fun pointOf(p: Place) = table()[p.id]?.point
     override fun regionOf(p: Place) = table()[p.id]?.region
+
+    /** 파일 내용에서 고속([express]) 또는 시외 터미널 목록 */
+    fun listOf(text: String, express: Boolean): List<Place> =
+        text.lineSequence().map { it.trimEnd().split('\t') }
+            .filter { it.size > 2 && it[0].startsWith("NA") && it[0].startsWith("NAEK") == express }
+            .map { Place(it[0], it[1].trim(), it[2].trim().ifEmpty { null }) }.toList()
+
+    /**
+     * 국토교통부가 준 목록에 앱 파일의 터미널을 더함. 국토교통부 시외 목록에는 동서울·춘천·속초·전주시외 등 180곳이 빠져 있어
+     * 앱에서 아예 고를 수 없었음 (2026-12-27). 같은 번호는 앱 파일의 이름으로
+     */
+    fun withLocal(live: List<Place>, express: Boolean): List<Place> {
+        val mine = local.getOrPut(express) {
+            appContext?.let { c -> runCatching { listOf(c.assets.open("coach_terminals.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() }, express) }.getOrNull() }.orEmpty()
+        }
+        return (mine + live).distinctBy { it.id }
+    }
+    private val local = java.util.concurrent.ConcurrentHashMap<Boolean, List<Place>>()
 }
 
 /** 국내선 공항: 이름의 한 토막으로 찾는 작은 표 */

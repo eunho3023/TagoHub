@@ -50,6 +50,19 @@ def test_minute():
     assert b.minute("25:30:00") == 1530
 
 
+def test_exact():
+    """build_coach_stops.py 가 채운 줄은 적힌 GTFS 정류장과 바로 이어지고, 자리로 고르는 줄에는 들지 않음"""
+    with tempfile.TemporaryDirectory() as d:
+        write_gtfs(d)
+        p = os.path.join(d, "t.tsv")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("NAI5493301\t전주시외\t전북\t35.834380\t127.132672\nNAG1\t청주\t충북\t36.626000\t127.432000\tS5;S9\n")
+        assert [t[0] for t in b.read_terminals(p)] == ["NAI5493301"]
+        assert b.read_exact(p) == {"NAG1": ["S5", "S9"]}
+        groups, _, _ = b.build(d, b.read_terminals(p), b.read_exact(p))
+        assert groups["NAG1"] == [3]                          # 운행이 없는 S9 는 빠짐
+
+
 def test_build_and_write():
     with tempfile.TemporaryDirectory() as d:
         write_gtfs(d)

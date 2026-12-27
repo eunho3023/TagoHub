@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips, reachable, noTimetable, weekdayVias } from "../site/js/coachweekday.js";
+import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, noTimetable, weekdayVias } from "../site/js/coachweekday.js";
 
 const SAMPLE = [
   "V\t202503",
@@ -79,4 +79,8 @@ test("사이에 서는 곳: 가장 많은 편의 차례, 휴게소 표시", () =
   assert.deepEqual(weekdayVias(db, ["A", "A2"], ["B"]), [{ lat: 35.87, lng: 127.07, rest: false }, { lat: 36.57, lng: 127.11, rest: true }]);
   assert.deepEqual(weekdayVias(db, ["B"], ["A"]), []);
   assert.deepEqual(weekdayVias(db, ["없음"], ["A"]), []);
+});
+
+test("NAG 로 시작하는 정류소는 평일표에만 있어 국토교통부에 묻지 않음", () => {
+  assert.deepEqual(["NAEK010", "NAI5042301", "NAG32070410"].map(inTago), [true, true, false]);
 });

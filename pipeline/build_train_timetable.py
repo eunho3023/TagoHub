@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import os
 import re
+import statistics
 import sys
 import time
 import urllib.parse
@@ -287,6 +288,112 @@ def by_weekday(lines, runs, tol=10):
     return out, count, new
 
 
+def day_times(rows, day):
+    """하루 기록 → {번호: [[역, 도착분, 출발분]…]} (첫 역은 도착=출발, 끝 역은 출발=도착. 자정 넘으면 1440 이상)"""
+    by, iso, out = defaultdict(list), day.isoformat(), {}
+    for r in rows:
+        by[str(r["trn_no"]).strip()].append(r)
+    for no, rs in by.items():
+        stops, prev = [], None
+        for r in sorted(rs, key=lambda r: r.get("trn_arvl_dt") or r.get("trn_dptre_dt") or ""):
+            at = [t and minute(t) + (1440 if t[:10] != iso else 0) for t in (r.get("trn_arvl_dt"), r.get("trn_dptre_dt"))]
+            a, d = (at[0] if isinstance(at[0], int) else at[1]), (at[1] if isinstance(at[1], int) else at[0])
+            if not isinstance(a, int):
+                continue
+            if prev is not None and a < prev:
+                stops = []
+                break
+            stops.append([r["stn_nm"].strip(), a, max(a, d)])
+            prev = stops[-1][2]
+        if len(stops) >= 2 and no.isdigit():
+            out[str(int(no))] = stops
+    return out
+
+
+def legs_of(stops):
+    return {(a[0], a[2], b[0], b[1]) for a, b in zip(stops, stops[1:])}
+
+
+def align_couples(lines, runs, gap=5):
+    """중련(붙어 가는 두 열차)인데 시간표 시각이 서로 달라 지도에 따로 그려지는 것을 맞춘다 (사용자 보고 2026-12-27 KTX-산천 388·398).
+    SRT 는 계획 시각이 공개되지 않아 하루치 기록이 시간표인데, 두 번호가 서로 다른 날 기록이면 몇 분씩 달랐음.
+    기록에서 함께 다닌 날마다 두 구간 넘게 출발·도착이 분까지 같으면 중련. 두 열차 모두 함께 다닌 날들의 같은 자리(이른 쪽 1/5) 시각으로 바꾸므로
+    함께 가는 구간의 시각이 저절로 같아짐. 계획 시각(도착 칸)이 있는 줄과 이미 맞는 짝은 그대로 → (새 줄들, 고친 짝들)"""
+    rows = [l.split("\t") for l in lines]
+    ds = [days_of(f[2]) for f in rows]
+    days = [(WEEK[d.weekday()], day_times(rs, d)) for d, rs in runs if rs]
+    both, share = {}, defaultdict(list)
+    for k, (_, t) in enumerate(days):
+        at = defaultdict(set)
+        for no, st in t.items():
+            for leg in legs_of(st):
+                at[leg].add(no)
+        n = defaultdict(int)
+        for nos in at.values():
+            nos = sorted(nos, key=int)
+            for i, a in enumerate(nos):
+                for b in nos[i + 1:]:
+                    n[a, b] += 1
+        for q, c in n.items():
+            if c >= 2:
+                share[q].append(k)
+    for q in share:
+        both[q] = sum(q[0] in t and q[1] in t for _, t in days)
+
+    def table_legs(no, c):
+        for i, f in enumerate(rows):
+            if f[0] == no and c in ds[i]:
+                st = [s.rsplit("@", 1) for s in f[3].split(";")]
+                arr = f[4].split(";") if len(f) > 4 and f[4] else [m for _, m in st]
+                return {(st[j][0], int(st[j][1]), st[j + 1][0], int(arr[j + 1])) for j in range(len(st) - 1)}
+        return set()
+
+    srt = {f[0] for f in rows if re.search(r"(^|;)S[가-힣]", f[3])}    # SRT 는 계획 시각이 공개되지 않음 (역 이름 앞에 S)
+    fixed = []
+    for q, ks in sorted(share.items(), key=lambda x: (int(x[0][0]), int(x[0][1]))):
+        if len(ks) < 2 or len(ks) < both[q] * 0.9:
+            continue
+        # 함께 다닌 모든 날에 함께 간 구간 [역, 다음 역]
+        real = set.intersection(*[{(x[0], x[2]) for x in legs_of(days[k][1][q[0]]) & legs_of(days[k][1][q[1]])} for k in ks])
+        lack = []
+        for c in sorted({days[k][0] for k in ks}, key=WEEK.index):
+            a, b = table_legs(q[0], c), table_legs(q[1], c)
+            planned = any(f[0] in q and f[0] not in srt and len(f) > 4 and c in ds[i] for i, f in enumerate(rows))
+            if a and b and not planned and not real <= {(x[0], x[2]) for x in a & b}:
+                lack.append(c)
+        if len(real) < 2 or not lack:
+            continue
+        first = {a for a, _ in real}
+        # 요일마다 시각이 다르면(주말에 늦게 떠남 등) 나눔
+        start = lambda k: next(s[2] for s in days[k][1][q[0]] if s[0] in first)
+        groups = []
+        for c in lack:
+            m = sorted(start(k) for k in ks if days[k][0] == c)
+            m = m[len(m) // 2]
+            g = next((g for g in groups if abs(g[0] - m) <= gap), None)
+            if g:
+                g[1].append(c)
+            else:
+                groups.append([m, [c]])
+        for _, cs in groups:
+            use = [k for k in ks if days[k][0] in cs]
+            for no in q:
+                recs = [days[k][1][no] for k in use]
+                names = max((tuple(s[0] for s in r) for r in recs), key=[tuple(s[0] for s in r) for r in recs].count)
+                recs = [r for r in recs if tuple(s[0] for s in r) == names]
+                # 첫 역은 가장 잦은 출발 시각(1분 일찍 적힌 날이 있음), 그 뒤는 이른 쪽 1/5 (늦은 날에 끌려가지 않게)
+                pick = lambda j, f: statistics.mode(r[0][2] for r in recs) if j == 0 else sorted(r[j][f] for r in recs)[len(recs) // 5]
+                kind = next((f[1] for f in rows if f[0] == no and f[1]), "")
+                for i, f in enumerate(rows):
+                    if f[0] == no:
+                        ds[i] -= set(cs)
+                rows.append([no, kind, "", ";".join(f"{s}@{pick(j, 2)}" for j, s in enumerate(names)), ";".join(str(pick(j, 1)) for j in range(len(names)))])
+                ds.append(set(cs))
+        fixed.append((q, "".join(lack)))
+    order = sorted((i for i in range(len(rows)) if ds[i]), key=lambda i: (int(rows[i][0]) if rows[i][0].isdigit() else 10**9, rows[i][0], i))
+    return ["\t".join(rows[i][:2] + [remark_from_days(ds[i]) if ds[i] != days_of(rows[i][2]) else rows[i][2]] + rows[i][3:]) for i in order], fixed
+
+
 def write_lines(path, lines):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -311,6 +418,8 @@ def main(argv=None):
         if not count:
             raise SystemExit("요일마다 두 번씩 받은 기록이 없어 파일을 바꾸지 않았습니다.")
         print("요일별 [넣음, 뺌]:", count, f"새 줄 {new}")
+        lines, fixed = align_couples(lines, runs)
+        print("시각을 맞춘 중련:", fixed)
         write_lines(args.out, lines)
         return
     days = []

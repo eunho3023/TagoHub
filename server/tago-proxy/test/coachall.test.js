@@ -55,7 +55,14 @@ test("실제 파일: 길이 있는 구간, 낮에 전국 2천 대 넘게, 모두
   const now = coachesNow(real, 14 * 60);
   assert.ok(now.length > 2000, String(now.length));
   assert.ok(now.every((b) => b.lat > 33 && b.lat < 38.7 && b.lng > 125.5 && b.lng < 130));
-  assert.ok(real.trips.filter((t) => endsOf(real, t)).length > 5000);
+  assert.ok(real.trips.filter((t) => endsOf(real, t)).length > 16500);
+  // 버스가 서는 곳(휴게소 빼고)은 모두 고르는 목록에 있어야 함 (2026-12-27: 976곳이 빠져 있었음)
+  const rows = f("coach_terminals.tsv").split(/\r?\n/).filter(Boolean).map((l) => l.split("\t")), ids = new Set(rows.map((r) => r[0]));
+  assert.equal(ids.size, rows.length);
+  assert.ok(rows.every((r) => /^NA(EK|I|G)/.test(r[0]) && r[1] && r[2]));
+  const rest = new Set(f("coach_weekday.tsv").split(/\r?\n/).map((l) => l.split("\t")).filter((r) => r[0] === "S" && r[3] === "R").map((r) => +r[1]));
+  const lost = [...real.spots.keys()].filter((n) => !rest.has(n) && !(real.term.get(n) || []).some((id) => ids.has(id)));
+  assert.deepEqual(lost, []);
 });
 test("많은 점 중 누른 곳에서 가장 가까운 점 (14px 안)", async () => {
   const { nearestDot } = await import("../site/js/manydots.js");

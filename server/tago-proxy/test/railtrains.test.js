@@ -366,6 +366,14 @@ test("중련 시간표: 붙기 전은 열차마다, 함께 가는 구간은 하�
   assert.equal(dayRuns(net, 6).length, 0);
 });
 
+test("중련: 실제 시간표에서 KTX-산천 388·398 이 금·토·일 동대구부터 점 하나 (따로 갔음, 2026-12-27)", () => {
+  const net = railNet(asset("train_timetable.tsv"), asset("train_stations.tsv"));
+  for (const iso of [5, 6, 7]) for (const min of [1300, 1335, 1360, 1390]) {
+    const ps = coupleTrains(net, railPositions(net, { iso, sec: min * 60 })).filter((p) => p.no === "388" || p.no === "398");
+    assert.deepEqual(ps.map((p) => [p.no, (p.coupled || []).map((c) => c.no).join()]), [["388", "398"]], `${iso}요일 ${min}분`);
+  }
+});
+
 test("요일 표기가 달라도 함께 다니는 날이면 중련 (매일 366 + 평일 390, 2026-12-24)", () => {
   const st = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.5", "N3\t다\t\t36.0\t128.0", "N4\t라\t\t36.3\t127.0"].join("\n");
   const net = withDelays(railNet(["366\tKTX-산천\t실적월화수목금토일\t가@600;나@620;다@640", "390\tKTX-산천\t실적평일\t라@580;가@600;나@620;다@640", "392\tKTX-산천\t실적토\t라@570;가@600;나@620;다@640", "394\tKTX-산천\t실적일\t가@600;나@620;다@640"].join("\n"), st), { trains: { 366: { 가: 0, 나: 0, 다: 0 }, 390: { 라: 0, 가: 4, 나: 4, 다: 4 } } });

@@ -102,6 +102,27 @@ class BuildLines(unittest.TestCase):
                                "151\t\t실적금\t서울@897;부산@1057"])                    # 금요일에만: 이른 시각으로. 9번은 한 번뿐이라 안 넣음
         self.assertEqual((count, new), ({"수": [0, 0], "금": [2, 1]}, 1))
 
+    def test_couples_recorded_on_different_days_get_the_same_times(self):
+        """KTX-산천 388·398: 두 줄이 서로 다른 날 기록이라 동대구 출발이 4분 달라 지도에 따로 그려졌음 (2026-12-27)"""
+        def run(no, day, *stops):
+            return [{"trn_no": no, "stn_nm": n, "trn_run_sn": str(i),
+                     "trn_arvl_dt": a and f"{day} {a}:00", "trn_dptre_dt": d and f"{day} {d}:00"} for i, (n, a, d) in enumerate(stops)]
+        runs = []
+        for d, m in ((18, 0), (25, 3)):
+            day, tail = f"2026-12-{d}", [("동대구", "10:00", f"10:0{m + 1}"), ("대전", f"10:4{m}", f"10:4{m + 2}"), ("S수서", f"11:3{m}", "")]
+            runs.append((dt.date(2026, 12, d), run("388", day, ("진주", "", "09:00"), *tail) + run("398", day, ("포항", "", "09:20"), *tail)
+                         + run("400", day, ("서울", "", "09:00"), ("대전", "10:00", ""))))
+        lines = ["388\tKTX-산천\t실적금토\t진주@540;동대구@607;대전@646;S수서@696",
+                 "398\tKTX-산천\t실적금\t포항@560;동대구@603;대전@642;S수서@692",
+                 "400\tKTX\t실적금\t서울@540;대전@600"]
+        out, fixed = b.align_couples(lines, runs)
+        self.assertEqual(fixed, [(("388", "398"), "금")])
+        self.assertEqual(out, ["388\tKTX-산천\t실적토\t진주@540;동대구@607;대전@646;S수서@696",
+                               "388\tKTX-산천\t실적금\t진주@540;동대구@601;대전@642;S수서@690\t540;600;640;690",
+                               "398\tKTX-산천\t실적금\t포항@560;동대구@601;대전@642;S수서@690\t560;600;640;690",
+                               "400\tKTX\t실적금\t서울@540;대전@600"])
+        self.assertEqual(b.align_couples(out, runs), (out, []))      # 두 번 돌려도 그대로
+
     def test_fetch_day_reads_every_page_until_the_total(self):
         pages = {1: [{"trn_no": "1"}] * 2, 2: [{"trn_no": "2"}]}
 
