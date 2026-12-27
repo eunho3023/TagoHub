@@ -10,25 +10,52 @@ import java.time.LocalDate
  *   V  202503
  *   M  터미널ID  정류장번호,…
  *   T  노선 이름  정류장번호@출발분@도착분;…   (분은 0시부터, 자정 넘으면 1440 이상)
+ *   S  정류장번호  위도,경도  R   (중간에 서는 정류장, R 은 고속도로 휴게소)
  */
 object CoachWeekday {
     const val SOURCE = "국가교통DB 2025년 3월 평일"
     const val KIND = "평일 기준"
 
-    data class Db(val term: Map<String, Set<Int>>, val trips: List<Pair<String, String>>)
+    data class Spot(val at: LatLng, val rest: Boolean)
+    data class Db(val term: Map<String, Set<Int>>, val trips: List<Pair<String, String>>, val spots: Map<Int, Spot> = emptyMap())
     data class Run(val depMin: Int, val arrMin: Int?, val route: String)
 
     fun parse(text: String): Db {
         val term = HashMap<String, Set<Int>>()
         val trips = ArrayList<Pair<String, String>>()
+        val spots = HashMap<Int, Spot>()
         text.lineSequence().forEach { line ->
             val f = line.split('\t')
             when {
                 f[0] == "M" && f.size >= 3 -> term[f[1]] = f[2].split(',').mapNotNull { it.toIntOrNull() }.toSet()
                 f[0] == "T" && f.size >= 3 -> trips += f[1] to f[2]
+                f[0] == "S" && f.size >= 3 -> {
+                    val p = f[2].split(',').mapNotNull { it.toDoubleOrNull() }
+                    val n = f[1].toIntOrNull()
+                    if (n != null && p.size == 2) spots[n] = Spot(LatLng(p[0], p[1]), f.getOrNull(3)?.trim() == "R")
+                }
             }
         }
-        return Db(term, trips)
+        return Db(term, trips, spots)
+    }
+
+    /**
+     * 출발 → 도착 버스가 사이에 서는 곳, 차례로. 편마다 다르면 가장 많은 편이 서는 차례 (웹 coachweekday.js weekdayVias 와 같음,
+     * 전주→센트럴시티는 호남제일문을 거침, 사용자 보고 2026-12-27)
+     */
+    fun vias(db: Db, depIds: Collection<String>, arrIds: Collection<String>): List<Spot> {
+        val a = depIds.flatMap { db.term[it].orEmpty() }.toSet()
+        val b = arrIds.flatMap { db.term[it].orEmpty() }.toSet()
+        if (a.isEmpty() || b.isEmpty() || db.spots.isEmpty()) return emptyList()
+        val count = LinkedHashMap<List<Int>, Int>()
+        for ((_, legs) in db.trips) {
+            val s = legs.split(';').map { it.substringBefore('@').toInt() }
+            val i = s.indexOfFirst { it in a }
+            if (i < 0) continue
+            val j = (i + 1 until s.size).firstOrNull { s[it] in b } ?: continue
+            count.merge(s.subList(i + 1, j).toList(), 1, Int::plus)
+        }
+        return count.maxByOrNull { it.value }?.key.orEmpty().mapNotNull { db.spots[it] }
     }
 
     /** 출발 터미널에서 타서 도착 터미널에서 내리는 편, 출발 순 */

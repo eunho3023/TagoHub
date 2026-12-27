@@ -3,19 +3,38 @@
 //   V  202503
 //   M  터미널ID  정류장번호,…
 //   T  노선 이름  정류장번호@출발분@도착분;…
+//   S  정류장번호  위도,경도  R        (중간에 서는 정류장, R 은 고속도로 휴게소)
 
 export const WEEKDAY_SOURCE = "국가교통DB 2025년 3월 평일";
 
 export function parseWeekday(text) {
-  const term = new Map(), trips = [];
+  const term = new Map(), trips = [], spots = new Map();
   let version = "";
   for (const line of String(text).split(/\r?\n/)) {
     const f = line.split("\t");
     if (f[0] === "V") version = f[1] || "";
     else if (f[0] === "M" && f.length >= 3) term.set(f[1], new Set(f[2].split(",").map(Number)));
+    else if (f[0] === "S" && f.length >= 3) { const [lat, lng] = f[2].split(",").map(Number); spots.set(+f[1], { lat, lng, rest: f[3] === "R" }); }
     else if (f[0] === "T" && f.length >= 3) trips.push({ name: f[1], legs: f[2] });
   }
-  return { version, term, trips };
+  return { version, term, trips, spots };
+}
+
+/** 출발 → 도착 버스가 사이에 서는 곳 [{lat, lng, rest}] 차례로. 편마다 다르면 가장 많은 편이 서는 차례 (전주→센트럴시티는 호남제일문을 거침, 사용자 보고 2026-12-27) */
+export function weekdayVias(db, depIds, arrIds) {
+  const set = (ids) => new Set(ids.flatMap((id) => [...(db.term.get(id) || [])]));
+  const A = set(depIds), B = set(arrIds), count = new Map();
+  if (!A.size || !B.size || !db.spots?.size) return [];
+  for (const t of db.trips) {
+    const s = t.legs.split(";").map((x) => parseInt(x, 10)), i = s.findIndex((n) => A.has(n));
+    const j = i < 0 ? -1 : s.findIndex((n, k) => k > i && B.has(n));
+    if (j < 0) continue;
+    const k = s.slice(i + 1, j).join();
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  let best = "", most = 0;
+  for (const [k, n] of count) if (n > most) { most = n; best = k; }
+  return best ? best.split(",").map((n) => db.spots.get(+n)).filter(Boolean) : [];
 }
 
 /** 출발 터미널에서 타서 도착 터미널에서 내리는 편 → [{ depMin, arrMin, route }] (0시 기준 분, 출발 순) */

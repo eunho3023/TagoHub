@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "../site/js/coachweekday.js";
+import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, mergeTrips, reachable, weekdayVias } from "../site/js/coachweekday.js";
 
 const SAMPLE = [
   "V\t202503",
@@ -62,4 +62,12 @@ test("이어지는 터미널: 출발에서 갈 수 있는 곳 / 도착으로 올
   assert.deepEqual([...reachable(db, ["B"], false)].sort(), ["A", "D"]);
   assert.deepEqual([...reachable(db, ["A"], false)].sort(), ["E"]);
   assert.equal(reachable(db, ["Z"]), null);
+});
+
+test("사이에 서는 곳: 가장 많은 편의 차례, 휴게소 표시", () => {
+  const db = parseWeekday(["V\t1", "M\tA\t1", "M\tA2\t9", "M\tB\t2", "S\t5\t35.87,127.07", "S\t6\t36.57,127.11\tR", "T\tr\t1@600@600;5@0@0;2@700@700",
+    "T\tr\t1@610@610;5@0@0;6@0@0;2@710@710", "T\tr\t7@600@600;1@620@620;5@0@0;6@0@0;2@720@720;8@730@730", "T\tr\t2@600@600;1@700@700"].join("\n"));
+  assert.deepEqual(weekdayVias(db, ["A", "A2"], ["B"]), [{ lat: 35.87, lng: 127.07, rest: false }, { lat: 36.57, lng: 127.11, rest: true }]);
+  assert.deepEqual(weekdayVias(db, ["B"], ["A"]), []);
+  assert.deepEqual(weekdayVias(db, ["없음"], ["A"]), []);
 });

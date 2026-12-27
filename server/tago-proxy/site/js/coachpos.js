@@ -35,6 +35,33 @@ export function measure(pts) {
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + meters(pts[i - 1], pts[i]));
   return { pts, cum, len: cum[cum.length - 1] };
 }
+/** 정류장 사이의 찻길이 직선보다 이만큼 길면 그 정류장은 자리가 맞지 않는 것으로 보고 건너뜀 */
+export const FAR_X = 2.2, FAR_M = 3000;
+/** 정류장 둘레의 짧은 되돌이를 뺌: 정류장 좌표가 길 건너편·옆길에 붙으면 들어갔다 같은 자리로 나오는 선이 생김 (호남제일문).
+ *  들어온 길 끝과 나가는 길 처음에서 SPUR_M 안의 같은 자리(SAME_M)를 찾아 그 사이를 잘라 냄. 정류장에서 PASS_M 넘게 멀어지면 자르지 않음 */
+const SPUR_M = 900, SAME_M = 25, PASS_M = 250;
+export function trimSpur(into, away, stop) {
+  let best = null;
+  for (let i = into.length - 1, a = 0; i >= 0 && a <= SPUR_M; a += i ? meters(into[i], into[i - 1]) : 0, i--) {
+    for (let j = 0, b = 0; j < away.length && b <= SPUR_M; b += j + 1 < away.length ? meters(away[j], away[j + 1]) : 0, j++) {
+      if (a + b > 60 && (!best || a + b > best.cut) && meters(into[i], away[j]) <= SAME_M && meters(into[i], stop) <= PASS_M) best = { cut: a + b, i, j };
+    }
+  }
+  return best ? [into.slice(0, best.i + 1), away.slice(best.j)] : [into, away];
+}
+/** 중간 정류장을 차례로 거치는 길 → { pts, sec } 또는 null (끝까지 이어지지 않음). drive(a, b, [휴게소에서 떠남, 휴게소로 감]) → { pts, m, sec } */
+export async function roadVia(a, b, vias, drive) {
+  let pts = [], cur = a, rest = false, sec = 0;
+  for (const v of [...vias, null]) {
+    const to = v ? [v.lat, v.lng] : b, far = meters(cur, to);
+    if (v && (far < 300 || meters(to, b) < 300)) continue;
+    const r = await drive(cur, to, [rest, !!v?.rest]).catch(() => null);
+    if (!r || r.pts.length < 2 || r.m > far * FAR_X + FAR_M) { if (v) continue; return null; }
+    const [x, y] = pts.length && !rest ? trimSpur(pts, r.pts, cur) : [pts, r.pts];
+    pts = [...x, ...y]; sec += r.sec; cur = to; rest = !!v?.rest;
+  }
+  return { pts, sec };
+}
 /** 처음부터 [m] 미터 간 자리 */
 export function pointAt(line, m) {
   const { pts, cum, len } = line, d = Math.max(0, Math.min(len, m));

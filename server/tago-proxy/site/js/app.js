@@ -36,7 +36,7 @@ import { installMarquee } from "./marquee.js";
 installBadges();
 installMarquee();
 import { onboardSeen, showOnboarding } from "./onboard.js";
-import { watchFresh } from "./fresh.js";
+import { watchFresh, reopenIfNew } from "./fresh.js";
 
 const TABS = [
   { id: "", label: "홈", icon: "home" },
@@ -48,8 +48,9 @@ const TABS = [
 /** 첫 화면에 필요 없는 화면은 열 때 받음 (2026-12-25 "웹 여는데 느려졌다"). 첫 화면이 뜬 뒤 한가할 때 미리 받아 두므로 보통은 바로 열림 */
 const later = (load, name) => (root, p, ctx) => {
   let alive = true, done = null;
-  load().then((m) => { if (alive) done = m[name](root, p, ctx) || null; }, () => {
-    if (!alive) return;
+  load().then((m) => { if (alive) done = m[name](root, p, ctx) || null; }, async () => {
+    // 배포로 옛 파일이 없어진 것이면 새 판으로 저절로 다시 엶 (주소가 그대로라 같은 화면이 열림)
+    if (!alive || await reopenIfNew(() => alive) || !alive) return;
     root.innerHTML = `<p class="note">화면을 받지 못했어요. 인터넷 연결을 확인해 주세요.</p><button class="link pad" ${act(() => location.reload())}>다시 열기</button>`;
   });
   return () => { alive = false; done?.(); };
@@ -657,7 +658,7 @@ Sync.start();
 show();
 document.getElementById("splash")?.remove();
 // 나중에 받는 파일은 첫 화면이 다 뜬 뒤 한가할 때 하나씩 미리 (배포로 옛 파일이 없어지기 전에 받아 두는 뜻도 있음)
-setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX]) await load().catch(() => {}); }, 5000);
+setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX, COACH]) await load().catch(() => {}); }, 5000);
 watchFresh();
 // 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)
 if (!onboardSeen() && /^#?\/?(home)?$/.test(location.hash)) showOnboarding();

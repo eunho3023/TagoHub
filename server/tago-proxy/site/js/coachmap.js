@@ -6,7 +6,7 @@ import { MapView } from "./map.js";
 import { routeEngine } from "./places.js";
 import { coachToday } from "./trips.js";
 import { WEEKDAY_SOURCE } from "./coachweekday.js";
-import { measure, parsePlaces, readLive, otherWay, coachBuses, joinLive, kstMin } from "./coachpos.js";
+import { measure, parsePlaces, readLive, otherWay, coachBuses, joinLive, kstMin, roadVia } from "./coachpos.js";
 import { dist } from "./walkroute.js";
 
 const LIVE = "#D7262E", PLAN = "#8A94A6", ROAD = "#2F7CF6";
@@ -118,12 +118,18 @@ export function coachMap(root, p, ctx) {
     if (road && (places.size || !info.express)) { draw(); return; }
     const a = [info.dep.lat, info.dep.lng], b = [info.arr.lat, info.arr.lng];
     const [r, t] = await Promise.all([
-      routeEngine().then((e) => e.findDrive(a, b, "recommend", BASE)).catch(() => null),
+      // 버스가 실제로 서는 곳을 차례로 거치는 길. 승용차에 빠른 길로만 그리면 전주→센트럴시티가 호남제일문을 비켜 갔음 (사용자 보고 2026-12-27)
+      routeEngine().then(async (e) => {
+        const drive = (p, q, rest) => e.findDrive(p, q, "recommend", BASE, rest), v = info.vias.length ? await roadVia(a, b, info.vias, drive) : null;
+        if (v) return v;
+        const r = await drive(a, b);
+        return r && r.m <= dist(a, b) * FAR_X ? r : null;
+      }).catch(() => null),
       info.express ? cachedText("data/files/coach_places.tsv").then(parsePlaces).catch(() => new Map()) : new Map(),
     ]);
     if (!alive) return;
     places = t;
-    road = !!r && r.pts.length > 1 && r.m <= dist(a, b) * FAR_X;
+    road = !!r && r.pts.length > 1;
     lines = [measure(road ? r.pts : [a, b])];
     driveMin = road ? r.sec / 60 : 0;
     draw();

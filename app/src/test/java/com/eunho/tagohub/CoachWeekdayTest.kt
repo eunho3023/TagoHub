@@ -1,6 +1,9 @@
 package com.eunho.tagohub
 
+import com.eunho.tagohub.data.CarRouter
+import com.eunho.tagohub.data.CoachPos
 import com.eunho.tagohub.data.CoachWeekday
+import com.eunho.tagohub.data.LatLng
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -48,5 +51,40 @@ class CoachWeekdayTest {
         assertTrue("${r.size}편", r.size >= 20)
         assertEquals(7 * 60 + 5, r.first().depMin)
         assertTrue(CoachWeekday.runs(db, "NAEK020", "NAEK600").size >= 50)
+    }
+
+    /** 전주→센트럴시티 버스는 호남제일문을 거침 (사용자 보고 2026-12-27) */
+    @Test fun realJeonjuViaHonamGate() {
+        val f = listOf(File("src/main/assets/coach_weekday.tsv"), File("app/src/main/assets/coach_weekday.tsv")).first { it.exists() }
+        val v = CoachWeekday.vias(CoachWeekday.parse(f.readText()), listOf("NAEK602"), listOf("NAEK020"))
+        assertEquals(35.87, v.first().at.lat, 0.01)
+        assertEquals(127.07, v.first().at.lng, 0.01)
+        assertEquals(false, v.first().rest)
+        assertEquals(emptyList<CoachWeekday.Spot>(), CoachWeekday.vias(CoachWeekday.parse(sample), listOf("NAI_A"), listOf("NAI_B")))
+    }
+
+    /** 정류장 둘레의 짧은 되돌이는 뺌 (웹 coachpos.test.js 와 같은 값) */
+    @Test fun spurIsTrimmed() {
+        fun p(la: Double, ln: Double = 127.0) = LatLng(la, ln)
+        val s = p(36.501)
+        assertEquals(listOf(p(36.49), p(36.5)) to listOf(p(36.5), p(36.5, 127.02)), CoachPos.trimSpur(listOf(p(36.49), p(36.5), s), listOf(s, p(36.5), p(36.5, 127.02)), s))
+        val far = p(36.504)
+        val a = listOf(p(36.49), p(36.5), far)
+        val b = listOf(far, p(36.5), p(36.5, 127.02))
+        assertEquals(a to b, CoachPos.trimSpur(a, b, far))
+    }
+
+    @Test fun roadGoesThroughStops() = kotlinx.coroutines.runBlocking {
+        fun p(la: Double) = LatLng(la, 127.0)
+        val asked = ArrayList<String>()
+        val drive: suspend (LatLng, LatLng, Boolean, Boolean) -> CoachPos.Leg? = { a, b, x, y ->
+            asked += "${a.lat}-${b.lat}$x$y"
+            if (b.lat == 36.7) null else CoachPos.Leg(listOf(a, b), CarRouter.dist(a, b).toInt(), 60)
+        }
+        // 36.7 은 길이 없어 건너뜀, 끝에서 300m 안 정류장은 묻지 않음
+        val w = CoachPos.roadVia(p(37.0), p(36.0), listOf(CoachWeekday.Spot(p(36.8), true), CoachWeekday.Spot(p(36.7), false), CoachWeekday.Spot(p(36.001), false)), drive)
+        assertEquals(listOf("37.0-36.8falsetrue", "36.8-36.7truefalse", "36.8-36.0truefalse"), asked)
+        assertEquals(120, w!!.sec)
+        assertEquals(null, CoachPos.roadVia(p(37.0), p(36.7), emptyList(), drive))
     }
 }
