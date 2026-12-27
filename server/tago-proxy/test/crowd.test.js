@@ -382,9 +382,11 @@ test("지역 도착: 부산 BIMS(앞차·뒷차, 분)·광주 BIS(JSON)·여수 
   const ye = yeosuArrivalList(`<response><body><items><item><ROUTE_ID>325000001</ROUTE_ID><ROUTE_NAME>2</ROUTE_NAME><RSTOP>3</RSTOP><PROVIDE_TYPE>5분 후 도착</PROVIDE_TYPE><LAST_STOP_NAME>시청</LAST_STOP_NAME></item><item><ROUTE_ID>325000002</ROUTE_ID><ROUTE_NAME>7</ROUTE_NAME><RSTOP>기점</RSTOP><PROVIDE_TYPE>15시 35분 출발 예정</PROVIDE_TYPE></item></items></body></response>`);
   assert.deepEqual(ye.map((a) => [a.routeId, a.routeNo, a.arrSeconds, a.prevStops, a.atStop]), [["YEB325000001", "2", 300, 3, "시청"]]);
   assert.throws(() => yeosuArrivalList("<OpenAPI_ServiceResponse><returnReasonCode>04</returnReasonCode></OpenAPI_ServiceResponse>"));
-  // 버스 위치로 고치지 않음: 받은 목록 그대로
+  // 재지 않은 지역은 버스 위치로 고치지 않음: 받은 목록 그대로
   const list = [{ routeId: "A", prevStops: 2, arrSeconds: 100 }];
   assert.equal(await refineArrivals({ id: "X" }, list), list);
+  const { lagging } = await import("../site/js/busdata.js");
+  assert.deepEqual(["JUB305001619", "CAB285000006", "SJB293000275", "BSB5202000000", "GGB204000046", "A", null].map(lagging), [true, true, true, false, false, false, false]);
   // 서버 웹 허락: 값 모양이 맞을 때만
   assert.ok(webRequest("/w/dg/6260000/BusanBIMS/stopArrByBstopid", "?bstopid=216150101"));
   assert.ok(webRequest("/w/dg/6290000/gj_bis/arriveInfo", "?BUSSTOP_ID=929"));

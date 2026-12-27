@@ -37,6 +37,12 @@ export function weekdayVias(db, depIds, arrIds) {
   return best ? best.split(",").map((n) => db.spots.get(+n)).filter(Boolean) : [];
 }
 
+/** 이 터미널(묶인 번호들)에 서는 편이 표에 하나도 없는지. 국토교통부에도 0편이면 다니는지 알 수 없는 곳이라 "버스가 없어요"라고 하지 않음 (김포·송도·동두천 등, 2026-12-27) */
+export function noTimetable(db, ids) {
+  const set = new Set(ids.flatMap((id) => [...(db.term.get(id) || [])]));
+  return !set.size || !db.trips.some((t) => t.legs.split(";").some((x) => set.has(parseInt(x, 10))));
+}
+
 /** 출발 터미널에서 타서 도착 터미널에서 내리는 편 → [{ depMin, arrMin, route }] (0시 기준 분, 출발 순) */
 export function weekdayTrips(db, depId, arrId) {
   const A = db.term.get(depId), B = db.term.get(arrId);

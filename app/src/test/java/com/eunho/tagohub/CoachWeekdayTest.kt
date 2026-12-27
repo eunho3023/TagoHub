@@ -35,6 +35,12 @@ class CoachWeekdayTest {
         assertEquals(emptyList<CoachWeekday.Run>(), CoachWeekday.runs(db, "NAI_A", "없음"))
     }
 
+    /** 표에 번호가 없거나, 번호는 있어도 서는 편이 없으면 시간표를 모르는 곳 */
+    @Test fun unknownTerminal() {
+        val db = CoachWeekday.parse(sample + "\nM\tNAI_X\t99")
+        assertEquals(listOf(false, false, false, true, true), listOf(listOf("NAI_A"), listOf("NAI_C"), listOf("없음", "NAI_C"), listOf("없음"), listOf("NAI_X")).map { CoachWeekday.noTimetable(db, it) })
+    }
+
     @Test fun tripsOnDate() {
         val t = CoachWeekday.trips(CoachWeekday.parse(sample), listOf("NAI_A"), listOf("NAI_B"), "가", "나", LocalDate.of(2026, 12, 12)).last()
         assertEquals(CoachWeekday.KIND, t.kind)

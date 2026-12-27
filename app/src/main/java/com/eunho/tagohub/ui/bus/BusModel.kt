@@ -9,6 +9,7 @@ import com.eunho.tagohub.data.BusLocation
 import com.eunho.tagohub.data.BusRoute
 import com.eunho.tagohub.data.BusStop
 import com.eunho.tagohub.data.LatLng
+import com.eunho.tagohub.data.PassedByPosition
 import com.eunho.tagohub.data.RouteStop
 import com.eunho.tagohub.data.Graph
 import com.eunho.tagohub.core.valueOrNull
@@ -254,10 +255,63 @@ private fun localArrivals(s: BusStop): (suspend () -> TagoResult<List<BusArrival
     }
 }
 
-internal suspend fun arrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null): TagoResult<List<BusArrival>> {
-    val r = arrivalsRaw(repo, s, quickMs)
+internal suspend fun arrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null, claimMax: Int = PassedByPosition.CLAIM_MAX): TagoResult<List<BusArrival>> {
+    val r = arrivalsRaw(repo, s, quickMs).let { if (it is TagoResult.Success) TagoResult.Success(fixByPosition(repo, s, it.data, claimMax, 1_300)) else it }
     // 전주: TAGO 가 먼저 오면 간선(4000·6001 등 4자리)도 "일반버스"라 홈 카드 색이 정류장 화면(전주시 API, 간선 파랑)과 달랐음
     return if (Jeonju.isJeonju(s.nodeId) && r is TagoResult.Success) TagoResult.Success(r.data.map(JeonjuMappers::normalizeType)) else r
+}
+
+/** 방금 받은 버스 순번 (노선 → 받은 때, 순번들): 같은 노선이 여러 정류장·카드에 있어도 한 번만 물음 */
+private val busOrdsMemo = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<Int>>>()
+private val busOrdsAsking = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<Int>>>()
+private const val BUS_ORDS_MS = 12_000L
+/** 공공데이터포털이 3~9초 걸릴 때가 있어(2026-12-27 청주) 늦으면 이만큼 안의 지난 위치로 고치고, 늦게 온 것은 다음 새로고침에 씀 */
+private const val BUS_ORDS_KEEP_MS = 45_000L
+/** 화면이 기다리지 않아도 묻던 위치는 끝까지 받음 */
+private val busOrdsScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+/**
+ * 도착 예측이 버스 위치보다 늦는 지역([PassedByPosition.lagging])만: 이미 지나간 버스를 빼고 더 가까이 온 버스는 줄임 (웹 fixByPosition 과 같음).
+ * [waitMs] 안에 위치를 못 받으면 받은 그대로
+ */
+private suspend fun fixByPosition(repo: TagoRepository, s: BusStop, list: List<BusArrival>, claimMax: Int, waitMs: Long): List<BusArrival> {
+    val firsts = PassedByPosition.firsts(list, claimMax)
+    if (firsts.isEmpty()) return list
+    val ords = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Int>, List<Int>>>()
+    // 다 못 받아도 받은 노선까지는 고침 (노선 정류장을 처음 받는 때까지 넉넉히)
+    kotlinx.coroutines.withTimeoutOrNull(waitMs + 500) {
+        val city = tagoCity(repo, s)
+        firsts.map { a -> async {
+            try {
+                val stops = routeStopsFor(repo, a.routeId, city)
+                val mine = stops.filter { com.eunho.tagohub.data.TagoIds.current(it.nodeId) == com.eunho.tagohub.data.TagoIds.current(s.nodeId) }.map { it.ord }
+                if (mine.size == 1) ords[a.routeId] = mine to busOrds(repo, a.routeId, city, stops, waitMs)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { /* 모르면 그대로 */ }
+        } }.awaitAll()
+    }
+    return if (ords.isEmpty()) list else PassedByPosition.fix(list, claimMax, ords)
+}
+
+private suspend fun busOrds(repo: TagoRepository, routeId: String, city: String, stops: List<RouteStop>, waitMs: Long): List<Int> {
+    val had = busOrdsMemo[routeId]
+    val age = had?.let { System.currentTimeMillis() - it.first } ?: Long.MAX_VALUE
+    if (had != null && age < BUS_ORDS_MS) return had.second
+    val job = busOrdsAsking.computeIfAbsent(routeId) {
+        busOrdsScope.async { try { askBusOrds(repo, routeId, city, stops) } catch (e: Exception) { emptyList() } finally { busOrdsAsking.remove(routeId) } }
+    }
+    return kotlinx.coroutines.withTimeoutOrNull(waitMs) { job.await() }?.takeIf { it.isNotEmpty() } ?: had?.second?.takeIf { age < BUS_ORDS_KEEP_MS }.orEmpty()
+}
+
+private suspend fun askBusOrds(repo: TagoRepository, routeId: String, city: String, stops: List<RouteStop>): List<Int> {
+    val buses = if (Jeonju.isJeonju(routeId)) (Graph.jeonju.positions(routeId) as? TagoResult.Success)?.data?.let { rows -> JeonjuMappers.buses(rows) { null } }
+        else (repo.busLocations(realCity(city, routeId), routeId) as? TagoResult.Success)?.data
+    // 순번은 정류장 ID 로 (자료마다 순번을 세는 법이 다를 수 있음)
+    val ordOf = stops.associate { it.nodeId to it.ord }
+    val out = buses?.mapNotNull { b -> b.nodeId?.let { ordOf[it] } ?: b.ord } ?: return emptyList()
+    val now = System.currentTimeMillis()
+    if (busOrdsMemo.size > 200) busOrdsMemo.values.removeIf { now - it.first > BUS_ORDS_KEEP_MS }
+    busOrdsMemo[routeId] = now to out
+    return out
 }
 
 private suspend fun arrivalsRaw(repo: TagoRepository, s: BusStop, quickMs: Long?): TagoResult<List<BusArrival>> {
@@ -631,7 +685,7 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) = coro
             d.checked.value = System.currentTimeMillis()
             d.note.value = null
             if (arr.data.isNotEmpty() || d.emptyStreak >= 1 || d.lastArrivals.isNullOrEmpty()) {
-                // 버스 위치로 도착 정보를 고치거나 빼지 않음 (옛 TAGO 교통 앱처럼 받은 그대로). 예전엔 위치로 "지나간 버스"를 빼고
+                // 도착 예측이 위치보다 늦는 것을 잰 지역만 버스 위치로 고침 (arrivalsFor 안, [PassedByPosition.lagging]). 나머지는 받은 그대로. 예전엔 위치로 "지나간 버스"를 빼고
                 // 남은 정류장을 줄였는데, 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠졌음 (2026-12-07 사용자).
                 // 받은 남은 시간·정류장 수를 그대로. 예전엔 늘어난 값을 3분까지 무시하고 줄어든 값을 유지했는데,
                 // 버스가 신호·정체로 늦어져도 화면은 계속 줄어 실제보다 빨리 온다고 나왔음 (2026-12-07 사용자: 옛 앱이 더 정확).
@@ -651,6 +705,11 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) = coro
                 if (soon == null) {
                     d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(prevServer, d.lastArrivals, 0, fixed.await())
                     publishBoard(d, db)
+                }
+                // 처음 열 때 위치가 늦으면 조금 더 기다려 지나간 버스를 뺌 (다음 새로고침까지 남지 않게)
+                if (prevServer == null) d.lastArrivals?.let { l ->
+                    val near = fixByPosition(repo, d.stop, l, PassedByPosition.CLAIM_MAX, 8_000)
+                    if (near != l) { d.lastArrivals = near; publishBoard(d, db) }
                 }
             } else publishBoard(d, db)
             d.emptyStreak = if (arr.data.isEmpty()) d.emptyStreak + 1 else 0
@@ -1085,7 +1144,7 @@ private fun mergeWithGrace(d: BusDest.Route, freshRaw: List<BusLocation>): List<
  * [timesMs]: 시간표를 기다릴 시간 — 길찾기는 처음 한 번만 기다림을 맞추므로 길게
  */
 internal suspend fun cardArrivalsFor(repo: TagoRepository, s: BusStop, quickMs: Long? = null, timesMs: Long = 2_500): TagoResult<List<BusArrival>> {
-    val r = arrivalsFor(repo, s, quickMs)
+    val r = arrivalsFor(repo, s, quickMs, PassedByPosition.CARD_CLAIM_MAX)
     if (r !is TagoResult.Success || r.data.none { it.atStop != null && com.eunho.tagohub.data.Jeonju.isJeonju(it.routeId) }) return r
     // 시간표를 못 받아도 받은 도착은 그대로 보임
     val fixed = runCatching {

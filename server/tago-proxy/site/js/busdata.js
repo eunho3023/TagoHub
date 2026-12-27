@@ -1533,21 +1533,41 @@ export async function towardOf(stop, routes) {
 }
 
 /**
- * 받은 도착 목록 그대로 (옛 TAGO 교통 앱처럼). 예전엔 버스 위치로 "지나간 버스"를 빼고 남은 정류장을 줄였는데(아래 fixByPosition),
- * 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠져서 끔 (2026-12-07 사용자: 옛 앱이 더 정확, 앱과 같이)
+ * 도착 예측이 버스 위치보다 늦게 바뀌는 것을 재서 확인한 지역만 버스 위치로 고침 (노선 id 앞 세 글자, 앱 PassedByPosition.LAGGING 과 같게).
+ * 나머지는 받은 그대로: 2026-12-07 에 모두 껐던 것은 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠졌기 때문 (사용자: 옛 앱이 더 정확).
+ * 전주(JUB)는 이미 지나간 버스가 "9분 · 9정류장 전"으로 남아 2026-12-21 부터 (사용자 보고, 평화골드클래스).
+ * 나머지는 2026-12-27(일) 15:4x~16:46 에 20분씩 재서 넣음: 포항 목포 천안 세종 청주 원주 충주 아산 익산 순천 여수 구미 경주 경산 진주 제천.
+ *   버스는 지나갔는데 "1정류장 전 186초"가 몇 분씩 그대로. 첫 버스가 5분 넘게 늦은 예측 44% → 2~3%, 뺀 265줄 가운데 오는 버스를 잘못 뺀 것 0 (다시 재기: tools/arrival_check.mjs).
+ *   넣지 않음: 양산·춘천(이미 맞음), 김해(잰 수 9), 통영(TSB 는 다른 군들도 쓰는 앞자리), 재지 못한 강릉·서산·군산·안동·거제
  */
-export function refineArrivals(stop, list) {
-  // 전주만 버스 위치로 고침: 도착·위치를 같은 기관(전주시 버스정보)이 같은 정류장 번호로 줘서 어긋나지 않음.
-  // 이미 지나간 버스가 "9분 · 9정류장 전"으로 남았음 (사용자 보고 2026-12-21 전주 2번 평화골드클래스)
-  if (/^JUB\d{9}$/.test(stop?.id || "")) return fixByPosition(stop, list, JEONJU_CLAIM_MAX).catch(() => list);
-  return Promise.resolve(list);
+const LAGGING = new Set(["JUB", "PHB", "MPB", "CAB", "SJB", "CJB", "WJB", "CHB", "ASB", "ISB", "SCB", "YEB", "GMB", "KUB", "GYB", "JJB", "JCB"]);
+export const lagging = (routeId) => /^[A-Z]{3}\d/.test(routeId || "") && LAGGING.has(routeId.slice(0, 3));
+/** 이만큼(정류장)까지 남았다고 한 첫 버스를 위치로 확인. 홈 카드·길찾기는 여러 정류장을 한꺼번에 봐서 가까운 것만 (지난 버스는 거의 0~1정류장 전으로 남음) */
+const CLAIM_MAX = 10, CARD_CLAIM_MAX = 3;
+/** 위치를 이만큼 기다림. 공공데이터포털이 3~9초 걸릴 때가 있어(2026-12-27 청주) 늦으면 POS_KEEP_MS 안의 지난 위치로 고치고, 늦게 온 것은 다음 새로고침에 씀 */
+const POS_WAIT_MS = 1300, POS_KEEP_MS = 45000;
+const lastOrds = new Map();   // 노선 → {at, ords}
+async function ordsOf(r, waitMs) {
+  const fresh = remembered("pos|" + r.id, 12000, () => positions(r)).then((pos) => {
+    if (pos.state !== "ok") return null;
+    const seqOf = new Map(r.stops.map((s) => [s.id, s.seq]));
+    const ords = pos.buses.map((b) => (b.nodeId && seqOf.has(b.nodeId) ? seqOf.get(b.nodeId) : b.ord)).filter((o) => o != null);
+    const had = lastOrds.get(r.id);
+    if (had?.pos !== pos) lastOrds.set(r.id, { at: Date.now(), ords, pos });
+    if (lastOrds.size > 300) for (const [k, v] of lastOrds) if (Date.now() - v.at > POS_KEEP_MS) lastOrds.delete(k);
+    return ords;
+  }).catch(() => null);
+  const got = await Promise.race([fresh, new Promise((ok) => setTimeout(() => ok(null), waitMs))]);
+  const old = lastOrds.get(r.id);
+  return got || (old && Date.now() - old.at < POS_KEEP_MS ? old.ords : []);
 }
-/** 전주: 도착 자료가 이만큼(정류장) 남았다고 해도 위치로 확인 (9정류장 전으로 남은 지난 버스) */
-const JEONJU_CLAIM_MAX = 20;
-export async function fixByPosition(stop, list, claimMax = APPROACH_STOPS) {
+export function refineArrivals(stop, list, claimMax = CLAIM_MAX, waitMs = POS_WAIT_MS) {
+  return list.some((a) => lagging(a.routeId)) ? fixByPosition(stop, list, claimMax, waitMs).catch(() => list) : Promise.resolve(list);
+}
+export async function fixByPosition(stop, list, claimMax = CLAIM_MAX, waitMs = POS_WAIT_MS) {
   const firsts = new Map();
   for (const a of list) {
-    if (a.prevStops == null || a.prevStops > claimMax || !a.routeId) continue;
+    if (a.prevStops == null || a.prevStops > claimMax || a.waiting || a.departing || !lagging(a.routeId)) continue;
     const b = firsts.get(a.routeId);
     if (!b || (a.arrSeconds ?? 1e9) < (b.arrSeconds ?? 1e9)) firsts.set(a.routeId, a);
   }
@@ -1560,10 +1580,7 @@ export async function fixByPosition(stop, list, claimMax = APPROACH_STOPS) {
       if (!r || !r.stops.length) return;
       const ords = r.stops.filter((s) => ids.has(s.id)).map((s) => s.seq);
       if (ords.length !== 1) return; // 순환 노선처럼 두 번 나오면 판단하지 않음
-      const pos = await remembered("pos|" + a.routeId, 12000, () => positions(r));
-      if (pos.state !== "ok") return;
-      const seqOf = new Map(r.stops.map((s) => [s.id, s.seq]));
-      const busOrds = pos.buses.map((b) => (b.nodeId && seqOf.has(b.nodeId) ? seqOf.get(b.nodeId) : b.ord)).filter((o) => o != null);
+      const busOrds = await ordsOf(r, waitMs);
       if (!busOrds.length) return;
       if (verdict(ords[0], busOrds, a.prevStops) !== "keep") { out.set(a, null); return; }
       const c = closer(ords[0], busOrds, a.prevStops, a.arrSeconds);
@@ -1959,8 +1976,11 @@ export async function cardArrivals(stop, opt) {
     })().catch(() => g);
     return Promise.race([work, new Promise((ok) => setTimeout(() => ok(g), opt?.patience ?? 2500))]);
   };
-  const got = await arrivals(stop, opt), out = await fix(got);
-  return got.later ? { ...out, later: got.later.then(fix) } : out;
+  // 정류장 화면처럼 지나간 버스를 뺌 (홈 카드·길찾기·도착 알림에만 남으면 서로 다름). 위치가 늦으면 받은 그대로
+  const near = async (g) => (g?.state === "ok" && g.list.length ? { ...g, list: await Promise.race([refineArrivals(stop, g.list, CARD_CLAIM_MAX), new Promise((ok) => setTimeout(() => ok(g.list), 1500))]) } : g);
+  const done = async (g) => near(await fix(g));
+  const got = await arrivals(stop, opt), out = await done(got);
+  return got.later ? { ...out, later: got.later.then(done) } : out;
 }
 /** 이 노선 버스들의 지금 정류장 순번. 못 받으면 null (방금 받은 위치가 있으면 그것으로) */
 async function busOrds(a) {
