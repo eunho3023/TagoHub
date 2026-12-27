@@ -4,20 +4,22 @@
 //   M  터미널ID  정류장번호,…
 //   T  노선 이름  정류장번호@출발분@도착분;…
 //   S  정류장번호  위도,경도  R        (중간에 서는 정류장, R 은 고속도로 휴게소)
+//   L  터미널ID  터미널ID,…           (이 표보다 나중에 생긴 노선: 시각은 국토교통부 API 에만 있고 여기엔 이어진다는 것만. 양쪽 방향)
 
 export const WEEKDAY_SOURCE = "국가교통DB 2025년 3월 평일";
 
 export function parseWeekday(text) {
-  const term = new Map(), trips = [], spots = new Map();
+  const term = new Map(), trips = [], spots = new Map(), links = new Map();
   let version = "";
   for (const line of String(text).split(/\r?\n/)) {
     const f = line.split("\t");
     if (f[0] === "V") version = f[1] || "";
     else if (f[0] === "M" && f.length >= 3) term.set(f[1], new Set(f[2].split(",").map(Number)));
     else if (f[0] === "S" && f.length >= 3) { const [lat, lng] = f[2].split(",").map(Number); spots.set(+f[1], { lat, lng, rest: f[3] === "R" }); }
+    else if (f[0] === "L" && f.length >= 3) for (const b of f[2].split(",")) for (const [x, y] of [[f[1], b], [b, f[1]]]) (links.get(x) || links.set(x, new Set()).get(x)).add(y);
     else if (f[0] === "T" && f.length >= 3) trips.push({ name: f[1], legs: f[2] });
   }
-  return { version, term, trips, spots };
+  return { version, term, trips, spots, links };
 }
 
 /** 출발 → 도착 버스가 사이에 서는 곳 [{lat, lng, rest}] 차례로. 편마다 다르면 가장 많은 편이 서는 차례 (전주→센트럴시티는 호남제일문을 거침, 사용자 보고 2026-12-27) */
@@ -39,6 +41,7 @@ export function weekdayVias(db, depIds, arrIds) {
 
 /** 이 터미널(묶인 번호들)에 서는 편이 표에 하나도 없는지. 국토교통부에도 0편이면 다니는지 알 수 없는 곳이라 "버스가 없어요"라고 하지 않음 (김포·송도·동두천 등, 2026-12-27) */
 export function noTimetable(db, ids) {
+  if (ids.some((id) => db.links?.has(id))) return false;
   const set = new Set(ids.flatMap((id) => [...(db.term.get(id) || [])]));
   return !set.size || !db.trips.some((t) => t.legs.split(";").some((x) => set.has(parseInt(x, 10))));
 }
@@ -109,9 +112,9 @@ export function mergeTrips(lists) {
  * 고른 터미널이 표에 없으면 null (거르지 않음). 사용자 요청 2026-12-10: 출발을 고르면 거기서 못 가는 도착은 안 보이게, 거꾸로도
  */
 export function reachable(db, ids, forward = true) {
-  const mine = new Set();
+  const mine = new Set(), linked = ids.flatMap((id) => [...(db.links?.get(id) || [])]);
   for (const id of ids) for (const s of db.term.get(id) || []) mine.add(s);
-  if (!mine.size) return null;
+  if (!mine.size) return linked.length ? new Set(linked) : null;
   if (!db.legs) db.legs = db.trips.map((t) => t.legs.split(";").map((x) => +x.split("@")[0]));
   if (!db.stopTerms) {
     db.stopTerms = new Map();
@@ -128,7 +131,7 @@ export function reachable(db, ids, forward = true) {
       for (let k = 0; k < j; k++) stops.add(legs[k]);
     }
   }
-  const out = new Set();
+  const out = new Set(linked);
   for (const s of stops) for (const id of db.stopTerms.get(s) || []) out.add(id);
   for (const id of ids) out.delete(id);
   return out;

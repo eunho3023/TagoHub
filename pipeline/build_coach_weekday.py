@@ -128,11 +128,18 @@ def read_terminals(path=TERMINALS):
     return out
 
 
+# GTFS(2025-03) 보다 나중에 생긴 고속버스 노선: 국토교통부 API(ExpBusInfo)에 편이 있는 것만. 화면의 "갈 수 있는 곳" 목록에서 빠지지 않게
+# 전주역(첫마중센터) ↔ 부산: 하루 11편 (2026-12-27 확인, 사용자 보고). 새 GTFS 에 들어오면 지울 것
+LINKS = {"NAEK606": ["NAEK700"]}
+
+
 def write(path, groups, trips, spots=None):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"V\t{VERSION}\n")
         for tid in sorted(groups):
             f.write(f"M\t{tid}\t{','.join(map(str, groups[tid]))}\n")
+        for tid, others in sorted(LINKS.items()):
+            f.write(f"L\t{tid}\t{','.join(others)}\n")
         for n, (la, lo, rest, name) in sorted((spots or {}).items()):
             f.write(f"S\t{n}\t{la:.5f},{lo:.5f}\t{'R' if rest else ''}\t{name}\n")
         for name, legs in trips:

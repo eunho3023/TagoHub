@@ -163,6 +163,7 @@ NAEK579 p:노력항@장흥군
 NAEK593 g:대광@신안
 NAEK594 g:진리@신안
 NAEK605 g:호남제일문@전주
+NAEK606 c:35.84996,127.16103@전북
 NAEK611 g:대야@군산
 NAEK617 p:어양동행정복지센터@익산시
 NAEK618 -전북
@@ -418,6 +419,9 @@ def main():
             ps.sort(key=lambda p: (same(p) != q, not re.search("정류장|철도|대학교|행정|공원", p["category"]), len(p["title"]), p["title"], p["lat"]))
             if ps:
                 pos = (ps[0]["lat"], ps[0]["lng"], region_of(ps[0]["addr"]), "브이월드 장소")
+        elif alias.startswith("c:"):      # 자리를 적어 둔 곳 (새로 생겨 GTFS·브이월드 장소에 없음)
+            at, sido = alias[2:].split("@")
+            pos = (*map(float, at.split(",")), sido, "적어 둔 자리")
         elif alias.startswith("g:"):
             q, town = alias[2:].split("@")
             gs = [s for s in stops if s[0] == q and s[5] == town]

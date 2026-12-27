@@ -11,24 +11,30 @@ import java.time.LocalDate
  *   M  터미널ID  정류장번호,…
  *   T  노선 이름  정류장번호@출발분@도착분;…   (분은 0시부터, 자정 넘으면 1440 이상)
  *   S  정류장번호  위도,경도  R   (중간에 서는 정류장, R 은 고속도로 휴게소)
+ *   L  터미널ID  터미널ID,…      (이 표보다 나중에 생긴 노선: 시각은 국토교통부 API 에만 있고 여기엔 이어진다는 것만. 양쪽 방향)
  */
 object CoachWeekday {
     const val SOURCE = "국가교통DB 2025년 3월 평일"
     const val KIND = "평일 기준"
 
     data class Spot(val at: LatLng, val rest: Boolean)
-    data class Db(val term: Map<String, Set<Int>>, val trips: List<Pair<String, String>>, val spots: Map<Int, Spot> = emptyMap())
+    data class Db(val term: Map<String, Set<Int>>, val trips: List<Pair<String, String>>, val spots: Map<Int, Spot> = emptyMap(), val links: Map<String, Set<String>> = emptyMap())
     data class Run(val depMin: Int, val arrMin: Int?, val route: String)
 
     fun parse(text: String): Db {
         val term = HashMap<String, Set<Int>>()
         val trips = ArrayList<Pair<String, String>>()
         val spots = HashMap<Int, Spot>()
+        val links = HashMap<String, Set<String>>()
         text.lineSequence().forEach { line ->
             val f = line.split('\t')
             when {
                 f[0] == "M" && f.size >= 3 -> term[f[1]] = f[2].split(',').mapNotNull { it.toIntOrNull() }.toSet()
                 f[0] == "T" && f.size >= 3 -> trips += f[1] to f[2]
+                f[0] == "L" && f.size >= 3 -> f[2].trim().split(',').forEach { b ->
+                    links[f[1]] = links[f[1]].orEmpty() + b
+                    links[b] = links[b].orEmpty() + f[1]
+                }
                 f[0] == "S" && f.size >= 3 -> {
                     val p = f[2].split(',').mapNotNull { it.toDoubleOrNull() }
                     val n = f[1].toIntOrNull()
@@ -36,7 +42,7 @@ object CoachWeekday {
                 }
             }
         }
-        return Db(term, trips, spots)
+        return Db(term, trips, spots, links)
     }
 
     /**
@@ -61,18 +67,20 @@ object CoachWeekday {
     /** [depIds] 에서 타고 갈 수 있는 터미널 번호들. 표에 없는 터미널이면 null (웹 coachweekday.js reachable 과 같음) */
     fun reachable(db: Db, depIds: List<String>): Set<String>? {
         val a = depIds.flatMap { db.term[it].orEmpty() }.toSet()
-        if (a.isEmpty()) return null
+        val linked = depIds.flatMap { db.links[it].orEmpty() }.toSet()
+        if (a.isEmpty()) return linked.ifEmpty { null }
         val stops = HashSet<Int>()
         for ((_, legs) in db.trips) {
             val s = legs.split(';').map { it.substringBefore('@').toInt() }
             val i = s.indexOfFirst { it in a }
             if (i >= 0) stops += s.subList(i + 1, s.size)
         }
-        return db.term.filter { (id, t) -> id !in depIds && t.any { it in stops } }.keys
+        return db.term.filter { (id, t) -> id !in depIds && t.any { it in stops } }.keys + linked
     }
 
     /** 이 터미널에 서는 편이 표에 하나도 없는지: 국토교통부에도 0편이면 다니는지 알 수 없는 곳 (웹 coachweekday.js noTimetable 과 같음) */
     fun noTimetable(db: Db, ids: Collection<String>): Boolean {
+        if (ids.any { it in db.links }) return false
         val set = ids.flatMap { db.term[it].orEmpty() }.toSet()
         return set.isEmpty() || db.trips.none { (_, legs) -> legs.split(';').any { it.substringBefore('@').toInt() in set } }
     }
