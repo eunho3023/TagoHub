@@ -63,6 +63,8 @@ fun RideCard(
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
     // 큰 글씨면 상태 글("다음 출발")과 소요 시간을 따로 한 줄씩 (좁은 자리에서 글자가 쪼개지지 않게)
     val big = isBigText()
+    // 이름표가 길 때도 (여객선 "가자섬으로 · 통제 예보(기상악화) · 경유 4곳"): 옆에 두면 "다음 출발"이 한 글자씩 세로로 섰음
+    val ownLine = big || (badge?.length ?: 0) + (code?.length ?: 0) > 18
     Surface(
         modifier.fillMaxWidth().alpha(if (dimmed) 0.4f else 1f),
         shape = RoundedCornerShape(14.dp),
@@ -73,16 +75,16 @@ fun RideCard(
         ),
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            if (big && headNote != null) {
+            if (ownLine && headNote != null) {
                 Text(headNote, Modifier.padding(bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.ExtraBold)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!badge.isNullOrBlank()) Pill(badge, badgeColor)
+                if (!badge.isNullOrBlank()) Pill(badge, badgeColor, if (ownLine) Modifier.weight(1f, fill = false) else Modifier)
                 if (!code.isNullOrBlank()) {
                     Text(code, style = MaterialTheme.typography.bodyMedium.merge(numberStyle), fontWeight = FontWeight.ExtraBold)
                 }
-                Spacer(Modifier.weight(1f))
-                if (!big && headNote != null) {
+                if (!ownLine) Spacer(Modifier.weight(1f))
+                if (!ownLine && headNote != null) {
                     Text(headNote, style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.ExtraBold)
                 }
             }

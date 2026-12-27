@@ -47,6 +47,7 @@ import com.eunho.tagohub.core.Fmt
 import com.eunho.tagohub.data.Graph
 import com.eunho.tagohub.core.TagoResult
 import com.eunho.tagohub.data.CarRouter
+import com.eunho.tagohub.data.CoachGroups
 import com.eunho.tagohub.data.CoachPos
 import com.eunho.tagohub.data.CoachTerminalGeo
 import com.eunho.tagohub.data.CoachWeekday
@@ -135,7 +136,7 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
         val b = CoachTerminalGeo.pointOf(leg.arr)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         if (leg.express) places = withContext(Dispatchers.IO) { CoachPos.places() }
         // 버스가 실제로 서는 곳을 차례로 거치는 길 (승용차에 빠른 길로만 그리면 전주→센트럴시티가 호남제일문을 비켜 갔음, 2026-12-27)
-        val vias = withContext(Dispatchers.IO) { CoachWeekday.db()?.let { CoachWeekday.vias(it, listOf(leg.dep.id), listOf(leg.arr.id)) }.orEmpty() }
+        val vias = withContext(Dispatchers.IO) { CoachWeekday.db()?.let { CoachWeekday.vias(it, if (leg.express) repo.expTerminalIds(leg.dep.id) else listOf(leg.dep.id), if (leg.express) repo.expTerminalIds(leg.arr.id) else listOf(leg.arr.id)) }.orEmpty() }
         for (tryNo in 0..2) {
             val way = withContext(Dispatchers.Default) {
                 val drive: suspend (LatLng, LatLng, Boolean, Boolean) -> CoachPos.Leg? = { p, q, x, y -> quietly { CarRouter.coach(p, q, x, y) }?.let { CoachPos.Leg(it.points, it.distanceMeters, it.durationSeconds) } }
@@ -155,13 +156,10 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
         val a = CoachTerminalGeo.pointOf(leg.dep)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         val b = CoachTerminalGeo.pointOf(leg.arr)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         snapshotFlow { trips != null && lines != null }.first { it }
-        // 같은 이름 터미널이 번호가 여럿이면: 고른 번호에 오늘 편이 없을 때만 다른 짝도 물어봄
-        val known = trips.orEmpty().any { it.note == null }
-        val all = if (known) listOf(leg.dep.id to leg.arr.id) else {
-            val terminals = (repo.expTerminalPlaces("") as? TagoResult.Success)?.data.orEmpty()
-            fun ids(p: Place) = (listOf(p.id) + terminals.filter { it.name == p.name }.map { it.id }).distinct()
-            ids(leg.dep).flatMap { d -> ids(leg.arr).map { d to it } }.take(MAX_PAIRS)
-        }
+        // 같은 이름 터미널이 번호가 여럿이면: 오늘 편이 있는 짝만, 없으면 모든 짝
+        val own = trips.orEmpty().filter { it.note == null }.mapNotNull { t -> t.depId?.let { d -> t.arrId?.let { d to it } } }.distinct().take(MAX_PAIRS)
+        val known = own.isNotEmpty()
+        val all = own.ifEmpty { CoachGroups.pairs(repo.expTerminalIds(leg.dep.id), repo.expTerminalIds(leg.arr.id), MAX_PAIRS) }
         var asked = false
         var round = 0
         val kept = HashMap<Pair<String, String>, CoachPos.Live>()

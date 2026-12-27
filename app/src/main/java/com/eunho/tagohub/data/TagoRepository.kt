@@ -408,31 +408,46 @@ class TagoRepository(private val api: TagoApi) {
 
     // ───────────────────────── 고속버스 ─────────────────────────
 
+    private suspend fun expTerminals(): List<Place> = cached("expTerminals") {
+        all { p, n -> api.expTerminals(null, p, n) }.map(Mappers::terminal).filter { it.id.isNotBlank() && CoachGroups.real(it) }
+    }
+
+    /** 같은 고속버스 터미널의 번호 모두 (목록을 못 받으면 그 번호 하나) */
+    suspend fun expTerminalIds(id: String): List<String> = attempt { expTerminals() }.map { CoachGroups.ids(it, id) }.getOrDefault(listOf(id))
+
+    /** 번호 짝을 모두 물어 합침. 모두 실패해야 실패 (하나라도 받으면 그것으로) */
+    private suspend fun tripsOfPairs(dep: List<String>, arr: List<String>, load: suspend (String, String) -> List<Trip>): List<Trip> {
+        val got = coroutineScope { CoachGroups.pairs(dep, arr).map { (d, a) -> async { attempt { load(d, a).map { it.copy(depId = d, arrId = a) } } } }.awaitAll() }
+        val ok = got.mapNotNull { it.getOrNull() }
+        if (ok.isEmpty()) got.firstOrNull()?.exceptionOrNull()?.let { throw it }
+        return CoachGroups.mergeTrips(ok)
+    }
+
     suspend fun expTerminalPlaces(q: String) = run {
-        val list = cached("expTerminals") {
-            all { p, n -> api.expTerminals(null, p, n) }.map(Mappers::terminal).filter { it.id.isNotBlank() }
-        }
+        val list = expTerminals()
         // 전체 목록이 비어 오면 서버 검색으로 폴백
         if (list.isEmpty() && q.isNotBlank()) {
-            all(listOf(100)) { p, n -> api.expTerminals(q, p, n) }.map(Mappers::terminal)
-        } else search(list, q)
+            CoachGroups.merge(all(listOf(100)) { p, n -> api.expTerminals(q, p, n) }.map(Mappers::terminal))
+        } else search(CoachGroups.merge(list), q)
     }
 
     suspend fun expGrades() = run {
         cached("expGrades") { all(listOf(100)) { p, n -> api.expGrades(p, n) }.map(Mappers::grade) }
     }
 
-    suspend fun expTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = "") =
-        weekdayIfEmpty(run {
-            all(listOf(300, 100), 5) { p, n -> api.expTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
-                .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
-        }, dep, arr, date, grade, depName, arrName)
+    suspend fun expTrips(dep: String, arr: String, date: LocalDate, grade: String?, depName: String = "", arrName: String = ""): TagoResult<List<Trip>> {
+        val from = expTerminalIds(dep)
+        val to = expTerminalIds(arr)
+        return weekdayIfEmpty(run {
+            tripsOfPairs(from, to) { d, a -> all(listOf(300, 100), 5) { p, n -> api.expTrips(d, a, TagoTime.ymd(date), grade, p, n) }.map(Mappers::coachTrip) }
+        }, from, to, date, grade, depName, arrName)
+    }
 
     /**
      * 국토교통부 고속·시외 시간표가 0편(또는 실패)이면 국가교통DB 평일 기준 시간표 (CoachWeekday).
      * 시외는 당일만·고속은 3일만 주고, 전주시외 출발편처럼 아예 빠진 터미널도 있음 (2026-12-08 확인). 등급을 고른 때는 쓰지 않음
      */
-    private suspend fun weekdayIfEmpty(r: TagoResult<List<Trip>>, dep: String, arr: String, date: LocalDate, grade: String?, depName: String, arrName: String): TagoResult<List<Trip>> {
+    private suspend fun weekdayIfEmpty(r: TagoResult<List<Trip>>, dep: List<String>, arr: List<String>, date: LocalDate, grade: String?, depName: String, arrName: String): TagoResult<List<Trip>> {
         if (grade != null || (r is TagoResult.Success && r.data.isNotEmpty())) return r
         val db = withContext(Dispatchers.IO) { runCatching { CoachWeekday.db() }.getOrNull() } ?: return r
         val wk = CoachWeekday.trips(db, dep, arr, depName, arrName, date)
@@ -458,42 +473,77 @@ class TagoRepository(private val api: TagoApi) {
         weekdayIfEmpty(run {
             all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
                 .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
-        }, dep, arr, date, grade, depName, arrName)
+        }, listOf(dep), listOf(arr), date, grade, depName, arrName)
 
     // ───────────────────────── 고속버스 실시간 도착 ─────────────────────────
 
-    /** 같은 이름의 터미널이 여러 개면(코드만 다름) 목록에서 구분되도록 코드를 덧붙임 */
-    private fun disambiguate(list: List<Place>): List<Place> {
-        val dup = list.groupBy { it.name }.filterValues { it.size > 1 }.keys
-        return list.map { if (it.name in dup) it.copy(sub = listOfNotNull(it.sub, "코드 ${it.id}").joinToString(" · ")) else it }
+    private suspend fun expArrTerminals(): List<Place> = cached("expArrTerminals") {
+        named(all { p, n -> api.expArrTerminals(null, p, n) }.map(Mappers::expArrTerminal).filter { it.id.isNotBlank() })
+    }
+
+    /** 실시간 자료의 줄인 이름(서울호남·세종TR)을 시간표 이름(센트럴시티(서울)·세종터미널)으로. 번호는 시간표 번호의 뒤 세 자리 */
+    private suspend fun named(list: List<Place>): List<Place> {
+        val names = attempt { expTerminals() }.getOrNull().orEmpty().associate { it.id to it.name }
+        return list.map { p -> names["NAEK" + p.id]?.let { p.copy(name = it) } ?: p }
+    }
+
+    /** 이 탭의 번호는 세 자리라 이름만으로 묶음 */
+    private fun sameName(list: List<Place>, id: String): List<String> {
+        val name = list.firstOrNull { it.id == id }?.name ?: return listOf(id)
+        return (listOf(id) + list.filter { it.name == name }.map { it.id }).distinct()
+    }
+
+    private suspend fun expArrDest(depCode: String): List<Place> = cached("expArrDest:$depCode") {
+        named(all(listOf(300, 100)) { p, n -> api.expArrDestinations(depCode, p, n) }.map(Mappers::expArrTerminal))
+    }
+
+    /** 같은 이름의 출발 번호마다 가는 곳 (모두 실패해야 실패) */
+    private suspend fun expArrDests(depCode: String): Map<String, List<Place>> {
+        val ids = sameName(expArrTerminals(), depCode)
+        val got = coroutineScope { ids.map { d -> async { d to attempt { expArrDest(d) } } }.awaitAll() }
+        if (got.none { it.second.isSuccess }) got.first().second.getOrThrow()
+        return got.mapNotNull { (d, r) -> r.getOrNull()?.let { d to it } }.toMap()
     }
 
     suspend fun expArrDepPlaces(q: String) = run {
-        val list = cached("expArrTerminals") {
-            all { p, n -> api.expArrTerminals(null, p, n) }.map(Mappers::expArrTerminal).filter { it.id.isNotBlank() }
-        }
+        val list = expArrTerminals()
         if (list.isEmpty() && q.isNotBlank()) {
-            all(listOf(100)) { p, n -> api.expArrTerminals(q, p, n) }.map(Mappers::expArrTerminal)
-        } else search(disambiguate(list), q)
+            all(listOf(100)) { p, n -> api.expArrTerminals(q, p, n) }.map(Mappers::expArrTerminal).distinctBy { it.name }
+        } else search(list.distinctBy { it.name }, q)
     }
 
     suspend fun expArrDestPlaces(depCode: String, q: String) = run {
-        search(
-            disambiguate(cached("expArrDest:$depCode") {
-                all(listOf(300, 100)) { p, n -> api.expArrDestinations(depCode, p, n) }.map(Mappers::expArrTerminal)
-            }),
-            q,
-        )
+        search(expArrDests(depCode).values.flatten().distinctBy { it.name }.sortedBy { it.id }, q)
     }
 
-    /** 고속버스: 출발 터미널에서 가는 도착 터미널 이름들 (모르면 null). 시간표 터미널과 실시간 터미널의 코드가 달라 이름으로 맞춤 */
-    suspend fun expDestinationNames(depName: String): List<String>? {
-        val dep = (expArrDepPlaces("") as? TagoResult.Success)?.data?.firstOrNull { PlaceNames.same(it.name, depName) } ?: return null
-        return (expArrDestPlaces(dep.id, "") as? TagoResult.Success)?.data?.map { it.name }?.takeIf { it.isNotEmpty() }
+    /**
+     * 고속버스: 출발 터미널에서 가는 도착 터미널 번호들 (모르면 null). 실시간 자료의 노선과 평일 기준표의 노선을 합침.
+     * 이름으로 맞추지 않음: 실시간 자료는 센트럴시티를 "서울호남"이라 해서 호남 쪽에서 센트럴시티를 고를 수 없었음 (2026-12-27)
+     */
+    suspend fun expDestinationIds(id: String): Set<String>? {
+        val list = attempt { expTerminals() }.getOrNull() ?: return null
+        val ids = CoachGroups.ids(list, id)
+        val table = withContext(Dispatchers.IO) { runCatching { CoachWeekday.db() }.getOrNull() }?.let { CoachWeekday.reachable(it, ids) }
+        // 번호 하나라도 못 받았으면 실시간 쪽은 모르는 것으로 (받은 것만으로 거르면 가는 곳이 빠져 보임)
+        val live = attempt { coroutineScope { ids.map { d -> async { expArrDest(d.takeLast(3)) } }.awaitAll() }.flatten().map { "NAEK" + it.id } }.getOrNull()
+        if (live == null && table == null) return null
+        return CoachGroups.expand(list, live.orEmpty().toSet() + table.orEmpty()).takeIf { it.isNotEmpty() }
     }
 
     suspend fun expArrivals(depCode: String, arrCode: String) = run {
         all(listOf(100), 5) { p, n -> api.expArrivals(depCode, arrCode, p, n) }
             .map(Mappers::expArrival).sortedWith(Mappers.expArrivalOrder)
+    }
+
+    /** 같은 이름의 번호를 모두 물은 것: 그 번호에서 실제로 가는 짝만 (모두 실패해야 실패) */
+    suspend fun expArrivalsAll(depCode: String, arrCode: String): TagoResult<List<ExpArrival>> = run {
+        val dests = expArrDests(depCode)
+        val name = dests.values.flatten().firstOrNull { it.id == arrCode }?.name
+        val pairs = dests.flatMap { (d, l) -> l.filter { it.id == arrCode || it.name == name }.map { d to it.id } }.distinct().ifEmpty { listOf(depCode to arrCode) }
+        val got = coroutineScope {
+            pairs.map { (d, a) -> async { attempt { all(listOf(100), 5) { p, n -> api.expArrivals(d, a, p, n) }.map(Mappers::expArrival) } } }.awaitAll()
+        }
+        if (got.none { it.isSuccess }) got.first().getOrThrow()
+        got.mapNotNull { it.getOrNull() }.flatten().distinct().sortedWith(Mappers.expArrivalOrder)
     }
 }
