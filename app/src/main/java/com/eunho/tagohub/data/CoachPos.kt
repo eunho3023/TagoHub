@@ -36,7 +36,8 @@ object CoachPos {
     data class Bus(val dep: Long, val arr: Long, val place: String, val grade: String, val corp: String)
     data class Live(val snap: Long?, val buses: List<Bus>)
     data class Plan(val depMin: Int, val arrMin: Int?, val grade: String)
-    data class Pos(val bus: Bus, val at: LatLng, val left: Int, val how: How)
+    /** [way] 몇째 길 위인지 (-1: 길 밖) */
+    data class Pos(val bus: Bus, val at: LatLng, val left: Int, val how: How, val way: Int = 0)
 
     private val PAREN = Regex("\\(.*?\\)")
     private val SPACE = Regex("\\s+")
@@ -179,6 +180,13 @@ object CoachPos {
         return buses.mapNotNull { placeOf(it.place, places, line) }.filter { nearestOn(line, it).d > ON_LINE_M }.minByOrNull { abs(dist(a, it) - dist(it, b)) }
     }
 
+    /** 그 길도 버스가 서는 정류장은 거치게: 기본 길에서의 차례대로 지점 [p] 를 끼우고 휴게소는 뺌 (웹 wayStops 와 같음, 까닭도 그곳에) */
+    fun wayStops(vias: List<CoachWeekday.Spot>, p: LatLng, line: Line): List<CoachWeekday.Spot> {
+        val at = nearestOn(line, p).at
+        val (before, after) = vias.filter { !it.rest }.partition { nearestOn(line, it.at).at <= at }
+        return before + CoachWeekday.Spot(p, true) + after
+    }
+
     /** 지금 달리고 있을 버스들 (출발 순). [lines] 첫째가 기본 길, [driveMin] 자동차 길 시간(분, 모르면 0), [days] 시간표를 댈 날 (0 오늘, -1 어제: 자정을 넘겨 달리는 버스) */
     fun buses(live: Live?, trips: List<Plan>, lines: List<Line>, places: Map<String, List<LatLng>>, nowMs: Long, driveMin: Double, days: List<Int> = listOf(-1, 0)): List<Pos> {
         val now = kstMin(nowMs)
@@ -186,7 +194,7 @@ object CoachPos {
         val snap = live?.snap
         val out = ArrayList<Pos>()
         val used = IntArray(lines.size)
-        fun put(bus: Bus, at: LatLng, how: How) { out += Pos(bus, at, max(0, (bus.arr - now).roundToInt()), how) }
+        fun put(bus: Bus, at: LatLng, how: How, way: Int) { out += Pos(bus, at, max(0, (bus.arr - now).roundToInt()), how, way) }
         for (x in live?.buses.orEmpty()) {
             if (now >= x.arr || x.dep > now) continue
             val known = if (snap != null) min(snap.toDouble(), now) else now
@@ -199,14 +207,15 @@ object CoachPos {
             val on = m
             if (on != null) used[li]++
             if (p != null && on != null && now - known <= FRESH_MIN) {
-                put(x, if (d > ON_LINE_M) p else pointAt(line, on), How.Place)
+                put(x, if (d > ON_LINE_M) p else pointAt(line, on), How.Place, if (d > ON_LINE_M) -1 else li)
                 continue
             }
             val from = if (on != null) on / line.len else ((known - x.dep) / (x.arr - x.dep)).coerceIn(0.0, 1.0)
             val f = if (x.arr > known) ((now - known) / (x.arr - known)).coerceIn(0.0, 1.0) else 1.0
-            put(x, pointAt(line, line.len * (from + (1 - from) * f)), if (on != null) How.Moved else How.Time)
+            put(x, pointAt(line, line.len * (from + (1 - from) * f)), if (on != null) How.Moved else How.Time, li)
         }
-        val main = lines[used.indices.maxByOrNull { used[it] } ?: 0]
+        val mainNo = used.indices.maxByOrNull { used[it] } ?: 0
+        val main = lines[mainNo]
         val liveDeps = out.map { it.bus.dep }.toSet()
         for (day in days) for (t in trips) {
             val start = day0 + day * DAY
@@ -214,7 +223,7 @@ object CoachPos {
             val arr = if (t.arrMin != null) start + t.arrMin else if (driveMin > 0) dep + driveMin.roundToInt() else continue
             if (arr <= dep || now < dep || now >= arr) continue
             if ((snap != null && dep <= snap) || dep in liveDeps) continue
-            put(Bus(dep, arr, "", t.grade, ""), pointAt(main, main.len * (now - dep) / (arr - dep)), How.Plan)
+            put(Bus(dep, arr, "", t.grade, ""), pointAt(main, main.len * (now - dep) / (arr - dep)), How.Plan, mainNo)
         }
         return out.sortedWith(compareBy<Pos> { it.bus.dep }.thenBy { it.bus.arr })
     }

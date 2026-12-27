@@ -137,9 +137,15 @@ export function otherWay(buses, places, line) {
   const a = line.pts[0], b = line.pts[line.pts.length - 1], gap = (p) => Math.abs(meters(a, p) - meters(p, b));
   return off.reduce((x, y) => (gap(y) < gap(x) ? y : x));
 }
+/** 그 길도 버스가 서는 정류장은 거치게: 기본 길에서의 차례대로 지점 [p] 를 끼움. 이것 없이 찾아 전주→센트럴시티의 둘째 선이 호남제일문을 빼고 전주역 쪽으로 나갔음 (사용자 보고 2026-12-27).
+ *  휴게소는 뺌 (다른 고속도로로 간 버스를 기본 길의 휴게소로 되돌리지 않게) */
+export function wayStops(vias, p, line) {
+  const at = nearestOn(line, p).at, stops = vias.filter((v) => !v.rest), before = (v) => nearestOn(line, [v.lat, v.lng]).at <= at;
+  return [...stops.filter(before), { lat: p[0], lng: p[1], rest: true }, ...stops.filter((v) => !before(v))];
+}
 
 /**
- * 지금 달리고 있을 버스들 → [{ dep, arr(분, kstMin 자), at:[위도,경도], dir(진행 방향 도), left(분), how, place, grade, corp }] 출발 순.
+ * 지금 달리고 있을 버스들 → [{ dep, arr(분, kstMin 자), at:[위도,경도], dir(진행 방향 도), left(분), how, way(lines 의 몇째 길), place, grade, corp }] 출발 순.
  * live: readLive 결과(시외·못 받음이면 null. snaps: 터미널 번호 짝마다의 자료 시각), trips: 그날 시간표 [{depMin, arrMin|null, grade, pair}],
  * days: 시간표를 댈 날 (0 오늘, -1 어제: 어젯밤에 떠나 자정을 넘겨 달리는 버스), lines: measure 한 길들(첫째가 기본), driveMin: 자동차 길 시간(분)
  */
@@ -148,7 +154,7 @@ export function coachBuses({ live, trips, lines, places, nowMs, driveMin, days =
   const used = lines.map(() => 0);
   const put = (bus, line, m, how) => {
     const t = Math.max(0, Math.min(line.len, m)), p = pointAt(line, t), q = pointAt(line, Math.min(line.len, t + 300)), o = pointAt(line, Math.max(0, t - 300));
-    out.push({ ...bus, at: p, dir: bearing(o, q), left: Math.max(0, Math.round(bus.arr - now)), how });
+    out.push({ ...bus, at: p, dir: bearing(o, q), left: Math.max(0, Math.round(bus.arr - now)), how, way: lines.indexOf(line) });
   };
   for (const x of live?.buses || []) {
     if (now >= x.arr || x.dep > now) continue;     // 예정대로면 벌써 도착
