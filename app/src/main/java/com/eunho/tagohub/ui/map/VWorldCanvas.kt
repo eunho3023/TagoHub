@@ -101,7 +101,12 @@ class VWorldCanvas(
     private val vehicleLayer = FolderOverlay()
     private val pinLayer = FolderOverlay()
     private val calloutLayer = FolderOverlay()
-    private val meLayer = FolderOverlay()
+    /** 내 위치 표시는 눌러도 할 일이 없으므로 누르기를 지도로 넘김 (전에는 그림 둘레까지 가로채, 서 있는 자리를 눌러도 아무 반응이 없었음 2026-12-27) */
+    private val meLayer = object : FolderOverlay() {
+        override fun onSingleTapConfirmed(e: MotionEvent?, mapView: MapView?) = false
+        override fun onSingleTapUp(e: MotionEvent?, mapView: MapView?) = false
+        override fun onLongPress(e: MotionEvent?, mapView: MapView?) = false
+    }
 
     private var hybrid: TilesOverlay? = null
     private var lastZoom = -1
