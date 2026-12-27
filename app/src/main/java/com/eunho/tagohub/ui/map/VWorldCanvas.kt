@@ -92,6 +92,37 @@ class VWorldCanvas(
     private val itsLineLayer = FolderOverlay()
     private val tripLineLayer = FolderOverlay()
     private val routeLineLayer = FolderOverlay()
+    private val coachDotLayer = object : org.osmdroid.views.overlay.Overlay() {
+        var dots: List<ManyDot> = emptyList()
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+        private val pt = android.graphics.Point()
+        private val geo = GeoPoint(0.0, 0.0)
+        // 하나씩 Marker 로 올리면 전국 2,800대에 지도가 멈춤
+        override fun draw(c: Canvas, p: org.osmdroid.views.Projection) {
+            if (dots.isEmpty()) return
+            val r = px(if (p.zoomLevel < 9) 2.5f else 4f)
+            ring.strokeWidth = px(0.8f)
+            for (d in dots) {
+                geo.setCoords(d.at.lat, d.at.lng); p.toPixels(geo, pt)
+                fill.color = d.color
+                c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), r, fill)
+                c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), r, ring)
+            }
+        }
+        override fun onSingleTapConfirmed(e: android.view.MotionEvent, map: MapView): Boolean {
+            if (dots.isEmpty() || vm.mapEdit.value != null) return false
+            var best: ManyDot? = null
+            var far = px(14f).let { it * it }
+            for (d in dots) {
+                geo.setCoords(d.at.lat, d.at.lng); map.projection.toPixels(geo, pt)
+                val dx = pt.x - e.x; val dy = pt.y - e.y
+                if (dx * dx + dy * dy <= far) { far = dx * dx + dy * dy; best = d }
+            }
+            vm.onCoachClick(best?.id ?: return false)
+            return true
+        }
+    }
     private val stationLayer = FolderOverlay()
     private val stopLayer = FolderOverlay()
     private val routePinLayer = FolderOverlay()
@@ -120,6 +151,7 @@ class VWorldCanvas(
     private val buses = HashMap<String, Mover>()
     private val klidBuses = HashMap<String, Mover>()
     private val trains = HashMap<String, Mover>()
+    private val coaches = HashMap<String, Mover>()
 
     private var meMarker: Marker? = null
     private var meHeadingMarker: Marker? = null
@@ -200,7 +232,7 @@ class VWorldCanvas(
         override fun run() {
             val now = System.currentTimeMillis()
             var moving = false
-            for (m in buses.values + klidBuses.values + trains.values) {
+            for (m in buses.values + klidBuses.values + trains.values + coaches.values) {
                 val elapsed = now - m.t0
                 val p = PathMath.vehicleAt(m.path, m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed)
                 m.marker.position = GeoPoint(p.lat, p.lng)
@@ -243,7 +275,7 @@ class VWorldCanvas(
                 return true
             }
         }))
-        listOf(newRoadLayer, itsLineLayer, tripLineLayer, routeLineLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
+        listOf(newRoadLayer, itsLineLayer, tripLineLayer, routeLineLayer, coachDotLayer, stationLayer, stopLayer, routePinLayer, tripMarkLayer,
             markLayer, placeLayer, vehicleLayer, pinLayer, calloutLayer, meLayer).forEach { mapView.overlays.add(it) }
         // 지도 출처 (브이월드 이용약관: 오픈플랫폼으로 만든 것임을 표기, 키가 없을 때 OpenStreetMap 도 출처 표시 필요). 지도 그림 출처를 오른쪽 아래에
         mapView.overlays.add(org.osmdroid.views.overlay.CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
@@ -828,6 +860,12 @@ class VWorldCanvas(
 
     override fun setBuses(list: List<VehiclePin>) { busPins = list; drawVehicles(list, buses, false, null) }
     override fun setKlidBuses(list: List<VehiclePin>) { klidBusPins = list; drawVehicles(list, klidBuses, false, null) }
+    override fun setCoaches(dots: List<ManyDot>, pins: List<VehiclePin>) {
+        if (dots.isEmpty() && pins.isEmpty() && coachDotLayer.dots.isEmpty() && coaches.isEmpty()) return
+        coachDotLayer.dots = dots
+        drawVehicles(pins, coaches, false, null)
+        mapView.invalidate()
+    }
     override fun setTrains(list: List<VehiclePin>) { trainPins = list; drawVehicles(list, trains, true, selectedTrain) }
     override fun selectTrain(id: String?) { selectedTrain = id; drawVehicles(trainPins, trains, true, id) }
 
@@ -850,7 +888,7 @@ class VWorldCanvas(
             val start = Shapes.along(v.path, v.startFrac)
             val m = movers[v.id]
             if (m == null) {
-                val mk = marker(start, d, 0.5f, 0.5f, tapOr(start) { if (isTrain) vm.onTrainClick(v.id) else vm.onBusPinClick(v.id) })
+                val mk = marker(start, d, 0.5f, 0.5f, tapOr(start) { if (isTrain) vm.onTrainClick(v.id) else if (v.id.startsWith("c:")) vm.onCoachClick(v.id) else vm.onBusPinClick(v.id) })
                 vehicleLayer.add(mk)
                 movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, key)
                 continue

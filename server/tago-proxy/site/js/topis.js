@@ -1,13 +1,15 @@
 // 서울 실시간 교통 (서울시 교통정보 TOPIS): 지도 위 도로 소통 색, 돌발(사고·공사), 공영자전거 대여소(빌릴 수 있는 대수, 서울 밖도: 대전 타슈·세종 어울링·창원 누비자 등),
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
-import { getJson, getText, esc, onReturn, cachedText, meters } from "./core.js";
+import { getJson, getText, esc, onReturn, cachedText, meters, scheduleDay } from "./core.js";
 import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf } from "./trainpos.js";
 import { clockKST, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError } from "./trainlate.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
+import { act } from "./ui.js";
+import { coachNet, coachesNow, coachDir, coachInfo, thin } from "./coachall.js";
 import { go } from "./nav.js";
 import { decodePolyline } from "./busdata.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
@@ -40,6 +42,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   // 국도·지방도도 같은 레이어로 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"). 열쇠는 저장된 켜짐을 살리려고 그대로 exflow
   ["exflow", "도로 소통", "고속도로·국도·지방도·광역시 큰길 구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체 · 국도·지방도는 더 확대하면"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
+  ["coach", "고속·시외버스", "전국에서 지금 달리는 버스 · 평일 시간표로 어림한 자리(실시간 아님)"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
@@ -52,7 +55,8 @@ const CARD_LAYERS = new Set(CARD_ONLY.map((k) => "pl:" + k));
 export function loadLayers() {
   let o = null;
   try { o = JSON.parse(localStorage.getItem(LAYERS) || "null"); } catch (e) { /* 못 읽음 */ }
-  if (o && typeof o === "object") return o;
+  // 고속·시외버스는 나중에 넣은 레이어: 고른 적이 없으면 열차와 같게 (2026-12-27 "기차처럼 모든버스 다 표시해줘")
+  if (o && typeof o === "object") return o.coach === undefined ? { ...o, coach: !!o.train } : o;
   let all = false;
   try { all = localStorage.getItem(SAVE) === "1"; } catch (e) { /* 못 읽음 */ }
   return Object.fromEntries(LAYER_LIST.map(([k]) => [k, all]));
@@ -124,6 +128,8 @@ const METRO_ZOOM = 10;
 const METRO_FAR_ZOOM = 12;
 /** 간선 열차 이름표("KTX 101")는 이 축척부터 (전국을 볼 때는 점만) */
 const TRAIN_LABEL_ZOOM = 10;
+/** 고속·시외버스를 버스 그림으로 그리는 축척과 대수. 그보다 멀거나 많으면 작은 점 (manydots.js) */
+const COACH_ZOOM = 11, COACH_MAX = 80, COACH_COLOR = "#0F766E";
 const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 /** 링크 수가 많아 확대했을 때만 소통 색을 그림 */
 /** 이 확대부터 화면(과 둘레) 소통을 받음. 그보다 조금 멀리 봐도(DRAW_ZOOM) 받아 둔 색은 그대로 그림 */
@@ -291,6 +297,7 @@ export function trafficLayer(onChange) {
     const k = e.target.dataset && e.target.dataset.layer;
     if (!k) return;
     layers[k] = e.target.checked;
+    if (k === "coach" && !layers[k]) MapView.many([]);   // 다른 레이어도 다 꺼져 있으면 점을 다시 그리지 않아 남아 있었음
     try { localStorage.setItem(LAYERS, JSON.stringify(layers)); } catch (err) { /* 못 씀 */ }
     on = anyOn();
     btn.classList.toggle("on", on);
@@ -618,7 +625,36 @@ export function trafficLayer(onChange) {
   // 시간표 열차: 파일은 켰을 때 한 번 받고(이 브라우저에 저장), 자리는 5초마다 다시 계산 (서버 요청 없음)
   let metro = null, railAsked = false;
   const offRail = onRail((e) => { if (!alive) return; if (e && e.old) followTrain(e.nos, e.old); if (L("train")) onChange(); window.dispatchEvent(new Event("trainpick")); });
+  // 고속·시외버스: 켰을 때 파일 두 개를 한 번 받고, 자리는 시간표로 셈함 (coachall.js, 서버 요청 없음)
+  let coach = null, coachAsked = false;
+  const loadCoach = () => {
+    if (coachAsked || !L("coach")) return;
+    coachAsked = true;
+    Promise.all(["coach_weekday.tsv", "coach_paths.tsv"].map((f) => cachedText("data/files/" + f))).then(([t, p]) => { coach = coachNet(t, p); if (alive) onChange(); }).catch(() => { coachAsked = false; });
+  };
+  const coachMin = () => clockKST().sec / 60;
+  /** 화면 안 버스: 가까이 보면 버스 그림(점으로 돌려줌), 멀거나 많으면 그림 한 장에 */
+  function coachDots(b) {
+    if (!coach || !L("coach")) { MapView.many([]); return []; }
+    const clock = clockKST(), min = clock.sec / 60, z = MapView.zoom(), dLat = (b.n - b.s) * 0.1, dLng = (b.e - b.w) * 0.1;
+    const list = coachesNow(coach, min, { s: b.s - dLat, n: b.n + dLat, w: b.w - dLng, e: b.e + dLng });
+    if (z < COACH_ZOOM || list.length > COACH_MAX) {
+      MapView.many(thin(list, MapView.metersPerPx()).map((x) => ({ id: x.id, lat: x.lat, lng: x.lng, color: COACH_COLOR, r: z < 9 ? 3 : 4.5 })));
+      return [];
+    }
+    MapView.many([]);
+    return list.map((x) => {
+      const t = coach.trips[x.i], name = (n) => coach.spots.get(n)?.name || "";
+      return { id: x.id, at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { no: name(t.s[t.s.length - 1]).slice(0, 7), dir: coachDir(coach, x, min), caption: z >= 14 ? `${name(t.s[0])} 출발` : null } };
+    });
+  }
+  function coachCard(id) {
+    if (!coach) return null;
+    const x = coachInfo(coach, +id.slice(5), coachMin(), scheduleDay() > 5);
+    return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}</div>${x.ends ? `<div class="flexrow"><button class="btn" ${act(() => go("coachmap", x.ends.join("~")))}>이 노선 버스 모두 보기</button></div>` : ""}`;
+  }
   const loadTrains = () => {
+    loadCoach();
     if (railAsked || !L("train")) return;
     railAsked = true;
     loadRail().catch(() => { railAsked = false; });
@@ -753,7 +789,7 @@ export function trafficLayer(onChange) {
     }
     return out;
   }
-  const trainTimer = setInterval(() => { if (alive && L("train") && !document.hidden && (rail() || metro || seoulLines)) onChange(); }, TRAIN_TICK_MS);
+  const trainTimer = setInterval(() => { if (alive && !document.hidden && ((L("train") && (rail() || metro || seoulLines)) || (coach && L("coach")))) onChange(); }, TRAIN_TICK_MS);
   const offIdle = MapView.onIdle(refresh);
   // 다른 앱에 갔다 돌아오면 2분을 기다리지 않고 오래된 묶음만 바로 새로 (그사이 못 받은 묶음도)
   const offReturn = onReturn(() => { retries = 0; refresh(); });
@@ -826,6 +862,7 @@ export function trafficLayer(onChange) {
       });
       if (L("bike") && MapView.zoom() >= BIKE_ZOOM) out.push(...bikeDots(bikes, b));
       if (L("train")) out.push(...trainDots(b));
+      out.push(...coachDots(b));
       // 분류 단추 결과: 가까운 곳부터 이름표 (카카오·네이버 지도처럼), 왼쪽 목록도 같이 (home.js)
       if (chip) {
         const top = new Map(chipItems().slice(0, CHIP_LABEL_MAX).map((x) => [x.id, x.name]));
@@ -852,6 +889,7 @@ export function trafficLayer(onChange) {
     },
     /** 점을 눌렀을 때 카드 내용 (모르는 점이면 null) */
     card(id, fill) {
+      if (id.startsWith("tr:c:")) return coachCard(id);
       if (id.startsWith("tr:")) { const x = trainShown.get(id); return x ? trainCardHtml(x) : null; }
       if (id.startsWith("acc:")) {
         const a = acc.find((x) => "acc:" + x.id === id);
@@ -947,6 +985,6 @@ export function trafficLayer(onChange) {
       }
       return null;
     },
-    destroy() { offRail(); MapView.flow([]); dropWait(); if (chip) ChipResults.set(null); alive = false; clearInterval(gotTimer); clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); lateBar.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
+    destroy() { offRail(); MapView.flow([]); MapView.many([]); dropWait(); if (chip) ChipResults.set(null); alive = false; clearInterval(gotTimer); clearInterval(timer); clearInterval(trainTimer); clearInterval(seoulTimer); offIdle(); offReturn(); btn.remove(); menu.remove(); lateBar.remove(); chipBar.remove(); document.removeEventListener("pointerdown", closeChips); document.removeEventListener("pointerdown", closeMenu); },
   };
 }

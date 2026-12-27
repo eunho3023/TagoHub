@@ -291,7 +291,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 지도 겹쳐 보기 (레이어 버튼에서 켠 것) — 저장해 두고 다음에도 */
     private val savedOverlays = readOverlays()
-    private fun readOverlays() = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let { s ->
+    private fun readOverlays() = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let(com.eunho.tagohub.data.CoachAll::layersIn).let { s ->
         // 예전의 「실시간 신호」·「신호 계획」 레이어는 「신호등」 하나로 합쳐짐: 켜 두었으면 신호등을 켬
         if (s.any { it in LEGACY_SIGNAL_OVERLAYS }) s + TRAFFIC_LIGHT_OVERLAY else s
     }
@@ -312,13 +312,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     val overlays = MutableStateFlow(savedOverlays - removedOverlays)
 
     init {
-        if (savedOverlays.any { it in removedOverlays }) prefs.edit().putString("overlays", (savedOverlays - removedOverlays).joinToString(",")).apply()
+        if (savedOverlays.any { it in removedOverlays }) saveOverlays()
     }
+
+    private fun saveOverlays() = prefs.edit().putString("overlays", com.eunho.tagohub.data.CoachAll.layersOut(overlays.value).joinToString(",")).apply()
 
     fun toggleOverlay(id: String) {
         overlays.value = if (id in overlays.value) overlays.value - id else overlays.value + id
-        prefs.edit().putString("overlays", overlays.value.joinToString(",")).apply()
+        saveOverlays()
         canvas?.setOverlays(overlays.value)
+        if (id == com.eunho.tagohub.data.CoachAll.LAYER) updateCoaches()
         if (id == UTIC_INCIDENTS_OVERLAY) {
             if (id in overlays.value) refreshUticIncidents()
             else {
@@ -3412,6 +3415,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun updateTrainLines() {
         updatePlannedLines()
         updateRailTrains()
+        updateCoaches()
         val box = lastBox
         val idx = index
         val want: Set<String> = if (subwayLayer && trainsOn.value && seoul.hasKey && lastTrainsVisible && box != null && idx != null) {
@@ -3518,6 +3522,75 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 com.eunho.tagohub.core.AppState.pause(PLANNED_REFRESH_MS, map = true)
             }
         }
+    }
+
+    private var coachJob: Job? = null
+    private var coachShown = false
+
+    /** 화면 안에서 달리는 고속·시외버스를 시간표 자리로. 멀거나 많으면 작은 점 (웹 topis.js coachDots 와 같음). 인터넷 호출 없음 */
+    private fun updateCoaches() {
+        coachJob?.cancel()
+        val on = com.eunho.tagohub.data.CoachAll.LAYER in overlays.value && mapMode != MapMode.Subway && lastBox != null
+        if (!on) {
+            if (coachShown) canvas?.setCoaches(emptyList(), emptyList())
+            coachShown = false
+            return
+        }
+        coachJob = viewModelScope.launch {
+            val net = withContext(Dispatchers.IO) { com.eunho.tagohub.data.CoachAll.load() } ?: return@launch
+            while (true) {
+                com.eunho.tagohub.core.AppState.awaitMapVisible()
+                val b = lastBox ?: return@launch
+                val zoom = lastView?.third ?: 7.0
+                val (dots, pins) = withContext(Dispatchers.Default) { coachMarks(net, b, zoom) }
+                coachShown = true
+                canvas?.setCoaches(dots, pins)
+                com.eunho.tagohub.core.AppState.pause(COACH_REFRESH_MS, map = true)
+            }
+        }
+    }
+
+    private fun coachMarks(net: com.eunho.tagohub.data.CoachAll.Net, b: DoubleArray, zoom: Double): Pair<List<ManyDot>, List<VehiclePin>> {
+        val all = com.eunho.tagohub.data.CoachAll
+        val dLat = (b[2] - b[0]) * 0.1
+        val dLng = (b[3] - b[1]) * 0.1
+        val min = coachClock() / 60.0
+        val list = all.now(net, min, doubleArrayOf(b[0] - dLat, b[1] - dLng, b[2] + dLat, b[3] + dLng))
+        if (zoom < COACH_ZOOM || list.size > COACH_MAX) {
+            // 1dp 가 몇 m 인지 × 5dp 칸
+            return all.thin(list, 126_600 / Math.pow(2.0, zoom) * 5).map { ManyDot("c:${it.i}", it.at, COACH_COLOR) } to emptyList()
+        }
+        return emptyList<ManyDot>() to list.mapNotNull { x ->
+            val t = net.trips[x.i]
+            val w = x.where
+            val path = net.line(t.stops[w.k], t.stops[w.k + 1])?.pts ?: return@mapNotNull null
+            // 다음 갱신을 조금 넘긴 만큼만 움직임: 다음 정류장까지(몇 시간) 맡기면 지도를 가린 뒤에도 계속 그림
+            val left = if (w.stopped) 0L else ((t.arr[w.k + 1] - min - x.day) * 60_000).toLong().coerceAtLeast(0)
+            val ms = minOf(left, COACH_REFRESH_MS * 2)
+            VehiclePin(
+                id = "c:${x.i}", path = path, startFrac = w.f, endFrac = if (left > 0) w.f + (1 - w.f) * ms / left else w.f,
+                durationMs = ms,
+                color = COACH_COLOR, label = "", glyph = "", routeNo = net.name(t.stops.last()).take(7),
+                caption = if (zoom >= 14) "${net.name(t.stops.first())} 출발" else null,
+            )
+        }
+    }
+
+    private fun coachClock() = LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).toLocalTime().toSecondOfDay()
+
+    /** 고속·시외버스(id "c:차례")를 누름 → 서는 곳과 시각 (열차 창과 같은 모양) */
+    fun onCoachClick(id: String) {
+        val net = com.eunho.tagohub.data.CoachAll.peek() ?: return
+        val i = id.removePrefix("c:").toIntOrNull() ?: return
+        val t = net.trips.getOrNull(i) ?: return
+        val kind = net.kind(t).ifEmpty { "고속·시외" }
+        val shift = if (com.eunho.tagohub.data.CoachAll.legAt(t, coachClock() / 60.0) == null) 86_400 else 0   // 어제 떠나 자정을 넘긴 버스
+        dropPick()
+        showTrain(TrainView(
+            lineId = com.eunho.tagohub.data.CoachAll.LAYER, lineName = kind, dest = net.name(t.stops.last()), trainId = id, trainNo = null, status = null, path = emptyList(),
+            focusNorm = null, trainAtNorm = null,
+            timed = TimedTrain(kind, COACH_COLOR, t.stops.indices.map { TimedStop(net.name(t.stops[it]), t.arr[it] * 60, t.dep[it] * 60) }) { coachClock() + shift },
+        ))
     }
 
     private fun railTrainPins(rail: com.eunho.tagohub.data.RailTrains, box: DoubleArray, now: LocalDateTime): List<VehiclePin> {
@@ -4500,6 +4573,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val TRAIN_SIDE_M = 7.0
         /** 시간표 열차를 다시 놓는 간격 (그 사이는 지도가 다음 역까지 움직임) */
         const val PLANNED_REFRESH_MS = 15_000L
+        /** 고속·시외버스: 다시 셈하는 간격, 버스 모양으로 그리는 축척과 대수 (그보다 멀거나 많으면 작은 점) */
+        const val COACH_REFRESH_MS = 5_000L
+        const val COACH_ZOOM = 11.0
+        const val COACH_MAX = 60
+        val COACH_COLOR = 0xFF0F766E.toInt()
         /** 지도 버스 위치를 다시 받는 간격 (노선 버스·정류장 노선 버스·지도 범위 버스 모두). 그 사이는 늦은 만큼 앞으로 움직여 그림 */
         const val MAP_BUS_REFRESH_MS = 5_000L
         /** 막차가 기점을 떠난 뒤 버스 위치를 물어볼지 먼저 거를 때의 한 바퀴 시간(분). 노선 정류장을 받으면 실제 길이로 다시 봄 */

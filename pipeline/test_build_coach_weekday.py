@@ -62,12 +62,13 @@ def test_build_and_write():
         assert trips == [("전주<시외>-청주<시외>", [(1, 425, 425), (2, 505, 504), (3, 570, 570)]),
                          ("전주<시외>-청주<시외>", [(1, 1450, 1450), (3, 1530, 1530)])]
         out = os.path.join(d, "out.tsv")
-        assert spots == {2: (36.3563, 127.3305, False)}   # 중간에 서는 곳만
-        b.write(out, groups, trips, {**spots, 9: (36.5703, 127.11505, True)})
+        assert sorted(spots) == [1, 2, 3]   # 서는 곳 모두 (운행이 빠진 S1 은 없음)
+        assert spots[2] == (36.3563, 127.3305, False, "유성<시외>[대전]")
+        b.write(out, groups, trips, {**spots, 9: (36.5703, 127.11505, True, "정안휴게소")})
         text = open(out, encoding="utf-8").read().split("\n")
         assert text[0] == "V\t202503"
         assert "M\tNAI5493301\t1" in text
-        assert "S\t2\t36.35630,127.33050" in text and "S\t9\t36.57030,127.11505\tR" in text
+        assert "S\t2\t36.35630,127.33050\t\t유성<시외>[대전]" in text and "S\t9\t36.57030,127.11505\tR\t정안휴게소" in text
         assert "T\t전주<시외>-청주<시외>\t1@425@425;2@505@504;3@570@570" in text
 
 

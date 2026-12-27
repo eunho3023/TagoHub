@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTile, buildGraph, route, routeFar, withEnds, dist, tilesFor, turnText, plainDrive, highwayOnly } from "../site/js/carroute.js";
+import { decodeTile, buildGraph, route, routeFar, withEnds, dist, tilesFor, offshore, turnText, plainDrive, highwayOnly } from "../site/js/carroute.js";
 
 // pipeline/build_car_tiles.py 와 같은 꼴로 조각을 만듦
 function uv(v, out) { while (v >= 0x80) { out.push((v % 128) | 0x80); v = Math.floor(v / 128); } out.push(v); }
@@ -110,6 +110,10 @@ test("받을 칸: 가까우면 모든 길 층만, 멀면 큰 길 층까지", () 
   const mid = tilesFor([37.5, 127.03], [37.0, 127.3]);
   assert.ok(mid.some(([l]) => l === 1) && !mid.some(([l]) => l === 0));
   const far = tilesFor([37.57, 126.98], [35.18, 129.08]);
+  assert.deepEqual([[33.5, 126.5], [37.48, 130.9], [37.97, 124.7], [34.3, 126.52], [34.9, 128.6]].map(offshore), [true, true, true, false, false]);
+  // 인천→서산: 넓힌 띠에는 서해대교(36.95, 126.84)를 지나 도는 길이 다 들어감 (칸 이름은 층/ty_tx)
+  const slim = tilesFor([37.4418, 126.7015], [36.7819, 126.4586]).length, wide = tilesFor([37.4418, 126.7015], [36.7819, 126.4586], true);
+  assert.ok(wide.length > slim && wide.length < 200, `${slim} → ${wide.length}`);
   assert.ok(far.some(([l]) => l === 0));
   assert.ok(far.length < 120, String(far.length));
 });

@@ -123,8 +123,10 @@ object CarRouter {
     }
 
     /** 받을 칸 (층, ty, tx): 가까우면 모든 길 띠, 중간은 양 끝 4km 모든 길 + 큰 길 띠, 멀면 + 양 끝 30km 큰 길 + 고속국도·국도 띠 */
-    fun tilesFor(a: LatLng, b: LatLng): List<Triple<Int, Int, Int>> {
+    fun tilesFor(a: LatLng, b: LatLng, wide: Boolean = false): List<Triple<Int, Int, Int>> {
         val d = dist(a, b)
+        // 바다를 끼고 크게 돌아가는 곳은 띠 안에 길이 없음 (인천→서산: 서해대교가 40km 밖. 2026-12-27, 웹 carroute.js 와 같음)
+        if (wide) return band(2, a, a, 4000.0) + band(2, b, b, 4000.0) + band(1, a, a, 30000.0) + band(1, b, b, 30000.0) + band(0, a, b, max(60000.0, d * 0.3))
         if (d <= NEAR_M) return band(2, a, b, max(1500.0, d * 0.2))
         val ends = band(2, a, a, 4000.0) + band(2, b, b, 4000.0)
         if (d <= MID_M) return ends + band(1, a, b, max(5000.0, d * 0.2))
@@ -539,8 +541,8 @@ object CarRouter {
     @Volatile private var lastGraph: Pair<String, SoftReference<Graph>>? = null
 
     /** 도로망을 준비해(받기는 잠금 밖, 만들기는 안) [use] 에 넘김. 칸을 못 받으면 null */
-    private suspend fun <T> withGraph(base: String, p: LatLng, q: LatLng, use: (Graph) -> T?): T? {
-        val want = tilesFor(p, q).distinct()
+    private suspend fun <T> withGraph(base: String, p: LatLng, q: LatLng, wide: Boolean = false, use: (Graph) -> T?): T? {
+        val want = tilesFor(p, q, wide).distinct()
         val key = base + want.joinToString()
         fun last() = lastGraph?.takeIf { it.first == key }?.second?.get()
         val raw = if (last() != null) null else coroutineScope { want.map { (l, ty, tx) -> async { tile(base, l, ty, tx) } }.awaitAll() }
@@ -559,6 +561,11 @@ object CarRouter {
         }
     }
 
+    /** 못 받은 칸 수: 길이 없는 것과 못 받은 것을 가름 */
+    private val lost = java.util.concurrent.atomic.AtomicInteger()
+    /** 다리가 없는 먼 섬(제주·추자, 울릉·독도, 백령): 뭍과는 넓혀 찾아도 길이 없음 (웹 offshore 와 같음) */
+    internal fun offshore(p: LatLng) = p.lat < 34 || p.lng > 130.5 || p.lng < 125
+
     private suspend fun tile(base: String, layer: Int, ty: Int, tx: Int): ByteArray? {
         val key = "$layer/${ty}_$tx"
         synchronized(cache) { cache[key] }?.let { return it }
@@ -572,7 +579,8 @@ object CarRouter {
                     }
                 }
             }.getOrNull()
-        } ?: return null
+        }
+        if (got == null) { lost.incrementAndGet(); return null }
         keep(key, got)
         return got
     }
@@ -609,12 +617,19 @@ object CarRouter {
 
     /** 한 구간 찾기 (웹 findDrive 와 같은 차례): 도로망 → 없으면 3km 안 이어진 길에 붙이거나 도로중심선 길 */
     private suspend fun leg(base: String, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean = false, restB: Boolean = false): DriveRoute? {
+        val before = lost.get()
         withGraph(base, a, b) { route(it, a, b, option, heading, restA, restB) }?.let { return it }
         // 가까운 곳은 큰 도로망까지 나갔다 오는 것보다 마을길로 바로 가는 편이 빠를 수 있어 둘 다 보고 고름
         val near = if (dist(a, b) <= NEAR_PLAIN_M) plain(a, b) else null
         val far = joined(withGraph(base, a, b) { routeFar(it, a, b, option, heading, restA, restB) }, a, b)
         if (near != null && far != null) return if (near.durationSeconds <= far.durationSeconds) near else far
-        return near ?: far ?: plain(a, b)
+        (near ?: far)?.let { return it }
+        // 못 찾았을 때만 둘레를 넓혀 한 번 더 (칸을 못 받은 것이면 기다림만 길어져 안 함)
+        if (dist(a, b) > NEAR_M && offshore(a) == offshore(b) && lost.get() == before) {
+            withGraph(base, a, b, true) { route(it, a, b, option, heading, restA, restB) }?.let { return it }
+            if (lost.get() == before) joined(withGraph(base, a, b, true) { routeFar(it, a, b, option, heading, restA, restB) }, a, b)?.let { return it }
+        }
+        return plain(a, b)
     }
 
     /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null */

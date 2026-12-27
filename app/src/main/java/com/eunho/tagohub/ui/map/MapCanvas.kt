@@ -43,6 +43,9 @@ data class VehiclePin(
     val caption: String? = null,
 )
 
+/** 전국 고속·시외버스처럼 아주 많은 작은 점 */
+class ManyDot(val id: String, val at: LatLng, val color: Int)
+
 /** 길찾기 경로 한 구간 (걷기는 점선) */
 data class TripSegment(val points: List<LatLng>, val color: Int, val dashed: Boolean)
 
@@ -69,6 +72,8 @@ interface MapCanvas {
     fun setRoute(color: Int?, stops: List<RoutePin>, shape: List<LatLng>?, parts: List<List<LatLng>>? = null, strong: Int? = null)
     fun setBuses(list: List<VehiclePin>)
     fun setKlidBuses(list: List<VehiclePin>) {}
+    /** 달리는 고속·시외버스: 멀거나 많으면 작은 점([dots], 그림 한 장), 가까이 보면 버스 모양([pins]) */
+    fun setCoaches(dots: List<ManyDot>, pins: List<VehiclePin>) {}
     fun setStations(list: List<StationPin>)
     fun setUticIncidents(list: List<UticIncidentPin>) {}
     fun setUticRoadRisks(list: List<UticRoadRiskPin>) {}

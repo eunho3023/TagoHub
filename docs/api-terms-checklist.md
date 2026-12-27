@@ -104,6 +104,7 @@
 | `car_tolls.json` | 고속도로 영업소 사이 통행료(1종)와 거리, 요금소가 있는 도로 링크 | 한국도로공사, 국토교통부 국가교통정보센터(링크) | data.ex.co.kr 영업소간 통행요금 0620(같은 자료 공공데이터포털 15117921) + ex_places.json + 표준노드링크 | 도로공사는 제한 없음. 표준노드링크는 공공데이터포털 15025526 기준 제한 없음 |
 | `coach_terminals.tsv` | 고속·시외버스 터미널 이름, 시·도, 위치 | 국토교통부(TAGO), 한국교통연구원 국가교통DB, 브이월드 | TAGO ExpBusInfo·SuburbsBusInfo, 국가교통DB GTFS, 브이월드 장소 검색 | TAGO는 제한 없음, 국가교통DB는 출처 표시. 브이월드 좌표 저장·재배포 조건은 모름 |
 | `coach_weekday.tsv` | 고속·시외버스 평일 기준 시간표 | 한국교통연구원 국가교통DB | 대중교통 GTFS 기반정보 (2025년 3월 평일 1일) | 자유이용, 출처를 구체적으로 표시 |
+| `coach_paths.tsv` | 고속·시외버스가 서는 곳 사이의 찻길 모양 | 국토교통부 국가교통정보센터, 한국교통연구원 국가교통DB | 전국 표준노드링크로 이은 길 (pipeline/build_coach_paths.mjs) | 자유이용, 출처 표시 |
 | `coach_places.tsv` | 고속도로 지점(나들목·분기점·다리·터널) 이름과 위치. 고속버스 실시간 위치의 이름을 좌표로 바꿀 때 | 국토교통부 국가교통정보센터 | 전국 표준노드링크 MOCT_NODE·MOCT_LINK (NODELINKDATA 2026-12-17) | 모름 |
 | `ex_catalog.json` | 한국도로공사 오픈 API 93개의 주소와 요청·응답 항목 목록 | 한국도로공사 | https://data.ex.co.kr/openapi/intro/introduce02 | 영리 목적을 포함한 자유 활용 (data.ex.co.kr 이용정책) |
 | `ex_places.json` | 고속도로 휴게소, 영업소, IC·JCT 위치 | 한국도로공사, 브이월드(빠진 휴게소의 좌표) | data.ex.co.kr locationinfoRest·Unit·Ic, 손으로 더한 pipeline/rest_extra.tsv(좌표는 브이월드 검색) | 도로공사는 자유 활용. 브이월드 좌표는 모름 |

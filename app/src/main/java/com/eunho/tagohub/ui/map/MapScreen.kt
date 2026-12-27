@@ -694,6 +694,8 @@ private fun MapLayerSheet(
     // 켜 두었는데 지금 배율에서는 안 그려지는 레이어 (VWorldCanvas.drawMarks 의 최소 배율과 같음, 웹 topis.js farHint 처럼, 2026-12-20)
     fun far(ids: List<String>) = ids.any { it in overlays && zoom < layerMinZoom(it) }
     val layers = listOf(
+        // 전국에서 지금 달리는 고속·시외버스 (평일 시간표로 어림한 자리, data/CoachAll.kt)
+        MapLayerOption(listOf(com.eunho.tagohub.data.CoachAll.LAYER), "고속·시외버스", Icons.Filled.DirectionsBus),
         MapLayerOption(listOf("its_cctv"), "CCTV", Icons.Filled.Videocam),
         // 신호등: 위치(전국) + 파란 테두리는 눌러서 실시간 신호(서울·울산)나 신호 계획(인천·대구)
         MapLayerOption(listOf("traffic_lights"), "신호등", Icons.Filled.Traffic),
@@ -849,7 +851,7 @@ internal fun layerMinZoom(id: String): Double = when (id) {
     "seoul_flow", "ex_flow" -> 8.0
     "road_flow" -> 11.0
     "its_cctv", "utic_safety" -> 11.0
-    "warn" -> 0.0
+    "warn", com.eunho.tagohub.data.CoachAll.LAYER -> 0.0
     "dam", "river", "ferry" -> 7.0
     else -> 10.0
 }
@@ -2542,10 +2544,14 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
         else if (n > 0) " · 최근 2주 평균 ${n}분 늦음" else " · 최근 2주 평균 정시"
     }.orEmpty()
     val plan = if (late != null) "계획 " else ""
-    fun mins(sec: Int) = ((sec - now + 59) / 60).coerceAtLeast(0)
+    // "222분" 대신 "3시간 42분" (웹 coachall.js inMin 과 같게)
+    fun mins(sec: Int): String {
+        val m = ((sec - now + 59) / 60).coerceAtLeast(0)
+        return if (m < 60) "${m}분" else "${m / 60}시간" + if (m % 60 > 0) " ${m % 60}분" else ""
+    }
     val status = when {
-        at >= 0 -> "${s[at].name} ${if (at == 0) "" else "정차 중 · "}$plan${hm(s[at].planDepSec)} 출발$lateText (약 ${mins(s[at].depSec)}분 뒤)"
-        next >= 0 -> "다음 정차 ${s[next].name} $plan${hm(s[next].planArrSec)} 도착$lateText (약 ${mins(s[next].arrSec)}분 뒤)"
+        at >= 0 -> "${s[at].name} ${if (at == 0) "" else "정차 중 · "}$plan${hm(s[at].planDepSec)} 출발$lateText (약 ${mins(s[at].depSec)} 뒤)"
+        next >= 0 -> "다음 정차 ${s[next].name} $plan${hm(s[next].planArrSec)} 도착$lateText (약 ${mins(s[next].arrSec)} 뒤)"
         else -> "운행이 끝났어요"
     }
     val listState = rememberLazyListState()
@@ -2574,6 +2580,7 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
                     late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
                     lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
+                    v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "평일 시간표로 어림한 자리예요. 실시간이 아니고, 쉬는 날에는 다니지 않는 편일 수 있어요."
                     else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
                 },
                 Modifier.weight(1f).padding(vertical = 4.dp),
