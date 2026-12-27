@@ -88,6 +88,21 @@ def build_airports():
     print("airports", len(out))
 
 
+SIDO = {"전라남도": "전남광주통합특별시", "광주광역시": "전남광주통합특별시", "전라북도": "전북특별자치도", "강원도": "강원특별자치도", "제주 제주": "제주특별자치도 제주"}
+
+
+def refresh(info, phones):
+    """공공 자료가 못 따라온 것: 바뀐 시·도 이름, 2026-12-17 대한항공에 합쳐진 아시아나항공(라운지 이름·전화번호)"""
+    for a in info.values():
+        for old, new in SIDO.items():
+            if a.get("address", "").startswith(old + " "):
+                a["address"] = new + a["address"][len(old):]
+        for k in ("lounges", "shops"):
+            if k in a:
+                a[k] = [x for x in a[k] if "아시아나" not in x["name"]]
+    return info, [p for p in phones if p["name"] != "아시아나항공"]
+
+
 def build_info():
     info = {k: {"code": v, "name": k + "공항"} for k, v in IATA.items()}
     p = find("공항 위치정보")
@@ -161,6 +176,7 @@ def build_info():
             k = short(r["공항"])
             if k in info:
                 info[k].setdefault("shops", []).append({"terminal": r["청사"].strip(), "floor": r["위치"].strip(), "type": r["업종"].strip(), "name": r["업체명"].strip()})
+    info, airline_phones = refresh(info, airline_phones)
     (OUT / "airport_info.json").write_text(json.dumps({"airports": info, "airlines": airline_phones}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8", newline="\n")
     print("airport_info", len(info), "airports,", sum(len(v.get("shops", [])) for v in info.values()), "shops")
 

@@ -27,6 +27,14 @@ test("졸음쉼터: 표준데이터에 없는 국도 쉼터를 더하고, 전미
   assert.equal(nearOf(all, 35.8990, 127.1165)[0].name, "전미 졸음쉼터");
 });
 
+test("이동지원센터: 자리가 틀린 줄은 빼고, 서울은 보태고, 앞의 000- 은 지움", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.equal(placeRow("mobility", { TFCWKER_MVMN_CNTER_NM: "의왕시 센터", LATITUDE: "38.302744", LONGITUDE: "127.959074" }), null);
+  assert.equal(placeRow("mobility", { TFCWKER_MVMN_CNTER_NM: "완도군", LATITUDE: "34.3", LONGITUDE: "126.7", RCEPT_PHONE_NUMBER: "000-1899-1110" })[3], "예약 1899-1110");
+  const all = JSON.parse(readFileSync(new URL("../site/amenity/mobility/all.json", import.meta.url), "utf8"));
+  assert.ok(all.some((x) => x[3].includes("1588-4388")) && !all.some((x) => x[3].includes("예약 000-")));
+});
+
 test("표준데이터 한 줄 → 카드 두 줄", () => {
   assert.equal(span("0000", "2359"), "24시간");
   assert.equal(span("00:00", "00:00"), "");

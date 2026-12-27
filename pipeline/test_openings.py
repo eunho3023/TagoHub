@@ -35,6 +35,9 @@ def main():
     t243 = [l.split("\t") for l in sc if l.startswith("T\tMTRBS20243\t") and "양산중앙" in l]
     assert t243 and all(c[5] == c[5].lower() for c in t243) and not any("동원과학기술대학교" in l for l in sc if l.startswith("T\tMTRBS2"))
     assert sum(l.startswith("S\tMTRYS") for l in sc) == 7
+    bu = [l.split("\t") for l in sc if l.startswith("T\tMTRKRK6K133\t")]
+    assert {(c[2], c[3]) for c in bu} == {(d, w) for d in ("01", "02", "03") for w in "UD"} and all("북울산" in c[4] for c in bu if c[3] == "D")
+    assert not any("MTRKRK6K132~태화강" in l for l in sc) and len({tuple(l.split("\t")[1:4]) for l in sc if l[0] == "T"}) == sum(l[0] == "T" for l in sc)
     tm = {c[0]: c for c in (l.split("\t") for l in o.terminals(rows("coach_terminals.tsv"), ALL))}
     assert tm["NAI4809501"][3:] == ["35.167056", "129.170359"] == tm["NAI4808801"][3:]
 

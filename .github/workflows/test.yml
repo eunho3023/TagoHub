@@ -105,3 +105,6 @@ jobs:
 
       - name: 곧 여는 역·옮기는 터미널 스위치 시험 (파이썬)
         run: python3 pipeline/test_openings.py
+
+      - name: 코레일 공식 시간표 견주기·막힌 길 빼기 시험 (파이썬)
+        run: python3 pipeline/test_korail_official.py && python3 pipeline/test_car_tiles.py

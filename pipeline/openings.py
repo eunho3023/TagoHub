@@ -12,6 +12,7 @@
 끄는 명령은 없음: 잘못 켰으면 그 커밋을 되돌림 (git revert).
 
 자료: 부산교통공사 보도자료 2026-12-24(역 차례·25분·첫차·배차·2호선 연장·역 이름), 역 자리는 OpenStreetMap 역 건물(ODbL),
+북울산: 코레일 누리집의 공식 동해선 시간표에 2026-12-31부터 북울산~부전으로 올라와 있음(2026-12-28 확인, 켜면 그 시각을 씀. 켜기 전에 그날 실제 운행을 확인).
 해운대구 발표 2026-11-24(중동 1758), 김해시 발표 2026-12-21. 역 번호·막차·역 사이 시간은 발표되지 않아 아래에 어림이라고 적음
 """
 import json
@@ -23,6 +24,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 FLAGS = ROOT / "pipeline/openings.json"
 ASSETS = ROOT / "app/src/main/assets"
 PUBLIC = ROOT / "server/tago-proxy/public/data/files"
+DONGHAE = ROOT / "pipeline/static_times/donghae_20261231.tsv"
 SITE = ROOT / "server/tago-proxy/site/subway_new.json"
 MOVED = ROOT / "server/tago-proxy/src/moved.js"
 
@@ -38,7 +40,7 @@ YS_TOTAL = 25 * 60
 YS_HEAD = 630                      # 7분 30초~13분 30초, 하루 219회 → 가운데쯤
 YS_FIRST = {"N": 5 * 3600 + 15 * 60, "S": 5 * 3600 + 16 * 60}   # 노포발, 북정발
 YS_LAST = 22 * 3600 + 30 * 60      # 막차는 발표 전. 막차가 지났는데 안내하지 않게 일부러 이르게 (화면에는 안 보임)
-JUNGANG_S, BUKULSAN_S = 120, 540   # 양산→양산중앙, 태화강→북울산(9.7km) 어림
+JUNGANG_S, BUKULSAN_S = 120, 510   # 양산→양산중앙 어림, 태화강→북울산은 코레일 시간표 (8~9분)
 HAEUNDAE = (35.167056, 129.170359)  # 중동 1758
 JANGYU = (35.200353, 128.818844)    # 무계동 42
 
@@ -115,6 +117,20 @@ def new_stations(on):
     return out
 
 
+def donghae(lines):
+    """동해선 광역전철 시간표(T 줄)를 코레일 공식 시간표(2026-12-31부터, korail_official.py 가 만듦)로. 국토교통부가 북울산역 시간표를 주면 손대지 않음"""
+    if any(l.startswith("T\tMTRKRK6K133\t") for l in lines):
+        return lines
+    new = DONGHAE.read_text(encoding="utf-8").splitlines()
+    ids = {l.split("\t")[1] for l in new}
+    return [l for l in lines if not (l.startswith("T\t") and l.split("\t")[1] in ids)] + new
+
+
+def official(lines, on):
+    """웹은 이 파일을 국토교통부보다 먼저 봄 (site/js/subwayofficial.js)"""
+    return donghae(lines) if on["bukulsan"] else lines
+
+
 def schedule(lines, on):
     if on["yangsan"]:
         out, has244 = [], any(l.startswith("T\tMTRBS20244\t") for l in lines)
@@ -133,7 +149,7 @@ def schedule(lines, on):
         if not any(l.split("\t")[:2] == ["S", sid] for l in lines):
             at = max((i for i, l in enumerate(lines) if l.startswith("S\t")), default=-1)
             lines.insert(at + 1, "\t".join(["S", sid, name, line, ""]))
-    return lines
+    return donghae(lines) if on["bukulsan"] else lines
 
 
 def terminals(lines, on):
@@ -145,7 +161,8 @@ def terminals(lines, on):
     return lines
 
 
-FILES = {"subway_stations.tsv": stations, "kric_subway_station_codes.tsv": kric, "subway_schedule.tsv": schedule, "coach_terminals.tsv": terminals}
+FILES = {"subway_stations.tsv": stations, "kric_subway_station_codes.tsv": kric, "subway_schedule.tsv": schedule,
+         "subway_official.tsv": official, "coach_terminals.tsv": terminals}
 
 
 def site(on):

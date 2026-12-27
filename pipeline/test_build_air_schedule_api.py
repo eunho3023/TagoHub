@@ -90,6 +90,13 @@ def test_fetch_all_pages():
     assert len(ba.fetch_all("dom", "k", get)) == 250 and sorted(calls) == [1, 2, 3]
 
 
+def test_patch():
+    old = ["I\tJJA\t7C2484\tVTE\tPUS\t08:00\t14:45\t월\t2026-12-31\t2027-03-01", "D\tJJA\t7C101\tGMP\tCJU\t06:25\t07:40\t월\t2026-10-25\t2027-03-27"]
+    got = [l.split("\t")[2] for l in ba.patch(old, "2026-12-28")]
+    assert got == ["7C101", "WE813", "WE814"], got
+    assert [l.split("\t")[2] for l in ba.patch(old, "2027-03-01")] == ["7C101"]
+
+
 if __name__ == "__main__":
-    for t in (test_build, test_new_airline_and_airport, test_estimate_new_route, test_icn_domestic, test_fetch_all_pages):
+    for t in (test_build, test_new_airline_and_airport, test_estimate_new_route, test_icn_domestic, test_fetch_all_pages, test_patch):
         t(); print("PASS", t.__name__)

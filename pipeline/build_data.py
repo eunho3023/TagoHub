@@ -1768,6 +1768,15 @@ def smooth_stops(stops):
 
 
 SHARED_ID_M = 300      # 정류장 표의 자리와 이만큼 넘게 다르면 다른 정류장
+MOVED_M = 60           # 표(2025-10)의 자리가 지금 노선 자료와 이만큼 넘게 다르면 옮긴 정류장 (2026-12-28 전국 447곳: 국토부 2026-11 정류장 자료와도 같음)
+# 국토부 2026-11 정류장 자료는 표와 같고 TAGO 노선 자료만 다른 곳: 옮기지 않음
+SAME_SPOT = {
+    "ADB354000043", "ADB354000416", "ADB354000420", "ADB354000492", "ADB354000536", "ADB354001544", "ASB288010136", "BSB211210202",
+    "CAB285001264", "CAB285071865", "CAB293064048", "CJB270000970", "CNB295000028", "CNB295000242", "CNB296000064", "CNB296000091",
+    "DGB7041058400", "DJB8001247", "DJB8001355", "DJB8001927", "DJB8002344", "DJB8002488", "GJB978", "GOB293063002", "GUB2616330",
+    "JJB381101099", "KJB1171", "KJB1340", "KYB328012075", "KYB328013020", "KYB328013021", "PHB350086051", "TSB290000235", "TSB290000254",
+    "WJB251068008", "YEB325000476",
+}
 STRAY_M = 25000        # 앞뒤 정류장 모두와 이만큼 넘게 떨어져 혼자 튀는 정류장은 번호가 잘못 이어진 것
 
 
@@ -1788,7 +1797,8 @@ def settle_shared_ids(db, tago):
                     m[k] = m.get(k, 0) + 1
     main = {sid: max(sorted(m), key=lambda k: m[k]) for sid, m in mean.items()}
     have = {r[0]: (r[1], r[2]) for r in db.execute("SELECT id, lat, lng FROM stops")}
-    moved = [(nm or None, la, ln, sid) for sid, (nm, la, ln) in main.items() if sid in have and stop_spots.meters(*have[sid], la, ln) > SHARED_ID_M]
+    moved = [(nm or None, la, ln, sid) for sid, (nm, la, ln) in main.items()
+             if sid in have and stop_spots.meters(*have[sid], la, ln) > (SHARED_ID_M if sid in SAME_SPOT else MOVED_M)]
     db.executemany("UPDATE stops SET name = COALESCE(?, name), lat = ?, lng = ? WHERE id = ?", moved)
     own = 0
     for rid, seq in routes.items():
@@ -1822,6 +1832,8 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
     db = sqlite3.connect(out_db)
     db.execute("CREATE TABLE IF NOT EXISTS route_info(id TEXT PRIMARY KEY, first TEXT, last TEXT, interval INTEGER, int_sat INTEGER, int_sun INTEGER) WITHOUT ROWID")
     known = {r[0] for r in db.execute("SELECT id FROM stops")}
+    # 광주 시간표는 2026-10-31 노선 전면 개편 전 것 (금남55·봉선27 등 옛 번호 104개)
+    db.execute("DELETE FROM timetable WHERE city = '24'")
     added_routes = added_stops = 0
     # 정류장 이름 최신화: 노선 정류장 응답(nodenm)이 지금 이름. 정류장 표는 예전 자료라 바뀐 이름이 그대로였음
     # (예: 부산 동부산관광단지 → 오시리아관광단지, ○○동주민센터 → ○○동행정복지센터; 2026-11 실측 3,106곳)

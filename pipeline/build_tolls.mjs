@@ -71,7 +71,8 @@ export function sums(rows) {
   return out;
 }
 
-export function build(places, rows, links) {
+/** [more] 영업소 번호 → 떨어져 있는 나머지 요금소 자리 [[위도, 경도]…] */
+export function build(places, rows, links, more = {}) {
   const fee = sums(rows), to = new Map();
   for (const k of fee.keys()) { const [a, b] = k.split("|"); if (a !== b) for (const c of [a, b]) to.set(c, (to.get(c) || 0) + 1); }
   let gates = places.map((g) => ({ code: g.unitCode.trim(), name: g.unitName.trim(), at: [+g.yValue, +g.xValue] })).filter((g) => g.at[0] > 32 && !SKIP.test(g.name));
@@ -85,6 +86,7 @@ export function build(places, rows, links) {
   }
   gates = gates.filter((g) => { const n = both.get(g.code); return !n || n[0] < 20 || n[1] <= n[0] / 5; });
   const ln = gateLinks(gates, links);
+  gates.forEach((g, i) => { if (ln[i].length && more[g.code]) ln[i] = [...new Set([...ln[i], ...gateLinks(more[g.code].map((at) => ({ at })), links).flat()])].sort(); });
   gates = gates.map((g, i) => ({ ...g, links: ln[i], open: (to.get(g.code) || 0) < 3 ? fee.get(g.code + "|" + g.code)?.[0] || 0 : 0 }))
     .filter((g) => g.links.length && (g.open || (to.get(g.code) || 0) >= 3)).sort((a, b) => (a.code < b.code ? -1 : 1));
   let fare = "", pairs = 0;
@@ -131,7 +133,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const dir = process.argv[2], tiles = path.join(HERE, "cache/car/2");
   const rows = fs.readdirSync(dir).filter((f) => f.endsWith(".json")).flatMap((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
   const links = fs.readdirSync(tiles).flatMap((f) => { const b = fs.readFileSync(path.join(tiles, f)); return decodeTile(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)).links.filter((l) => l.toll); });
-  const got = build(JSON.parse(fs.readFileSync(path.join(ASSETS, "ex_places.json"), "utf8")).ex_toll, rows, links);
+  const more = {};
+  for (const l of fs.readFileSync(path.join(HERE, "places_extra.tsv"), "utf8").split(/\r?\n/)) {
+    const c = l.split("\t");
+    if (c[0] === "gate") (more[c[1]] ??= []).push([+c[5], +c[6]]);
+  }
+  const got = build(JSON.parse(fs.readFileSync(path.join(ASSETS, "ex_places.json"), "utf8")).ex_toll, rows, links, more);
   console.log(`영업소 ${got.gates.length} (혼자 받는 곳 ${got.gates.filter((g) => g.open).length}), 요금 짝 ${got.pairs}`);
   // 길찾기가 받는 조각을 이 PC 의 파일로
   globalThis.fetch = async (u) => {
