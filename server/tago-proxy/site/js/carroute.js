@@ -81,8 +81,10 @@ function band(layer, a, b, margin) {
  * 받을 칸 [[층, ty, tx]…]: 가까우면(15km) 모든 길 띠, 중간(80km)은 양 끝 4km 모든 길 + 큰 길 띠,
  * 멀면 양 끝 4km 모든 길 + 양 끝 30km 큰 길 + 고속국도·국도 띠
  */
-export function tilesFor(a, b) {
+export function tilesFor(a, b, wide = false) {
   const d = dist(a, b);
+  // 바다를 끼고 크게 돌아가는 곳은 띠 안에 길이 없음 (인천→서산: 서해대교가 40km 밖. 2026-12-27)
+  if (wide) return [...band(2, a, a, 4000), ...band(2, b, b, 4000), ...band(1, a, a, 30000), ...band(1, b, b, 30000), ...band(0, a, b, Math.max(60000, d * 0.3))];
   if (d <= NEAR_M) return band(2, a, b, Math.max(1500, d * 0.2));
   const ends = [...band(2, a, a, 4000), ...band(2, b, b, 4000)];
   if (d <= MID_M) return [...ends, ...band(1, a, b, Math.max(5000, d * 0.2))];
@@ -445,9 +447,19 @@ export async function findDrive(a, b, opt = "recommend", base = "", rest = undef
   const near = dist(a, b) <= NEAR_PLAIN_M ? await plain() : null;
   const far = g.links.length ? await joined(routeFar(g, a, b, opt, rest), a, b, base) : null;
   if (near && far) return near.sec <= far.sec ? near : far;
-  return near || far || (await plain());
+  if (near || far) return near || far;
+  // 못 찾았을 때만 둘레를 넓혀 한 번 더
+  if (dist(a, b) > NEAR_M && offshore(a) === offshore(b)) {
+    const g2 = buildGraph(await Promise.all(tilesFor(a, b, true).map(([l, ty, tx]) => loadTile(l, ty, tx, base))));
+    const r2 = g2.links.length ? route(g2, a, b, opt, rest) || (await joined(routeFar(g2, a, b, opt, rest), a, b, base)) : null;
+    if (r2) return r2;
+    if (lost > before) throw new Error("도로망을 받지 못함");
+  }
+  return plain();
 }
 const NEAR_PLAIN_M = 5000;
+/** 다리가 없는 먼 섬(제주·추자, 울릉·독도, 백령). 뭍과 섬 사이는 넓혀 찾아도 길이 없어 헛수고만 함 */
+export const offshore = ([lat, lng]) => lat < 34 || lng > 130.5 || lng < 125;
 /** 멀리 붙인 길의 양 끝을 도로중심선으로 이음. 실제로 이어진 길이 없으면(바다 건너) null */
 async function joined(r, a, b, base) {
   if (!r) return null;

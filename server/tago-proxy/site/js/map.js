@@ -5,6 +5,7 @@
 // bus: 버스 정류장 아이콘 (둥근 네모 + 흰 버스, color 바탕)
 import { ABROAD, follow, inKorea } from "./geo.js";
 import { flowCanvas } from "./flowcanvas.js";
+import { manyDots } from "./manydots.js";
 import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
@@ -379,7 +380,12 @@ async function leafletImpl() {
   // 웹 설정에서 밝게·어둡게를 바꾸면 지도 그림도 (브이월드 야간 지도)
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   map.on("moveend", () => idleCbs.forEach((f) => f()));
-  map.on("click", (e) => tapCb && tapCb(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null));
+  const many = manyDots(L, map);
+  map.on("click", (e) => {
+    // 그림 한 장에 그린 점(전국 버스)을 눌렀으면 그 점
+    const d = e && e.latlng && dotCb ? many.hit(e.latlng) : null;
+    if (d) dotCb(d); else if (tapCb) tapCb(e && e.latlng ? [e.latlng.lat, e.latlng.lng] : null);
+  });
   // 누르는 순간(꾹 누르기는 0.2초 뒤) 미리 알림 → 카드가 뜨기 전에 주소를 묻기 시작 (2026-12-23 "웹은 느려 빠르게")
   let soonT = null, soonAt = null;
   const soon = (e) => { if (soonCb) { const p = map.mouseEventToLatLng(e); soonCb([p.lat, p.lng]); } };
@@ -449,6 +455,7 @@ async function leafletImpl() {
         });
     },
     flow,
+    many: many.set,
     bounds() { const b = map.getBounds(); return { s: b.getSouth(), w: b.getWest(), n: b.getNorth(), e: b.getEast() }; },
     zoom() { return map.getZoom(); },
     center() { const c = map.getCenter(); return [c.lat, c.lng]; },
@@ -588,7 +595,9 @@ export const MapView = {
   /** 도로 소통 선 묶음 (topis.js flows): 노선 선 아래에 그림으로 (flowcanvas.js) */
   flow(gs) { pendFlow = gs; paintSoon(); },
   dots(ds, onDot) { dotCb = onDot || null; pendDots = ds; paintSoon(); },
-  clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; pendFlow = []; paintSoon(); },
+  /** 아주 많은 작은 점 [{id, lat, lng, color, r}] 을 그림 한 장으로 (manydots.js). 누르면 dots 의 onDot 으로. 카카오 지도(지도 고치기)에는 없음 */
+  many(ds) { impl?.many?.(ds); },
+  clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; pendFlow = []; impl?.many?.([]); paintSoon(); },
   onTap(f) { tapCb = f; },
   /** 지금 그리는 지도 (kakao · leaflet) */
   engine() { return engine; },
