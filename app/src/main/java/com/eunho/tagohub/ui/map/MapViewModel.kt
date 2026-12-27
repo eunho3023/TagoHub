@@ -3597,6 +3597,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val dLat = (box[2] - box[0]) * 0.1
         val dLng = (box[3] - box[1]) * 0.1
         fun inBox(p: Pair<Double, Double>) = p.first in (box[0] - dLat)..(box[2] + dLat) && p.second in (box[1] - dLng)..(box[3] + dLng)
+        val named = (lastView?.third ?: 7.0) >= TRAIN_LABEL_ZOOM
         return rail.positions(now).mapNotNull { p ->
             val path = p.path.map { LatLng(it.first, it.second) }
             val here = Shapes.along(path, p.frac)
@@ -3608,7 +3609,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 endFrac = 1.0,
                 durationMs = p.toArriveSec * 1000L,
                 color = railKindColor(p.kind),
-                label = "${p.kind} ${p.nos} ${p.dests}행",
+                // 전국을 볼 때는 이름표가 서로 겹쳐 다른 열차와 버스 점을 덮음 (웹 TRAIN_LABEL_ZOOM 과 같음)
+                label = if (named) "${p.kind} ${p.nos} ${p.dests}행" else "",
                 glyph = "",
             )
         }
@@ -4575,6 +4577,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val PLANNED_REFRESH_MS = 15_000L
         /** 고속·시외버스: 다시 셈하는 간격, 버스 모양으로 그리는 축척과 대수 (그보다 멀거나 많으면 작은 점) */
         const val COACH_REFRESH_MS = 5_000L
+        const val TRAIN_LABEL_ZOOM = 10.0
         const val COACH_ZOOM = 11.0
         const val COACH_MAX = 60
         val COACH_COLOR = 0xFF0F766E.toInt()

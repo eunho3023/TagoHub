@@ -2613,6 +2613,7 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     nextStop = i == next && i != at,
                     past = if (i == s.lastIndex) now >= st.arrSec else now >= st.depSec,
                     time = time,
+                    bus = v.lineId == com.eunho.tagohub.data.CoachAll.LAYER,
                 ) { if (fixing && st.lateKey != null && next in 0..i) pick = i }
             }
         }
@@ -2658,6 +2659,8 @@ private fun MetroTimelineRow(
     past: Boolean = false,
     /** 시간표 열차: 도착·출발 시각 ("17:46–17:47") */
     time: String? = null,
+    /** 고속·시외버스: "역" 대신 출발·도착, 버스 그림 */
+    bus: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -2696,7 +2699,7 @@ private fun MetroTimelineRow(
                         .background(color),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.Train, contentDescription = "열차", tint = Color.White, modifier = Modifier.size(15.dp))
+                    Icon(if (bus) Icons.Filled.DirectionsBus else Icons.Filled.Train, contentDescription = if (bus) "버스" else "열차", tint = Color.White, modifier = Modifier.size(15.dp))
                 }
             } else {
                 Box(
@@ -2722,11 +2725,11 @@ private fun MetroTimelineRow(
                 time?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (past && !trainHere) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface) }
             }
             val tags = buildList {
-                if (isOrigin) add(if (time != null) "출발역" else "기점")
+                if (isOrigin) add(if (bus) "출발" else if (time != null) "출발역" else "기점")
                 if (isPrevious) add("전역")
                 if (trainHere) add(if (time != null) "지금 정차 중" else "열차 현재 위치")
                 if (nextStop) add("다음 정차")
-                if (isLast) add(if (time != null) "종착역" else "종점")
+                if (isLast) add(if (bus) "도착" else if (time != null) "종착역" else "종점")
             }
             if (tags.isNotEmpty()) {
                 Text(
