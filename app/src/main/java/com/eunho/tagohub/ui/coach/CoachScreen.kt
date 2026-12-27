@@ -76,7 +76,7 @@ class CoachViewModel : ViewModel() {
         tripLoader = { d, a, date, g -> repo.expTrips(d.id, a.id, date, g?.id, d.name, a.name) },
         geo = com.eunho.tagohub.data.CoachTerminalGeo,
         // 출발 터미널을 고르면 도착은 거기서 가는 터미널만 (도착을 먼저 고르면 전체)
-        connectedNames = { fixed, fixedIsDep -> if (fixedIsDep) repo.expDestinationNames(fixed.name) else null },
+        connectedIds = { fixed, fixedIsDep -> if (fixedIsDep) repo.expDestinationIds(fixed.id) else null },
     )
 
     val suburb = TimetableController(
@@ -114,7 +114,7 @@ class CoachViewModel : ViewModel() {
     suspend fun refreshLive() {
         val d = liveDep.value ?: return
         val a = liveArr.value ?: return
-        val r = repo.expArrivals(d.id, a.id)
+        val r = repo.expArrivalsAll(d.id, a.id)
         // 갱신 실패 시 직전 목록은 유지
         if (r is TagoResult.Success || live.value !is Load.Ok) live.value = r.toLoad()
         if (r is TagoResult.Success) liveUpdated.value = LocalTime.now()

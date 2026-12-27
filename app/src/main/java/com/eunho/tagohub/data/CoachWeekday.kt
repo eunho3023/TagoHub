@@ -58,10 +58,26 @@ object CoachWeekday {
         return count.maxByOrNull { it.value }?.key.orEmpty().mapNotNull { db.spots[it] }
     }
 
+    /** [depIds] 에서 타고 갈 수 있는 터미널 번호들. 표에 없는 터미널이면 null (웹 coachweekday.js reachable 과 같음) */
+    fun reachable(db: Db, depIds: List<String>): Set<String>? {
+        val a = depIds.flatMap { db.term[it].orEmpty() }.toSet()
+        if (a.isEmpty()) return null
+        val stops = HashSet<Int>()
+        for ((_, legs) in db.trips) {
+            val s = legs.split(';').map { it.substringBefore('@').toInt() }
+            val i = s.indexOfFirst { it in a }
+            if (i >= 0) stops += s.subList(i + 1, s.size)
+        }
+        return db.term.filter { (id, t) -> id !in depIds && t.any { it in stops } }.keys
+    }
+
     /** 출발 터미널에서 타서 도착 터미널에서 내리는 편, 출발 순 */
-    fun runs(db: Db, depId: String, arrId: String): List<Run> {
-        val a = db.term[depId] ?: return emptyList()
-        val b = db.term[arrId] ?: return emptyList()
+    fun runs(db: Db, depId: String, arrId: String): List<Run> = runs(db, listOf(depId), listOf(arrId))
+
+    fun runs(db: Db, depIds: List<String>, arrIds: List<String>): List<Run> {
+        val a = depIds.flatMap { db.term[it].orEmpty() }.toSet()
+        val b = arrIds.flatMap { db.term[it].orEmpty() }.toSet()
+        if (a.isEmpty() || b.isEmpty()) return emptyList()
         val seen = HashSet<String>()
         val out = ArrayList<Run>()
         for ((name, legsText) in db.trips) {
@@ -78,13 +94,13 @@ object CoachWeekday {
         return out.sortedWith(compareBy<Run> { it.depMin }.thenBy { it.arrMin ?: Int.MAX_VALUE })
     }
 
-    fun trips(db: Db, depId: String, arrId: String, depName: String, arrName: String, date: LocalDate): List<Trip> =
-        runs(db, depId, arrId).map { r ->
+    fun trips(db: Db, depIds: List<String>, arrIds: List<String>, depName: String, arrName: String, date: LocalDate): List<Trip> =
+        runs(db, depIds, arrIds).map { r ->
             val start = date.atStartOfDay()
             Trip(
                 kind = KIND, number = null, depName = depName, arrName = arrName,
                 dep = start.plusMinutes(r.depMin.toLong()), arr = r.arrMin?.let { start.plusMinutes(it.toLong()) },
-                prices = emptyList(), depId = depId, arrId = arrId,
+                prices = emptyList(), depId = depIds.first(), arrId = arrIds.first(),
                 note = "$SOURCE 시간표 · ${r.route} · 도착은 대략이고 실제와 다를 수 있어요",
             )
         }

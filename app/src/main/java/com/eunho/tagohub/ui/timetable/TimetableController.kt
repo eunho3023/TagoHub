@@ -41,18 +41,24 @@ class TimetableController(
     val geo: com.eunho.tagohub.data.PlaceGeo? = null,
     /** 한쪽을 골랐을 때 다른 쪽에 고를 수 있는 곳의 이름들 (fixedIsDep: 고른 쪽이 출발지). 모르면 null → 전체 목록 */
     private val connectedNames: (suspend (fixed: Place, fixedIsDep: Boolean) -> List<String>?)? = null,
+    /** 위와 같되 이름 대신 번호로 (고속버스: 자료마다 이름이 다름) */
+    private val connectedIds: (suspend (fixed: Place, fixedIsDep: Boolean) -> Set<String>?)? = null,
 ) {
     /** 출발(pickDep=true)·도착을 고를 때의 목록. 다른 쪽이 이미 정해져 있으면 그곳과 이어지는 곳만 */
     suspend fun placesFor(pickDep: Boolean, q: String): TagoResult<List<Place>> {
         val base = placeLoader(q)
         val fixed = (if (pickDep) arr.value else dep.value) ?: return base
+        connectedIds?.let { load ->
+            val ids = runCatching { load(fixed, !pickDep) }.getOrNull() ?: return base
+            return (base as? TagoResult.Success)?.let { TagoResult.Success(it.data.filter { p -> p.id in ids }) } ?: base
+        }
         val loader = connectedNames ?: return base
         val names = runCatching { loader(fixed, !pickDep) }.getOrNull() ?: return base
         return (base as? TagoResult.Success)?.let { TagoResult.Success(com.eunho.tagohub.data.PlaceNames.keepConnected(it.data, names)) } ?: base
     }
 
     /** 다른 쪽에 맞춰 목록이 줄어드는 화면인지 (그러면 전체 둘러보기는 끔) */
-    val restrictsPicker: Boolean get() = connectedNames != null
+    val restrictsPicker: Boolean get() = connectedNames != null || connectedIds != null
 
     val supportsTransfer: Boolean get() = transferLoader != null
     val supportsStops: Boolean get() = stopsLoader != null

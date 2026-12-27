@@ -36,7 +36,7 @@ class CoachWeekdayTest {
     }
 
     @Test fun tripsOnDate() {
-        val t = CoachWeekday.trips(CoachWeekday.parse(sample), "NAI_A", "NAI_B", "가", "나", LocalDate.of(2026, 12, 12)).last()
+        val t = CoachWeekday.trips(CoachWeekday.parse(sample), listOf("NAI_A"), listOf("NAI_B"), "가", "나", LocalDate.of(2026, 12, 12)).last()
         assertEquals(CoachWeekday.KIND, t.kind)
         assertEquals(LocalDateTime.of(2026, 12, 12, 7, 5), t.dep)
         assertEquals(LocalDateTime.of(2026, 12, 12, 8, 24), t.arr)
