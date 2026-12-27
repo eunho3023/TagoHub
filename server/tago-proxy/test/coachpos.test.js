@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { placeKey, parsePlaces, measure, pointAt, nearestOn, readLive, placeOf, otherWay, coachBuses, joinLive, kstMin } from "../site/js/coachpos.js";
+import { placeKey, parsePlaces, measure, pointAt, nearestOn, readLive, placeOf, otherWay, coachBuses, joinLive, kstMin, roadVia, trimSpur } from "../site/js/coachpos.js";
 import { ttlFor, webRequest } from "../src/proxy.js";
 
 // 남북으로 곧은 길 (위도 1도 ≈ 110km): 37도 → 36도. 앱 CoachPosTest 와 같은 값
@@ -98,4 +98,24 @@ test("웹 허락 목록: 터미널 번호 세 자리만, 55초 저장", () => {
   assert.equal(webRequest(p, "?depTmnCd=0100&arrTmnCd=700"), null);
   assert.equal(webRequest(p, "?depTmnCd=010"), null);
   assert.equal(ttlFor(p.slice(6)), 55);
+});
+
+test("중간 정류장을 차례로 거치는 길: 길이 없는 곳은 건너뛰고 휴게소는 표시", async () => {
+  const asked = [], km = (a, b) => Math.abs(a[0] - b[0]) * 111000;
+  const drive = async (a, b, rest) => { asked.push([a[0], b[0], ...rest]); return b[0] === 36.7 ? null : { pts: [a, b], m: km(a, b), sec: 60 }; };
+  const v = (lat, rest = false) => ({ lat, lng: 127, rest });
+  const w = await roadVia(A, B, [v(36.8, true), v(36.7), v(36.001)], drive);
+  assert.deepEqual(asked, [[37, 36.8, false, true], [36.8, 36.7, true, false], [36.8, 36, true, false]]);
+  assert.equal(w.sec, 120);
+  assert.equal(await roadVia(A, [36.7, 127], [], drive), null);
+  // 직선보다 터무니없이 도는 정류장은 자리가 틀린 것
+  assert.equal((await roadVia(A, B, [v(36.5)], async (a, b) => ({ pts: [a, b], m: b[0] === 36.5 ? 9e5 : 1e5, sec: 1 }))).sec, 1);
+});
+
+test("정류장 둘레의 짧은 되돌이는 뺌, 멀리 들어갔다 나오는 것은 둠", () => {
+  const p = (y, x = 127) => [y, x], s = p(36.501);   // 0.001도 ≈ 110m
+  assert.deepEqual(trimSpur([p(36.49), p(36.5), s], [s, p(36.5), p(36.5, 127.02)], s), [[p(36.49), p(36.5)], [p(36.5), p(36.5, 127.02)]]);
+  const far = p(36.504);   // 440m 들어간 터미널: 안에서 돌아 나오는 만큼만
+  assert.deepEqual(trimSpur([p(36.49), p(36.5), far], [far, p(36.5), p(36.5, 127.02)], far), [[p(36.49), p(36.5), far], [far, p(36.5), p(36.5, 127.02)]]);
+  assert.deepEqual(trimSpur([p(36.49), s], [s, p(36.51)], s), [[p(36.49), s], [s, p(36.51)]]);
 });

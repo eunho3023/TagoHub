@@ -6,8 +6,24 @@ export const appName = (html) => (/\ba\/(app\.[0-9a-f]{6,}\.js)/.exec(String(htm
 /** 새 판인지: 둘 다 알 때만 */
 export const isNewer = (mine, html) => { const now = appName(html); return !!(mine && now && now !== mine); };
 
+const myName = () => appName([...document.scripts].map((s) => s.getAttribute("src") || "").join(" "));
+
+/** 화면 파일을 못 받았을 때: 그사이 새 판이 나왔으면 저절로 다시 엶 → true (2026-12-27 배포 뒤 고속버스 위치가 "화면을 받지 못했어요").
+ *  다시 열어도 옛 판이면(배포가 퍼지는 중) 1분 안에는 되풀이하지 않음. [still] 이 거짓이면 이미 다른 화면으로 간 것 */
+export async function reopenIfNew(still = () => true, mine = myName()) {
+  if (!mine) return false;
+  try {
+    const at = "tagohub.reopened", res = await fetch("./?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok || !isNewer(mine, await res.text()) || !still()) return false;
+    if (Date.now() - (+sessionStorage.getItem(at) || 0) < 60000) return false;
+    sessionStorage.setItem(at, String(Date.now()));
+  } catch (e) { return false; }
+  location.reload();
+  return true;
+}
+
 export function watchFresh() {
-  const mine = appName([...document.scripts].map((s) => s.getAttribute("src") || "").join(" "));
+  const mine = myName();
   if (!mine) return;
   let last = Date.now(), shown = false;
   const check = async () => {

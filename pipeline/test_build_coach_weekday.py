@@ -53,7 +53,7 @@ def test_minute():
 def test_build_and_write():
     with tempfile.TemporaryDirectory() as d:
         write_gtfs(d)
-        groups, trips = b.build(d, TERMINALS)
+        groups, trips, spots = b.build(d, TERMINALS)
         names = {i: n for i, n in enumerate(["S1", "S2", "S3", "S5"])}   # 고속·시외 운행에 나온 정류장만, stop_id 순
         assert {k: [names[i] for i in v] for k, v in groups.items()} == {
             "NAEK600": ["S1"], "NAI5493301": ["S2"], "NAEK609": ["S2"],   # 이름에 "시외" → 시외 터미널
@@ -62,10 +62,12 @@ def test_build_and_write():
         assert trips == [("전주<시외>-청주<시외>", [(1, 425, 425), (2, 505, 504), (3, 570, 570)]),
                          ("전주<시외>-청주<시외>", [(1, 1450, 1450), (3, 1530, 1530)])]
         out = os.path.join(d, "out.tsv")
-        b.write(out, groups, trips)
+        assert spots == {2: (36.3563, 127.3305, False)}   # 중간에 서는 곳만
+        b.write(out, groups, trips, {**spots, 9: (36.5703, 127.11505, True)})
         text = open(out, encoding="utf-8").read().split("\n")
         assert text[0] == "V\t202503"
         assert "M\tNAI5493301\t1" in text
+        assert "S\t2\t36.35630,127.33050" in text and "S\t9\t36.57030,127.11505\tR" in text
         assert "T\t전주<시외>-청주<시외>\t1@425@425;2@505@504;3@570@570" in text
 
 

@@ -64,6 +64,53 @@ object CoachPos {
         return Line(pts, cum)
     }
 
+    /** 정류장 사이의 찻길이 직선보다 이만큼 길면 그 정류장은 자리가 맞지 않는 것으로 보고 건너뜀 */
+    private const val FAR_X = 2.2
+    private const val FAR_M = 3000.0
+    class Leg(val pts: List<LatLng>, val m: Int, val sec: Int)
+    class Way(val pts: List<LatLng>, val sec: Int)
+    /** 정류장 둘레의 짧은 되돌이(좌표가 길 건너편·옆길에 붙어 들어갔다 나오는 선)를 뺌 (웹 trimSpur 와 같음) */
+    private const val SPUR_M = 900.0
+    private const val SAME_M = 25.0
+    private const val PASS_M = 250.0
+    fun trimSpur(into: List<LatLng>, away: List<LatLng>, stop: LatLng): Pair<List<LatLng>, List<LatLng>> {
+        var cut = 60.0
+        var at: Pair<Int, Int>? = null
+        var i = into.size - 1
+        var a = 0.0
+        while (i >= 0 && a <= SPUR_M) {
+            if (dist(into[i], stop) <= PASS_M) {
+                var j = 0
+                var b = 0.0
+                while (j < away.size && b <= SPUR_M) {
+                    if (a + b > cut && dist(into[i], away[j]) <= SAME_M) { cut = a + b; at = i to j }
+                    if (j + 1 < away.size) b += dist(away[j], away[j + 1])
+                    j++
+                }
+            }
+            if (i > 0) a += dist(into[i], into[i - 1])
+            i--
+        }
+        return at?.let { (x, y) -> into.subList(0, x + 1) to away.subList(y, away.size) } ?: (into to away)
+    }
+    /** 중간 정류장을 차례로 거치는 길, 끝까지 이어지지 않으면 null (웹 coachpos.js roadVia 와 같음) */
+    suspend fun roadVia(a: LatLng, b: LatLng, vias: List<CoachWeekday.Spot>, drive: suspend (LatLng, LatLng, Boolean, Boolean) -> Leg?): Way? {
+        var pts: List<LatLng> = emptyList()
+        var cur = a
+        var rest = false
+        var sec = 0
+        for (v in vias + null) {
+            val to = v?.at ?: b
+            val far = dist(cur, to)
+            if (v != null && (far < 300 || dist(to, b) < 300)) continue
+            val r = drive(cur, to, rest, v?.rest == true)
+            if (r == null || r.pts.size < 2 || r.m > far * FAR_X + FAR_M) { if (v != null) continue; return null }
+            val (x, y) = if (pts.isNotEmpty() && !rest) trimSpur(pts, r.pts, cur) else pts to r.pts
+            pts = x + y; sec += r.sec; cur = to; rest = v?.rest == true
+        }
+        return Way(pts, sec)
+    }
+
     fun pointAt(line: Line, m: Double): LatLng {
         val d = m.coerceIn(0.0, line.len)
         var lo = 0

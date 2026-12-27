@@ -11,7 +11,7 @@ import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
-import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable } from "./coachweekday.js";
+import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, mergeTrips, reachable, weekdayVias } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -471,8 +471,9 @@ export async function coachToday(depId, arrId) {
   const l = await terminals(), of = (id) => l.find((x) => x.ids.includes(id)), dep = of(depId), arr = of(arrId);
   if (!dep || !arr || ![dep.lat, dep.lng, arr.lat, arr.lng].every(Number.isFinite)) return null;
   let trips = [], failed = false;
+  const mid = weekdayDb().then((db) => weekdayVias(db, dep.ids, arr.ids)).catch(() => []);
   try { trips = await coachAll(dep, arr, ymd()); } catch (e) { failed = true; }
-  return { dep, arr, express: express(dep) && express(arr), trips, failed, pairs: codePairs(dep.ids, arr.ids) };
+  return { dep, arr, vias: await mid, express: express(dep) && express(arr), trips, failed, pairs: codePairs(dep.ids, arr.ids) };
 }
 
 const coach = blank();

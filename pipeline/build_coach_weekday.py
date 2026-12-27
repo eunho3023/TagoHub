@@ -18,6 +18,7 @@
   V	202503
   M	터미널ID	정류장번호,…
   T	노선 이름	정류장번호@출발분@도착분;…      (분은 그날 0시부터, 자정 넘으면 1440 이상)
+  S	정류장번호	위도,경도	R                    (중간에 서는 정류장의 자리. R 은 고속도로 휴게소. 버스 위치 지도가 실제로 거치는 곳으로 길을 그리게, 2026-12-27)
 """
 import csv
 import math
@@ -77,7 +78,7 @@ def match(terminals, stops):
 
 
 def build(gtfs_dir, terminals):
-    """→ (터미널 묶음, 운행 [(노선 이름, [(정류장번호, 출발분, 도착분)…])…])"""
+    """→ (터미널 묶음, 운행 [(노선 이름, [(정류장번호, 출발분, 도착분)…])…], 중간 정류장 {번호: (위도, 경도, 휴게소인지)})"""
     routes = {r["route_id"]: r["route_short_name"].strip() for r in rows(os.path.join(gtfs_dir, "routes.txt")) if r["route_id"].startswith(PREFIX)}
     trips = {t["trip_id"]: t["route_id"] for t in rows(os.path.join(gtfs_dir, "trips.txt")) if t["route_id"] in routes}
     times = defaultdict(list)
@@ -108,7 +109,8 @@ def build(gtfs_dir, terminals):
             continue
         seen.add(key)
         out.append((routes[trips[tid]], list(legs)))
-    return groups, out
+    mid = {n for _, legs in out for n, _, _ in legs[1:-1]}
+    return groups, out, {n: (la, lo, "휴게소" in name) for n, name, la, lo in numbered if n in mid}
 
 
 def read_terminals(path=TERMINALS):
@@ -124,11 +126,13 @@ def read_terminals(path=TERMINALS):
     return out
 
 
-def write(path, groups, trips):
+def write(path, groups, trips, spots=None):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(f"V\t{VERSION}\n")
         for tid in sorted(groups):
             f.write(f"M\t{tid}\t{','.join(map(str, groups[tid]))}\n")
+        for n, (la, lo, rest) in sorted((spots or {}).items()):
+            f.write(f"S\t{n}\t{la:.5f},{lo:.5f}{chr(9) + 'R' if rest else ''}\n")
         for name, legs in trips:
             f.write(f"T\t{name}\t{';'.join(f'{s}@{d}@{a}' for s, d, a in legs)}\n")
 
@@ -138,9 +142,9 @@ def main(argv=None):
     gtfs = argv[0] if argv else DEFAULT_GTFS
     if not os.path.exists(os.path.join(gtfs, "stop_times.txt")):
         raise SystemExit(f"{gtfs} 에 GTFS(stop_times.txt 등)가 없습니다. 국가교통DB 자료 압축을 그 폴더에 풀어 주세요.")
-    groups, trips = build(gtfs, read_terminals())
-    write(OUT, groups, trips)
-    print(f"터미널 {len(groups)}곳 연결, 운행 {len(trips)}회 → {OUT} ({os.path.getsize(OUT) // 1024}KB)")
+    groups, trips, spots = build(gtfs, read_terminals())
+    write(OUT, groups, trips, spots)
+    print(f"터미널 {len(groups)}곳 연결, 중간 정류장 {len(spots)}곳, 운행 {len(trips)}회 → {OUT} ({os.path.getsize(OUT) // 1024}KB)")
 
 
 if __name__ == "__main__":

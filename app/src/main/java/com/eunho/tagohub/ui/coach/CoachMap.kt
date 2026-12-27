@@ -134,11 +134,17 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
         val a = CoachTerminalGeo.pointOf(leg.dep)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         val b = CoachTerminalGeo.pointOf(leg.arr)?.let { LatLng(it.first, it.second) } ?: return@LaunchedEffect
         if (leg.express) places = withContext(Dispatchers.IO) { CoachPos.places() }
+        // 버스가 실제로 서는 곳을 차례로 거치는 길 (승용차에 빠른 길로만 그리면 전주→센트럴시티가 호남제일문을 비켜 갔음, 2026-12-27)
+        val vias = withContext(Dispatchers.IO) { CoachWeekday.db()?.let { CoachWeekday.vias(it, listOf(leg.dep.id), listOf(leg.arr.id)) }.orEmpty() }
         for (tryNo in 0..2) {
-            val way = withContext(Dispatchers.Default) { quietly { CarRouter.coach(a, b, false, false) } }?.takeIf { it.points.size > 1 && it.distanceMeters <= CarRouter.dist(a, b) * FAR_X }
+            val way = withContext(Dispatchers.Default) {
+                val drive: suspend (LatLng, LatLng, Boolean, Boolean) -> CoachPos.Leg? = { p, q, x, y -> quietly { CarRouter.coach(p, q, x, y) }?.let { CoachPos.Leg(it.points, it.distanceMeters, it.durationSeconds) } }
+                (if (vias.isEmpty()) null else CoachPos.roadVia(a, b, vias, drive))
+                    ?: drive(a, b, false, false)?.takeIf { it.pts.size > 1 && it.m <= CarRouter.dist(a, b) * FAR_X }?.let { CoachPos.Way(it.pts, it.sec) }
+            }
             road = way != null
-            driveMin = (way?.durationSeconds ?: 0) / 60.0
-            lines = withContext(Dispatchers.Default) { listOf(CoachPos.measure(way?.points ?: listOf(a, b))) }
+            driveMin = (way?.sec ?: 0) / 60.0
+            lines = withContext(Dispatchers.Default) { listOf(CoachPos.measure(way?.pts ?: listOf(a, b))) }
             if (road) break
             AppState.pause(30_000)
             AppState.awaitForeground()
