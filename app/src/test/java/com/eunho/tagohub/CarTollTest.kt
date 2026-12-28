@@ -34,6 +34,39 @@ class CarTollTest {
         assertEquals(CarToll.Fare(900, true), fare(p(7, 8, 1.0), p(30, 31, 10.0, false), p(50, 51, 2.0)))
     }
 
+    // 가 –20km– 나 –20km– 다 (표의 가~다는 30km 짜리 다른 길), 가 –40km– 경계 –30km– 민자끝(기본요금 없음)
+    private val split = CarToll.parse(
+        """{"v":1,"date":"","nobase":"3-4","gates":[["가",0,"1-2",0,"10"],["나",0,"3-4",0,"20"],["다",0,"5-6",0,"30"],["경계",0,"-",0,"40",2],["민자끝",0,"7-8",0,"50",1]],"fare":"0I0K0K0U0R0e00000I0K0000000000000o0o0U0U"}""")!!
+
+    private fun q(a: Long, b: Long, km: Double, ramp: Boolean = false, toll: Boolean = true, name: String = "") = DrivePart(a, b, 1, ramp, 100, name, km * 1000, 0.0, 0.0, emptyList(), toll)
+    private fun cut(vararg parts: DrivePart) = CarToll.fare(split, parts.toList())
+
+    @Test fun splitsAtPassedInterchanges() {
+        assertEquals(CarToll.Fare(2700, false), cut(q(1, 2, .2, true), q(10, 20, 20.0), q(20, 30, 20.0), q(5, 6, .2, true)))
+        assertEquals(CarToll.Fare(2000, false), cut(q(1, 2, .2, true), q(10, 30, 30.0), q(5, 6, .2, true)))
+        assertEquals(CarToll.Fare(5700, false), cut(q(1, 2, .2, true), q(10, 40, 40.0), q(40, 50, 30.0), q(7, 8, .2, true)))
+        assertNull(cut(q(1, 2, .2, true), q(10, 60, 20.0), q(60, 30, 20.0), q(5, 6, .2, true)))
+    }
+
+    @Test fun findsGatesByRampNode() {
+        val inn = q(90, 10, .3, true, false)
+        val out = q(20, 91, .3, true, false)
+        assertEquals(CarToll.Fare(1800, false), cut(inn, q(10, 20, 20.0), out))
+        assertEquals(CarToll.Fare(1800, false), cut(inn, q(10, 11, 3.0, toll = false, name = "가나고속도로"), q(11, 20, 17.0), out))
+        assertEquals(CarToll.Fare(1800, false), cut(inn, q(10, 20, 20.0), q(20, 21, 2.0), q(21, 92, 1.0, toll = false)))
+        assertNull(cut(inn, q(10, 11, 3.0, toll = false, name = "국도"), q(11, 20, 17.0), out))
+    }
+
+    @Test fun unknownRatherThanWrong() {
+        val g = q(1, 2, .2, true)
+        assertNull(cut(g, q(10, 20, 20.0), q(20, 21, 2.0)))
+        assertNull(cut(g, q(10, 20, 20.0), q(3, 4, .2, true), q(20, 25, 60.0), q(25, 92, 1.0, toll = false)))
+        assertEquals(CarToll.Fare(3600, false),
+            cut(g, q(10, 20, 20.0), q(3, 4, .2, true), q(91, 92, 1.0, toll = false), q(3, 4, .2, true), q(20, 30, 20.0), q(5, 6, .2, true)))
+        assertEquals(CarToll.Fare(2000, false), cut(g, q(10, 20, 20.0), q(20, 21, 1.0), q(21, 30, 9.0), q(5, 6, .2, true, false)))
+        assertEquals(CarToll.Fare(2000, false), cut(g, q(10, 20, 22.0), q(20, 21, 2.0), q(21, 30, 6.0, toll = false, name = "가나고속도로"), q(30, 92, .2, true, false)))
+    }
+
     @Test fun words() {
         assertEquals("통행료 약 18,600원", CarToll.text(CarToll.Fare(18600, false)))
         assertEquals("통행료 정보 없음", CarRouter.tollText(null as com.eunho.tagohub.data.DriveRoute?))
