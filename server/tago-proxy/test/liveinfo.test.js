@@ -65,3 +65,25 @@ test("하나도 못 받으면 null, 일부만 받으면 받은 것만", () => {
   assert.equal(shapeLive("calltaxi", { use: "{}", centers: null }, now), null);
   assert.equal(noticesOf([{ lines: ["5호선"] }], "5 호선").length, 1); assert.equal(noticesOf([{ lines: ["5호선"] }], "신분당선").length, 0);
 });
+test("공항 실시간: 못 받은 것과 정보가 없는 공항을 가림", async () => {
+  const { live, status } = await import("../site/js/airlive.js"), old = globalThis.fetch;
+  const send = (body, code = 200) => { globalThis.fetch = async () => new Response(body, { status: code }); };
+  try {
+    globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+    for (const a of ["CJU", "WJU"]) assert.equal((await live(a)).failed, true, a);
+    for (const a of ["ICN", "GMP", "KPO"]) await assert.rejects(status(a, "20261228"), undefined, a);
+    send("서버 오류", 502);
+    assert.equal((await live("GMP")).failed, true);
+    await assert.rejects(status("GMP", "20261228"));
+    send("<html>점검 중</html>");
+    assert.equal((await live("PUS")).failed, true);
+    await assert.rejects(status("PUS", "20261228"));
+    send(JSON.stringify({ response: { header: { resultCode: "00" }, body: { items: [], totalCount: 0 } } }));
+    assert.equal((await live("CJU")).failed, false);
+    assert.deepEqual(await status("ICN", "20261228"), []);
+    // 셋 가운데 하나만 못 받으면 받은 것은 보여 줌
+    globalThis.fetch = async (u) => { if (String(u).includes("process-time")) throw new TypeError("x"); return new Response(JSON.stringify({ response: { body: { items: [{ IATA_APCD: "CJU", CGDR_ALL_LVL: "2" }] } } })); };
+    const some = await live("CJU");
+    assert.deepEqual([some.failed, some.all, some.processSec], [false, 2, null]);
+  } finally { globalThis.fetch = old; }
+});

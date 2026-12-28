@@ -190,8 +190,8 @@ private fun LiveSection(info: AirportLiveInfo?, onRefresh: () -> Unit) {
                 }
                 info.process?.let { p ->
                     val total = AirportLive.minutes(p.totalSec)
-                    if (p.open == false) LiveLine("소요시간", "지금은 운영하지 않음", Color.Unspecified)
-                    else if (total != null) {
+                    // 상태 코드가 1 이 아니면 한 구간만 잰 값이라 보이지 않음 (붐비는 아침에도 2 라서 "운영하지 않음"도 아님)
+                    if (p.open != false && total != null) {
                         LiveLine("평균 소요", total, Color.Unspecified)
                     }
                 }
