@@ -61,7 +61,8 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
     val view by vm.searchView.collectAsStateWithLifecycle()
     val v = view ?: return
     val tab by vm.searchTab.collectAsStateWithLifecycle()
-    val places by vm.searchPlacesFound.collectAsStateWithLifecycle()
+    // by 로 받지 않음: 목록(LazyColumn)이 다시 찾느라 비운 값(null)을 화면보다 먼저 읽어, 「지도 중심」을 누르면 앱이 꺼졌음 (2026-12-28)
+    val places = vm.searchPlacesFound.collectAsStateWithLifecycle().value
     val bus by vm.busResult.collectAsStateWithLifecycle()
     val progress by vm.busProgress.collectAsStateWithLifecycle()
     val names by vm.cityNames.collectAsStateWithLifecycle()
@@ -73,7 +74,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
     LaunchedEffect(v.q, places == null, busDone) {
         if (places != null && busDone && vm.firstSearchTab()) {
             val pick = when {
-                places!!.isNotEmpty() -> 0
+                places.isNotEmpty() -> 0
                 stops.isNotEmpty() -> 2
                 routes.isNotEmpty() -> 1
                 else -> 0
@@ -134,9 +135,9 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
             when (tab) {
                 0 -> when {
                     places == null -> empty("찾는 중…")
-                    places!!.isEmpty() -> empty("맞는 장소가 없어요. 지도를 옮기고 「현 지도에서 다시 찾기」를 눌러 보세요.")
+                    places.isEmpty() -> empty("맞는 장소가 없어요. 지도를 옮기고 「현 지도에서 다시 찾기」를 눌러 보세요.")
                     else -> LazyColumn {
-                        itemsIndexed(places!!, key = { i, p -> "$i:${p.name}" }) { i, p ->
+                        itemsIndexed(places, key = { i, p -> "$i:${p.name}" }) { i, p ->
                             Row(
                                 Modifier.fillMaxWidth().then(if (i < 12) Modifier.riseIn(i) else Modifier).clickable { vm.pickPlace(p) }.padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
