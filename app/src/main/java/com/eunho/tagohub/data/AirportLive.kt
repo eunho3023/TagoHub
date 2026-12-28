@@ -26,7 +26,7 @@ object AirportLive {
         }
     }
 
-    /** 구간별 평균 소요시간(초). [open] 이 false 면 지금 운영하지 않음 */
+    /** 구간별 평균 소요시간(초). [open] 이 false 면 일부 구간만 잰 값이라 보이지 않음 */
     data class ProcessTime(val airport: String, val time: String?, val open: Boolean?, val sectionSec: List<Int?>, val totalSec: Int?)
 
     data class Lot(val airport: String, val name: String, val label: String?, val percent: String?, val used: Int?, val total: Int?, val time: String?)
