@@ -52,6 +52,38 @@ test("개방식 요금소는 지날 때마다, 표에 없는 유료도로는 따
   assert.equal(tollFare(t, [p(50, 51, 2, false)]), null);
 });
 
+// 가 –20km– 나 –20km– 다 (표의 가~다는 30km 짜리 다른 길), 가 –40km– 경계 –30km– 민자끝(기본요금 없음). 앱 CarTollTest.kt 와 같은 자료·같은 답
+const s = parseTolls('{"v":1,"date":"","nobase":"3-4","gates":[["가",0,"1-2",0,"10"],["나",0,"3-4",0,"20"],["다",0,"5-6",0,"30"],["경계",0,"-",0,"40",2],["민자끝",0,"7-8",0,"50",1]],"fare":"0I0K0K0U0R0e00000I0K0000000000000o0o0U0U"}');
+const q = (a, b2, km, { ramp = false, toll = true, name = "" } = {}) => ({ a, b: b2, m: km * 1000, ramp, toll, name });
+const R = { ramp: true };
+
+test("표의 길과 다르면 지나친 나들목에서 나눠 잇고, 기본요금은 한 번만", () => {
+  assert.deepEqual(tollFare(s, [q(1, 2, 0.2, R), q(10, 20, 20), q(20, 30, 20), q(5, 6, 0.2, R)]), { won: 2700, more: false });
+  assert.deepEqual(tollFare(s, [q(1, 2, 0.2, R), q(10, 30, 30), q(5, 6, 0.2, R)]), { won: 2000, more: false });
+  assert.deepEqual(tollFare(s, [q(1, 2, 0.2, R), q(10, 40, 40), q(40, 50, 30), q(7, 8, 0.2, R)]), { won: 5700, more: false });
+  // 나눌 나들목을 안 지나면 모름
+  assert.equal(tollFare(s, [q(1, 2, 0.2, R), q(10, 60, 20), q(60, 30, 20), q(5, 6, 0.2, R)]), null);
+});
+
+test("요금소 링크를 못 알아봐도 연결로가 붙는 곳으로 알고, 분기점까지 무료로 표시된 곳은 더 가 본다", () => {
+  const F = { toll: false, name: "가나고속도로" }, out = { ramp: true, toll: false };
+  assert.deepEqual(tollFare(s, [q(90, 10, 0.3, out), q(10, 20, 20), q(20, 91, 0.3, out)]), { won: 1800, more: false });
+  assert.deepEqual(tollFare(s, [q(90, 10, 0.3, out), q(10, 11, 3, F), q(11, 20, 17), q(20, 91, 0.3, out)]), { won: 1800, more: false });
+  // 고속도로가 시내 도로로 바로 이어지는 끝 (울산)
+  assert.deepEqual(tollFare(s, [q(90, 10, 0.3, out), q(10, 20, 20), q(20, 21, 2), q(21, 92, 1, { toll: false })]), { won: 1800, more: false });
+  assert.equal(tollFare(s, [q(90, 10, 0.3, out), q(10, 11, 3, { toll: false, name: "국도" }), q(11, 20, 17), q(20, 91, 0.3, out)]), null);
+});
+
+test("틀린 요금보다 모름: 휴게소에서 끝남·바깥 유료 구간이 김, 나갔다 다시 들어오면 두 번 냄", () => {
+  const G = [1, 2, 0.2, R], out = { ramp: true, toll: false }, F = { toll: false, name: "가나고속도로" };
+  assert.equal(tollFare(s, [q(...G), q(10, 20, 20), q(20, 21, 2)]), null);
+  assert.equal(tollFare(s, [q(...G), q(10, 20, 20), q(3, 4, 0.2, R), q(20, 25, 60), q(25, 92, 1, { toll: false })]), null);
+  assert.deepEqual(tollFare(s, [q(...G), q(10, 20, 20), q(3, 4, 0.2, R), q(91, 92, 1, { toll: false }), q(3, 4, 0.2, R), q(20, 30, 20), q(5, 6, 0.2, R)]), { won: 3600, more: false });
+  // 끝 요금소를 바깥에서 찾았으면 지나친 나들목(나)을 끝으로 보지 않음
+  assert.deepEqual(tollFare(s, [q(...G), q(10, 20, 20), q(20, 21, 1), q(21, 30, 9), q(5, 6, 0.2, out)]), { won: 2000, more: false });
+  assert.deepEqual(tollFare(s, [q(...G), q(10, 20, 22), q(20, 21, 2), q(21, 30, 6, F), q(30, 92, 0.2, out)]), { won: 2000, more: false });
+});
+
 test("경유지가 있으면 구간을 더하고, 모르는 구간이 있으면 알려 주지 않는다", () => {
   const a = { toll: true, fare: { won: 900, more: false } }, none = { toll: false }, c = { toll: true, fare: { won: 100, more: true } };
   assert.deepEqual(sumTolls([a, none, c]), { won: 1000, more: true });
