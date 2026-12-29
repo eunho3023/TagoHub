@@ -106,13 +106,7 @@ export async function refineWaits(routes, deps, lookup = null, nowSec = null) {
     byStop.get(id).routes.push(r);
   }
   let changed = false;
-  const asked = new Map();
-  const planned = deps.timesAt && nowSec != null ? Promise.all(routes.filter((r) => r.pub).flatMap((r) => r.steps).filter((s) => s.type === "BUS" && s.routeId && s.stopIds?.[0]).map(async (s) => {
-    const k = s.stopIds[0] + "|" + s.routeId;
-    if (!asked.has(k)) asked.set(k, Promise.resolve(deps.timesAt(s)).catch(() => null));
-    const ts = await asked.get(k);
-    if (ts?.length) s.times = ts;
-  })) : null;
+  const planned = deps.timesAt && nowSec != null ? officialWaits(routes, deps.timesAt) : null;
   await Promise.all([...byStop].map(async ([id, g]) => {
     try {
       const stop = await deps.stopAt(id, g.at[0], g.at[1]);
@@ -127,6 +121,17 @@ export async function refineWaits(routes, deps, lookup = null, nowSec = null) {
     for (const r of routes) if (r.pub && retime(r, nowSec, lookup)) changed = true;
   }
   return changed;
+}
+
+/** 버스 단계마다 그 정류장 공식 시간표 시각(s.times)을 붙임 (같은 정류장·노선은 한 번만 물음). 이어서 retime 이 그 시각으로 맞춤 */
+export async function officialWaits(routes, timesAt) {
+  const asked = new Map();
+  await Promise.all(routes.filter((r) => r.pub).flatMap((r) => r.steps).filter((s) => s.type === "BUS" && s.routeId && s.stopIds?.[0]).map(async (s) => {
+    const k = s.stopIds[0] + "|" + s.routeId;
+    if (!asked.has(k)) asked.set(k, Promise.resolve(timesAt(s)).catch(() => null));
+    const ts = await asked.get(k);
+    if (ts?.length) s.times = ts;
+  }));
 }
 
 /** 갈아타려고 이만큼(초) 넘게 기다리면 경로에 따로 알림 */
