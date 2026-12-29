@@ -193,14 +193,12 @@ fun SubwayTab(
     val lines = remember(stations, region) { SubwayMap.lines(stations, region) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 12.dp)) {
-        if (query.isNotBlank()) {
-            // 검색 중에는 결과 목록이 화면을 차지함
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                SearchPanel(vm, SearchScope.Subway, query, { query = it }, search)
-            }
-            return@Column
+        // 검색 중에는 결과 목록이 화면을 차지함. 검색창은 늘 같은 자리에 하나만 둠: 검색어가 있을 때와 없을 때 따로 두니 첫 글자를 치거나 다 지우면 키보드가 닫혔음 (2026-12-28)
+        val scroll = rememberScrollState()
+        Column(if (query.isNotBlank()) Modifier.weight(1f).verticalScroll(scroll) else Modifier) {
+            SearchPanel(vm, SearchScope.Subway, query, { query = it }, search)
         }
-        SearchPanel(vm, SearchScope.Subway, query, { query = it }, search)
+        if (query.isNotBlank()) return@Column
         Spacer(Modifier.height(10.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SubwayRegion.entries.forEach { r ->
