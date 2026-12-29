@@ -5,4 +5,4 @@ export { withLive, liveNote } from "./carlive.js";
 export { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwalk.js";
 export { findTransit, kstDaySec, retime } from "./transitroute.js";
 export { dropSameTrains, cloneStep, rideKey } from "./railroute.js";
-export { refineWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";
+export { refineWaits, officialWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";

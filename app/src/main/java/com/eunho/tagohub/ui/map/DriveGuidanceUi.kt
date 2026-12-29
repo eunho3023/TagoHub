@@ -694,7 +694,7 @@ internal fun DriveRoutePanel(
                                 Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                                     Text(o.label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = sub)
                                     Text(sec?.let { GuidanceText.duration(it) } ?: "계산 중…", fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Black, letterSpacing = (-0.6).sp, color = ink)
-                                    if (sec != null) Text("${java.time.LocalTime.now().plusSeconds(sec.toLong()).format(arrivalFmt)} 도착", fontSize = 13.sp, color = sub)
+                                    if (sec != null) Text(plan.trip?.span(sec)?.let { com.eunho.tagohub.data.TripWhen.spanText(it.leave, it.arrive, true) } ?: "${java.time.LocalTime.now().plusSeconds(sec.toLong()).format(arrivalFmt)} 도착", fontSize = 13.sp, color = sub)
                                     if (meters != null) {
                                         val fare = buildList {
                                             add(NavText.short(meters.toDouble()))
@@ -707,6 +707,7 @@ internal fun DriveRoutePanel(
                             }
                         }
                     }
+                    RideSpan(plan, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), clock = false)
                     plan.drive?.toll?.let { Text(com.eunho.tagohub.data.CarToll.note(it), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     com.eunho.tagohub.data.CarRouter.highwayNote(plan.drive)?.let {
                         Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)

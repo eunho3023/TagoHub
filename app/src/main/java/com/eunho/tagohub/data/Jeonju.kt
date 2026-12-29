@@ -211,7 +211,10 @@ data class TripPlan(
     val walkPaths: List<List<LatLng>>? = null,
     /** fixedMinutes 에 들어 있는 첫 버스 기다림 어림(초, 공공 자료 길찾기의 배차 절반). 실시간으로 고치면 null */
     val estWaitSec: Int? = null,
+    /** 고른 시각으로 찾은 경로([TripWhen])면 떠날 때(밀리초). 지금 출발이면 null */
+    val leaveAt: Long? = null,
 ) {
+    val arriveAt: Long? get() = leaveAt?.let { it + minutes * 60_000L }
     val stops: Int get() = legs.sumOf { it.stops }
     val rideMeters: Double get() = legs.sumOf { it.meters }
     val walkMinutes: Int get() = ceil((walkStartM + walkEndM + transferWalkM) / TripPlanner.WALK_M_PER_MIN).toInt()

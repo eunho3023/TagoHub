@@ -57,6 +57,8 @@ data class RidePlan(
     val path: List<LatLng> = emptyList(),
     /** 도보·자전거: 인도·자전거도로·육교 한 줄 (WalkRouter.kindText) */
     val kinds: String = "",
+    /** 고른 출발·도착 시각 (지금 출발이면 null) */
+    val trip: com.eunho.tagohub.data.TripWhen? = null,
 )
 
 /** 소통 상태 색: 1 정체(빨강) 2 지체(주황) 3 서행(노랑) 4 원활(초록), 사고(6)는 진한 빨강, 모르면 기본 파랑 */
@@ -201,6 +203,26 @@ class TripController(
     }
     val note = MutableStateFlow<String?>(null)
 
+    /** 고른 출발·도착 시각 (null 이면 지금 출발) */
+    val tripWhen = MutableStateFlow<com.eunho.tagohub.data.TripWhen?>(null)
+
+    fun setTripWhen(w: com.eunho.tagohub.data.TripWhen?) {
+        if (tripWhen.value == w) return
+        tripWhen.value = w
+        // 자동차는 떠날 때가 가까울 때만 지금 도로 속도를 쓰므로 다시 받음
+        driveAlts.value = emptyMap(); driveAltsKey = ""; modeKey = ""
+        if (dest.value != null) selectMode(mode.value)
+    }
+
+    /** 지금 쓸 시각. 고른 시각이 지났으면 지금 출발로 되돌림 */
+    private fun activeWhen(): com.eunho.tagohub.data.TripWhen? {
+        if (tripWhen.value?.past() == true) tripWhen.value = null
+        return tripWhen.value
+    }
+    /** 자동차 경로를 구별하는 글. 고른 시각도 넣어, 시각을 바꾸면 예전 시각으로 받던 결과를 쓰지 않음 */
+    private fun driveKey(o: LatLng, d: PlanPoint, vias: List<LatLng>, w: com.eunho.tagohub.data.TripWhen?) =
+        "${o.lat},${o.lng}>${d.lat},${d.lng}|" + vias.joinToString { "${it.lat},${it.lng}" } + "|$w ${com.eunho.tagohub.data.TripWhen.nearNow(w)}"
+
     /** 같은 출발·도착·경유에서 옵션별로 미리 받아 둔 자동차 경로 (경로 카드에 쓰고, 카드를 누르면 다시 받지 않고 바로 씀) */
     val driveAlts = MutableStateFlow<Map<com.eunho.tagohub.data.DriveOption, com.eunho.tagohub.data.DriveRoute>>(emptyMap())
     private var driveAltsKey = ""
@@ -209,7 +231,7 @@ class TripController(
     val modeMinutes = MutableStateFlow<Map<PlanMode, Int>>(emptyMap())
     private var modeKey = ""
 
-    private fun timesKey(o: LatLng, d: PlanPoint) = "${o.lat},${o.lng}>" + allVias().joinToString("") { "${it.lat},${it.lng}>" } + "${d.lat},${d.lng}"
+    private fun timesKey(o: LatLng, d: PlanPoint) = "${o.lat},${o.lng}>" + allVias().joinToString("") { "${it.lat},${it.lng}>" } + "${d.lat},${d.lng}|${tripWhen.value}"
 
     private fun resetTimesIfRouteChanged(o: LatLng, d: PlanPoint) {
         val key = timesKey(o, d)
@@ -223,7 +245,7 @@ class TripController(
      * 지도·결과 화면은 바꾸지 않음. 자동차는 받은 경로를 [driveAlts] 에 넣어 자동차 탭을 누르면 다시 받지 않게
      */
     private fun prefetchTimes(o: LatLng, d: PlanPoint) {
-        val key = timesKey(o, d)
+        val key = timesKey(o, d); val trip = tripWhen.value
         val vias = allVias().map { LatLng(it.lat, it.lng) }
         val dl = LatLng(d.lat, d.lng)
         timesJob?.cancel()
@@ -234,8 +256,8 @@ class TripController(
                         PlanMode.Car -> run {
                             noteRestAreas(o, d)
                             val opt = com.eunho.tagohub.data.DriveOption.Recommend
-                            val r = runCatching { com.eunho.tagohub.data.Drive.route(o, dl, opt, vias).second }.getOrNull()
-                            val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + vias.joinToString { "${it.lat},${it.lng}" }
+                            val r = runCatching { com.eunho.tagohub.data.Drive.route(o, dl, opt, vias, live = { com.eunho.tagohub.data.TripWhen.nearNow(trip, it) }).second }.getOrNull()
+                            val altsKey = driveKey(o, d, vias, trip)
                             if (r != null && modeKey == key) {
                                 if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }
                                 driveAlts.value = driveAlts.value + (opt to r)
@@ -323,6 +345,7 @@ class TripController(
         ridePlan.value = Load.Idle
         driveAlts.value = emptyMap(); driveAltsKey = ""
         modeMinutes.value = emptyMap(); modeKey = ""
+        tripWhen.value = null
         note.value = null
         canvas()?.setTrip(emptyList(), emptyList())
     }
@@ -360,6 +383,7 @@ class TripController(
         val d = dest.value ?: return
         rideJob?.cancel()
         note.value = "자동차 길찾기"
+        val trip = activeWhen()
         rideJob = scope.launch {
             ridePlan.value = Load.Loading
             val o = startPoint()
@@ -370,11 +394,12 @@ class TripController(
             val viaLatLngs = allVias().map { LatLng(it.lat, it.lng) }
             noteRestAreas(o, d)
             resetTimesIfRouteChanged(o, d)
-            val altsKey = "${o.lat},${o.lng}>${d.lat},${d.lng}|" + viaLatLngs.joinToString { "${it.lat},${it.lng}" }
+            val altsKey = driveKey(o, d, viaLatLngs, trip)
+            val live: (Int) -> Boolean = { com.eunho.tagohub.data.TripWhen.nearNow(trip, it) }
             if (altsKey != driveAltsKey) { driveAltsKey = altsKey; driveAlts.value = emptyMap() }
             val option = driveOption.value
             val cached = driveAlts.value[option]
-            val route = if (cached != null) cached else tracked { com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), option, viaLatLngs) }.second
+            val route = if (cached != null) cached else tracked { com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), option, viaLatLngs, live = live) }.second
             if (route == null) {
                 ridePlan.value = Load.Fail(
                     "자동차 경로를 찾지 못했어요. 인터넷 연결을 확인하거나 출발·도착을 도로 가까이로 바꿔 주세요.",
@@ -388,13 +413,13 @@ class TripController(
             scope.launch {
                 for (opt in com.eunho.tagohub.data.DriveOption.entries.filter { it !in driveAlts.value }) {
                     if (driveAltsKey != altsKey) break
-                    val r = com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), opt, viaLatLngs).second
+                    val r = com.eunho.tagohub.data.Drive.route(o, LatLng(d.lat, d.lng), opt, viaLatLngs, live = live).second
                     if (r != null && driveAltsKey == altsKey) driveAlts.value = driveAlts.value + (opt to r)
                 }
             }
             showDriveRoute(o, LatLng(d.lat, d.lng), route, fit = true, vias = viaLatLngs)
             ridePlan.value = Load.Ok(
-                RidePlan(PlanMode.Car, route.distanceMeters, route.durationSeconds, route.guides, route.roads, route, d.lat, d.lng, d.name, driveOption.value, viaLatLngs),
+                RidePlan(PlanMode.Car, route.distanceMeters, route.durationSeconds, route.guides, route.roads, route, d.lat, d.lng, d.name, driveOption.value, viaLatLngs, trip = trip),
             )
         }
     }
@@ -404,6 +429,7 @@ class TripController(
         val d = dest.value ?: return
         rideJob?.cancel()
         note.value = if (bicycle) "자전거 경로" else "도보 경로"
+        val trip = activeWhen()
         rideJob = scope.launch {
             ridePlan.value = Load.Loading
             val o = startPoint()
@@ -424,7 +450,7 @@ class TripController(
             canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) 0xFF2E7D32.toInt() else WALK, !bicycle)) + r.gaps.map { TripSegment(it, GAP_GRAY, true) },
                 listOf(TripMark(o.lat, o.lng, "출", MARK_START)) + viaLatLngs.map { TripMark(it.lat, it.lng, "경", MARK_TRANSFER) } + TripMark(d.lat, d.lng, "도", MARK_END))
             canvas()?.fitTo(path)
-            ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path, kinds = r.kinds))
+            ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path, kinds = r.kinds, trip = trip))
         }
     }
 
@@ -572,38 +598,20 @@ class TripController(
             note.value = if (origin.value == null && me() == null) "현재 위치를 몰라 지도 중심에서 출발해요. · 공공 자료" else "공공 자료(국가교통DB) 대중교통 길찾기 · 기다림은 실시간·배차시간표, 없으면 배차 어림"
 
             val vias = allVias()
+            activeWhen()?.let { planWhen(o, d, vias, it); return@launch }
             if (vias.isNotEmpty()) {
                 // 구간마다 받아 빠른 3개씩 이어 붙임 (조합은 빠른 9개까지만 남김), 경유마다 3분 여유 (joinVia)
                 val pts = listOf(o) + vias + d
-                // 뒤 구간은 앞 구간이 끝날 무렵의 시각으로 찾음 (기차·지하철은 시각이 정해져 있음)
-                val start = System.currentTimeMillis(); var at = start
-                val subs = HashMap<String, List<Pair<Int, List<String>>>>()
-                val legs = pts.zipWithNext().map { (a, b) ->
-                    tracked {
-                        val (st, found) = com.eunho.tagohub.data.TransitSearch.find(a.lat, a.lng, b.lat, b.lng, at)
-                        com.eunho.tagohub.data.TransitRouter.lastTrains?.let { subs.putAll(it.deps) }
-                        // 걷는 시간을 실제 길로 먼저 고쳐야 어느 차를 탈 수 있는지 맞음
-                        st to realWalks(found.sortedBy { it.minutes }.take(3))
-                    }.also { r -> at += ((r.second.minOfOrNull { it.minutes } ?: 0) + 3) * 60_000L }
-                }
-                var joined: List<TripPlan> = legs.first().second.sortedBy { it.minutes }.take(3)
-                for ((_, next) in legs.drop(1)) {
-                    joined = joined.flatMap { x -> next.sortedBy { it.minutes }.take(3).map { y -> joinVia(x, y) } }.sortedBy { it.minutes }.take(9)
-                }
-                // 이어 붙인 차례대로 탈 열차를 다시 맞추고, 탈 차가 없어진 것은 뺌
-                val trains = com.eunho.tagohub.data.TransitRouter.Timetable(subs)
-                joined = com.eunho.tagohub.data.RailRouter.dropSame(joined.mapNotNull { p ->
-                    com.eunho.tagohub.data.TransitLive.retime(p, com.eunho.tagohub.data.TransitRouter.kstDaySec(start), { null }, trains)
-                }.sortedBy { it.minutes }, com.eunho.tagohub.data.RailRouter::rideKey)
-                if (joined.isNotEmpty() && legs.all { it.second.isNotEmpty() }) {
-                    plans.value = Load.Ok(joined.sortedBy { it.minutes })
+                val (statuses, joined, _) = chain(pts, System.currentTimeMillis())
+                if (joined.isNotEmpty()) {
+                    plans.value = Load.Ok(joined)
                     resetTimesIfRouteChanged(LatLng(o.lat, o.lng), d)
                     modeMinutes.value = modeMinutes.value + (PlanMode.Transit to joined.minOf { it.minutes })
                     prefetchTimes(LatLng(o.lat, o.lng), d)
                     canvas()?.fitTo(pts.map { LatLng(it.lat, it.lng) })
                     return@launch
                 }
-                plans.value = Load.Fail("경유 경로를 찾지 못했어요. ${routeFailure(*legs.map { it.first }.toTypedArray())}")
+                plans.value = Load.Fail("경유 경로를 찾지 못했어요. ${routeFailure(*statuses.toTypedArray())}")
                 prefetchTimes(LatLng(o.lat, o.lng), d)
                 return@launch
             }
@@ -630,6 +638,101 @@ class TripController(
                 modeMinutes.value = modeMinutes.value + (PlanMode.Transit to refined.minOf { it.minutes })
             }
         }
+    }
+
+    /** 경유지를 거치는 경로: 구간마다 받아 이어 붙임. (구간 결과 코드들, 빠른 순 경로, 탄 지하철 시간표) */
+    private suspend fun chain(pts: List<PlanPoint>, start: Long): Triple<List<String>, List<TripPlan>, com.eunho.tagohub.data.TransitRouter.Timetable> {
+        // 뒤 구간은 앞 구간이 끝날 무렵의 시각으로 찾음 (기차·지하철은 시각이 정해져 있음)
+        var at = start
+        val subs = HashMap<String, List<Pair<Int, List<String>>>>()
+        val legs = pts.zipWithNext().map { (a, b) ->
+            tracked {
+                val (st, found) = com.eunho.tagohub.data.TransitSearch.find(a.lat, a.lng, b.lat, b.lng, at)
+                com.eunho.tagohub.data.TransitRouter.lastTrains?.let { subs.putAll(it.deps) }
+                // 걷는 시간을 실제 길로 먼저 고쳐야 어느 차를 탈 수 있는지 맞음
+                st to realWalks(found.sortedBy { it.minutes }.take(3))
+            }.also { r -> at += ((r.second.minOfOrNull { it.minutes } ?: 0) + 3) * 60_000L }
+        }
+        val trains = com.eunho.tagohub.data.TransitRouter.Timetable(subs)
+        val statuses = legs.map { it.first }
+        if (legs.any { it.second.isEmpty() }) return Triple(statuses, emptyList(), trains)
+        var joined: List<TripPlan> = legs.first().second
+        for ((_, next) in legs.drop(1)) joined = joined.flatMap { x -> next.map { y -> joinVia(x, y) } }.sortedBy { it.minutes }.take(9)
+        // 이어 붙인 차례대로 탈 열차를 다시 맞추고, 탈 차가 없어진 것은 뺌
+        joined = com.eunho.tagohub.data.RailRouter.dropSame(joined.mapNotNull { p ->
+            com.eunho.tagohub.data.TransitLive.retime(p, com.eunho.tagohub.data.TransitRouter.kstDaySec(start), { null }, trains)
+        }.sortedBy { it.minutes }, com.eunho.tagohub.data.RailRouter::rideKey)
+        return Triple(statuses, joined, trains)
+    }
+
+    /**
+     * 고른 출발·도착 시각으로 대중교통 (웹 places.js loadWhen·transitWhen 과 같음): 그날 시간표로만 맞추고 실시간 도착은 쓰지 않음.
+     * 도착 시각이면 걸리는 시간을 어림해 한 번, 실제로 걸리는 시간을 안 뒤 한 번 더 찾아 가장 늦은 출발을 고름
+     */
+    private suspend fun planWhen(o: PlanPoint, d: PlanPoint, vias: List<PlanPoint>, w: com.eunho.tagohub.data.TripWhen) {
+        val W = com.eunho.tagohub.data.TripWhen
+        val arrive = w.kind == com.eunho.tagohub.data.TripWhen.Kind.Arrive
+        val pts = listOf(o) + vias + d
+        val ol = LatLng(o.lat, o.lng)
+        note.value = "공공 자료(국가교통DB) 대중교통 길찾기 · ${W.text(w)} · 고른 날의 시간표, 없으면 배차 간격" +
+            (if (com.eunho.tagohub.data.DayKind.of(W.date(w.at)) != com.eunho.tagohub.data.DayKind.Weekday) " · 지하철은 평일 시간표라 주말·공휴일엔 다를 수 있어요" else "")
+        suspend fun take(at: Long): Pair<String, List<com.eunho.tagohub.data.TripWhen.Found>> {
+            val day = W.dayStart(at)
+            if (vias.isNotEmpty()) chain(pts, at).let { (st, l, tt) -> return (st.firstOrNull { it != "OK" } ?: "OK") to l.map { com.eunho.tagohub.data.TripWhen.Found(it, day, tt) } }
+            val (st, l) = tracked { com.eunho.tagohub.data.TransitSearch.find(o.lat, o.lng, d.lat, d.lng, at) }
+            val tt = com.eunho.tagohub.data.TransitRouter.lastTrains
+            return st to l.sortedBy { it.minutes }.take(8).map { com.eunho.tagohub.data.TripWhen.Found(it, day, tt) }
+        }
+        suspend fun fit(l: List<com.eunho.tagohub.data.TripWhen.Found>, times: Map<Triple<Long, String?, String?>, List<Int>?> = emptyMap()) =
+            withContext(Dispatchers.Default) { w.fit(l, { f, leg -> times[Triple(f.day, leg.liveStopId, leg.liveRouteId)] }) }.take(8)
+        fun show(l: List<TripPlan>): Load.Ok<List<TripPlan>> {
+            modeMinutes.value = modeMinutes.value + (PlanMode.Transit to l.minOf { it.minutes })
+            return Load.Ok(l).also { plans.value = it }
+        }
+        resetTimesIfRouteChanged(ol, d)
+        var shown: Load.Ok<List<TripPlan>>? = null
+        val all: List<com.eunho.tagohub.data.TripWhen.Found>
+        val status: String
+        if (!arrive) take(w.at).let { (st, l) -> status = st; all = l }
+        else {
+            fun soon(sec: Int) = maxOf(System.currentTimeMillis(), w.at - sec * 1000L)
+            val guess = W.guessSec(pts.zipWithNext().sumOf { (a, b) -> com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng) } / 1000)
+            val (st, first) = take(soon(guess))
+            if (first.isEmpty() && st != "NO_RESULTS") { status = st; all = first } else {
+                // 먼 길은 오래 걸리니 첫 결과부터 보여 줌
+                fit(first).takeIf { it.isNotEmpty() }?.let { shown = show(it) }
+                val (st2, second) = take(soon((first.minOfOrNull { it.plan.minutes * 60 } ?: (guess * 6 / 10)) + 300))
+                status = st2
+                // 둘 다 막차 뒤라 없을 수 있음: 더 일찍 떠나 봄 (새벽 2시까지면 전날 밤 막차로)
+                var more = first + second
+                for (h in listOf(2, 3, 5)) {
+                    if (soon(guess) <= System.currentTimeMillis() || fit(more).isNotEmpty()) break
+                    if (h * 3600 <= guess) continue
+                    more = more + take(soon(h * 3600)).second
+                    if (soon(h * 3600) <= System.currentTimeMillis()) break
+                }
+                all = more
+            }
+        }
+        // 걷는 길과 그날 버스 시간표까지 받아 다시 맞춤
+        val walked = realWalks(all.map { it.plan }).mapIndexed { i, p -> com.eunho.tagohub.data.TripWhen.Found(p, all[i].day, all[i].trains) }
+        // 버스 시간표는 떠나는 날 것으로 (밤 12시 넘어 도착하면 떠나는 날은 전날)
+        val db = StopDb.peek()
+        val times = if (db == null) emptyMap() else coroutineScope {
+            walked.flatMap { f -> f.plan.legs.map { f.day to it } }.filter { (_, l) -> !l.station && l.liveStopId != null && l.liveRouteId != null }.distinctBy { (d, l) -> Triple(d, l.liveStopId, l.liveRouteId) }
+                .map { (at, leg) -> async { Triple(at, leg.liveStopId, leg.liveRouteId) to runCatching { officialTimes(db, leg, com.eunho.tagohub.data.DayKind.of(W.date(at))) }.getOrNull() } }.awaitAll().toMap()
+        }
+        val out = fit(walked, times)
+        // 첫 결과에서 벌써 하나를 열어 보고 있으면 목록은 그대로 둠
+        if (shown == null || (plans.value === shown && selected.value == null)) {
+            if (out.isNotEmpty()) show(out)
+            else plans.value = Load.Fail(
+                if (all.isEmpty()) (if (vias.isEmpty()) "" else "경유 경로를 찾지 못했어요. ") + routeFailure(status)
+                else if (arrive) "그 시각까지 닿는 대중교통 경로를 찾지 못했어요. 도착 시각을 늦춰 보세요."
+                else "그 시각에는 탈 수 있는 대중교통이 없어요. 시각을 바꿔 보세요.")
+        }
+        prefetchTimes(ol, d)
+        if (selected.value == null) canvas()?.fitTo(pts.map { LatLng(it.lat, it.lng) })
     }
 
     /** 경로들의 걷는 구간(두 점만 이은 선)을 실제 길로. 같은 구간은 한 번만 찾고, 못 찾으면 어림 그대로 (웹 walkSteps 와 같음) */
@@ -685,7 +788,7 @@ class TripController(
     }
 
     /** 버스 구간의 타는 정류장 오늘 시각(하루 중 분): 지자체 공식 배차시간표가 있는 노선만, 없으면 null */
-    private suspend fun officialTimes(db: StopDb, leg: TripLeg): List<Int>? {
+    private suspend fun officialTimes(db: StopDb, leg: TripLeg, day: com.eunho.tagohub.data.DayKind = com.eunho.tagohub.data.DayKind.today()): List<Int>? {
         val route = leg.liveRouteId ?: return null
         if (com.eunho.tagohub.data.CityTimetable.areaOf(route) == null) return null
         val deps = com.eunho.tagohub.data.CityTimetable.fetch(route, leg.routeNo) ?: return null
@@ -696,7 +799,7 @@ class TripController(
         if (seqs.isEmpty() || seqs.all { it == stops.last().ord }) return null
         val end = com.eunho.tagohub.ui.bus.routeInfoFor(repo, route, stop.cityCode)?.endName
         val mins = com.eunho.tagohub.data.RouteTravel.timetableFn(stops, com.eunho.tagohub.data.SharedSegTimes.fetch(route), route)
-        return com.eunho.tagohub.data.CityTimetable.stopTimes(deps, com.eunho.tagohub.data.DayKind.today(), stops, seqs, end, mins)
+        return com.eunho.tagohub.data.CityTimetable.stopTimes(deps, day, stops, seqs, end, mins)
     }
 
     private fun routeFailure(vararg statuses: String): String {
@@ -727,6 +830,8 @@ class TripController(
         }
         drawJob?.cancel()
         drawJob = scope.launch { draw(p) }
+        // 고른 시각의 경로는 지금 오는 버스와 상관없음
+        if (p.leaveAt != null) { live.value = TripLive(emptyList(), emptyList()); return }
         // 첫 버스·환승 버스 실시간 도착 (패널이 열려 있는 동안 20초마다)
         liveJob = scope.launch {
             while (true) {

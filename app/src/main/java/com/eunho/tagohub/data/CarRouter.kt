@@ -667,9 +667,9 @@ object CarRouter {
 
 /** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter)만 */
 object Drive {
-    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null): Pair<String, DriveRoute?> {
+    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null, live: (Int) -> Boolean = { true }): Pair<String, DriveRoute?> {
         try {
-            CarRouter.find(a, b, option, vias, bearing)?.let { return "OK" to CarLive.refresh(it, if (bearing == null) CarLive.TIMEOUT_MS else CarLive.TIMEOUT_DRIVING_MS) }
+            CarRouter.find(a, b, option, vias, bearing)?.let { if (!live(it.durationSeconds)) return "OK" to it; return "OK" to CarLive.refresh(it, if (bearing == null) CarLive.TIMEOUT_MS else CarLive.TIMEOUT_DRIVING_MS) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

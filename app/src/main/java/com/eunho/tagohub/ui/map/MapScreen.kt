@@ -2846,8 +2846,9 @@ fun PlannerPage(vm: MapViewModel, onShowMap: () -> Unit, modifier: Modifier = Mo
                     showBox = saving != null,
                     onPickOnMap = if (saving == null && editing != PlanField.Via) ({ vm.keepPlannerForMap(); onShowMap() }) else null,
                 )
-                selected != null -> PlanDetail(t, selected!!)
-                else -> PlanList(t, onShowMap)
+                // 지도 위 판과 달리 바탕(Surface)이 없어 어두운 화면에서 글씨가 검게 나왔음
+                selected != null -> androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface) { PlanDetail(t, selected!!) }
+                else -> androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface) { PlanList(t, onShowMap) }
             }
         }
     }
@@ -3104,6 +3105,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 )
                                 Text(distance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            RideSpan(result, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                             if (result.kinds.isNotEmpty()) Text(
                                 result.kinds, Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
@@ -3243,6 +3245,10 @@ private fun CarViaBar(t: TripController) {
                 TextButton(onClick = { t.removeCarVia(i) }) { Text("빼기") }
             }
         }
+        var whenOpen by remember { mutableStateOf(false) }
+        val trip by t.tripWhen.collectAsStateWithLifecycle()
+        if (whenOpen) TripWhenSheet(trip, onPick = { whenOpen = false; t.setTripWhen(it) }, onDismiss = { whenOpen = false })
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         // 글자 줄 하나 높이로 (예전 TextButton 은 위아래 빈칸이 커서 수단 줄과 경로 사이가 휑했음, 2026-12-08)
         if (vias.size < com.eunho.tagohub.data.DriveRoute.MAX_WAYPOINTS) {
             Text(
@@ -3255,6 +3261,9 @@ private fun CarViaBar(t: TripController) {
                     .clickable { t.edit(PlanField.Via) }
                     .padding(horizontal = 4.dp, vertical = 6.dp),
             )
+        }
+        Spacer(Modifier.weight(1f))
+        com.eunho.tagohub.ui.common.PillChip(com.eunho.tagohub.data.TripWhen.text(trip), trip != null, { whenOpen = true }, dropdown = true)
         }
     }
 }
@@ -3342,6 +3351,7 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, index: Int = 0, 
                     Modifier.padding(bottom = 5.dp), color = variant, maxSizeSp = 12f, minSizeSp = 9f,
                 )
             }
+            PlanSpan(p)
             BasisRow(p, "도보 ${p.walkMinutes}분", Modifier.padding(top = 2.dp))
             Spacer(Modifier.height(8.dp))
             val walkStart = (p.walkStartM / com.eunho.tagohub.data.TripPlanner.WALK_M_PER_MIN).coerceAtLeast(1.0)
@@ -3437,10 +3447,11 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             Column(horizontalAlignment = Alignment.End) {
                 val now = java.time.LocalTime.now()
                 val about = if (com.eunho.tagohub.data.TransitPick.rangeOf(p) != null) "쯤" else ""
-                Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}$about", style = MaterialTheme.typography.bodySmall, color = variant)
+                if (p.leaveAt == null) Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}$about", style = MaterialTheme.typography.bodySmall, color = variant)
                 Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
             }
         }
+        PlanSpan(p, Modifier.padding(top = 2.dp))
         BasisRow(p, "도보 ${p.walkMinutes}분", Modifier.padding(top = 4.dp))
         Spacer(Modifier.height(10.dp))
         // 걷기(회색) · 탑승(노선 색) 시간 막대
@@ -3495,6 +3506,14 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
     }
 }
 
+/** 고른 시각으로 찾은 경로: "08:12 출발 → 08:57 도착" */
+@Composable
+private fun PlanSpan(p: TripPlan, modifier: Modifier = Modifier) {
+    val leave = p.leaveAt ?: return
+    Text(com.eunho.tagohub.data.TripWhen.spanText(leave, p.arriveAt!!, com.eunho.tagohub.data.TransitPick.basisOf(p) != com.eunho.tagohub.data.TransitPick.Basis.Sched), modifier,
+        style = MaterialTheme.typography.bodyMedium.merge(Tnum), fontWeight = FontWeight.Bold)
+}
+
 /** 공공 자료 길찾기 요금은 어림 (TransitFare, 교통카드 성인) */
 private fun isPublicFare(p: TripPlan) = p.source?.startsWith("공공") == true
 private fun fareText(p: TripPlan, won: Int) = (if (isPublicFare(p)) "약 " else "") + "%,d".format(won) + "원"
@@ -3542,6 +3561,12 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
         }
         item {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+                PlanSpan(p, Modifier.padding(bottom = 4.dp))
+                // 지하철 자료는 평일 시간표뿐 (웹과 같은 글)
+                if (p.leaveAt != null && p.legs.any { it.station && !it.train } && com.eunho.tagohub.data.DayKind.of(com.eunho.tagohub.data.TripWhen.date(p.leaveAt)) != com.eunho.tagohub.data.DayKind.Weekday) {
+                    Text("⚠ 지하철은 평일 시간표로 맞춘 시각이에요. 주말·공휴일에는 다를 수 있으니 막차를 꼭 확인하세요", Modifier.padding(bottom = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 BasisRow(p, null)
                 Text(com.eunho.tagohub.data.TransitPick.basisOf(p).help + " 길이 막히면 더 걸려요.", Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -3576,7 +3601,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                         i > 0 && leg.schedSec != null -> com.eunho.tagohub.data.TransitLive.legWaitText(leg).orEmpty()
                         i > 1 || (i == 1 && com.eunho.tagohub.data.TransitLive.farRide(p)) -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "갈아탈 때 정류장에서 확인"
                         live == null -> "도착 정보 확인 중"
-                        arrivals.isNullOrEmpty() -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: "지금 오는 버스 정보가 없어요"
+                        arrivals.isNullOrEmpty() -> com.eunho.tagohub.data.TransitLive.legWaitText(leg) ?: if (p.leaveAt != null) "출발 전에 정류장 도착 정보를 확인해 주세요" else "지금 오는 버스 정보가 없어요"
                         else -> arrivals.take(2).joinToString("   ") { a ->
                             com.eunho.tagohub.data.ArrivalText.tripLine(a)
                         }
