@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { build, apply, encode, decode, utmk, midTm, restrict, LinkKinds, Areas } from "../../../pipeline/build_walk_paths.mjs";
+import { build, apply, encode, decode, utmk, midTm, restrict, LinkKinds, Areas, joinBridges } from "../../../pipeline/build_walk_paths.mjs";
 
 // 0.05° 칸 (730, 2546) 가운데. 1e-5° ≈ 위도 1.11m, 경도 0.89m
 const Y = 730 * 5000 + 2500, X = 2546 * 5000 + 2500, key = "730_2546";
@@ -35,6 +35,27 @@ test("찻길과 떨어진 자전거도로는 새 길로 넣고 가까운 길을 
   assert.ok(out.some((l) => l.flag === 16 && l.pts.some((p) => p[0] === mid[0] && p[1] === mid[1])));
   const deck = new Areas(); deck.add([[Y - 10, X + 100], [Y - 10, X + 200], [Y + 10, X + 200], [Y + 10, X + 100]]);
   assert.equal(build(read(links), side(), [], deck).n.join, 0);
+});
+
+test("끊긴 다리: 표준노드링크 교량으로 잇고, 이미 이어졌거나 조금만 돌면 되는 곳·두 번째 실행에는 안 넣음", () => {
+  // 강 남쪽 길과 북쪽 길, 가운데 떨어진 토막 하나 (도로중심선이 두 곳에서 끊김)
+  const south = { flag: 0, pts: [[Y - 600, X], [Y, X]] }, mid = { flag: 4, pts: [[Y + 200, X], [Y + 400, X]] }, north = { flag: 0, pts: [[Y + 600, X], [Y + 1200, X]] };
+  const links = [south, mid, north], line = (a, b, d = 5) => [[Y + a, X + d], [Y + b, X + d]];
+  // 첫 링크는 남쪽 길 가운데에서 시작해 토막 가운데까지, 다음 링크는 붙을 길이 없는 노드를 지나 북쪽 길로
+  const nl = [{ id: "1", f: "a", t: "b", pts: line(-100, 300) }, { id: "2", f: "b", t: "c", pts: line(300, 500) }, { id: "3", f: "c", t: "d", pts: line(500, 800) }, { id: "4", f: "d", t: "c", pts: line(800, 500) }];
+  const r = joinBridges(read(links), nl);
+  assert.equal(r.add.length, 2);
+  assert.ok(r.add.every((l) => l.flag === 2));
+  assert.deepEqual([...r.cuts.get(key).keys()].sort(), [0, 1, 2]);
+  const out = apply(links, null, r.cuts.get(key), r.add), ends = new Map();
+  for (const l of out) for (const p of [l.pts[0], l.pts.at(-1)]) ends.set(p.join(), (ends.get(p.join()) || 0) + 1);
+  for (const l of r.add) for (const p of [l.pts[0], l.pts.at(-1)]) assert.ok(ends.get(p.join()) >= 3, "길과 같은 점에서 만남 " + p);
+  assert.equal(joinBridges(read(out), nl).add.length, 0);
+  // 옆에 멀쩡한 길이 있으면 넣지 않음
+  const side = { flag: 0, pts: [[Y, X], [Y, X + 60], [Y + 600, X + 60], [Y + 600, X]] };
+  assert.equal(joinBridges(read([south, north, side]), nl).add.length, 0);
+  // 다리 밑 강변 자전거길과 직각으로 지나는 길에는 붙지 않음
+  assert.equal(joinBridges(read([{ flag: 16, pts: [[Y - 600, X], [Y, X]] }, { flag: 0, pts: [[Y + 800, X - 300], [Y + 800, X + 300]] }]), nl).add.length, 0);
 });
 
 test("육교: 양 끝이 다른 길에 닿을 때만", () => {
