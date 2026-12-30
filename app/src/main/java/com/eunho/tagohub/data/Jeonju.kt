@@ -218,6 +218,8 @@ data class TripPlan(
     val fare: Int? = null,
     /** 걷는 구간의 실제 경로 (길찾기 결과). 있으면 직선 대신 이걸 그림 */
     val walkPaths: List<List<LatLng>>? = null,
+    /** 걷는 길에서 지나는, 인도 표시 없는 터널·지하차도 수 */
+    val walkTunnels: Int = 0,
     /** [fixedMinutes] 의 초 (기다림을 여러 번 고쳐도 올림이 쌓이지 않게) */
     val totalSec: Int? = null,
     /** 지금 출발 경로를 떠난 것으로 보는 때(밀리초)와 그때의 하루 중 초 ([TransitLive.begin]) */

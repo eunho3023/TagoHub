@@ -41,6 +41,7 @@ class BoardService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var voice: GuidanceVoice? = null
     private var begun = false
+    private var wakeLock: android.os.PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,6 +70,9 @@ class BoardService : Service() {
             return
         }
         voice = GuidanceVoice(this)
+        // 화면을 끄면 폰이 잠들어 20초마다 묻기가 늦어질 수 있음 → 기다리는 동안 깨어 있게 (하차 알림 AlightService 와 같음, 2026-12-30)
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "tagohub:board").apply { acquire(MAX_WAIT_MS + 60_000L) }
         val startedAt = System.currentTimeMillis()
         scope.launch {
             while (true) {
@@ -189,6 +193,7 @@ class BoardService : Service() {
     override fun onDestroy() {
         voice?.shutdown()
         scope.cancel()
+        wakeLock?.takeIf { it.isHeld }?.release()
         BoardAlert.target.value = null
         super.onDestroy()
     }

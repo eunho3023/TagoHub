@@ -6,4 +6,4 @@ export { addWalks, walkSteps, rideLine, coachRoads, walkHint } from "./transitwa
 export { findTransit, kstDaySec, retime } from "./transitroute.js";
 export { dropSameTrains, cloneStep, rideKey } from "./railroute.js";
 export { loadSub, liveLine, trackSteps, wayOf, askTrains, trainsFor, walkGuide, guideText, exitText } from "./subride.js";
-export { refineWaits, officialWaits, freshenLive, waitText, timeNote, longWait } from "./transitlive.js";
+export { refineWaits, officialWaits, freshenLive, waitText, timeNote, longWait, coachNote } from "./transitlive.js";

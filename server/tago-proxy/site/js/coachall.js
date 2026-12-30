@@ -90,6 +90,8 @@ export function coachDir(net, b, min) {
 }
 const hm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const inMin = (m) => (m < 60 ? `${m}분` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}`);
+/** 그 편이 떠난 날이 쉬는 날(토·일·공휴일)인지. 자정을 넘겨 달리는 버스는 어제로 봄. dayAt(며칠 전) → 요일(1~7, 공휴일 7) */
+export const coachOff = (net, i, min, dayAt) => dayAt(!legAt(net.trips[i], min) && legAt(net.trips[i], min + DAY) ? 1 : 0) > 5;
 /** 카드 { title, lines, ends(버스 위치 화면으로 갈 터미널 짝 또는 null) }. off: 쉬는 날인지 */
 export function coachInfo(net, i, min, off = false) {
   const t = net.trips[i], name = (n) => net.spots.get(n)?.name || "정류장", last = t.s.length - 1;
@@ -97,9 +99,9 @@ export function coachInfo(net, i, min, off = false) {
   const kind = (kindOf(net, t) || "고속·시외") + "버스";
   const next = w ? (w.stopped ? w.k : w.k + 1) : last, left = w ? Math.max(1, Math.round((w.stopped ? t.d[w.k] : t.a[next]) - min - day)) : 0;
   return { title: `${name(t.s[0])} → ${name(t.s[last])}`, ends,
-    lines: [`${kind} · ${hm(t.d[0])} 출발 → ${hm(t.a[last])} 도착`,
+    lines: [`${kind} · ${hm(t.d[0])} 출발 → 약 ${hm(t.a[last])} 도착 (평일 시간표)`,
       !w ? "도착했어요" : w.stopped ? `${name(t.s[w.k])} 정차 중 · 약 ${inMin(left)} 뒤 출발` : `다음 ${name(t.s[next])} 약 ${inMin(left)} 뒤`,
-      "실시간 위치가 아니라 예상 위치예요. " + `${WEEKDAY_SOURCE} 시간표로 계산해서, 그 뒤 바뀐 편은 다를 수 있어요` + (off ? ". 오늘은 쉬는 날이라 다니지 않는 편일 수 있어요" : "")] };
+      "실시간 위치가 아니라 예상 위치예요. " + `${WEEKDAY_SOURCE} 시간표로 계산해서, 지금은 없어지거나 바뀐 편일 수 있어요` + (off ? ". 떠난 날이 쉬는 날이라 다니지 않는 편일 수 있어요" : "")] };
 }
 /** 멀리 볼 때 겹치는 점은 하나만 (화면 [px] 칸마다 하나). mpp: 1px 이 몇 m 인지 */
 export function thin(list, mpp, px = 5) {

@@ -153,6 +153,10 @@ class WalkRouterTest {
         assertEquals(1.0, WalkRouter.costOf(4, WalkRouter.Mode.Walk), 0.0)
         assertTrue(WalkRouter.costOf(16, WalkRouter.Mode.Car).isInfinite() && WalkRouter.costOf(32, WalkRouter.Mode.Car).isInfinite())
         assertEquals("인도 있는 길 1.2km (80%) · 육교 1곳", WalkRouter.kindText(1500, 1200, 0, 1, false))
+        assertEquals(3.0, WalkRouter.costOf(64, WalkRouter.Mode.Walk), 0.0)
+        assertEquals(3.0, WalkRouter.costOf(64, WalkRouter.Mode.Bicycle), 0.0)
+        assertEquals(1.0, WalkRouter.costOf(64, WalkRouter.Mode.Car), 0.0)
+        assertEquals("인도 표시된 길 거의 없음 · 인도 표시 없는 터널·지하차도 2곳", WalkRouter.kindText(1500, 0, 0, 0, false, 2))
         assertEquals("자전거도로 거의 없음", WalkRouter.kindText(1500, 1200, 0, 0, true))
     }
 }

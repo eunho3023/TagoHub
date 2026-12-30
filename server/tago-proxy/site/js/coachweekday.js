@@ -7,6 +7,12 @@
 //   L  터미널ID  터미널ID,…           (이 표보다 나중에 생긴 노선: 시각은 국토교통부 API 에만 있고 여기엔 이어진다는 것만. 양쪽 방향)
 
 export const WEEKDAY_SOURCE = "국가교통DB 2025년 3월 평일";
+/** 평일 기준표를 보여 줄 때 목록 위 안내. day: 보는 날의 요일(1 월 … 7 일·공휴일), later: 오늘이 아닌 날, suburb: 시외, failed: 국토교통부 시간표를 못 받음 */
+export function weekdayNote({ day = 1, later = false, suburb = false, failed = false } = {}) {
+  const why = failed ? "국토교통부 시간표를 받지 못해" : later && suburb ? "시외버스는 당일 시간표만 공개돼서" : later ? "국토교통부 시간표에서 이 날 편을 찾지 못해" : "국토교통부 시간표에 오늘 편이 없어";
+  return `${why} ${WEEKDAY_SOURCE} 시간표를 보여 드려요. 오래된 자료라 지금은 없어지거나 바뀐 편이 있을 수 있어요. ` +
+    (day > 5 ? `이 날은 ${day === 6 ? "토요일" : "일요일·공휴일"}이라 평일과 더 많이 다를 수 있어요. ` : "") + "타기 전에 터미널에 꼭 확인하세요.";
+}
 
 export function parseWeekday(text) {
   const term = new Map(), trips = [], spots = new Map(), links = new Map();

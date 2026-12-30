@@ -229,10 +229,11 @@ object SubRide {
         for (x in outs.ifEmpty { listOf(null) }) for (y in ins.ifEmpty { listOf(null) }) {
             val p = x?.at ?: from; val q = y?.at ?: to; val far = dist(p, q)
             // 출구 바로 앞이면 길을 찾을 것도 없음
-            val (pts, m) = if (far < 30) listOf(p, q) to far.roundToInt() else find(p, q)?.let { it.full to it.meters } ?: continue
+            val way = if (far < 30) null else find(p, q) ?: continue
+            val pts = way?.full ?: listOf(p, q); val m = way?.meters ?: far.roundToInt()
             if (TransitLive.isDetour(m, far)) continue
             val all = (m + (x?.inside ?: 0.0) + (y?.inside ?: 0.0)).roundToInt()
-            if (best == null || all < best.meters) best = TransitLive.Walked(pts, all, (all / TransitRouter.WALK_MPS).roundToInt(), x?.no, y?.no)
+            if (best == null || all < best.meters) best = TransitLive.Walked(pts, all, (all / TransitRouter.WALK_MPS).roundToInt(), x?.no, y?.no, way?.tunnel ?: 0)
         }
         return best
     }

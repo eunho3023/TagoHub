@@ -86,5 +86,6 @@ Python·Git·GitHub CLI(로그인)와 저장소 루트의 `local.properties`(키
 
 국토지리정보원 연속수치지형도(인도·자전거도로, 육교, 교량)를 걷기 도로망 조각(`cache/walk/walk`)에 더해 `cache/walk/walk_paths` 를 만든다. 원본은 그대로 두고, `deploy.ps1` 은 `walk_paths` 가 있으면 그것을 올린다.
 
-- 실행 (약 2분): `node --max-old-space-size=10000 pipeline/build_walk_paths.mjs "<연속수치지형도 폴더>"`
+- 실행 (약 4분): `node --max-old-space-size=9000 pipeline/build_walk_paths.mjs "<연속수치지형도 폴더>" --nodelink "<표준노드링크 NODELINKDATA.zip>"`
+- 표준노드링크의 자동차 전용도로와 겹치는 길은 뺀다. 인도 표시 없는 터널·지하차도는 남기되 표시해 두고 길찾기에서 3배 멀게 친다 (2026-12-30)
 - 횡단보도·지하도는 전국 자료가 모자라 넣지 않는다

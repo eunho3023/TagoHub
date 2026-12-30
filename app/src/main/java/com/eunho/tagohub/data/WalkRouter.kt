@@ -20,7 +20,7 @@ import kotlin.math.roundToInt
 /**
  * 걷기·자전거 길찾기 (공공 자료, 2026-12-18): 국토지리정보원 도로중심선을 0.05° 칸으로 나눈 조각
  * (서버 data/walk/<칸>.bin, pipeline/build_walk_tiles.py)을 출발·도착 둘레만 받아 폰에서 가장 짧은 길(A*)을 찾음.
- * 인도·자전거도로·육교 표시는 pipeline/build_walk_paths.mjs (2026-12-22). 웹 site/js/walkroute.js 와 같은 방법. 고속국도·도시고속도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
+ * 인도·자전거도로·육교 표시는 pipeline/build_walk_paths.mjs (2026-12-22). 웹 site/js/walkroute.js 와 같은 방법. 고속국도·도시고속도로와 자동차 전용도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
  */
 object WalkRouter {
     private const val TILE_E5 = 5000
@@ -42,22 +42,24 @@ object WalkRouter {
     private const val BIKE = 8
     private const val PATH = 16
     private const val OVERPASS = 32
+    /** 인도 표시 없는 터널·지하차도: 3배 멀게 쳐서 다른 길이 있으면 피함 */
+    private const val TUNNEL = 64
     /** 길마다 거리에 곱하는 값 (웹 walkroute.js costOf 와 같음). 못 가는 길은 무한대 */
     fun costOf(flag: Int, mode: Mode): Double = when (mode) {
         Mode.Car -> if (flag and (PATH or OVERPASS) != 0) Double.POSITIVE_INFINITY else if (flag and NARROW != 0) 1.3 else 1.0
-        Mode.Bicycle -> if (flag and OVERPASS != 0) 3.0 else if (flag and (BIKE or PATH) != 0) 1.0 else if (flag and NARROW != 0) 1.6 else 1.25
-        Mode.Walk -> if (flag and (SIDEWALK or PATH or OVERPASS or NARROW) != 0) 1.0 else 1.1
+        Mode.Bicycle -> if (flag and TUNNEL != 0) 3.0 else if (flag and OVERPASS != 0) 3.0 else if (flag and (BIKE or PATH) != 0) 1.0 else if (flag and NARROW != 0) 1.6 else 1.25
+        Mode.Walk -> if (flag and TUNNEL != 0) 3.0 else if (flag and (SIDEWALK or PATH or OVERPASS or NARROW) != 0) 1.0 else 1.1
     }
 
     /** 길 종류 한 줄: "인도 있는 길 1.2km (78%) · 육교 1곳", 자전거는 "자전거도로 3.1km (45%)" (웹 kindText 와 같음) */
-    fun kindText(meters: Int, side: Int, bike: Int, over: Int, bicycle: Boolean): String {
+    fun kindText(meters: Int, side: Int, bike: Int, over: Int, bicycle: Boolean, tunnel: Int = 0): String {
         if (meters <= 0) return ""
         val part = if (bicycle) bike else side
         val km = if (part >= 1000) String.format(java.util.Locale.US, "%.1fkm", part / 1000.0) else "${part}m"
         val pct = min(100, (part * 100.0 / meters).roundToInt())
         val head = if (bicycle) (if (part < 50) "자전거도로 거의 없음" else "자전거도로 $km ($pct%)")
         else if (part < 50) "인도 표시된 길 거의 없음" else "인도 있는 길 $km ($pct%)"
-        return head + if (over > 0) " · 육교 ${over}곳" else ""
+        return head + (if (over > 0) " · 육교 ${over}곳" else "") + if (tunnel > 0) " · 인도 표시 없는 터널·지하차도 ${tunnel}곳" else ""
     }
 
     /** 칸 하나: 받은 원본과 칸 번호 */
@@ -125,7 +127,7 @@ object WalkRouter {
      */
     data class Ride(val points: List<LatLng>, val meters: Int, val seconds: Int, val offStart: LatLng? = null, val offEnd: LatLng? = null,
         /** 인도(또는 보행자 길)·자전거도로로 가는 거리 m, 지나는 육교 수 */
-        val side: Int = 0, val bike: Int = 0, val over: Int = 0) {
+        val side: Int = 0, val bike: Int = 0, val over: Int = 0, val tunnel: Int = 0) {
         val gaps: List<List<LatLng>> get() = listOfNotNull(offStart?.let { listOf(it, points.first()) }, offEnd?.let { listOf(points.last(), it) })
         /** 연결까지 한 줄로 (대중교통 걷기처럼 따로 그리지 않을 때) */
         val full: List<LatLng> get() = listOfNotNull(offStart) + points + listOfNotNull(offEnd)
@@ -286,19 +288,21 @@ object WalkRouter {
         }
         chain.reverse()
         val pts = arrayListOf(sa.at)
-        var m = dist(a, sa.at); var side = 0.0; var bike = 0.0; var over = 0
+        var m = dist(a, sa.at); var side = 0.0; var bike = 0.0; var over = 0; var tunnel = 0; var inside = false
         for (e in chain) {
             m += e.len
             if (e.flag and (SIDEWALK or PATH) != 0) side += e.len
             if (e.flag and (BIKE or PATH) != 0) bike += e.len
             if (e.flag and OVERPASS != 0) over++
+            // 터널 하나가 여러 길로 나뉘어 있어도 한 곳으로 셈 (출발·도착을 길 끝에 붙인 0m 조각은 빼고)
+            if (e.len >= 5) { if (e.flag and TUNNEL != 0 && !inside) tunnel++; inside = e.flag and TUNNEL != 0 }
             for (p in e.pts) if (pts.last() != p) pts.add(p)
         }
         m += dist(sb.at, b)
         if (pts.last() != sb.at) pts.add(sb.at)
         val ride = Ride(pts, m.roundToInt(), (m / (if (mode == Mode.Walk) WALK_MPS else BIKE_MPS)).roundToInt(),
             offStart = a.takeIf { dist(it, sa.at) >= 1.0 }, offEnd = b.takeIf { dist(sb.at, it) >= 1.0 },
-            side = side.roundToInt(), bike = bike.roundToInt(), over = over)
+            side = side.roundToInt(), bike = bike.roundToInt(), over = over, tunnel = tunnel)
         return Found(ride, g[t] + 2 * (dist(a, sa.at) + dist(sb.at, b)), (net.flag(la) or net.flag(lb)) and (PATH or OVERPASS) != 0)
     }
 

@@ -695,7 +695,7 @@ private fun MapLayerSheet(
     fun far(ids: List<String>) = ids.any { it in overlays && zoom < layerMinZoom(it) }
     val layers = listOf(
         // 전국에서 지금 달리는 고속·시외버스 (평일 시간표로 어림한 자리, data/CoachAll.kt)
-        MapLayerOption(listOf(com.eunho.tagohub.data.CoachAll.LAYER), "고속·시외버스", Icons.Filled.DirectionsBus),
+        MapLayerOption(listOf(com.eunho.tagohub.data.CoachAll.LAYER), "고속·시외버스 (예상 위치)", Icons.Filled.DirectionsBus),
         MapLayerOption(listOf("its_cctv"), "CCTV", Icons.Filled.Videocam),
         // 신호등: 위치(전국) + 파란 테두리는 눌러서 실시간 신호(서울·울산)나 신호 계획(인천·대구)
         MapLayerOption(listOf("traffic_lights"), "신호등", Icons.Filled.Traffic),
@@ -2590,8 +2590,8 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
                     late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
                     lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
-                    v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "실시간 위치가 아니라 예상 위치예요. ${com.eunho.tagohub.data.CoachWeekday.SOURCE} 시간표로 계산해서, 그 뒤 바뀐 편은 다를 수 있어요." +
-                        if (com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now()).value > 5) " 오늘은 쉬는 날이라 다니지 않는 편일 수 있어요." else ""
+                    v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "실시간 위치가 아니라 예상 위치예요. ${com.eunho.tagohub.data.CoachWeekday.SOURCE} 시간표로 계산해서, 지금은 없어지거나 바뀐 편일 수 있어요." +
+                        if (com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(if (now >= 86_400) 1 else 0)).value > 5) " 떠난 날이 쉬는 날이라 다니지 않는 편일 수 있어요." else ""
                     else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
                 },
                 Modifier.weight(1f).padding(vertical = 4.dp),
@@ -3124,7 +3124,8 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                             )
                             Text(
                                 "국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로 · 인도 있는 길" else "자전거 경로 · 자전거도로") +
-                                    "을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않으니 현장 표시를 따라 주세요",
+                                    "을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. 자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, " +
+                                    if (result.mode == PlanMode.Walk) "보행자 통행 금지 표지가 있으면 들어가지 마세요" else "자전거 통행 금지 표지를 꼭 확인하세요",
                                 Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3610,7 +3611,8 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
             Text("기차는 한국철도공사 시간표의 계획 시각이라 오늘의 지연·매진은 들어 있지 않아요. 표는 코레일에서 따로 확인해 주세요.",
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        listOfNotNull(com.eunho.tagohub.data.TransitLive.longWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
+        listOfNotNull(com.eunho.tagohub.data.TransitLive.coachNote(p, com.eunho.tagohub.data.Holidays.scheduleDay(java.time.Instant.ofEpochMilli(p.leaveAt ?: now).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate()).value > 5),
+            com.eunho.tagohub.data.TransitLive.longWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
         item {
             val first = p.legs.first()
             WalkStep("${origin?.name ?: "출발지"}에서 걷기", "${p.origin.name}${if (first.train) "역" else if (first.subway) "역" else " 정류장"}까지", p.walkStartM, first.walkBeforeSec, null, first.exitIn, walks[0])
@@ -3627,7 +3629,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
             item {
                 val wait = com.eunho.tagohub.data.TransitLive.legWaitText(leg, now) ?: if (p.leaveAt != null) "출발 전에 도착 정보를 확인해 주세요" else "지금 오는 ${if (leg.station) "열차" else "버스"} 정보가 없어요"
                 StepRow(if (leg.train) Icons.Filled.Train else if (leg.subway) Icons.Filled.DirectionsSubway else if (leg.intercity) androidx.compose.material.icons.Icons.Filled.AirportShuttle else Icons.Filled.DirectionsBus, color,
-                    (if (i == 0) "" else "환승  ") + (if (leg.station) "${leg.routeNo}${leg.trainDest?.let { " ($it 행)" }.orEmpty()} 탑승  ${leg.boardName}역" else "${(listOf(leg.routeNo) + leg.alternatives).joinToString(" · ")}번 ${if (leg.intercity) "시외·고속버스" else "시내버스"} 탑승  ${leg.boardName}") +
+                    (if (i == 0) "" else "환승  ") + (if (leg.station) "${leg.routeNo}${leg.trainDest?.let { " ($it 행)" }.orEmpty()} 탑승  ${leg.boardName}역" else "${(listOf(leg.routeNo) + leg.alternatives).joinToString(" · ")}${if (leg.intercity) "" else if (leg.vehicleType == "공항") "번 공항버스" else "번 시내버스"} 탑승  ${leg.boardName}") +
                         (if (i == 1) p.transferRemark?.let { " ($it)" }.orEmpty() else ""),
                     wait, highlight = leg.live != null, lead = com.eunho.tagohub.data.SubRide.wayText(leg))
             }

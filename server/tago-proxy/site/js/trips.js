@@ -1,7 +1,7 @@
 // 기차(서버에 올린 한국철도공사 시간표 + 국토교통부 종류·요금)와 고속·시외버스(국토교통부, 0편이면 국가교통DB 평일 기준) 시간표.
 // 앱 TimetablePane 처럼: 출발·도착은 빈칸에서 시작(직접 고른 것만), 아래 날짜와 "시간표 조회" 버튼, 그 아래 최근 조회.
 // 조회하면 구간 요약·수정, 날짜 막대(전날·다음날·달력), 편 목록.
-import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, pad2, onReturn, cachedText, storeGet, storeSet, tryLater, distText } from "./core.js";
+import { getText, xmlRows, esc, seoulNow, addDays, ymd, isoDay, scheduleDay, pad2, onReturn, cachedText, storeGet, storeSet, tryLater, distText } from "./core.js";
 import { locate } from "./geo.js";
 import { act, header, note, sectionHead } from "./ui.js";
 import { clock } from "./subway.js";
@@ -11,7 +11,7 @@ import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
-import { parseWeekday, weekdayTrips, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
+import { parseWeekday, weekdayTrips, weekdayNote, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -170,7 +170,7 @@ export const blank = () => ({ dep: null, arr: null, day: 0, editing: null, q: ""
 export function tripList(root, list, now, row) {
   const next = Math.max(0, list.findIndex((t) => t.depMin >= now));
   const left = list.filter((t) => t.depMin >= now).length;
-  const html = `<p class="note">${list.length}편${now >= 0 ? ` · 남은 ${left}편` : ""}</p><div class="list">${list.map((t, i) => `<div class="row ${t.depMin < now ? "gone" : ""}" data-i="${i}">${row(t)}</div>`).join("")}</div>`;
+  const html = `<p class="note">${list[0]?.weekday ? `평일 기준 ${list.length}편` : `${list.length}편${now >= 0 ? ` · 남은 ${left}편` : ""}`}</p><div class="list">${list.map((t, i) => `<div class="row ${t.depMin < now ? "gone" : ""}" data-i="${i}">${row(t)}</div>`).join("")}</div>`;
   return { html, after: () => root.querySelector(`[data-i="${next}"]`)?.scrollIntoView({ block: "start" }) };
 }
 /** 지금 시각(분), 오늘이 아니면 -1 (지난 편 흐리게 하지 않음) */
@@ -471,6 +471,7 @@ async function coachAll(dep, arr, day) {
   let wk = [];
   try { wk = await coachWeekday(dep, arr); } catch (e) { if (err) throw err; }
   if (!wk.length && err) throw err;
+  wk.failed = !!err;   // 0편이 아니라 못 받은 것 (안내 글을 다르게)
   return wk;
 }
 
@@ -499,8 +500,10 @@ export function coachScreen(root, chipsHtml) {
     return reachMemo.v && reachMemo.v.size ? reachMemo.v : null;
   };
   const search = () => { coach.searched = true; coach.editing = null; RecentRoutes.add("coach", coach.dep, coach.arr); load(); };
-  const load = async () => {
-    trips = null; failed = false; draw();
+  const load = async (keep) => {
+    // 못 받아 평일 시간표를 보이던 중 다시 받을 때는 목록을 지우지 않음
+    if (!keep) trips = null;
+    failed = false; draw();
     if (!coach.dep || !coach.arr) return;
     try { trips = await coachAll(coach.dep, coach.arr, ymd(dayOf(coach))); } catch (e) { failed = true; trips = []; }
     draw();
@@ -555,11 +558,12 @@ export function coachScreen(root, chipsHtml) {
       ? `<button class="link pad" ${act(() => go("coachmap", at(coach.dep).id + "~" + at(coach.arr).id))}>${express(coach.dep) ? "지금 버스 위치를 지도에서 보기" : "지금 어디쯤인지 지도에서 보기 (시간표 기준)"} ›</button>` : "";
     const r = tripList(root, trips, nowMin(coach), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + (x.weekday ? "약 " : "") + clock(x.arrMin) : ""}</b>${x.arrMin != null ? `<small>${x.weekday ? "약 " : ""}${duration(x.arrMin - x.depMin)}${x.route ? " · " + esc(x.route) : ""}</small>` : ""}</span>
       <span class="right"><b class="sm">${esc(x.grade)}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done((wk ? note(`국토교통부 시간표에 이 날 편이 없어 ${WEEKDAY_SOURCE} 기준 시간표를 보여 드려요. 실제와 다를 수 있으니 터미널에 확인하세요.`) : "") + mapBtn + r.html);
-    r.after();
+    // 평일 시간표는 안내 글을 먼저 보게 다음 편으로 내리지 않음
+    done((wk ? note(weekdayNote({ day: scheduleDay(addDays(seoulNow(), coach.day)), later: coach.day > 0, suburb: !express(coach.dep), failed: trips.failed })) : "") + mapBtn + r.html);
+    if (!wk) r.after();
   }
   coach.searched && coach.dep && coach.arr ? load() : draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
-  const offReturn = onReturn(() => { if (alive && failed) load(); });
+  const offReturn = onReturn(() => { if (alive && (failed || trips?.failed)) load(!failed); });
   return () => { alive = false; offReturn(); };
 }

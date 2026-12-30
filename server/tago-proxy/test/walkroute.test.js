@@ -127,3 +127,13 @@ test("강가 자전거길에 붙어 크게 돌면 옆 큰길에서 시작", () =
   assert.ok(route(links, a, b, "walk").m < 700);
   assert.equal(route(links.slice(1), a, b, "walk").bike > 3000, true);
 });
+
+test("인도 표시 없는 터널·지하차도는 돌아갈 길이 3배보다 짧으면 피하고, 지나면 몇 곳인지 알림", () => {
+  const a = [37, 127], b = [37, 127.01], tunnel = (n) => ({ flag: 64, pts: [[37, 127 + 0.005 * n], [37, 127.005 + 0.005 * n]] });
+  const around = (h) => ({ flag: 0, pts: [a, [37 + h, 127], [37 + h, 127.01], b] });
+  const near = route([tunnel(0), tunnel(1), around(0.003)], a, b);
+  assert.equal(near.tunnel, 0);
+  const far = route([tunnel(0), tunnel(1), around(0.02)], a, b);
+  assert.equal(far.tunnel, 1);   // 잘린 두 토막이라도 한 곳
+  assert.match(kindText(far, "walk"), /인도 표시 없는 터널·지하차도 1곳$/);
+});

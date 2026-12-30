@@ -168,3 +168,14 @@ test("갈아탈 때 오래 기다리는 경로 안내: 시간표로 아는 것 �
   assert.equal(L.longWait({ steps: [first, walk, ride("10", { sched: 30000, wait: 1500 })] }), "10 갈아탈 때 약 25분 기다려요");
   assert.equal(L.longWait({ steps: [first, ride("10", { headway: 3600, wait: 1800 })] }), "10 배차가 약 60분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요");
 });
+
+test("고속·시외버스 구간: 지자체 시간표라고 하지 않고 2025년 3월 평일이라고, 주의 글", () => {
+  const r = route(), bus = r.steps[1];
+  assert.equal(L.coachNote(r), null);
+  Object.assign(bus, { kind: 1, sched: 7 * 3600, vehicles: ["시외·고속 전주-서울"] });
+  assert.equal(L.waitText(bus), "07:00쯤 출발 (2025년 3월 평일 시간표)");
+  assert.match(L.timeNote(r), /고속·시외버스는 2025년 3월 평일 시간표로 맞췄어요/);
+  assert.doesNotMatch(L.timeNote(r), /지자체/);
+  assert.match(L.coachNote(r), /터미널에서 확인/);
+  assert.match(L.coachNote(r, true), /쉬는 날/);
+});

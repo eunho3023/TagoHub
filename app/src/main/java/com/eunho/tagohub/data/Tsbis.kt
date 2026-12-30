@@ -162,19 +162,17 @@ object Tsbis {
 class TsbisRepository(private val client: OkHttpClient = httpClient) {
     /** 노선 버스 위치 ([routeId] = TSB + 9자리) */
     suspend fun buses(routeId: String, stops: List<RouteStop>): TagoResult<List<BusLocation>> =
-        ask("routes/${routeId.removePrefix(Tsbis.PREFIX)}/vehicles") { Tsbis.buses(it, stops) }
+        ask("vehicles/${routeId.removePrefix(Tsbis.PREFIX)}") { Tsbis.buses(it, stops) }
 
     /** 정류장 도착 ([stopId] = TSB + 9자리) */
     suspend fun arrivals(stopId: String): TagoResult<List<BusArrival>> =
-        ask("stations/${stopId.removePrefix(Tsbis.PREFIX)}/arrivals") { Tsbis.arrivals(it) }
+        ask("arrivals/${stopId.removePrefix(Tsbis.PREFIX)}") { Tsbis.arrivals(it) }
 
     private suspend fun <T> ask(path: String, parse: (String) -> T): TagoResult<T> = try {
         TagoResult.Success(withContext(Dispatchers.IO) {
-            val req = Request.Builder().url("https://www.tsbis.kr/api/$path")
-                // 우리 앱 이름을 밝혀 물음 (curl 기본 이름은 막힘)
-                .header("User-Agent", "TagoHub/1.0 (Android bus info app)")
-                .header("Referer", "https://www.tsbis.kr/search")
-                .get().build()
+            // 타볼까 서버를 거침 (4~5초 저장을 여럿이 나눠 씀). 폰의 IP 주소가 공단에 바로 가지 않고 부르는 수도 줄어듦 (2026-12-30)
+            val base = DataProxy.current?.url?.trimEnd('/') ?: throw IOException("타볼까 서버 주소를 모름")
+            val req = Request.Builder().url("$base/w/tsbis/$path").get().build()
             client.newCall(req).execute().use { res ->
                 val text = res.body?.string().orEmpty()
                 if (!res.isSuccessful) throw IOException("교통안전공단 버스 HTTP ${res.code}")
@@ -191,7 +189,7 @@ class TsbisRepository(private val client: OkHttpClient = httpClient) {
         val httpClient: OkHttpClient = Http.builder()
             // 보통 0.1초. 늦으면 오래 기다리지 않고 TAGO 로
             .connectTimeout(4, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(6, TimeUnit.SECONDS)
             .build()
     }
 }

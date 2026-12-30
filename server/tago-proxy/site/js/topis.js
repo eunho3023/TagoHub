@@ -1,7 +1,7 @@
 // 서울 실시간 교통 (서울시 교통정보 TOPIS): 지도 위 도로 소통 색, 돌발(사고·공사), 공영자전거 대여소(빌릴 수 있는 대수, 서울 밖도: 대전 타슈·세종 어울링·창원 누비자 등),
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
-import { getJson, getText, esc, onReturn, cachedText, meters, scheduleDay } from "./core.js";
+import { getJson, getText, esc, onReturn, cachedText, meters, scheduleDay, addDays, seoulNow } from "./core.js";
 import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf } from "./trainpos.js";
 import { clockKST, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError } from "./trainlate.js";
@@ -9,7 +9,7 @@ import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { act } from "./ui.js";
-import { coachNet, coachesNow, coachDir, coachInfo, thin } from "./coachall.js";
+import { coachNet, coachesNow, coachDir, coachInfo, coachOff, thin } from "./coachall.js";
 import { go } from "./nav.js";
 import { decodePolyline } from "./busdata.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
@@ -42,7 +42,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   // 국도·지방도도 같은 레이어로 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"). 열쇠는 저장된 켜짐을 살리려고 그대로 exflow
   ["exflow", "도로 소통", "고속도로·국도·지방도·광역시 큰길 구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체 · 국도·지방도는 더 확대하면"],
   ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
-  ["coach", "고속·시외버스", "전국에서 지금 달리는 버스 · 예상 위치 (실시간 아님, 2025년 3월 평일 시간표)"],
+  ["coach", "고속·시외버스", "지금 달릴 것으로 보이는 버스 · 예상 위치 (실시간 아님, 2025년 3월 평일 시간표)"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
@@ -645,12 +645,12 @@ export function trafficLayer(onChange) {
     MapView.many([]);
     return list.map((x) => {
       const t = coach.trips[x.i], name = (n) => coach.spots.get(n)?.name || "";
-      return { id: x.id, at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { no: name(t.s[t.s.length - 1]).slice(0, 7), dir: coachDir(coach, x, min), caption: z >= 14 ? `${name(t.s[0])} 출발` : null } };
+      return { id: x.id, at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { no: name(t.s[t.s.length - 1]).slice(0, 7), dir: coachDir(coach, x, min), caption: z >= 14 ? `${name(t.s[0])} 출발 · 예상` : null } };
     });
   }
   function coachCard(id) {
     if (!coach) return null;
-    const x = coachInfo(coach, +id.slice(5), coachMin(), scheduleDay() > 5);
+    const x = coachInfo(coach, +id.slice(5), coachMin(), coachOff(coach, +id.slice(5), coachMin(), (back) => scheduleDay(addDays(seoulNow(), -back))));
     return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}</div>${x.ends ? `<div class="flexrow"><button class="btn" ${act(() => go("coachmap", x.ends.join("~")))}>이 노선 버스 모두 보기</button></div>` : ""}`;
   }
   const loadTrains = () => {

@@ -279,13 +279,13 @@ class TripController(
     private suspend fun rideChain(o: LatLng, d: LatLng, vias: List<LatLng>, bicycle: Boolean): RideChain? {
         val pts = listOf(o) + vias + d
         val gaps = ArrayList<List<LatLng>>()
-        var side = 0; var bike = 0; var over = 0
+        var side = 0; var bike = 0; var over = 0; var tunnel = 0
         val legs = pts.zipWithNext().map { (a, b) ->
-            com.eunho.tagohub.data.WalkRouter.find(a, b, if (bicycle) com.eunho.tagohub.data.WalkRouter.Mode.Bicycle else com.eunho.tagohub.data.WalkRouter.Mode.Walk)?.let { gaps += it.gaps; side += it.side; bike += it.bike; over += it.over; Triple(it.points, it.meters, it.seconds) }
+            com.eunho.tagohub.data.WalkRouter.find(a, b, if (bicycle) com.eunho.tagohub.data.WalkRouter.Mode.Bicycle else com.eunho.tagohub.data.WalkRouter.Mode.Walk)?.let { gaps += it.gaps; side += it.side; bike += it.bike; over += it.over; tunnel += it.tunnel; Triple(it.points, it.meters, it.seconds) }
                 ?: return null
         }
         return RideChain(legs.flatMap { it.first }, legs.sumOf { it.second }, legs.sumOf { it.third }, gaps,
-            com.eunho.tagohub.data.WalkRouter.kindText(legs.sumOf { it.second }, side, bike, over, bicycle))
+            com.eunho.tagohub.data.WalkRouter.kindText(legs.sumOf { it.second }, side, bike, over, bicycle, tunnel))
     }
 
     /** 경로 전체가 보이게 지도를 맞춤 (아래 「전체경로」 버튼) */
@@ -437,7 +437,10 @@ class TripController(
             val viaLatLngs = allVias().map { LatLng(it.lat, it.lng) }
             val r = tracked { rideChain(o, LatLng(d.lat, d.lng), viaLatLngs, bicycle) }
             if (r == null) {
-                ridePlan.value = Load.Fail("${if (bicycle) "자전거" else "도보"} 경로를 찾지 못했어요.")
+                val name = if (bicycle) "자전거" else "도보"
+                val max = if (bicycle) com.eunho.tagohub.data.WalkRouter.MAX_BIKE_M else com.eunho.tagohub.data.WalkRouter.MAX_WALK_M
+                val far = (listOf(o) + viaLatLngs + LatLng(d.lat, d.lng)).zipWithNext().any { (a, b) -> com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng) > max }
+                ridePlan.value = Load.Fail(if (far) "너무 멀어서 $name 경로는 찾지 않아요 (직선거리 ${(max / 1000).toInt()}km 까지)." else "$name 경로를 찾지 못했어요. 인터넷이 끊겼거나, 자동차만 다닐 수 있는 다리나 도로로만 이어진 곳일 수 있어요.")
                 return@launch
             }
             val path = r.first; val m = r.second; val sec = r.third
@@ -781,7 +784,7 @@ class TripController(
                 // 지하철역은 출구까지 (몇 번 출구인지도)
                 com.eunho.tagohub.data.SubRide.byExit(sub, p.legs.getOrNull(slots[k] - 1), p.legs.getOrNull(slots[k]), w[0], w[1], ::way)?.let { return@mapIndexed it }
                 way(w[0], w[1])?.takeIf { !live.isPassage(p, slots[k], it.meters, com.eunho.tagohub.core.Geo.meters(w[0].lat, w[0].lng, w[1].lat, w[1].lng)) }
-                    ?.let { com.eunho.tagohub.data.TransitLive.Walked(it.full, it.meters, it.seconds) }
+                    ?.let { com.eunho.tagohub.data.TransitLive.Walked(it.full, it.meters, it.seconds, tunnel = it.tunnel) }
             })
         }
     }
@@ -961,7 +964,7 @@ class TripController(
         val marks = ArrayList<TripMark>()
         val all = ArrayList<LatLng>()
         straightNote.value = null
-        var walkMissed = false; var roadMissed = false; var passage = false; var detour = false
+        var walkMissed = false; var roadMissed = false; var passage = false; var detour = false; var tunnels = p.walkTunnels
         val os = LatLng(p.origin.lat ?: 0.0, p.origin.lng ?: 0.0)
         val ds = LatLng(p.dest.lat ?: 0.0, p.dest.lng ?: 0.0)
         p.walkPaths?.let { walks ->
@@ -982,7 +985,7 @@ class TripController(
                         when {
                             r == null -> w.also { walkMissed = true }
                             slot != null && com.eunho.tagohub.data.TransitLive.isPassage(p, slot, r.meters, far) -> w.also { passage = true }
-                            else -> r.full
+                            else -> r.full.also { tunnels += r.tunnel }
                         }
                     }
                 }
@@ -1014,6 +1017,7 @@ class TripController(
                 "버스 도로를 찾지 못한 구간은 직선으로 표시했어요".takeIf { roadMissed },
                 "역 출구·통로 자료가 없는 곳은 걷는 거리를 직선으로 어림했어요".takeIf { passage },
                 "역·건물 안 통로는 자료에 없어 바깥 길로 계산했어요. 실제로는 더 가까울 수 있어요".takeIf { detour },
+                "걷는 길에 인도 표시 없는 터널·지하차도가 ${tunnels}곳 있어요. 차를 조심하세요".takeIf { tunnels > 0 },
             ).joinToString("\n").ifEmpty { null }
             return
         }
