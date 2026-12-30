@@ -33,7 +33,7 @@ object WalkAlert {
     }
 }
 
-internal const val NEED_EXACT = "정확한 위치를 허용해야 안내할 수 있어요. 휴대폰 설정 → 앱 → 타볼까 → 권한에서 바꿔 주세요."
+internal const val NEED_EXACT = "설정에서 정확한 위치를 허용해야 안내할 수 있어요."
 
 /** 정확한 위치(GPS)를 허용했는지. 안내 서비스는 대략적인 위치만으로는 못 올림 */
 internal fun hasExactLocation(context: Context): Boolean =
