@@ -3673,6 +3673,8 @@ private fun legColor(leg: TripLeg, i: Int): Color = if (leg.train) Color(TripCon
 
 @Composable
 private fun StepRow(icon: androidx.compose.ui.graphics.vector.ImageVector, color: Color, title: String, sub: String, highlight: Boolean = false, lead: String = "") {
+    // 어두운 화면에서 남색·파랑 노선 색은 글씨로 쓰면 안 보임 → 글씨만 밝게 (2호선 "n분 뒤 도착"이 흐렸음, 2026-12-30)
+    val ink = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) androidx.compose.ui.graphics.lerp(color, Color.White, 0.5f) else color
     Row(Modifier.padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
@@ -3680,7 +3682,7 @@ private fun StepRow(icon: androidx.compose.ui.graphics.vector.ImageVector, color
                 .clip(CircleShape)
                 .background(color.copy(alpha = 0.15f)),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp)) }
+        ) { Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(18.dp)) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
@@ -3688,7 +3690,7 @@ private fun StepRow(icon: androidx.compose.ui.graphics.vector.ImageVector, color
             Text(
                 sub,
                 style = MaterialTheme.typography.bodySmall.merge(Tnum),
-                color = if (highlight) color else MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (highlight) ink else MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = if (highlight) FontWeight.Bold else FontWeight.Normal,
             )
         }
