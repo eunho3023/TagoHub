@@ -533,6 +533,9 @@ textarea:focus { border-color: var(--primary); }
 #panel.homemap .rebtn { top: calc(124px + var(--newsh, 0px)); }
 /* 길찾기: 첫 버스 실시간 도착 (transitlive.js) */
 small.live { color: #1E9E5A; font-weight: 600; }
+small.way { color: var(--text); line-height: 1.5; }
+.tl .step .way b, .tl .step .lift b { display: inline; }
+.tl .step small:empty { display: none; }
 .warnline { display: block; color: var(--soon); line-height: 1.45; }
 
 /* 지난 자료 알림 (core.js noteStale): 기관이 안 될 때 서버가 준 지난 자료 */
