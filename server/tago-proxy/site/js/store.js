@@ -80,7 +80,7 @@ export const Favorites = {
  * 다른 탭에서 바뀐 즐겨찾기·최근 기록을 이 탭에도 (2026-12-25). 예전엔 탭마다 처음 읽은 것을 들고 있어서,
  * 한 탭에서 「내 계정 것만」으로 바꾼 뒤 다른 탭이 앞사람 것을 다시 계정에 올릴 수 있었음 (sync.js 가 맞추기 직전에 부름)
  */
-export function reloadStored() { [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places].forEach((l) => l.reload()); }
+export function reloadStored() { [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.reload()); }
 
 /** 홈에서 즐겨찾기 정류장을 내가 정한 순서 그대로 볼지 (순서를 바꾸면 켜짐). 아니면 이 시간에 자주 보는 순서 */
 export const FavOrder = {
@@ -98,6 +98,13 @@ export const Recent = {
   removePlace(p) { this.places.remove((x) => samePlace(x, p)); },
 };
 
+/** 최근 검색어 (이 브라우저에만, 연동하지 않음) */
+export const SearchLog = {
+  words: list("searchLog", (l) => l, (w) => w, 10, true),
+  add(q) { const w = clean(q).trim(); if (w.length > 1 && w.length <= 40) this.words.add(w, (a, b) => a === b); },
+  remove(q) { this.words.remove((w) => w === q); },
+};
+
 export const HomeWork = {
   get home() { return decPlace(storeGet("home") || ""); },
   get work() { return decPlace(storeGet("work") || ""); },
@@ -110,7 +117,7 @@ export const HomeWork = {
 
 /** 이 브라우저에 남긴 즐겨찾기·집·회사·학교·최근 기록·자주 연 시간을 모두 지움 (내 데이터 삭제, 2026-12-30). 화면 모드·글자 크기는 둠 */
 export function forgetAll() {
-  [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places].forEach((l) => l.clear());
+  [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.clear());
   ["home", "work", "school"].forEach((k) => HomeWork.save(k, null));
   FavOrder.set(false); storeSet("usage", "");
   try { Object.keys(localStorage).filter((k) => k.startsWith("tagohub.recent.")).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 개인 창 등 */ }

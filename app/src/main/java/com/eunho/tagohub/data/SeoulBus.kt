@@ -130,7 +130,7 @@ object SeoulMappers2 {
     }
 
     /** 노선 버스 위치 (getBusPosByRtid): 맵매칭 GPS(gpsX 경도, gpsY 위도), 구간순번 = 정류장 순번 */
-    fun buses(rows: List<Row>): List<BusLocation> = rows.mapNotNull { r ->
+    fun buses(rows: List<Row>, now: Long = System.currentTimeMillis()): List<BusLocation> = BusSource.dropOld(rows.mapNotNull { r ->
         if (r.str("isrunyn") == "0") return@mapNotNull null // 운행 종료 차량
         BusLocation(
             nodeId = r.str("lastStnId")?.let(SeoulBus::app),
@@ -145,7 +145,7 @@ object SeoulMappers2 {
             // 위치 API 는 congetion(철자 그대로) 3 여유 4 보통 5 혼잡 6 매우혼잡, isFullFlag 1 만차
             crowd = Crowd.seoul(r.str("congetion") ?: r.str("congestion"), r.str("isFullFlag")),
         )
-    }
+    }, now)
 
     /** 노선 기본정보 (getRouteInfo) */
     fun routeInfo(r: Row) = BusRoute(

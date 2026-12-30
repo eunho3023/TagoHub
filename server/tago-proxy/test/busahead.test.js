@@ -53,3 +53,12 @@ test("서울 dataTm", () => {
   assert.equal(A.seoulTime("x"), null);
   assert.equal(A.seoulTime(undefined), null);
 });
+
+test("오래된 위치의 버스는 뺌 (시각을 모르면 둠, 시계가 조금 틀려도 둠)", () => {
+  const now = 1e12, m = 60000, b = (id, min) => ({ id, dataAt: min == null ? null : now - min * m });
+  const ids = (l) => A.dropOld(l, now).map((x) => x.id);
+  assert.deepEqual(ids([b(1, 0), b(2, 9), b(3, 12), b(4, null)]), [1, 2, 4]);
+  assert.deepEqual(ids([b(1, 20), b(2, 25)]), [1, 2]);
+  assert.deepEqual(ids([b(1, 120)]), []);
+  assert.deepEqual(ids([]), []);
+});

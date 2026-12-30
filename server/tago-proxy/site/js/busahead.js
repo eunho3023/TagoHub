@@ -50,6 +50,16 @@ export function move(p, deg, m) {
   return [p[0] + (m * Math.cos(r)) / KY, p[1] + (m * Math.sin(r)) / kx(p[0])];
 }
 
+/** 위치 자료가 이만큼(ms) 묵었으면 지금 자리로 보지 않음 */
+export const OLD_POS_MS = 10 * 60000;
+/**
+ * 자료 시각(dataAt)이 오래된 버스를 뺌 (차고에 들어갔거나 단말기가 끊긴 차).
+ * 기기 시계가 틀려도 다 사라지지 않게 같은 답의 가장 새 시각과 견주고, 모두 묵은 답은 한 시간까지 봐 줌. 시각을 모르면 둠
+ */
+export function dropOld(buses, now = Date.now()) {
+  const newest = Math.max(...buses.map((b) => b.dataAt || 0));
+  return buses.filter((b) => !b.dataAt || (newest - b.dataAt <= OLD_POS_MS && now - b.dataAt <= 6 * OLD_POS_MS));
+}
 /** 서울 dataTm "20261116201530" (한국 시각) → epoch ms */
 export function seoulTime(s) {
   const t = String(s ?? "").trim();

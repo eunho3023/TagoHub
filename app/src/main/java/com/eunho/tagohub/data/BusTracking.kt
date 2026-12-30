@@ -29,6 +29,31 @@ data class GpsTrack(
     val dataAt: Long? = null,
 )
 
+/** 버스 위치 자료가 GPS 인지 정류장 단위인지, 너무 묵었는지 (웹 bus.js isGps · busahead.js dropOld 와 같은 규칙) */
+object BusSource {
+    /** 위치 자료가 이만큼(ms) 묵었으면 지금 자리로 보지 않음 */
+    const val OLD_MS = 10 * 60_000L
+
+    /** 실제 GPS 자리: 알려 준 정류장과 그다음 정류장 모두에서 [GpsTracker.OFF_STOP_M] 넘게 떨어짐 */
+    fun gps(b: BusLocation, stops: List<RouteStop>): Boolean {
+        val lat = b.lat ?: return false
+        val lng = b.lng ?: return false
+        val i = stops.indexOfFirst { it.ord == b.ord && (b.nodeId == null || it.nodeId == b.nodeId) }.takeIf { it >= 0 } ?: stops.indexOfFirst { it.nodeId == b.nodeId }
+        // 어느 정류장인지 모르면 모든 정류장과 견줌
+        return (if (i < 0) stops else listOfNotNull(stops[i], stops.getOrNull(i + 1))).all { s ->
+            val la = s.lat
+            val ln = s.lng
+            la == null || ln == null || Geo.meters(la, ln, lat, lng) > GpsTracker.OFF_STOP_M
+        }
+    }
+
+    /** 자료 시각이 오래된 버스를 뺌. 휴대폰 시계가 틀려도 다 사라지지 않게 가장 새 시각과 견주고, 모두 묵은 답은 한 시간까지 봐 줌 */
+    fun dropOld(buses: List<BusLocation>, now: Long = System.currentTimeMillis()): List<BusLocation> {
+        val newest = buses.mapNotNull { it.dataAtMs }.maxOrNull() ?: return buses
+        return buses.filter { b -> b.dataAtMs?.let { newest - it <= OLD_MS && now - it <= 6 * OLD_MS } ?: true }
+    }
+}
+
 /** 선 위에 붙인 위치: 구간 시작 꼭짓점, 붙인 점, 노선 시작부터 거리(m) */
 data class Snap(val seg: Int, val point: LatLng, val progress: Double)
 

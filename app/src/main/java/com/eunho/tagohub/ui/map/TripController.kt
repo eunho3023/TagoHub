@@ -142,11 +142,15 @@ class TripController(
     val homeWork: com.eunho.tagohub.data.HomeWorkStore,
     /** 초성 검색: 앱 안의 역·정류장 (검색어, 가까운 순의 기준) */
     private val byInitials: suspend (String, LatLng?) -> List<com.eunho.tagohub.data.Place2> = { _, _ -> emptyList() },
+    /** 한두 글자 틀린 말과 비슷한 역·정류장 이름 (휴대폰 안에서) */
+    private val similar: suspend (String) -> List<String> = { emptyList() },
 ) {
     val origin = MutableStateFlow<PlanPoint?>(null)
     val dest = MutableStateFlow<PlanPoint?>(null)
     val editing = MutableStateFlow<PlanField?>(PlanField.Dest)
     val results = MutableStateFlow<Load<List<PlanPoint>>>(Load.Idle)
+    /** 영어 자판으로 친 말이나 틀린 이름에 권할 말 */
+    val hints = MutableStateFlow<List<String>>(emptyList())
     /** [results] 를 가까운 순으로 세운 자리 (줄마다 거리를 적음) */
     val resultsBase = MutableStateFlow<com.eunho.tagohub.data.RoughSpot.Base?>(null)
     /** 길찾기 결과 정렬 (최단시간·최소도보·최소환승) */
@@ -474,11 +478,13 @@ class TripController(
         if (field == null || saving.value != null) saving.value = null
         editing.value = field
         results.value = Load.Idle
+        hints.value = emptyList()
     }
 
     /** 출발지·도착지 검색: 브이월드(국토교통부) 장소 검색 */
     fun search(q: String) {
         searchJob?.cancel()
+        hints.value = emptyList()
         val k = q.trim()
         if (k.isEmpty()) {
             results.value = Load.Idle
@@ -510,11 +516,17 @@ class TripController(
                     if (a.isEmpty()) found else Result.success(a + found.getOrDefault(emptyList()))
                 }
             }
+            // 서버가 답하지 못하면 앱 안의 역·정류장에서라도 (웹 places.js fallbackPlaces 와 같음)
+            val own = if (response.isFailure) byInitials(k, here) else emptyList()
             resultsBase.value = near
-            results.value = response.fold(
+            results.value = if (own.isNotEmpty()) Load.Ok(own.map { PlanPoint(it.name, it.address, it.lat, it.lng) }) else response.fold(
                 onSuccess = { places -> Load.Ok(places.map { PlanPoint(it.name, it.address, it.lat, it.lng) }) },
                 onFailure = { Load.Fail("장소 검색 실패: ${it.message ?: "네트워크 오류"}") },
             )
+            if (initials) return@launch
+            val korean = com.eunho.tagohub.data.Suggest.toKorean(k)
+            val names = (own.ifEmpty { response.getOrDefault(emptyList()) }).map { it.name }
+            hints.value = if (korean != null) listOf(korean) else if (com.eunho.tagohub.data.Suggest.weak(k, names)) similar(k) else emptyList()
         }
     }
 

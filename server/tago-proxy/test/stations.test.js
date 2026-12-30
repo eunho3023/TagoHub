@@ -46,6 +46,19 @@ test("역 찾기 결과에서 노선 고르기", () => {
   assert.equal(pickSearchRow([], "서울", "1호선"), null);
 });
 
+test("이름과 노선이 같은 다른 도시의 역은 역 번호로 가림", () => {
+  const r = (id, name, line) => ({ id, name, line });
+  const hall = [r("MTRDJ10011", "시청", "1호선"), r("MTRBS10122", "시청(연제)", "1호선"), r("MTRS11151", "시청", "1호선"), r("MTRS12201", "시청", "2호선")];
+  assert.equal(pickSearchRow(hall, "시청", "1호선").id, "MTRS11151");
+  assert.equal(pickSearchRow(hall, "시청", "2호선").id, "MTRS12201");
+  assert.equal(pickSearchRow(hall, "시청", "대전 1호선").id, "MTRDJ10011");
+  assert.equal(pickSearchRow(hall, "시청", "부산 1호선").id, "MTRBS10122");
+  const edu = [r("MTRBS10124", "교대", "1호선"), r("MTRDG10128", "교대", "1호선"), r("MTRKRK6K113", "교대", "동해"), r("MTRS12223", "교대(법원.검찰청)", "2호선")];
+  assert.equal(pickSearchRow(edu, "교대", "대구 1호선").id, "MTRDG10128");
+  assert.equal(pickSearchRow(edu, "교대", "2호선").id, "MTRS12223");
+  assert.equal(pickSearchRow(edu, "교대", "동해선").id, "MTRKRK6K113");
+});
+
 test("역 고치기 열쇠와 고친 자리", async () => {
   const { stationKey, stationPos } = await import("../site/js/stations.js");
   assert.equal(stationKey("2호선", "0222", "강남"), "2호선:0222:강남");

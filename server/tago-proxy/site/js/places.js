@@ -7,7 +7,7 @@ import { EXFLOW_COLORS, FLOW_OLD_MS, exflowNow, freshHighway, flowFresh, roadTil
 import { localPlaces, placeKey, withinKm, addressLike } from "./placefallback.js";
 import { rough, roughRange, sortPlaces, tripSpot, meters } from "./rough.js";
 import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
-import { parseStations } from "./stations.js";
+import { parseStations, matchStations } from "./stations.js";
 import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops, stopNamesNear, hasInitials, choIndexOf } from "./busdata.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -77,6 +77,9 @@ export async function similarNames(q) {
     cachedText("data/files/train_stations.tsv").then((t) => t.split("\n").map((l) => l.trim().split("\t")).filter((f) => f[1] && f[5] !== "0").map((f) => f[1])).catch(() => [])]);
   return similar(q, [...new Set([...groups.map((g) => g.name), ...trains].map((n) => (n.endsWith("역") ? n : n + "역"))), ...stops]);
 }
+
+/** 홈 검색의 지하철역: 기기 안 역 목록에서 (검색어를 보내지 않음) */
+export const findStations = async (q, near = null) => matchStations(await stationGroups(), q, choIndexOf, near);
 
 export async function searchPlaces(q, near, r = null) {
   // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)

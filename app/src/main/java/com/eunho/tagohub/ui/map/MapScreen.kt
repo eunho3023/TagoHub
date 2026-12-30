@@ -1974,6 +1974,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     val buses by d.buses.collectAsStateWithLifecycle()
     val busesAt by d.updated.collectAsStateWithLifecycle()
     val busesFailed by d.failed.collectAsStateWithLifecycle()
+    val byStop by d.byStop.collectAsStateWithLifecycle()
     val r = info.valueOrNull()
     val color = busRouteColor(d.routeType ?: r?.routeType)
     var showTimetableStopPicker by rememberSaveable(d.routeId) { mutableStateOf(false) }
@@ -1992,6 +1993,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             detail = listOfNotNull(
                 r?.interval?.let { "배차 ${it}분" },
                 if (noLive) "실시간 위치가 들어오지 않아요 (${if (com.eunho.tagohub.data.NoLiveText.onceADay(r?.firstTime, r?.lastTime)) "하루 1번 ${r?.firstTime}" else "운행 시간 ${r?.firstTime}~${r?.lastTime}"})" else com.eunho.tagohub.ui.bus.busCountText(buses.size, busesAt != null, busesFailed, r?.firstTime, r?.lastTime, clock.hour * 60 + clock.minute),
+                if (byStop && staleNote == null) "위치는 정류장 기준" else null,
                 staleNote,
             ).joinToString(" · "),
             color = color,
@@ -2956,6 +2958,7 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
     val results by t.results.collectAsStateWithLifecycle()
     val saving by t.saving.collectAsStateWithLifecycle()
     val near by t.resultsBase.collectAsStateWithLifecycle()
+    val hints by t.hints.collectAsStateWithLifecycle()
     var q by rememberSaveable(field) { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         if (showBox) SearchBox(
@@ -2974,6 +2977,13 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
             onSearch = { t.search(q) },
         )
         if (q.isNotBlank()) com.eunho.tagohub.ui.home.SearchBasePicker { t.search(q) }
+        if (hints.isNotEmpty()) FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("이걸 찾으세요?", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            hints.forEach { h -> com.eunho.tagohub.ui.common.PillChip(h, false, { q = h; t.search(h) }) }
+        }
         LazyColumn(Modifier.weight(1f)) {
             if (field == PlanField.Origin) {
                 item {

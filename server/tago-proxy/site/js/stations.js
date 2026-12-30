@@ -30,6 +30,24 @@ const meters = (a, b) => Math.hypot((b.lat - a.lat) * 110540, (b.lng - a.lng) * 
 /** 지도 고치기 열쇠 (앱 MapEdits.stationKey 와 같음: "노선:역 코드:역 이름" 40자, 자료 그대로의 노선·이름) */
 export const stationKey = (line, code, name) => `${line}:${code}:${name}`.slice(0, 40);
 
+/**
+ * 이름으로 역 찾기 ("강남"·"강남역"·초성 "ㄱㄴㅇ"). find = busdata.js choIndexOf. 꼭 맞는 이름 → 그 말로 시작 → 짧은 이름 → 가까운 순 (앱 searchStations 와 같음)
+ */
+export function matchStations(groups, q, find, near = null, n = 4) {
+  const all = String(q || "").replace(/\s+/g, ""), k = all.replace(/역$/, "");
+  if (k.length < 2) return [];
+  const far = (g) => (near ? (g.lat - near.lat) ** 2 + ((g.lng - near.lng) * 0.8) ** 2 : 0);
+  return groups.map((g) => {
+    const name = g.name.replace(/역$/, "");
+    // "ㄱㄴㅇ": 끝 글자가 「역」의 초성일 수 있음
+    let i = find(name, k);
+    if (i < 0) i = find(name + "역", all);
+    return { g, name, i };
+  }).filter((x) => x.i >= 0)
+    .sort((a, b) => (a.i > 0) - (b.i > 0) || a.name.length - b.name.length || far(a.g) - far(b.g) || (a.name < b.name ? -1 : 1))
+    .slice(0, n).map((x) => x.g);
+}
+
 /** TSV → 역 묶음 [{ name, lat, lng, lines: [노선 이름…], keys: [고치기 열쇠…] }] (위도 차례) */
 export function parseStations(tsv) {
   const rows = [];
@@ -69,15 +87,21 @@ export function stationsIn(groups, s, w, n, e) {
   return out;
 }
 
+const ROW_CITY = { BS: "부산", DG: "대구", DJ: "대전", GJ: "광주" };
 /** 역 찾기(국토교통부) 결과에서 [line] 에 맞는 것 (못 찾으면 첫 결과) */
 export function pickSearchRow(rows, name, line) {
   const n = stationNorm(name);
   const sameName = rows.filter((r) => stationNorm(r.name) === n);
-  const list = sameName.length ? sameName : rows;
+  const named = sameName.length ? sameName : rows;
+  // 국토교통부 답의 노선은 어느 도시든 "1호선"이라 역 번호로 도시를 가림: 서울 시청역을 누르면 대전 시청역이 열렸음 (2026-12-30)
+  const cityOf = (r) => ROW_CITY[(/^MTR(BS|DG|DJ|GJ)\d/.exec(r.id || "") || [])[1]] || (/^(부산|대구|광주|대전)/.exec(r.line || "") || [])[1] || "";
+  const wantCity = (/^(부산|대구|광주|대전)/.exec(String(line)) || [])[1] || "";
+  const sameCity = named.filter((r) => cityOf(r) === wantCity);
+  const list = sameCity.length ? sameCity : named;
   const flat = (x) => String(x || "").replace(/\s|도시철도|선$/g, "");
   const want = flat(line);
   const city = (/^(부산|대구|광주|대전|인천)/.exec(String(line)) || [])[1];
-  return list.find((r) => flat(r.line) === want) ||
+  return list.find((r) => flat(r.line) === want) || (wantCity && sameCity.find((r) => flat(r.line) === want.slice(2))) ||
     list.find((r) => { const f = flat(r.line); return f.endsWith(want.replace(/^(부산|대구|광주|대전)/, "")) && (!city || f.includes(city)) && (city || !/(부산|대구|광주|대전)/.test(f)); }) ||
     list[0] || null;
 }

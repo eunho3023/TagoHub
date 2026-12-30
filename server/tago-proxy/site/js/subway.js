@@ -275,7 +275,10 @@ const stationGroupsAll = () => (groupsP ||= cachedText("data/files/subway_statio
 async function linesAt(s) {
   const name = groupNorm(s.name), mine = lineNorm(s.line || "");
   const gs = (await stationGroupsAll()).filter((g) => g.name === name);
-  const g = gs.find((x) => x.lines.some((l) => { const n = lineNorm(l); return n === mine || n.endsWith(mine) || mine.endsWith(n); })) || (gs.length === 1 ? gs[0] : null);
+  // 국토교통부 노선 이름은 대전도 서울도 "1호선": 역 번호로 도시를 가려 다른 도시 같은 이름 역의 노선이 섞이지 않게
+  const city = Object.entries(CITY_OP).find(([, op]) => String(s.id || "").startsWith("MTR" + op))?.[0] || "";
+  const same = (n) => (/^(부산|대구|광주|대전)\d/.test(n) ? n === (mine.startsWith(city) ? "" : city) + mine : !city && (n === mine || n.endsWith(mine) || mine.endsWith(n)));
+  const g = gs.find((x) => x.lines.some((l) => same(lineNorm(l)))) || (gs.length === 1 ? gs[0] : null);
   return g ? g.lines : [];
 }
 
