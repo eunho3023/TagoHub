@@ -178,13 +178,13 @@ function turnWait(l, m, choices) {
  * rest: [출발, 도착]이 고속도로 휴게소 정류장인지 (true: 고속도로에 바로 붙임, 시외버스 선. "area": 이름이 휴게소·졸음쉼터인 곳)
  * 답의 hw: [출발, 도착]이 고속도로에서만 닿는 곳이면 {kind: "on"|"area"|"ramp", ok: 고속도로로 찾았는지}, 아니면 null
  */
-export function route(g, a, b, opt = "recommend", rest = [false, false]) {
+export function route(g, a, b, opt = "recommend", rest = [false, false], live = null) {
   const ends = [a, b], kind = ends.map((p, i) => (rest[i] === true ? null : highwayOnly(g, p, rest[i] === "area")));
   const at = (i, k) => (k ? snap(g, ends[i], true, SNAP_M, null, HW_TWIN_M, k !== "area") : snap(g, ends[i], rest[i] === true));
   // 고속도로로 못 가면(고속도로 제외) 도착·출발을 차례로 일반도로에 붙임
   const tries = [kind, [null, kind[1]], [kind[0], null], [null, null]].filter((k, i, all) => all.findIndex((x) => x[0] === k[0] && x[1] === k[1]) === i);
   for (const t of tries) {
-    const { r } = search(g, a, b, opt, at(0, t[0]), at(1, t[1]));
+    const { r } = search(g, a, b, opt, at(0, t[0]), at(1, t[1]), live);
     if (r) return kind.some(Boolean) ? { ...r, hw: kind.map((k, i) => k && { kind: k, ok: !!t[i] }) } : r;
   }
   return null;
@@ -221,11 +221,16 @@ export function routeFar(g, a, b, opt = "recommend", rest = [false, false]) {
   return null;
 }
 
+/** live: 지금 속도를 아는 링크 Map("시작>끝" → 시속). 그 링크는 제한속도 어림 대신 이 속도로 (carlive.js avoidJam) */
 /** 붙인 자리 sa → sb 찾기 → {r: 길 또는 null, seen: 못 찾았을 때 가 본 링크} */
-function search(g, a, b, opt, sa, sb) {
+function search(g, a, b, opt, sa, sb, live = null) {
   if (!sa.length || !sb.length) return { r: null, seen: [] };
   const L = g.links, N = L.length, GOAL = N;
   const real = L.map((l) => linkCost(l, l.len, opt));
+  if (live && opt !== "shortest") for (const [k, v] of live) {
+    const [from, to] = k.split(">").map(Number);
+    for (const i of g.out.get(from) || []) if (L[i].b === to && !L[i].ramp) real[i] = L[i].len / Math.min(TOP_MPS, v / 3.6);
+  }
   const cost = opt === "notoll" ? L.map((l, i) => real[i] + (l.toll ? TOLL_ADD : 0)) : real;
   const usable = (l) => !(opt === "nomotorway" && l.rank === 1);
   const goalAt = new Map(sb.map((s) => [s.li, s]));
@@ -434,13 +439,22 @@ const PLAIN_MAX_M = 50000, PLAIN_MPS = 30 / 3.6;
  * a, b [위도, 경도] → { pts, m, sec, guides, roads, gaps } 또는 null (멀거나 길을 못 찾음). 도로망을 못 받아 못 찾은 것이면 오류.
  * 표준노드링크에 도로가 없는 곳(울릉도를 뺀 섬·일부 시골길)은 국토지리정보원 도로중심선으로 (plain: 일방통행·회전 금지를 모름, 시속 30km 로 어림)
  */
-export async function findDrive(a, b, opt = "recommend", base = "", rest = undefined) {
+/** 마지막 도로망: 자동차 조건을 바꾸거나 막힘을 피해 다시 찾을 때 새로 만들지 않게 (앱 CarRouter.lastGraph) */
+let lastGraph = null;
+async function graphOf(a, b, wide, base) {
+  const keys = tilesFor(a, b, wide), key = base + "|" + keys.join(" "), before = lost;
+  if (lastGraph?.key === key) return lastGraph.g;
+  const g = buildGraph(await Promise.all(keys.map(([l, ty, tx]) => loadTile(l, ty, tx, base))));
+  if (lost === before) lastGraph = { key, g };
+  return g;
+}
+/** [live] 를 주면 지금 속도로 다시 고른 길만 (큰 도로망에서 바로 찾지 못하면 null) */
+export async function findDrive(a, b, opt = "recommend", base = "", rest = undefined, live = null) {
   if (dist(a, b) > MAX_M) return null;
   const before = lost;
-  const tiles = await Promise.all(tilesFor(a, b).map(([l, ty, tx]) => loadTile(l, ty, tx, base)));
-  const g = buildGraph(tiles);
-  const r = g.links.length ? route(g, a, b, opt, rest) : null;
-  if (r) return r;
+  const g = await graphOf(a, b, false, base);
+  const r = g.links.length ? route(g, a, b, opt, rest, live) : null;
+  if (r || live) return r;
   if (lost > before) throw new Error("도로망을 받지 못함");
   const plain = async () => (dist(a, b) <= PLAIN_MAX_M ? plainDrive(await findRide(a, b, "car", base)) : null);
   // 가까운 곳은 큰 도로망까지 나갔다 오는 것보다 마을길로 바로 가는 편이 빠를 수 있어 둘 다 보고 고름
@@ -450,7 +464,7 @@ export async function findDrive(a, b, opt = "recommend", base = "", rest = undef
   if (near || far) return near || far;
   // 못 찾았을 때만 둘레를 넓혀 한 번 더
   if (dist(a, b) > NEAR_M && offshore(a) === offshore(b)) {
-    const g2 = buildGraph(await Promise.all(tilesFor(a, b, true).map(([l, ty, tx]) => loadTile(l, ty, tx, base))));
+    const g2 = await graphOf(a, b, true, base);
     const r2 = g2.links.length ? route(g2, a, b, opt, rest) || (await joined(routeFar(g2, a, b, opt, rest), a, b, base)) : null;
     if (r2) return r2;
     if (lost > before) throw new Error("도로망을 받지 못함");

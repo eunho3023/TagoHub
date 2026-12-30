@@ -16,6 +16,8 @@ enum class RoadAlertKind(val label: String, val announceM: Double, val maxOffset
     Toll("톨게이트", 2000.0, 150.0),
     /** 한국도로공사 실시간 돌발(사고·작업·낙하물 등) */
     Incident("고속도로 돌발", 2500.0, 150.0),
+    /** 일반도로 사고·통제 (국가교통정보센터·경찰청) */
+    RoadIncident("도로 돌발", 1500.0, 40.0),
     /** 한국도로공사 정체 구간 */
     Congest("고속도로 정체 구간", 3000.0, 250.0),
     Rest("휴게소", 2000.0, 250.0),

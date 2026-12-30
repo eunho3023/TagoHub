@@ -35,8 +35,12 @@ object RoadHazards {
                 async { part { exLayer(ExMapLayers.CONGEST, RoadAlertKind.Congest) } },
                 async { part { exLayer(ExMapLayers.REST, RoadAlertKind.Rest) } },
                 async { part { SeoulTopis.accidentHazards() } },
+                async { part { incidents() } },
             )
-            parts.flatMap { it.await() }
+            val all = parts.flatMap { it.await() }
+            // 서울 안에서는 TOPIS 와 같은 일이 두 번 들어옴 → 200m 안이면 TOPIS 것만
+            val city = all.filter { it.kind == RoadAlertKind.CityIncident }
+            all.filterNot { x -> x.kind == RoadAlertKind.RoadIncident && city.any { com.eunho.tagohub.core.Geo.meters(it.lat, it.lng, x.lat, x.lng) < 200 } }
         }
         // 모두 비면(네트워크 등) 저장하지 않아 다음에 다시 시도
         if (list.isNotEmpty()) cache = System.currentTimeMillis() to list
@@ -45,6 +49,13 @@ object RoadHazards {
 
     private suspend fun part(block: suspend () -> List<RoadHazard>): List<RoadHazard> =
         runCatching { withTimeoutOrNull(PART_TIMEOUT_MS) { block() } }.getOrNull().orEmpty()
+
+    /** 국도·시내 도로의 사고·통제·돌발 (며칠씩 하는 공사는 통제일 때만). 고속도로는 도로공사가 알려 줌 */
+    private suspend fun incidents(): List<RoadHazard> =
+        OnWay.events().filter { x ->
+            !x.road.startsWith("고속도로") &&
+                (x.kind != "공사" || x.mayBlock) && EventTime.on(x.kind, x.from, x.to)
+        }.map { RoadHazard(RoadAlertKind.RoadIncident, if (it.mayBlock) "통제 안내" else it.label, it.msg.ifBlank { null }, it.lat, it.lng, "way:${it.lat},${it.lng}") }
 
     private suspend fun ice(app: Context): List<RoadHazard> = withContext(Dispatchers.IO) {
         app.assets.open("its_ice_sections.csv").bufferedReader(java.nio.charset.Charset.forName("MS949")).use {

@@ -1,7 +1,7 @@
 // 자동차 길찾기 시간에 지금 도로 속도를 넣음 (2026-12-22). 앱 data/CarLive.kt 와 같은 방법.
 // 찾은 길(carroute.js route 의 parts)의 링크를 시작·끝 노드로 소통 자료 링크(ex_links·road_links·road_links_city)와 맞추고,
 // 국가교통정보센터 시속(고속도로는 한국도로공사도)으로 그 구간 시간을 다시 셈. 자료가 없는 구간은 제한속도 어림 그대로.
-// 길 자체를 다시 고르지는 않음. 서버에는 0.5도(약 50km) 칸 번호만 보냄 (출발·도착·경로는 보내지 않음).
+// 막혀서 늦어지면 avoidJam 이 막힌 구간을 지금 속도로 쳐서 길을 다시 골라 봄. 서버에는 0.5도(약 50km) 칸 번호만 보냄 (출발·도착·경로는 보내지 않음).
 
 /** 같은 길의 앞뒤 몇 m 안에 자료가 있으면 빈 구간도 그 속도로 볼지 [고속국도, 그 밖] */
 const FILL_M = [5000, 1000];
@@ -49,7 +49,7 @@ export function applyLive(r, speeds) {
     if (last && last.name === p.name && last.state === state) { last.m += p.m; last.sec += t; last.pts.push(...p.pts.slice(1)); }
     else roads.push({ name: p.name, state, m: p.m, sec: t, pts: p.pts.slice() });
   });
-  return { ...r, sec: Math.round(sec), roads: roads.map((x) => ({ ...x, m: Math.round(x.m), sec: Math.round(x.sec) })), live: { m: have, all } };
+  return { ...r, est: r.est ?? r.sec, speeds: new Map(ps.flatMap((p, i) => (v[i] > 0 && p.a != null ? [[p.a + ">" + p.b, v[i]]] : []))), sec: Math.round(sec), roads: roads.map((x) => ({ ...x, m: Math.round(x.m), sec: Math.round(x.sec) })), live: { m: have, all } };
 }
 
 /** 구간이 놓인 [T]도 칸 번호 (가운데 점) */
@@ -90,6 +90,30 @@ export async function withLive(r, io, ms = LIVE_TIMEOUT_MS) {
   await Promise.race([Promise.all(jobs).catch(none), new Promise((ok) => { timer = setTimeout(ok, ms); })]);
   clearTimeout(timer);
   return applyLive(r, r.parts.map((p) => (p.ramp ? 0 : speed.get(key(p)) || 0)));
+}
+
+/** 막힘 피하기: 이만큼(초, 비율) 늦어졌을 때만 다시 찾고, 이만큼 빨라야 바꿈 */
+const JAM_S = 120, JAM_PART = 0.05, ROUNDS = 3;
+/** 지금 속도를 모르는 구간은 그만큼 더 걸릴 수 있다고 보고 견줌 (자료 없는 길이 빨라 보이기만 하는 것을 막음) */
+const cautious = (r) => r.sec * (1 + 0.2 * (1 - (r.live ? r.live.m / Math.max(1, r.live.all) : 0)));
+/**
+ * 지금 속도를 넣은 길 [r] 이 막혀 늦어졌으면, 아는 속도로 쳐서 다시 찾아(find(속도 Map)) 지금 속도를 넣어(live(길)) 더 빠른 쪽.
+ * 바꿨으면 답의 saved 에 빨라진 초. 새 길도 막혔으면 그 속도까지 넣어 ROUNDS 번까지
+ */
+export async function avoidJam(r, find, live) {
+  const need = (sec) => Math.max(JAM_S, sec * JAM_PART);
+  if (!r?.speeds?.size || r.sec - r.est < need(r.est)) return r;
+  const known = new Map(r.speeds), keyOf = (x) => x.parts.map((p) => p.a + ">" + p.b).join(" "), seen = new Set([keyOf(r)]);
+  let best = r;
+  for (let i = 0; i < ROUNDS; i++) {
+    const found = await find(known).catch(() => null);
+    if (!found?.parts?.length || seen.has(keyOf(found))) break;
+    seen.add(keyOf(found));
+    const x = await live(found);
+    for (const [k, v] of x.speeds || []) known.set(k, v);
+    if (cautious(x) < cautious(best)) best = x;
+  }
+  return best !== r && cautious(r) - cautious(best) >= need(best.sec) && best.sec < r.sec ? { ...best, saved: r.sec - best.sec } : r;
 }
 
 /** 화면 안내 글: 지금 속도를 얼마나 넣었는지 */

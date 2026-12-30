@@ -290,7 +290,7 @@ class DriveGuidanceService : Service() {
         if (st.remainingMeters < RouteCompare.MIN_REMAINING_M) return
         if (lastSuggestAt != 0L && now - lastSuggestAt < SUGGEST_COOLDOWN_MS) return
         val dest = DriveGuidance.destination ?: return
-        val (_, fresh) = com.eunho.tagohub.data.Drive.route(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing)
+        val (_, fresh) = com.eunho.tagohub.data.Drive.route(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing, avoid = true)
         fresh ?: return
         val div = withContext(Dispatchers.Default) { RouteCompare.divergence(nav, fresh.points) }
         // 지금 길도 지금 속도로 다시 셈 (출발할 때 시간과 견주면 그사이 막힌 것을 모르고, 한쪽만 지금 속도면 엉뚱한 길을 권함)
@@ -378,10 +378,10 @@ class DriveGuidanceService : Service() {
         scope.launch {
             // 달리고 있으면 가는 방향으로 출발하는 경로를 받음 (반대 방향으로 유턴·회전하라는 안내 방지)
             val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed >= HEADING_MIN_MPS) loc.bearing.toDouble() else null
-            var (status, route) = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, heading)
+            var (status, route) = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, heading, avoid = false)
             // 방향을 줘서 못 찾으면(도로 방향과 맞지 않는 곳 등) 방향 없이 한 번 더
             if (route == null && heading != null) {
-                val retry = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias)
+                val retry = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, avoid = false)
                 status = retry.first
                 route = retry.second
             }
