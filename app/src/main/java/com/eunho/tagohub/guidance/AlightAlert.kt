@@ -40,6 +40,7 @@ object AlightAlert {
 
     /** 시작. 앱이 화면에 보이는 상태에서 불러야 위치 서비스를 시작할 수 있음 */
     fun start(context: Context, t: Target) {
+        if (!hasExactLocation(context)) return   // 부르는 쪽(rememberGuidancePermission)이 까닭을 알림
         target.value = t
         distance.value = null
         stopsLeft.value = null

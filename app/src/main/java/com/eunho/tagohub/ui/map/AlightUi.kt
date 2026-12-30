@@ -34,7 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.eunho.tagohub.data.NavText
 import com.eunho.tagohub.guidance.AlightAlert
-import com.eunho.tagohub.ui.bus.hasLocationPermission
+import com.eunho.tagohub.guidance.NEED_EXACT
+import com.eunho.tagohub.guidance.hasExactLocation
 
 /**
  * "하차 알림" 버튼: 이 곳에서 내릴 때 알려달라고 켜고 끈다.
@@ -45,15 +46,29 @@ internal fun AlightButton(target: AlightAlert.Target, modifier: Modifier = Modif
     val context = LocalContext.current
     val current by AlightAlert.target.collectAsStateWithLifecycle()
     val on = target.same(current)
+    val withPermission = rememberGuidancePermission()
+    OutlinedButton(
+        onClick = { if (on) AlightAlert.stop(context) else withPermission { AlightAlert.start(context, target) } },
+        modifier = modifier,
+    ) {
+        Icon(if (on) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(if (on) "하차 알림 끄기" else "하차 알림")
+    }
+}
+
+/** 정확한 위치(앱 사용 중)와 알림(안드로이드 13+) 권한을 확인한 뒤 부름. 위치 권한을 안 주면 부르지 않음 */
+@Composable
+internal fun rememberGuidancePermission(): (() -> Unit) -> Unit {
+    val context = LocalContext.current
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasLocationPermission(context)) pending?.invoke()
+        if (hasExactLocation(context)) pending?.invoke() else android.widget.Toast.makeText(context, NEED_EXACT, android.widget.Toast.LENGTH_LONG).show()
         pending = null
     }
-    fun begin() {
-        val start = { AlightAlert.start(context, target) }
+    return { start ->
         val need = buildList {
-            if (!hasLocationPermission(context)) {
+            if (!hasExactLocation(context)) {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.ACCESS_COARSE_LOCATION)
             }
@@ -63,14 +78,6 @@ internal fun AlightButton(target: AlightAlert.Target, modifier: Modifier = Modif
             ) add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (need.isEmpty()) start() else { pending = start; launcher.launch(need.toTypedArray()) }
-    }
-    OutlinedButton(
-        onClick = { if (on) AlightAlert.stop(context) else begin() },
-        modifier = modifier,
-    ) {
-        Icon(if (on) Icons.Filled.NotificationsOff else Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(if (on) "하차 알림 끄기" else "하차 알림")
     }
 }
 

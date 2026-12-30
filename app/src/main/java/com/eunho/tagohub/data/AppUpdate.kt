@@ -136,7 +136,8 @@ object AppUpdate {
         state.value = State.Ready(m)
         val at = prefs(ctx).getLong("snooze", 0)
         // 승차·하차 알림을 쓰는 중이면 창을 띄우지 않음 (설치하면 알림이 끊김). 설정에는 "새 버전 있음"으로 보임
-        val busy = com.eunho.tagohub.guidance.AlightAlert.target.value != null || com.eunho.tagohub.guidance.BoardAlert.target.value != null
+        val busy = com.eunho.tagohub.guidance.AlightAlert.target.value != null || com.eunho.tagohub.guidance.BoardAlert.target.value != null ||
+            com.eunho.tagohub.guidance.WalkAlert.target.value != null
         if (!busy && (now < at || now - at >= SNOOZE_MS)) show.value = true
     }
 

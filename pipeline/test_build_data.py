@@ -473,6 +473,8 @@ def test_files_written():
         assert db.execute("SELECT COUNT(*) FROM files").fetchone()[0] > 1
         (pathlib.Path(d) / "train_timetable.tsv").write_text("T\tKTX\n" * 300, encoding="utf-8")
         assert bd.write_files(db, d) == 1 and bd.write_files(db, d, d) == 2    # 저장소의 기차·항공 시간표도
+        (pathlib.Path(d) / "air_airlines.tsv").write_text("ABL\t에어부산\n" * 25, encoding="utf-8")
+        assert bd.write_files(db, d, d) == 3    # 작은 항공사 이름 파일도 (746바이트)
 
 
 def test_tsb_info_written():

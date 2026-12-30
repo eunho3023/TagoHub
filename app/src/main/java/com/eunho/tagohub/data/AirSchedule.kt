@@ -27,20 +27,25 @@ object AirSchedule {
     private var airlines: Map<String, String> = emptyMap()
     private var airports: Map<String, String> = emptyMap()
     @Volatile private var loaded = false
+    /** 읽을 때 쓰던 노선 DB: 새 자료를 받으면 다시 읽음 */
+    private var from: StopDb? = null
 
     fun init(context: Context) {
         if (appContext == null) appContext = context.applicationContext
     }
 
     private fun ensure() {
-        if (loaded) return
+        if (loaded && from === StopDb.peek()) return
         synchronized(this) {
-            if (loaded) return
+            val db = StopDb.peek()
+            if (loaded && from === db) return
             val c = appContext
             if (c != null) {
-                fun text(name: String) = runCatching { c.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrNull()
-                set(text("air_schedule.tsv")?.let(::parse).orEmpty(), parseNames(text("air_airlines.tsv")), parseAirports(text("air_airports.tsv")))
+                // 매주 노선 DB 에 함께 오는 새 시간표가 있으면 그것, 모양이 이상하면 앱 안 파일 (2026-12-31)
+                val list = AssetText.readNewer("air_schedule.tsv")?.let { runCatching { parse(it) }.getOrNull() }?.takeIf { it.size >= 300 } ?: AssetText.asset("air_schedule.tsv")?.let(::parse).orEmpty()
+                set(list, parseNames(AssetText.readNewer("air_airlines.tsv")), parseAirports(AssetText.readNewer("air_airports.tsv")))
             }
+            from = db
             loaded = true
         }
     }

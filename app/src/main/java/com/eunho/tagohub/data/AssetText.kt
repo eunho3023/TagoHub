@@ -13,7 +13,20 @@ object AssetText {
 
     fun read(name: String): String? =
         StopDb.peek()?.let { db -> runCatching { db.file(name) }.getOrNull() }
-            ?: app?.let { c -> runCatching { c.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrNull() }
+            ?: asset(name)
+
+    /** 기차·항공 시간표처럼 저장소에서 고치는 파일: 앱 안 것이 더 나중에 고친 것이면(앱을 새로 깐 직후) 앱 안 것 */
+    fun readNewer(name: String): String? {
+        val db = StopDb.peek()?.let { d -> runCatching { d.version() }.getOrNull() }
+        return if (newer(db, com.eunho.tagohub.BuildConfig.TIMES_AT)) read(name) else asset(name)
+    }
+
+    /** DB 버전("202612272139")이 앱 안 파일을 고친 때([built], 같은 꼴) 뒤인지 */
+    internal fun newer(db: String?, built: String): Boolean = db != null && db.take(12).padEnd(12, '0') > built
+
+    /** 앱 안 파일만 (DB 의 것을 읽지 못했을 때 되돌아갈 곳) */
+    fun asset(name: String): String? =
+        app?.let { c -> runCatching { c.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrNull() }
 
     /** 지금 [read] 가 어느 판을 주는지 (DB 판이 바뀌면 다시 읽으려고): "db:버전" 또는 "asset" */
     fun stamp(name: String): String =

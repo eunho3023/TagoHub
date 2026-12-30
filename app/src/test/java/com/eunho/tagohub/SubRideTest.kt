@@ -112,6 +112,9 @@ class SubRideTest {
         assertEquals(listOf(null to "북쪽", "오른쪽" to "동쪽", "오른쪽" to "남쪽"), g.map { it.turn to it.dir })
         assertTrue(SubRide.guideText(g[1]).matches(Regex("오른쪽으로 꺾어 \\d+m \\(동쪽\\)")))
         assertTrue(SubRide.walkGuide(listOf(p(0, 0), p(5, 0))).isEmpty())
+        val near = SubRide.walkGuide(listOf(p(0, 0), p(100, 0)) + (1..6).map { p(100, it * 10) } + p(100, 80))
+        assertEquals(listOf(null to 100, "오른쪽" to 80), near.map { it.turn to it.m })
+        assertEquals(1, SubRide.walkGuide(listOf(p(0, 0), p(100, 0), p(100, 8), p(200, 8))).size)
     }
 
     @Test fun 서지_않는_지점() {

@@ -491,6 +491,9 @@ fun MapScreen(
                 MapMode.Bus -> BusSearchBar(vm)
                 MapMode.Transit -> BusSearchBar(vm, withStations = true)
             }
+            // 안내 중 카드는 단추 위에: 밑에 두면 아래 패널에 늘 가려졌음 (2026-12-31)
+            AlightStatusCard()
+            WalkStatusCard()
             // 나침반은 이 버튼들 바로 밑에 오게 지도에 위치를 알려 줌
             val density = androidx.compose.ui.platform.LocalDensity.current
             // 도로 소통이 오래돼 색을 지웠을 때 안내 (웹 지도 .flowlate 와 같은 말): 단추 왼쪽 (단추 밑은 아래 패널에 가려짐)
@@ -529,7 +532,6 @@ fun MapScreen(
             )
             itsRoadLabels.filterKeys { it in overlays }.forEach { (id, label) ->
             }
-            AlightStatusCard()
             // 새로고침할 때 화면 위를 가로지르던 진행 줄은 지움 (사용자 요청 2026-11-30)
         }
 
@@ -3193,6 +3195,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 )
                                 Text(distance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (result.mode == PlanMode.Walk && result.path.size > 1) WalkGuideButton(destination?.name ?: "도착지", result.path, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                             RideSpan(result, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                             if (result.kinds.isNotEmpty()) Text(
                                 result.kinds, Modifier.padding(horizontal = 16.dp, vertical = 2.dp),

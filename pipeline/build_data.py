@@ -34,7 +34,7 @@ SEOUL_TYPES = {"1": "공항", "2": "마을", "3": "간선", "4": "지선", "5": 
 FILES_DIR = OUT / "files"
 FILES = ("subway_schedule.tsv", "ex_places.json", "air_routes.json", "ulsan_crossroads.json", "ferry_ports.json", "ferry_lines.json", "parking_live.json", "subway_fast_exit.json", "metro_trains.tsv")
 # 저장소에서 자동 PR 로 고치는 기차·항공 시간표: 앱을 새로 설치하지 않아도 바뀌게 DB 에 함께 (웹은 저장소 것을 바로 쓰므로 build_web_data.fresh_files 는 건너뜀)
-REPO_FILES = ("train_timetable.tsv", "train_stations.tsv", "air_schedule.tsv", "air_airports.tsv")
+REPO_FILES = ("train_timetable.tsv", "train_stations.tsv", "air_schedule.tsv", "air_airports.tsv", "air_airlines.tsv")
 FILE_PART = 300_000   # 한글이 많아도 한 칸 1MB 안쪽
 # 제주 버스정보 (키 없음)
 JEJU = "https://bus.jeju.go.kr/api"
@@ -1149,7 +1149,7 @@ def write_files(db, folder, assets=None):
     n = 0
     for f in [pathlib.Path(folder) / n for n in FILES] + ([pathlib.Path(assets) / n for n in REPO_FILES] if assets else []):
         name = f.name
-        if f.exists() and f.stat().st_size > 1000:
+        if f.exists() and f.stat().st_size > (300 if name in REPO_FILES else 1000):
             text = f.read_text(encoding="utf-8")
             db.executemany("INSERT INTO files VALUES(?,?,?)", [(name, i // FILE_PART, text[i:i + FILE_PART]) for i in range(0, len(text), FILE_PART)])
             n += 1

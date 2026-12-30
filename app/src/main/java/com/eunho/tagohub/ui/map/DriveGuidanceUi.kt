@@ -110,7 +110,8 @@ import com.eunho.tagohub.data.TurnKind
 import com.eunho.tagohub.data.driveSteps
 import com.eunho.tagohub.guidance.DriveGuidance
 import com.eunho.tagohub.guidance.GuidanceText
-import com.eunho.tagohub.ui.bus.hasLocationPermission
+import com.eunho.tagohub.guidance.NEED_EXACT
+import com.eunho.tagohub.guidance.hasExactLocation
 import com.eunho.tagohub.ui.theme.BoardColor
 import com.eunho.tagohub.ui.theme.LocalDarkTheme
 
@@ -760,7 +761,7 @@ private fun DriveStartBar(plan: RidePlan, onOverview: () -> Unit) {
     val active by DriveGuidance.active.collectAsStateWithLifecycle()
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        if (hasLocationPermission(context)) pending?.invoke()
+        if (hasExactLocation(context)) pending?.invoke() else android.widget.Toast.makeText(context, NEED_EXACT, android.widget.Toast.LENGTH_LONG).show()
         pending = null
     }
     /** [simulate] 이 true 면 모의주행(GPS 대신 가상 위치). 둘 다 같은 권한이 필요(위치 유형 서비스를 올리기 때문) */
@@ -774,7 +775,7 @@ private fun DriveStartBar(plan: RidePlan, onOverview: () -> Unit) {
             DriveGuidance.start(context, route, LatLng(plan.destLat, plan.destLng), plan.destName, simulate, plan.option, plan.vias)
         }
         val need = buildList {
-            if (!hasLocationPermission(context)) {
+            if (!hasExactLocation(context)) {
                 add(Manifest.permission.ACCESS_FINE_LOCATION)
                 add(Manifest.permission.ACCESS_COARSE_LOCATION)
             }

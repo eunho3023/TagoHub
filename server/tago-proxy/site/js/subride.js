@@ -183,26 +183,44 @@ function stopsThere(s, deps, at, dest, names, local) {
 const DIRS = ["북쪽", "북동쪽", "동쪽", "남동쪽", "남쪽", "남서쪽", "서쪽", "북서쪽"];
 const bearing = (a, b) => (Math.atan2((b[1] - a[1]) * Math.cos((a[0] * Math.PI) / 180), b[0] - a[0]) * 180) / Math.PI;
 const diff = (a, b) => ((b - a + 540) % 360) - 180;
-/** 이만큼(m) 안의 자잘한 꺾임은 앞 길에 묶음 */
+/** 앞뒤로 이만큼(m) 간 자리를 이은 방향을 견줌: 이보다 자잘한 꺾임은 넘기고, 촘촘한 점으로 된 모퉁이는 그 자리에서 잡음 */
 const BIT_M = 15;
 /**
- * 걷는 선 → [{turn: null|"왼쪽"|"오른쪽", dir: "북동쪽", m}] (방향이 45도 넘게 바뀌는 곳마다). 10m 도 안 되면 빈 목록
+ * 걷는 선 → [{turn: null|"왼쪽"|"오른쪽", dir: "북동쪽", m}] (방향이 45도 넘게 바뀌는 곳마다). 10m 도 안 되면 빈 목록. 앱 SubRide.walkGuide 와 같음
  */
 export function walkGuide(pts) {
-  const segs = [];
-  for (let i = 0; i + 1 < (pts || []).length; i++) {
-    const m = meters(pts[i], pts[i + 1]);
-    if (m < 0.5) continue;
-    const last = segs[segs.length - 1], b = bearing(pts[i], pts[i + 1]);
-    if (last && (Math.abs(diff(last.b, b)) < 45 || m < BIT_M)) {
-      // 완만하게 휘는 길은 방향도 따라가게 (긴 쪽으로)
-      last.m += m; if (m >= BIT_M) last.b = b;
-    } else segs.push({ b, b0: b, m });
+  const p = [], cum = [];
+  for (const q of pts || []) {
+    const m = p.length ? meters(p[p.length - 1], q) : 0;
+    if (p.length && m < 0.5) continue;
+    p.push(q); cum.push(p.length > 1 ? cum[cum.length - 1] + m : 0);
   }
-  // 맨 앞의 짧은 조각은 다음 것에 묶음
-  if (segs.length > 1 && segs[0].m < BIT_M) { segs[1].m += segs[0].m; segs.shift(); }
-  if (segs.reduce((x, s) => x + s.m, 0) < 10) return [];
-  return segs.map((s, i) => ({ turn: i ? (diff(segs[i - 1].b, s.b0) < 0 ? "왼쪽" : "오른쪽") : null, dir: DIRS[Math.round(((s.b0 + 360) % 360) / 45) % 8], m: Math.round(s.m) }));
+  const total = cum[cum.length - 1] || 0;
+  if (total < 10) return [];
+  const at = (s) => {
+    const x = Math.min(Math.max(s, 0), total);
+    let i = 1;
+    while (i < p.length - 1 && cum[i] < x) i++;
+    const t = (x - cum[i - 1]) / (cum[i] - cum[i - 1]);
+    return [p[i - 1][0] + (p[i][0] - p[i - 1][0]) * t, p[i - 1][1] + (p[i][1] - p[i - 1][1]) * t];
+  };
+  let turns = [];
+  for (let i = 1; i < p.length - 1; i++) {
+    const s = cum[i];
+    if (s < BIT_M || total - s < BIT_M) continue;
+    const from = bearing(at(s - BIT_M), p[i]), to = bearing(p[i], at(s + BIT_M)), d = diff(from, to);
+    if (Math.abs(d) < 45) continue;
+    // 한 모퉁이에 점이 여럿이면 가장 많이 꺾인 점 하나만
+    const last = turns[turns.length - 1];
+    if (last && s - last.s < 10 && last.d < 0 === d < 0) { if (Math.abs(d) > Math.abs(last.d)) turns[turns.length - 1] = { s, d, from, to }; } else turns.push({ s, d, from, to });
+  }
+  // 바로 되꺾어 가던 쪽으로 이어지는 곳(길 건너기 같은 어긋남)은 꺾는 곳이 아님
+  for (let i = 0; i + 1 < turns.length; ) {
+    const a = turns[i], b = turns[i + 1];
+    if (b.s - a.s < BIT_M && a.d < 0 !== b.d < 0 && Math.abs(diff(a.from, b.to)) < 45) turns.splice(i, 2); else i++;
+  }
+  turns = [{ s: 0, d: 0, to: bearing(p[0], at(BIT_M)) }, ...turns];
+  return turns.map((t, i) => ({ turn: i ? (t.d < 0 ? "왼쪽" : "오른쪽") : null, dir: DIRS[Math.round(((t.to + 360) % 360) / 45) % 8], m: Math.round((turns[i + 1]?.s ?? total) - t.s) }));
 }
 /** 한 줄씩: "북동쪽으로 120m" · "왼쪽으로 꺾어 80m (북쪽)" */
 export const guideText = (g, dist) => (g.turn ? `${g.turn}으로 꺾어 ${dist(g.m)} (${g.dir})` : `${g.dir}으로 ${dist(g.m)}`);
