@@ -262,9 +262,9 @@ class TagoRepository(private val api: TagoApi) {
 
     /** 시·도 17곳의 역 목록을 병렬로 받아 전국 역 검색을 만든다 (최초 1회) */
     private suspend fun trainStationList(): List<Place> {
+        // 미리 만들어 둔 역 목록이 있으면 그걸 씀: 앱을 켤 때마다 국토교통부에서 받아오지 않음
+        TrainStationGeo.places().takeIf { it.isNotEmpty() }?.let { return it }
         trainStationCache?.let { return it }
-        // 미리 만들어 둔 역 목록(assets)이 있으면 그걸 씀: 앱을 켤 때마다 국토교통부에서 받아오지 않음
-        TrainStationGeo.places().takeIf { it.isNotEmpty() }?.let { trainStationCache = it; return it }
         val cities = all(listOf(100)) { p, n -> api.trainCities(p, n) }.map(Mappers::city)
         val results = coroutineScope {
             cities.map { c ->

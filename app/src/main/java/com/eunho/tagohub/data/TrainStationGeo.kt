@@ -10,6 +10,8 @@ import com.eunho.tagohub.core.Geo
  *  - 운행 여부: 한국철도공사 열차시간표(KTX·일반열차)·KTX 노선별 역정보·일반열차 여객발착 정보 중 어디에도 안 나오는 역은 '운행하지 않음'(폐지·휴지 등)
  */
 object TrainStationGeo {
+    private const val FILE = "train_stations.tsv"
+
     data class Point(val lat: Double, val lng: Double)
 
     /** [served] 가 false 면 어느 열차도 서지 않는 역 */
@@ -20,6 +22,8 @@ object TrainStationGeo {
     private var unserved: Set<String> = emptySet()
     private var appContext: Context? = null
     @Volatile private var loaded = false
+    /** 읽을 때 쓰던 노선 DB: 새 자료를 받으면 다시 읽음 (시간표 [TrainTimetable] 와 같은 판이어야 함) */
+    private var from: StopDb? = null
 
     /** 앱 시작 때는 컨텍스트만 기억하고, 파일은 처음 쓸 때 읽음 (앱 여는 시간을 늘리지 않으려고) */
     fun init(context: Context) {
@@ -27,11 +31,14 @@ object TrainStationGeo {
     }
 
     private fun ensure() {
-        if (loaded) return
+        if (loaded && from === StopDb.peek()) return
         synchronized(this) {
-            if (loaded) return
-            val text = appContext?.let { c -> runCatching { c.assets.open("train_stations.tsv").bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrNull() }
-            if (text != null) apply(parse(text))
+            val db = StopDb.peek()
+            if (loaded && from === db) return
+            val list = if (appContext == null) emptyList() else
+                AssetText.readNewer(FILE)?.let(::parse)?.takeIf { it.size >= 200 } ?: AssetText.asset(FILE)?.let(::parse).orEmpty()
+            if (list.isNotEmpty()) apply(list)
+            from = db
             loaded = true
         }
     }

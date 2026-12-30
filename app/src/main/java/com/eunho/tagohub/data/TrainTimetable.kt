@@ -26,6 +26,8 @@ object TrainTimetable {
     private var trains: List<Train> = emptyList()
     private var appContext: Context? = null
     @Volatile private var loaded = false
+    /** 읽을 때 쓰던 노선 DB: 새 자료를 받으면 다시 읽음 */
+    private var from: StopDb? = null
     private const val FILE = "train_timetable.tsv"
 
     /** 앱 시작 때는 컨텍스트만 기억하고, 시간표는 처음 쓸 때 읽음 (앱 여는 시간을 늘리지 않으려고) */
@@ -34,13 +36,15 @@ object TrainTimetable {
     }
 
     private fun ensure() {
-        if (loaded) return
+        if (loaded && from === StopDb.peek()) return
         synchronized(this) {
-            if (loaded) return
+            val db = StopDb.peek()
+            if (loaded && from === db) return
             // 매주 노선 DB 에 함께 오는 새 시간표가 있으면 그것, 모양이 이상하면 앱 안 파일 (2026-12-31)
             val list = if (appContext == null) emptyList() else
-                AssetText.read(FILE)?.let { runCatching { parse(it) }.getOrNull() }?.takeIf { it.size >= 300 } ?: AssetText.asset(FILE)?.let(::parse).orEmpty()
+                AssetText.readNewer(FILE)?.let { runCatching { parse(it) }.getOrNull() }?.takeIf { it.size >= 300 } ?: AssetText.asset(FILE)?.let(::parse).orEmpty()
             if (list.isNotEmpty()) apply(list)
+            from = db
             loaded = true
         }
     }

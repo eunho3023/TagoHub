@@ -116,4 +116,8 @@ test("걷는 방향: 처음 방향과 꺾는 곳, 자잘한 꺾임은 묶음", (
   assert.equal(S.guideText(g[0], (m) => Math.round(m / 10) * 10 + "m"), "북쪽으로 110m".replace("110", String(Math.round(g[0].m / 10) * 10)));
   assert.match(S.guideText(g[1], (m) => m + "m"), /^오른쪽으로 꺾어 \d+m \(동쪽\)$/);
   assert.deepEqual(S.walkGuide([P(0, 0), P(5, 0)]), []);
+  // 촘촘한 점(10m)으로 된 길도 모퉁이에서 꺾음, 바로 되꺾는 어긋남은 넘김 (앱 SubRideTest 와 같음)
+  const near = S.walkGuide([P(0, 0), P(100, 0), ...[1, 2, 3, 4, 5, 6].map((i) => P(100, i * 10)), P(100, 80)]);
+  assert.deepEqual(near.map((s) => [s.turn, s.m]), [[null, 100], ["오른쪽", 80]]);
+  assert.equal(S.walkGuide([P(0, 0), P(100, 0), P(100, 8), P(200, 8)]).length, 1);
 });

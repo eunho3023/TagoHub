@@ -245,18 +245,47 @@ object SubRide {
     /** 이만큼(m) 안의 자잘한 꺾임은 앞 길에 묶음 */
     private const val BIT_M = 15.0
     /** 걷는 선 → 처음 방향과 45도 넘게 꺾는 곳마다 한 줄. 10m 도 안 되면 빈 목록 */
-    fun walkGuide(pts: List<LatLng>): List<Turn> {
-        class Seg(var b: Double, val b0: Double, var m: Double)
-        val segs = ArrayList<Seg>()
-        for ((p, q) in pts.zipWithNext()) {
-            val m = dist(p, q)
-            if (m < 0.5) continue
-            val b = bearing(p, q); val last = segs.lastOrNull()
-            if (last != null && (abs(diff(last.b, b)) < 45 || m < BIT_M)) { last.m += m; if (m >= BIT_M) last.b = b } else segs += Seg(b, b, m)
+    fun walkGuide(pts: List<LatLng>): List<Turn> = turnPoints(pts).let { t ->
+        t.mapIndexed { i, x -> Turn(x.turn, DIRS[((x.to + 360).mod(360.0) / 45).roundToInt() % 8], ((t.getOrNull(i + 1)?.s ?: x.total) - x.s).roundToInt()) }
+    }
+    /** 꺾는 곳: 처음부터의 거리 [s], 방향([turn] 이 null 이면 출발), 들어오고 나가는 방위 */
+    class TurnPoint(val s: Double, val turn: String?, val from: Double, val to: Double, val d: Double, val total: Double)
+
+    /** 앞뒤 [BIT_M] 를 이은 방향이 45도 넘게 바뀌는 곳. 촘촘한 점으로 된 모퉁이도 그 자리에서 잡음 (웹 subride.js walkGuide 와 같음) */
+    fun turnPoints(pts: List<LatLng>): List<TurnPoint> {
+        val p = ArrayList<LatLng>(); val cum = ArrayList<Double>()
+        for (q in pts) {
+            val m = if (p.isEmpty()) 0.0 else dist(p.last(), q)
+            if (p.isNotEmpty() && m < 0.5) continue
+            p += q; cum += (cum.lastOrNull() ?: 0.0) + m
         }
-        if (segs.size > 1 && segs[0].m < BIT_M) { segs[1].m += segs[0].m; segs.removeAt(0) }
-        if (segs.sumOf { it.m } < 10) return emptyList()
-        return segs.mapIndexed { i, s -> Turn(if (i == 0) null else if (diff(segs[i - 1].b, s.b0) < 0) "왼쪽" else "오른쪽", DIRS[((s.b0 + 360).mod(360.0) / 45).roundToInt() % 8], s.m.roundToInt()) }
+        val total = cum.lastOrNull() ?: 0.0
+        if (total < 10) return emptyList()
+        fun at(s: Double): LatLng {
+            val x = s.coerceIn(0.0, total)
+            var i = 1
+            while (i < p.lastIndex && cum[i] < x) i++
+            val t = (x - cum[i - 1]) / (cum[i] - cum[i - 1])
+            return LatLng(p[i - 1].lat + (p[i].lat - p[i - 1].lat) * t, p[i - 1].lng + (p[i].lng - p[i - 1].lng) * t)
+        }
+        val turns = ArrayList<TurnPoint>()
+        for (i in 1 until p.lastIndex) {
+            val s = cum[i]
+            if (s < BIT_M || total - s < BIT_M) continue
+            val from = bearing(at(s - BIT_M), p[i]); val to = bearing(p[i], at(s + BIT_M)); val d = diff(from, to)
+            if (abs(d) < 45) continue
+            val t = TurnPoint(s, if (d < 0) "왼쪽" else "오른쪽", from, to, d, total); val last = turns.lastOrNull()
+            // 한 모퉁이에 점이 여럿이면 가장 많이 꺾인 점 하나만
+            if (last != null && s - last.s < 10 && last.turn == t.turn) { if (abs(d) > abs(last.d)) turns[turns.lastIndex] = t } else turns += t
+        }
+        // 바로 되꺾어 가던 쪽으로 이어지는 곳(길 건너기 같은 어긋남)은 꺾는 곳이 아님
+        var i = 0
+        while (i + 1 < turns.size) {
+            val a = turns[i]; val b = turns[i + 1]
+            if (b.s - a.s < BIT_M && a.turn != b.turn && abs(diff(a.from, b.to)) < 45) { turns.removeAt(i + 1); turns.removeAt(i) } else i++
+        }
+        val b0 = bearing(p[0], at(BIT_M.toDouble()))
+        return listOf(TurnPoint(0.0, null, b0, b0, 0.0, total)) + turns
     }
     fun distText(m: Double): String = if (m >= 1000) "%.1fkm".format(m / 1000).replace(".0km", "km") else "${(m / 10).roundToInt() * 10}m"
     /** 한 줄: "북동쪽으로 120m" · "왼쪽으로 꺾어 80m (북쪽)" */

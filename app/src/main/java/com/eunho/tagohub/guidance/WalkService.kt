@@ -45,6 +45,7 @@ class WalkService : Service() {
     private var lastNotifyAt = 0L
     private var lastFixAt = 0L
     private var ending = false
+    private var failed = false
 
     private val listener = LocationListener { loc -> handleLocation(loc) }
 
@@ -65,7 +66,7 @@ class WalkService : Service() {
             fail("위치 권한이 없어 도보 안내를 시작하지 못했습니다.")
             return
         }
-        target = t; ending = false
+        target = t; ending = false; failed = false
         val w = WalkTracker(t.path, t.name)
         tracker = w
         try {
@@ -77,7 +78,7 @@ class WalkService : Service() {
             return
         }
         if (first) {
-            voice = GuidanceVoice(this)
+            voice = GuidanceVoice(this).also { v -> v.onChecked = { if (!v.koreanAvailable && WalkAlert.note.value == null) WalkAlert.note.value = NO_VOICE } }
             wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tagohub:walk").apply { acquire(MAX_SESSION_MS) }
             val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -101,10 +102,11 @@ class WalkService : Service() {
             scope.launch { delay(MAX_SESSION_MS); stopSelf() }
         }
         voice?.speak(w.start(), interrupt = !first)
-        if (voice?.koreanAvailable == false) WalkAlert.note.value = "이 휴대폰에 한국어 음성이 없어 글로만 안내해요."
+        if (voice?.koreanAvailable == false && WalkAlert.note.value == null) WalkAlert.note.value = NO_VOICE
     }
 
     private fun fail(text: String) {
+        failed = true
         WalkAlert.note.value = text
         WalkAlert.target.value = null
         stopSelf()
@@ -117,7 +119,7 @@ class WalkService : Service() {
         val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0
         if (acc <= WalkTracker.MAX_ACCURACY_M) {
             lastFixAt = System.currentTimeMillis()
-            if (WalkAlert.note.value == WEAK || WalkAlert.note.value?.startsWith("위치(GPS)") == true) WalkAlert.note.value = null
+            if (WalkAlert.note.value == WEAK || WalkAlert.note.value?.startsWith("위치(GPS)") == true) WalkAlert.note.value = if (voice?.koreanAvailable == false) NO_VOICE else null
         }
         val u = w.update(loc.latitude, loc.longitude, acc)
         WalkAlert.now.value = u
@@ -172,8 +174,12 @@ class WalkService : Service() {
         voice?.shutdown()
         wakeLock?.takeIf { it.isHeld }?.release()
         scope.cancel()
-        WalkAlert.target.value = null
-        WalkAlert.now.value = null
+        // 끄자마자 다시 시작했으면 새 길은 그대로 둠 (새 서비스가 이어받음)
+        if (WalkAlert.target.value.let { it == null || it === target }) {
+            WalkAlert.target.value = null
+            WalkAlert.now.value = null
+            if (!failed) WalkAlert.note.value = null
+        }
         super.onDestroy()
     }
 
@@ -183,6 +189,7 @@ class WalkService : Service() {
         const val ID = 4110
         const val TAG = "TagoWalk"
         const val UPDATE_MS = 1000L
+        const val NO_VOICE = "이 휴대폰에 한국어 음성이 없어 글로만 안내해요."
         const val WEAK = "위치 신호가 약해요. 지도를 함께 봐 주세요."
         const val MAX_SESSION_MS = 3L * 60 * 60 * 1000
     }

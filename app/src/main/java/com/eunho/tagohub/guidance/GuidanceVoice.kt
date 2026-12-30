@@ -35,6 +35,9 @@ class GuidanceVoice(context: Context) : TextToSpeech.OnInitListener {
     @Volatile var koreanAvailable = true
         private set
 
+    /** 한국어 음성이 있는지 알아본 뒤 부름 (엔진이 켜지는 데 시간이 걸려 만든 직후에는 모름) */
+    var onChecked: (() -> Unit)? = null
+
     @Volatile var enabled = true
 
     /** 안내음성 크기 0.0~1.0 (기기 미디어 음량과 별개로 이 앱 음성만 조절) */
@@ -50,6 +53,7 @@ class GuidanceVoice(context: Context) : TextToSpeech.OnInitListener {
         if (status != TextToSpeech.SUCCESS || engine == null) {
             Log.w(TAG, "음성 엔진을 시작하지 못함 (status=$status)")
             koreanAvailable = false
+            onChecked?.invoke()
             return
         }
         val result = engine.setLanguage(Locale.KOREAN)
@@ -63,6 +67,7 @@ class GuidanceVoice(context: Context) : TextToSpeech.OnInitListener {
             override fun onStop(utteranceId: String?, interrupted: Boolean) = finished(utteranceId)
         })
         ready = true
+        onChecked?.invoke()
         while (pending.isNotEmpty()) speak(pending.removeFirst())
     }
 

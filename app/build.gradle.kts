@@ -1,3 +1,6 @@
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Properties
 
 plugins {
@@ -41,6 +44,19 @@ val slim = project.hasProperty("slim")
 val store = project.hasProperty("store")
 
 /**
+ * 앱에 넣는 기차·항공 시간표를 마지막으로 고친 때 (한국 시간 "202612281103", git 기록). 휴대폰에 있는 노선 자료(매주)가
+ * 이보다 오래됐으면 앱 안 시간표를 씀 (data/AssetText.readNewer). git 이 없으면 0 = 늘 노선 자료
+ */
+val timesAt: String = providers.exec {
+    commandLine(listOf("git", "log", "-1", "--first-parent", "-m", "--format=%ct", "--") +
+        listOf("train_timetable.tsv", "train_stations.tsv", "air_schedule.tsv", "air_airlines.tsv", "air_airports.tsv").map { "app/src/main/assets/$it" })
+    workingDir = rootDir
+    isIgnoreExitValue = true
+}.standardOutput.asText.orNull?.trim()?.toLongOrNull()?.let {
+    Instant.ofEpochSecond(it).atZone(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("yyyyMMddHHmm"))
+} ?: "0"
+
+/**
  * 광고(AdMob): local.properties 에 ADMOB_APP_ID·ADMOB_BANNER_ID 가 둘 다 있을 때만 켬. 없으면 광고 없는 앱
  * (배너·광고 준비를 하지 않고, 광고 ID 권한도 뺌: src/noads/AndroidManifest.xml). 2026-12-09 광고 없이 출시
  */
@@ -57,8 +73,8 @@ android {
         applicationId = "com.tabolkka"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.13"
+        versionCode = 25
+        versionName = "1.14"
         // 오류 자동 보고(Crashlytics): 디버그 빌드(개발 중)는 끄고 release·fast(실제로 쓰는 빌드)만 보냄
         manifestPlaceholders["crashlyticsEnabled"] = "false"
         // 사용 통계(Google Analytics)도 같은 기준: 개발 중 실행은 통계에 섞지 않음
@@ -67,6 +83,7 @@ android {
         // 광고 라이브러리는 앱 ID 가 없으면 시작할 때 멈추므로 광고가 꺼져 있어도 시험 앱 ID 를 넣어 둠 (광고는 요청하지 않음)
         manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
         buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/9214589741\"")
+        buildConfigField("String", "TIMES_AT", "\"$timesAt\"")
         buildConfigField("boolean", "ADS_ON", adsOn.toString())
         buildConfigField("String", "TAGO_SERVICE_KEY", "\"${apiKey("TAGO_SERVICE_KEY")}\"")
         buildConfigField("String", "KLID_BUS_KEY", "\"${apiKey("KLID_BUS_KEY", "TAGO_SERVICE_KEY")}\"")

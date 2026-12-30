@@ -343,17 +343,20 @@ class RailTrains(
 
         @Volatile private var loaded: RailTrains? = null
 
+        /** 만들 때 쓴 시간표: 새 자료를 받아 바뀌면 다시 만듦 */
+        private var from: List<TrainTimetable.Train>? = null
+
         fun peek(): RailTrains? = loaded
 
         /** 처음 부를 때 시간표·역 파일을 읽어 철도망을 만듦 (화면 스레드 밖에서) */
         fun load(): RailTrains? {
-            loaded?.let { return it }
+            val trains = TrainTimetable.all().ifEmpty { return null }
+            loaded?.let { if (from === trains) return it }
             return synchronized(this) {
-                loaded ?: run {
-                    val st = AssetText.read("train_stations.tsv")?.let(::parseStations) ?: return null
-                    val trains = TrainTimetable.all().ifEmpty { return null }
+                loaded?.takeIf { from === trains } ?: run {
+                    val st = AssetText.readNewer("train_stations.tsv")?.let(::parseStations) ?: return null
                     val tracks = AssetText.read("rail_paths.tsv")?.let(::parseTracks).orEmpty()
-                    RailTrains(trains, st, tracks).also { loaded = it }
+                    RailTrains(trains, st, tracks).also { from = trains; loaded = it }
                 }
             }
         }
