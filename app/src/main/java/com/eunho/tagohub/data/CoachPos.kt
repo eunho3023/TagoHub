@@ -235,6 +235,6 @@ object CoachPos {
         How.Place -> "${p.bus.place} 근처"
         How.Moved -> "${clock(snap ?: p.bus.dep)}에 ${p.bus.place} · 지금 자리는 어림"
         How.Time -> (if (p.bus.place.isNotEmpty() && snap != null) "${clock(snap)}에 ${p.bus.place} · " else "") + "시각으로 어림한 자리"
-        How.Plan -> "시간표 기준"
+        How.Plan -> "시간표로 어림한 자리"
     }
 }

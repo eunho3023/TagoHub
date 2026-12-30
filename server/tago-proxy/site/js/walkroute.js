@@ -1,19 +1,21 @@
 // 걷기·자전거 길찾기 (공공 자료, 2026-12-18): 국토지리정보원 도로중심선을 0.05° 칸으로 나눈 조각(data/walk/<칸>.bin,
 // pipeline/build_walk_tiles.py)을 출발·도착 둘레만 받아 브라우저에서 가장 짧은 길을 찾음. 앱 WalkRouter.kt 와 같은 방법.
-// 고속국도·도시고속도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
+// 고속국도·도시고속도로와 자동차 전용도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
 
 const TILE_E5 = 5000;
 export const SPEED = { walk: 4000 / 3600, bicycle: 15000 / 3600, car: 15000 / 3600 };   // m/초 (걷기 시속 4km, 자전거 15km)
 export const MAX_M = { walk: 20000, bicycle: 50000, car: 50000 };                  // 직선거리가 이보다 멀면 찾지 않음
-/** 길 표시 (pipeline/build_walk_paths.mjs): 1 좁은 길, 4 인도 있음, 8 자전거도로 있음, 16 자전거·보행자 길, 32 육교 */
-export const FLAG = { NARROW: 1, SIDEWALK: 4, BIKE: 8, PATH: 16, OVERPASS: 32 };
+/** 길 표시 (pipeline/build_walk_paths.mjs): 1 좁은 길, 4 인도 있음, 8 자전거도로 있음, 16 자전거·보행자 길, 32 육교, 64 인도 표시 없는 터널·지하차도 */
+export const FLAG = { NARROW: 1, SIDEWALK: 4, BIKE: 8, PATH: 16, OVERPASS: 32, TUNNEL: 64 };
 /**
  * 길마다 거리에 곱하는 값 (1 = 가장 좋은 길). 조금 돌아도 걸을 때는 인도, 자전거는 자전거도로 있는 길을 고름 (2026-12-22).
  * 걷기: 인도 없는 길 1.1배(좁은 골목은 그대로). 자전거: 자전거도로 없는 길 1.25배, 좁은 길 1.6배, 육교(끌고 건넘) 3배.
+ * 인도 표시가 없는 터널·지하차도는 둘 다 3배 (다른 길이 있으면 피함, 2026-12-30).
  * 자동차(표준노드링크에 도로가 없는 곳): 자전거·보행자 길과 육교는 못 감
  */
 export function costOf(flag, mode) {
   if (mode === "car") return flag & (FLAG.PATH | FLAG.OVERPASS) ? Infinity : flag & FLAG.NARROW ? 1.3 : 1;
+  if (flag & FLAG.TUNNEL) return 3;
   if (mode === "bicycle") return flag & FLAG.OVERPASS ? 3 : flag & (FLAG.BIKE | FLAG.PATH) ? 1 : flag & FLAG.NARROW ? 1.6 : 1.25;
   return flag & (FLAG.SIDEWALK | FLAG.PATH | FLAG.OVERPASS | FLAG.NARROW) ? 1 : 1.1;
 }
@@ -194,20 +196,22 @@ function routeFrom(links, a, b, mode, road) {
   chain.reverse();
   // 길 위만 pts. 출발·도착 점과 가장 가까운 길 사이(학교 운동장·건물 안 등 길이 없는 곳)는 gaps 로 따로 (지도에 옅은 점선)
   const pts = [sa.at];
-  let m = dist(a, sa.at), side = 0, bike = 0, over = 0;
+  let m = dist(a, sa.at), side = 0, bike = 0, over = 0, tunnel = 0, inside = false;
   for (const e of chain) {
     const geom = e.back ? e.pts.slice().reverse() : e.pts;
     m += e.len;
     if (e.flag & (FLAG.SIDEWALK | FLAG.PATH)) side += e.len;
     if (e.flag & (FLAG.BIKE | FLAG.PATH)) bike += e.len;
     if (e.flag & FLAG.OVERPASS) over++;
+    // 터널 하나가 여러 길로 나뉘어 있어도 한 곳으로 셈 (출발·도착을 길 끝에 붙인 0m 조각은 빼고)
+    if (e.len >= 5) { if (e.flag & FLAG.TUNNEL && !inside) tunnel++; inside = !!(e.flag & FLAG.TUNNEL); }
     for (const p of geom) { const q = pts[pts.length - 1]; if (q[0] !== p[0] || q[1] !== p[1]) pts.push(p); }
   }
   m += dist(sb.at, b);
   const q = pts[pts.length - 1];
   if (q[0] !== sb.at[0] || q[1] !== sb.at[1]) pts.push(sb.at);
   const gaps = [[a, sa.at], [sb.at, b]].filter(([p, r]) => dist(p, r) >= 1);
-  return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]), side: Math.round(side), bike: Math.round(bike), over,
+  return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]), side: Math.round(side), bike: Math.round(bike), over, tunnel,
     cost: g[T] + 2 * (sa.d + sb.d), onPath: !!((la.flag | lb.flag) & (FLAG.PATH | FLAG.OVERPASS)) };
 }
 
@@ -217,7 +221,7 @@ export function kindText(r, mode) {
   if (!r?.m || part == null) return "";
   const km = part >= 1000 ? (part / 1000).toFixed(1) + "km" : Math.round(part) + "m", pct = Math.min(100, Math.round((part / r.m) * 100));
   const head = mode === "bicycle" ? (part < 50 ? "자전거도로 거의 없음" : `자전거도로 ${km} (${pct}%)`) : part < 50 ? "인도 표시된 길 거의 없음" : `인도 있는 길 ${km} (${pct}%)`;
-  return head + (r.over ? ` · 육교 ${r.over}곳` : "");
+  return head + (r.over ? ` · 육교 ${r.over}곳` : "") + (r.tunnel ? ` · 인도 표시 없는 터널·지하차도 ${r.tunnel}곳` : "");
 }
 
 let lost = 0;              // 인터넷이 끊기거나 서버 오류로 못 받은 칸 수 (없는 칸 404 는 아님)

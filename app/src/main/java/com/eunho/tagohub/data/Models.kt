@@ -19,6 +19,10 @@ data class Trip(
     val arrId: String? = null,
     /** 고속·시외 평일 기준 시간표(CoachWeekday)처럼 국토교통부 자료가 아닐 때 요금 칸 대신 보여 줄 말. 있으면 도착은 "약" */
     val note: String? = null,
+    /** 목록 맨 위에 한 번 보여 줄 안내 (평일 기준 시간표인 까닭과 주의) */
+    val banner: String? = null,
+    /** 국토교통부 시간표를 받지 못해(0편이 아니라) 대신 보여 주는 것. 다시 받아 볼 것 */
+    val missed: Boolean = false,
 )
 
 // ── 고속버스 실시간 도착 ───────────────────────────────────

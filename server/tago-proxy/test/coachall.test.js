@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { coachNet, coachesNow, legAt, coachInfo, stopName, thin, legLine, endsOf, kindOf } from "../site/js/coachall.js";
+import { coachNet, coachesNow, legAt, coachInfo, coachOff, stopName, thin, legLine, endsOf, kindOf } from "../site/js/coachall.js";
 
 const WEEK = ["V\t202503", "M\tNAEK010\t0", "M\tNAEK602\t2", "M\tNAI1\t0", "S\t0\t37.0,127.0\t\t서울경부[서울]", "S\t1\t36.5,127.0\tR\t정안휴게소", "S\t2\t36.0,127.0\t\t전주<고속>[전주]",
   "T\t서울경부-전주<고속>\t0@600@600;1@670@660;2@730@730", "T\t밤차\t0@1430@1430;2@1490@1490"].join("\n");
@@ -23,7 +23,7 @@ test("화면 밖은 뺌", () => assert.equal(coachesNow(net, 630, { s: 36.0, n: 
 test("카드: 이름·시각·어림이라는 말, 쉬는 날 안내", () => {
   const c = coachInfo(net, 0, 630);
   assert.equal(c.title, "서울경부 → 전주");
-  assert.equal(c.lines[0], "고속버스 · 10:00 출발 → 12:10 도착");
+  assert.equal(c.lines[0], "고속버스 · 10:00 출발 → 약 12:10 도착 (평일 시간표)");
   assert.equal(c.lines[1], "다음 정안휴게소 약 30분 뒤");
   assert.match(c.lines[2], /실시간 위치가 아니라/);
   assert.match(c.lines[2], /예상 위치.*2025년 3월 평일/);
@@ -32,6 +32,12 @@ test("카드: 이름·시각·어림이라는 말, 쉬는 날 안내", () => {
   assert.match(coachInfo(net, 0, 665).lines[1], /정안휴게소 정차 중 · 약 5분 뒤 출발/);
   assert.deepEqual(c.ends, ["NAEK010", "NAEK602"]);
   assert.equal(stopName("전주<시외>[전주]"), "전주");
+});
+test("쉬는 날은 떠난 날로: 어제 떠나 자정을 넘긴 버스는 어제가 쉬는 날인지 봄", () => {
+  const day = (back) => (back ? 7 : 1);   // 어제 일요일, 오늘 월요일
+  assert.equal(coachOff(net, 0, 630, day), false);
+  assert.equal(coachOff(net, 1, 20, day), true);
+  assert.equal(coachOff(net, 0, 760, day), false);   // 막 도착한 오늘 버스를 어제 것으로 보지 않음
 });
 test("고속·시외: 이름의 표시가 먼저, 두 가지 터미널을 겸하면 모른다고 함", () => {
   assert.equal(kindOf(net, net.trips[0]), "고속");

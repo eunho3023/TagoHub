@@ -164,7 +164,7 @@ async function byExit(r, i, find) {
   const { x, y, w } = best, m = Math.round(best.m), time = Math.round(m / SPEED.walk);
   r.totalTime = Math.max(1, r.totalTime + time - s.time);
   if (r.totalDistance != null) r.totalDistance += m - s.distance;
-  Object.assign(s, { points: w.pts, gaps: [...(x.no ? [[s.from, x.at]] : []), ...(w.gaps || []), ...(y.no ? [[y.at, s.to]] : [])], distance: m, time, rough: false, exitOut: x.no, exitIn: y.no });
+  Object.assign(s, { points: w.pts, gaps: [...(x.no ? [[s.from, x.at]] : []), ...(w.gaps || []), ...(y.no ? [[y.at, s.to]] : [])], distance: m, time, rough: false, tunnel: w.tunnel || 0, exitOut: x.no, exitIn: y.no });
   return true;
 }
 
@@ -201,7 +201,7 @@ export async function walkSteps(r, base, find = findRide) {
     if (detour && far <= PASSAGE_M && (railway(r.steps[i - 1]) || railway(r.steps[i + 1]))) { s.passage = true; s.rough = false; return; }
     r.totalTime = Math.max(1, r.totalTime + w.sec - s.time);
     if (r.totalDistance != null) r.totalDistance += w.m - s.distance;
-    Object.assign(s, { points: w.pts, gaps: w.gaps, distance: w.m, time: w.sec, rough: false, detour });
+    Object.assign(s, { points: w.pts, gaps: w.gaps, distance: w.m, time: w.sec, rough: false, detour, tunnel: w.tunnel || 0 });
   }));
   return changed;
 }

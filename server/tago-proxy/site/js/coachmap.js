@@ -26,7 +26,7 @@ export function whereText(b, snap) {
   if (b.how === "place") return `${b.place} 근처`;
   if (b.how === "moved") return `${clock(snap)}에 ${b.place} · 지금 자리는 어림`;
   if (b.how === "time") return `${b.place ? `${clock(snap)}에 ${b.place} · ` : ""}시각으로 어림한 자리`;
-  return "시간표 기준";
+  return "시간표로 어림한 자리";
 }
 
 export function coachMap(root, p, ctx) {
@@ -61,18 +61,18 @@ export function coachMap(root, p, ctx) {
       if (live && live.snap != null) {
         const old = Math.max(0, Math.round(now - live.snap));
         h += note(`국토교통부 자료 ${clock(live.snap)} 기준${old > 3 ? ` (${span(old)} 전)` : ""}이에요. GPS 가 아니라 지나간 나들목·다리 이름과 도착 예정 시각으로 어림한 자리라 몇 km 다를 수 있어요.`);
-      } else if (liveFail) h += note("실시간 위치를 받지 못해 시간표 기준으로 보여 드려요.");
-      else if (live) h += note("지금 이 노선의 실시간 자료가 없어 시간표 기준으로 보여 드려요.");
+      } else if (liveFail) h += note("실시간 위치를 받지 못해 시간표로 어림한 자리를 보여 드려요.");
+      else if (live) h += note("지금 이 노선의 실시간 자료가 없어 시간표로 어림한 자리를 보여 드려요.");
       else h += note("실시간 위치를 받는 중...");
     } else h += note("시외버스는 실시간 위치가 공개되지 않아, 시간표의 출발·도착 시각으로 어림한 자리예요. 막히면 실제와 많이 다를 수 있어요.");
     if (info.failed) h += note("오늘 시간표를 받지 못했어요. " + tryLater());
-    else if (wk) h += note(planDays().includes(0) ? `오늘 시간표가 없어 ${WEEKDAY_SOURCE} 시간표로 그렸어요.` : `오늘 시간표가 없고 가진 것은 ${WEEKDAY_SOURCE} 시간표뿐이라, 쉬는 날에는 그리지 않아요.`);
+    else if (wk) h += note(planDays().includes(0) ? `${info.trips.failed ? "오늘 시간표를 받지 못해" : "오늘 시간표가 없어"} ${WEEKDAY_SOURCE} 시간표로 그렸어요. 지금은 없어지거나 바뀐 편일 수 있어요.` : `${info.trips.failed ? "오늘 시간표를 받지 못했고" : "오늘 시간표가 없고"} 가진 것은 ${WEEKDAY_SOURCE} 시간표뿐이라, 쉬는 날에는 그리지 않아요.`);
     if (!road) h += note("찻길을 찾지 못해 곧은 선 위에 그렸어요.");
     if (both) h += note("옅은 선은 다른 길로 간 버스가 달리는 길이에요.");
     // 쉬는 날이라 안 그린 것은 "없다"고 하지 않음
     const hidden = wk && !planDays().includes(0);
     if (!list.length) h += hidden || (info.express && !tried) ? "" : note("지금 달리고 있는 버스가 없어요.");
-    else h += `<p class="note">지금 ${list.length}대</p><div class="list">${list.map((b) => `<button class="row ${b.id === sel ? "on" : ""}" ${act(() => { sel = sel === b.id ? null : b.id; if (sel) MapView.view(b.at[0], b.at[1], Math.max(11, MapView.zoom())); draw(); })}><span class="grow"><b>${clock(b.dep)} 출발${b.grade ? " · " + esc(b.grade) : ""}</b><small>${esc(whereText(b, live?.snap))}</small></span><span class="right"><b class="sm">${clock(b.arr)} 도착${b.how === "plan" ? "" : " 예정"}</b><small>약 ${span(b.left)} 남음</small></span></button>`).join("")}</div>`;
+    else h += `<p class="note">${list.every((b) => b.how === "plan") ? `지금 다닐 것으로 보이는 버스 ${list.length}대 (예상)` : `지금 ${list.length}대`}</p><div class="list">${list.map((b) => `<button class="row ${b.id === sel ? "on" : ""}" ${act(() => { sel = sel === b.id ? null : b.id; if (sel) MapView.view(b.at[0], b.at[1], Math.max(11, MapView.zoom())); draw(); })}><span class="grow"><b>${clock(b.dep)} 출발${b.grade ? " · " + esc(b.grade) : ""}</b><small>${esc(whereText(b, live?.snap))}</small></span><span class="right"><b class="sm">${clock(b.arr)} 도착${b.how === "plan" ? "" : " 예정"}</b><small>약 ${span(b.left)} 남음</small></span></button>`).join("")}</div>`;
     body.innerHTML = h;
   };
 
@@ -114,7 +114,7 @@ export function coachMap(root, p, ctx) {
     try { next = await coachToday(depId, arrId); } catch (e) { if (alive && !info) body.innerHTML = note("터미널 자료를 받지 못했어요. " + tryLater()); return; }
     if (!alive) return;
     // 다시 받기에 실패하면 가진 것을 그대로
-    if (next && next.failed && info && !info.failed && day === today) return;
+    if (next && (next.failed || next.trips.failed) && info && !info.failed && !info.trips.failed && day === today) return;
     info = next; day = today;
     if (!info) { body.innerHTML = note("이 터미널의 자리를 몰라 지도에 그릴 수 없어요."); return; }
     const small = root.querySelector(".bar-title");
@@ -145,7 +145,7 @@ export function coachMap(root, p, ctx) {
     try { await load(); } catch (e) { console.error(e); if (alive && !lines) body.innerHTML = note("버스 위치를 그리지 못했어요"); }
     loading = false;
   };
-  const stale = () => day !== ymd() || info?.failed;   // 처음부터 못 받음(day "") · 시간표 실패 · 자정이 지남
+  const stale = () => day !== ymd() || info?.failed || info?.trips?.failed;   // 처음부터 못 받음(day "") · 시간표 실패 · 자정이 지남
   again();
   let beat = 0;
   const timer = setInterval(() => { if (document.hidden) return; if (stale() && ++beat % 3 === 0) again(); draw(); }, 20000);

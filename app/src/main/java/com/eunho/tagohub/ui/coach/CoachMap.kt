@@ -122,9 +122,11 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
         while (true) {
             AppState.awaitForeground()
             val today = LocalDate.now(KST)
-            if (day != today || tripsFailed) {
+            if (day != today || tripsFailed || trips?.firstOrNull()?.missed == true) {
                 val got = if (leg.express) repo.expTrips(leg.dep.id, leg.arr.id, today, null, leg.dep.name, leg.arr.name) else repo.suburbTrips(leg.dep.id, leg.arr.id, today, null, leg.dep.name, leg.arr.name)
-                if (got is TagoResult.Success) { trips = got.data; tripsFailed = false } else { if (day != today) trips = emptyList(); tripsFailed = true }
+                // 다시 받아도 못 받아 같은 평일 시간표면 그대로 둠 (버스 고른 것이 풀리지 않게)
+                val same = day == today && got is TagoResult.Success && got.data.firstOrNull()?.missed == true && trips?.firstOrNull()?.missed == true
+                if (same) Unit else if (got is TagoResult.Success) { trips = got.data; tripsFailed = false } else { if (day != today) trips = emptyList(); tripsFailed = true }
                 day = today
             }
             AppState.pause(60_000)
@@ -244,7 +246,7 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
                 LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
                     item {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            notes(leg, live, liveFail, tried, trips, tripsFailed, weekday, 0 in days, road, lines != null, list?.size, both, now).forEach {
+                            notes(leg, live, liveFail, tried, trips, tripsFailed, weekday, 0 in days, road, lines != null, list?.size, both, now, planOnly = list.orEmpty().all { it.second.how == CoachPos.How.Plan }).forEach {
                                 Text(it, Modifier.padding(vertical = 3.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -263,7 +265,7 @@ fun CoachMapDialog(leg: CoachLeg, onClose: () -> Unit) {
                                 Text(CoachPos.where(p, live?.snap), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("${CoachPos.clock(p.bus.arr)} 도착" + if (p.how == CoachPos.How.Plan) "" else " 예정", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text((if (p.how == CoachPos.How.Plan) "약 " else "") + "${CoachPos.clock(p.bus.arr)} 도착" + if (p.how == CoachPos.How.Plan) "" else " 예정", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                 Text("약 ${Fmt.minutes(p.left)} 남음", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -283,7 +285,7 @@ private suspend fun <T> quietly(run: suspend () -> T?): T? = try { run() } catch
 
 private fun notes(
     leg: CoachLeg, live: CoachPos.Live?, liveFail: Boolean, tried: Boolean, trips: List<Trip>?, tripsFailed: Boolean,
-    weekday: Boolean, drawn: Boolean, road: Boolean, ready: Boolean, count: Int?, both: Boolean, now: Long,
+    weekday: Boolean, drawn: Boolean, road: Boolean, ready: Boolean, count: Int?, both: Boolean, now: Long, planOnly: Boolean,
 ): List<String> = buildList {
     if (trips == null || !ready) { add("시간표와 길을 불러오는 중..."); return@buildList }
     val snap = live?.snap
@@ -291,15 +293,15 @@ private fun notes(
     else if (snap != null) {
         val old = (CoachPos.kstMin(now) - snap).toInt().coerceAtLeast(0)
         add("국토교통부 자료 ${CoachPos.clock(snap)} 기준${if (old > 3) " (${Fmt.minutes(old)} 전)" else ""}이에요. GPS 가 아니라 지나간 나들목·다리 이름과 도착 예정 시각으로 어림한 자리라 몇 km 다를 수 있어요.")
-    } else if (liveFail) add("실시간 위치를 받지 못해 시간표 기준으로 보여 드려요.")
-    else if (tried) add("지금 이 노선의 실시간 자료가 없어 시간표 기준으로 보여 드려요.")
+    } else if (liveFail) add("실시간 위치를 받지 못해 시간표로 어림한 자리를 보여 드려요.")
+    else if (tried) add("지금 이 노선의 실시간 자료가 없어 시간표로 어림한 자리를 보여 드려요.")
     else add("실시간 위치를 받는 중...")
     if (tripsFailed) add("오늘 시간표를 받지 못했어요.")
-    else if (weekday) add(if (drawn) "오늘 시간표가 없어 ${CoachWeekday.SOURCE} 시간표로 그렸어요." else "오늘 시간표가 없고 가진 것은 ${CoachWeekday.SOURCE} 시간표뿐이라, 쉬는 날에는 그리지 않아요.")
+    else if (weekday) add(if (drawn) "${if (trips.first().missed) "오늘 시간표를 받지 못해" else "오늘 시간표가 없어"} ${CoachWeekday.SOURCE} 시간표로 그렸어요. 지금은 없어지거나 바뀐 편일 수 있어요." else "${if (trips.first().missed) "오늘 시간표를 받지 못했고" else "오늘 시간표가 없고"} 가진 것은 ${CoachWeekday.SOURCE} 시간표뿐이라, 쉬는 날에는 그리지 않아요.")
     if (!road) add("찻길을 찾지 못해 곧은 선 위에 그렸어요.")
     if (both) add("옅은 선은 다른 길로 간 버스가 달리는 길이에요.")
     // 쉬는 날이라 안 그린 것은 "없다"고 하지 않음
-    if (count == null || count == 0) { if ((!leg.express || tried) && !(weekday && !drawn)) add("지금 달리고 있는 버스가 없어요.") } else add("지금 ${count}대")
+    if (count == null || count == 0) { if ((!leg.express || tried) && !(weekday && !drawn)) add("지금 달리고 있는 버스가 없어요.") } else add(if (planOnly) "지금 다닐 것으로 보이는 버스 ${count}대 (예상)" else "지금 ${count}대")
 }
 
 /** 이 화면만의 작은 지도: 길 + 두 터미널 + 버스 */

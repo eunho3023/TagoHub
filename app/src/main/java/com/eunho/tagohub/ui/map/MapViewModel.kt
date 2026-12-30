@@ -3577,7 +3577,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 id = "c:${x.i}", path = path, startFrac = w.f, endFrac = if (left > 0) w.f + (1 - w.f) * ms / left else w.f,
                 durationMs = ms,
                 color = COACH_COLOR, label = "", glyph = "", routeNo = net.name(t.stops.last()).take(7),
-                caption = if (zoom >= 14) "${net.name(t.stops.first())} 출발" else null,
+                caption = if (zoom >= 14) "${net.name(t.stops.first())} 출발 · 예상" else null,
             )
         }
     }

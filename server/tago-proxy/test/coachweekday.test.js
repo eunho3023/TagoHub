@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, noTimetable, weekdayVias } from "../site/js/coachweekday.js";
+import { parseWeekday, weekdayTrips, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, noTimetable, weekdayVias, weekdayNote } from "../site/js/coachweekday.js";
 
 const SAMPLE = [
   "V\t202503",
@@ -83,4 +83,12 @@ test("사이에 서는 곳: 가장 많은 편의 차례, 휴게소 표시", () =
 
 test("NAG 로 시작하는 정류소는 평일표에만 있어 국토교통부에 묻지 않음", () => {
   assert.deepEqual(["NAEK010", "NAI5042301", "NAG32070410"].map(inTago), [true, true, false]);
+});
+
+test("목록 위 안내: 못 받음과 없음, 오늘과 다른 날, 쉬는 날을 다르게", () => {
+  assert.match(weekdayNote({ day: 1, suburb: true }), /^국토교통부 시간표에 오늘 편이 없어 국가교통DB 2025년 3월 평일 시간표를/);
+  assert.doesNotMatch(weekdayNote({ day: 1 }), /이 날은/);
+  assert.match(weekdayNote({ failed: true }), /^국토교통부 시간표를 받지 못해/);
+  assert.match(weekdayNote({ day: 6, later: true, suburb: true }), /^시외버스는 당일 시간표만 공개돼서.*토요일/);
+  assert.match(weekdayNote({ day: 7, later: true }), /^국토교통부 시간표에서 이 날 편을 찾지 못해.*일요일·공휴일/);
 });

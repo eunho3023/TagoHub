@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { build, apply, encode, decode, utmk, Areas } from "../../../pipeline/build_walk_paths.mjs";
+import { build, apply, encode, decode, utmk, midTm, restrict, LinkKinds, Areas } from "../../../pipeline/build_walk_paths.mjs";
 
 // 0.05° 칸 (730, 2546) 가운데. 1e-5° ≈ 위도 1.11m, 경도 0.89m
 const Y = 730 * 5000 + 2500, X = 2546 * 5000 + 2500, key = "730_2546";
@@ -43,4 +43,37 @@ test("육교: 양 끝이 다른 길에 닿을 때만", () => {
   assert.equal(r.n.deck, 1);
   assert.equal(r.add[0].flag, 32);
   assert.equal(build(read([links[0]]), [], [ring], new Areas()).n.deck, 0);
+});
+
+test("좌표: 표준노드링크(중부원점) → 위경도", () => {
+  const [la, ln] = midTm(200000, 600000);
+  assert.ok(Math.abs(la - 38) < 1e-9 && Math.abs(ln - 127) < 1e-9);
+});
+
+test("자동차 전용도로와 나란한 길은 빼고, 인도 있는 길·고가 밑 일반 도로·직각으로 지나는 길은 남김", () => {
+  const kinds = new LinkKinds(), none = new Areas(), road = [[Y, X], [Y, X + 600]];
+  kinds.add(1, road); kinds.close();
+  assert.deepEqual(restrict({ flag: 0, pts: [[Y + 3, X], [Y + 3, X + 600]] }, kinds, none), []);
+  assert.equal(restrict({ flag: 4, pts: road }, kinds, none).length, 1);
+  assert.equal(restrict({ flag: 0, pts: [[Y - 300, X + 300], [Y + 300, X + 300]] }, kinds, none).length, 1);
+  assert.equal(restrict({ flag: 0, pts: [[Y + 15, X], [Y + 15, X + 600]] }, kinds, none).length, 1);   // 16m 옆 길
+  // 길 가운데만 전용도로와 겹치면 그 부분만 빠지고 앞뒤는 남음
+  const part = restrict({ flag: 1, pts: [[Y, X - 400], [Y, X + 1000]] }, kinds, none);
+  assert.equal(part.length, 2);
+  assert.ok(part[0].pts.at(-1)[1] < X + 20 && part[1].pts[0][1] > X + 580 && part.every((l) => l.flag === 1));
+  // 고가 밑 일반 도로: 더 가까운 링크가 일반 도로
+  kinds.add(0, [[Y + 4, X], [Y + 4, X + 600]], true);
+  assert.equal(restrict({ flag: 0, pts: [[Y + 5, X], [Y + 5, X + 600]] }, kinds, none).length, 1);
+});
+
+test("인도 없는 터널·지하차도 부분만 잘라 표시 64, 이은 자리는 같은 점", () => {
+  const t = new Areas(); t.add([[Y - 8, X + 200], [Y - 8, X + 500], [Y + 8, X + 500], [Y + 8, X + 200]]);
+  const l = { flag: 0, pts: [[Y, X], [Y, X + 350], [Y, X + 800]] }, out = restrict(l, new LinkKinds(), t);
+  assert.deepEqual(out.map((x) => x.flag), [0, 64, 0]);
+  assert.deepEqual(out[0].pts.at(-1), out[1].pts[0]);
+  assert.deepEqual(out[1].pts.at(-1), out[2].pts[0]);
+  assert.deepEqual([out[0].pts[0], out[2].pts.at(-1)], [l.pts[0], l.pts[2]]);
+  assert.equal(restrict({ ...l, flag: 4 }, new LinkKinds(), t).length, 1);
+  // 터널 위를 가로지르는 길
+  assert.equal(restrict({ flag: 0, pts: [[Y - 300, X + 300], [Y + 300, X + 300]] }, new LinkKinds(), t).length, 1);
 });

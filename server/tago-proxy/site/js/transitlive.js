@@ -101,6 +101,7 @@ export function waitText(s, now = Date.now()) {
     if (gone > STALE_SEC) return head + ` (${Math.floor(gone / 60)}분 전 실시간 자료)`;
     return head + (L.prev ? ` · ${L.prev}${s.type === "SUBWAY" ? "역" : "정거장"} 전` : "") + (L.express ? " · 급행" : "") + (L.last ? " · 막차" : "") + (L.guess ? " (실시간 열차 위치로 어림)" : " (실시간)");
   }
+  if (s.sched != null && coachStep(s)) return `${hhmm(s.sched)}쯤 출발 (2025년 3월 평일 시간표)`;
   if (s.sched != null) return s.type === "BUS" ? `${hhmm(s.sched)}쯤 도착 (배차시간표)` : `${hhmm(s.sched)} 출발 (시간표)`;
   if (s.after) return `지금 오는 버스는 닿기 전에 지나가요 · 그다음은 ${clockOf(s.after.dep)}쯤 (실시간 + 배차 ${Math.max(1, Math.round(s.headway / 60))}분 어림)`;
   return s.headway ? `배차 약 ${Math.max(1, Math.round(s.headway / 60))}분` + (s.headway >= RARE_S ? " · 드물게 다녀요, 시간표를 확인하세요" : "") : "";
@@ -146,14 +147,23 @@ export function longWait(r) {
   return rare ? `${name(rare)} 배차가 약 ${Math.round(rare.headway / 60)}분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요` : null;
 }
 
+/** 고속·시외버스 단계인지 (transitroute.js KIND.EXPRESS) */
+export const coachStep = (s) => s.type === "BUS" && s.kind === 1;
+/** 고속·시외버스가 든 경로의 주의 글, 없으면 null. off: 타는 날이 토·일·공휴일. 앱 TransitLive.coachNote 와 같음 */
+export function coachNote(r, off = false) {
+  if (!r.steps.some(coachStep)) return null;
+  return "고속·시외버스는 2025년 3월 평일 자료로 찾았어요. 지금은 없어지거나 시간이 바뀌었을 수 있으니" + (off ? ", 쉬는 날인 만큼 더더욱" : "") + " 대중교통 › 고속·시외버스 시간표나 터미널에서 확인하고 가세요";
+}
+
 /** 경로 아래 안내: 시간을 무엇으로 맞췄는지 */
 export function timeNote(r) {
   const some = (f) => r.steps.some(f), real = (s) => s.live && s.live.depart == null;
   const live = [some((s) => s.type === "BUS" && real(s)) ? "버스" : "", some((s) => s.type === "SUBWAY" && real(s)) ? "지하철" : ""].filter(Boolean).join("·");
-  const origin = some((s) => s.live?.depart != null), sched = some((s) => s.type === "SUBWAY" && !s.live && s.sched != null), bus = some((s) => s.type === "BUS" && !s.live && s.sched != null);
+  const origin = some((s) => s.live?.depart != null), sched = some((s) => s.type === "SUBWAY" && !s.live && s.sched != null), bus = some((s) => s.type === "BUS" && !coachStep(s) && !s.live && s.sched != null);
+  const coach = some((s) => coachStep(s) && !s.live && s.sched != null);
   const guess = some((s) => (s.type === "BUS" || s.type === "SUBWAY") && !s.live && s.sched == null), train = some((s) => s.type === "TRAIN");
-  const ro = live && !origin && !bus && !sched && !train ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
-  const done = [live ? `${live}은 실시간 도착`.replace("버스은", "버스는") : "", origin ? "기점에 서 있는 버스는 출발 시각표" : "", bus ? "버스는 지자체 배차시간표" : "", sched ? (live.includes("지하철") ? "실시간에 아직 없는 지하철은 역 시간표(평일 기준)" : "지하철은 역 시간표(평일 기준)") : "", train ? "기차는 열차 시간표" : ""].filter(Boolean).join(", ");
+  const ro = live && !origin && !bus && !coach && !sched && !train ? "으로" : "로";   // 도착으로 · 배차시간표로 · 역 시간표로
+  const done = [live ? `${live}은 실시간 도착`.replace("버스은", "버스는") : "", origin ? "기점에 서 있는 버스는 출발 시각표" : "", bus ? "버스는 지자체 배차시간표" : "", coach ? "고속·시외버스는 2025년 3월 평일 시간표" : "", sched ? (live.includes("지하철") ? "실시간에 아직 없는 지하철은 역 시간표(평일 기준)" : "지하철은 역 시간표(평일 기준)") : "", train ? "기차는 열차 시간표" : ""].filter(Boolean).join(", ");
   return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
     (done ? (guess ? `${done}${ro} 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}${ro} 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요") +
     (train ? ". 기차는 한국철도공사 시간표의 계획 시각이라 오늘의 지연·매진은 들어 있지 않아요. 표는 코레일에서 따로 확인해 주세요" : "");

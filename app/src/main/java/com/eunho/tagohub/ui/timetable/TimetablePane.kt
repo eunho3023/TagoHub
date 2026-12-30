@@ -277,7 +277,7 @@ fun TimetablePane(
                     history = historyMap,
                     onHistory = if (c.supportsHistory) c::toggleHistory else null,
                     notes = notes,
-                    emptyText = emptyText,
+                    emptyText = if (grade != null) "고른 등급의 운행편이 없어요. 등급을 전체로 바꿔 보세요." else emptyText,
                     footer = if (c.supportsTransfer) ({ TransferFooter(c, accent) }) else null,
                 )
             }
@@ -362,8 +362,16 @@ fun TripList(
         val now = remember(trips) { LocalDateTime.now() }
         val next = remember(trips) { trips.indexOfFirst { t -> t.dep?.isBefore(now) == false } }
         val listState = rememberLazyListState()
-        LaunchedEffect(trips) { if (next > 0) listState.scrollToItem(next) }
+        // 평일 기준 시간표는 맨 위 안내를 먼저 보게 다음 편으로 내리지 않음
+        LaunchedEffect(trips) { if (next > 0 && trips.none { it.banner != null }) listState.scrollToItem(next) }
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            // 고속·시외 평일 기준 시간표: 카드마다 되풀이하지 않고 맨 위에 한 번
+            trips.firstNotNullOfOrNull { it.banner }?.let { b ->
+                item {
+                    Text(b, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
             if (trips.isEmpty()) item { MessageBox("해당 날짜에 직통 운행편이 없어요.") }
             itemsIndexed(trips) { i, t ->
                 Column {
@@ -439,10 +447,11 @@ fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
         badge = t.kind,
         badgeColor = kc,
         code = t.number,
-        duration = Fmt.duration(t.dep, t.arr),
+        duration = Fmt.duration(t.dep, t.arr)?.let { if (t.note != null) "약 $it" else it },
         dimmed = past,
-        emphasized = next,
-        headNote = if (next) "다음 출발" else null,
+        emphasized = next && t.banner == null,
+        // 평일 기준표의 편은 정말 다니는지 몰라 "다음 출발"이라고 하지 않음
+        headNote = if (next && t.banner == null) "다음 출발" else null,
     ) {
         if (t.note != null) {
             Text(t.note, style = MaterialTheme.typography.bodySmall, color = variant)

@@ -442,17 +442,17 @@ class TagoRepository(private val api: TagoApi) {
         val to = expTerminalIds(arr)
         return weekdayIfEmpty(run {
             tripsOfPairs(from, to) { d, a -> all(listOf(300, 100), 5) { p, n -> api.expTrips(d, a, TagoTime.ymd(date), grade, p, n) }.map(Mappers::coachTrip) }
-        }, from, to, date, grade, depName, arrName)
+        }, from, to, date, grade, depName, arrName, suburb = false)
     }
 
     /**
      * 국토교통부 고속·시외 시간표가 0편(또는 실패)이면 국가교통DB 평일 기준 시간표 (CoachWeekday).
      * 시외는 당일만·고속은 3일만 주고, 전주시외 출발편처럼 아예 빠진 터미널도 있음 (2026-12-08 확인). 등급을 고른 때는 쓰지 않음
      */
-    private suspend fun weekdayIfEmpty(r: TagoResult<List<Trip>>, dep: List<String>, arr: List<String>, date: LocalDate, grade: String?, depName: String, arrName: String): TagoResult<List<Trip>> {
+    private suspend fun weekdayIfEmpty(r: TagoResult<List<Trip>>, dep: List<String>, arr: List<String>, date: LocalDate, grade: String?, depName: String, arrName: String, suburb: Boolean): TagoResult<List<Trip>> {
         if (grade != null || (r is TagoResult.Success && r.data.isNotEmpty())) return r
         val db = withContext(Dispatchers.IO) { runCatching { CoachWeekday.db() }.getOrNull() } ?: return r
-        val wk = CoachWeekday.trips(db, dep, arr, depName, arrName, date)
+        val wk = CoachWeekday.trips(db, dep, arr, depName, arrName, date, CoachWeekday.notice(date, LocalDate.now(java.time.ZoneId.of("Asia/Seoul")), suburb, failed = r !is TagoResult.Success), missed = r !is TagoResult.Success)
         return if (wk.isEmpty()) r else TagoResult.Success(wk)
     }
 
@@ -476,7 +476,7 @@ class TagoRepository(private val api: TagoApi) {
             if (listOf(dep, arr).any { it.startsWith("NAG") }) emptyList()
             else all(listOf(300, 100), 5) { p, n -> api.suburbTrips(dep, arr, TagoTime.ymd(date), grade, p, n) }
                 .map(Mappers::coachTrip).sortedBy { it.dep ?: LocalDateTime.MAX }
-        }, listOf(dep), listOf(arr), date, grade.takeIf { listOf(dep, arr).none { it.startsWith("NAG") } }, depName, arrName)   // NAG 는 평일표뿐이라 등급을 골라도 보여 줌
+        }, listOf(dep), listOf(arr), date, grade.takeIf { listOf(dep, arr).none { it.startsWith("NAG") } }, depName, arrName, suburb = true)   // NAG 는 평일표뿐이라 등급을 골라도 보여 줌
 
     // ───────────────────────── 고속버스 실시간 도착 ─────────────────────────
 

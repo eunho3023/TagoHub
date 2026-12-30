@@ -345,7 +345,7 @@ object TransitRouter {
                 fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt(), net.name[ss.first()], net.name[ss.last()])
                 t += wait + ride
                 steps += TransitPlan.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
-                    ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
+                    ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else when (p.kind) { EXPRESS -> "시외·고속"; AIRPORT -> "공항"; else -> null })), pts,
                     stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt(), headSec = p.head, sched = sched,
                     estSec = waitOf(p, rideN > 1).roundToInt(), hours = hours,
                     lineEnd = net.name[p.stops.last()], destId = dest)

@@ -17,6 +17,15 @@ object CoachWeekday {
     const val SOURCE = "국가교통DB 2025년 3월 평일"
     const val KIND = "평일 기준"
 
+    /** 평일 기준표를 보여 줄 때 목록 위 안내 (웹 coachweekday.js weekdayNote 와 같음). [failed]: 국토교통부 시간표를 못 받음 */
+    fun notice(date: LocalDate, today: LocalDate, suburb: Boolean, failed: Boolean): String {
+        val later = date.isAfter(today)
+        val why = if (failed) "국토교통부 시간표를 받지 못해" else if (later && suburb) "시외버스는 당일 시간표만 공개돼서" else if (later) "국토교통부 시간표에서 이 날 편을 찾지 못해" else "국토교통부 시간표에 오늘 편이 없어"
+        val day = Holidays.scheduleDay(date).value
+        return "$why $SOURCE 시간표를 보여 드려요. 오래된 자료라 지금은 없어지거나 바뀐 편이 있을 수 있어요. " +
+            (if (day > 5) "이 날은 ${if (day == 6) "토요일" else "일요일·공휴일"}이라 평일과 더 많이 다를 수 있어요. " else "") + "타기 전에 터미널에 꼭 확인하세요."
+    }
+
     data class Spot(val at: LatLng, val rest: Boolean)
     data class Db(val term: Map<String, Set<Int>>, val trips: List<Pair<String, String>>, val spots: Map<Int, Spot> = emptyMap(), val links: Map<String, Set<String>> = emptyMap())
     data class Run(val depMin: Int, val arrMin: Int?, val route: String)
@@ -108,14 +117,14 @@ object CoachWeekday {
         return out.sortedWith(compareBy<Run> { it.depMin }.thenBy { it.arrMin ?: Int.MAX_VALUE })
     }
 
-    fun trips(db: Db, depIds: List<String>, arrIds: List<String>, depName: String, arrName: String, date: LocalDate): List<Trip> =
+    fun trips(db: Db, depIds: List<String>, arrIds: List<String>, depName: String, arrName: String, date: LocalDate, banner: String? = null, missed: Boolean = false): List<Trip> =
         runs(db, depIds, arrIds).map { r ->
             val start = date.atStartOfDay()
             Trip(
                 kind = KIND, number = null, depName = depName, arrName = arrName,
                 dep = start.plusMinutes(r.depMin.toLong()), arr = r.arrMin?.let { start.plusMinutes(it.toLong()) },
                 prices = emptyList(), depId = depIds.first(), arrId = arrIds.first(),
-                note = "$SOURCE 시간표 · ${r.route} · 도착은 대략이고 실제와 다를 수 있어요",
+                note = "${r.route} · 평일 시간표라 실제와 다를 수 있어요", banner = banner, missed = missed,
             )
         }
 

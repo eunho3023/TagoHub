@@ -25,6 +25,17 @@ class CoachWeekdayTest {
         "T\tC 경유\t4@300@300;0@330@330;3@400@400",
     ).joinToString("\n")
 
+    /** 목록 위 안내: 못 받음과 없음, 오늘과 다른 날, 쉬는 날을 다르게 (웹 weekdayNote 와 같은 말) */
+    @Test fun noticeSaysWhy() {
+        val mon = LocalDate.of(2026, 12, 28)
+        val a = CoachWeekday.notice(mon, mon, suburb = true, failed = false)
+        assertTrue(a, a.startsWith("국토교통부 시간표에 오늘 편이 없어 국가교통DB 2025년 3월 평일 시간표를"))
+        assertTrue("평일에는 요일 말이 없음", !a.contains("이 날은"))
+        assertTrue(CoachWeekday.notice(mon, mon, suburb = true, failed = true).startsWith("국토교통부 시간표를 받지 못해"))
+        assertTrue(CoachWeekday.notice(LocalDate.of(2027, 1, 2), mon, suburb = true, failed = false).let { it.startsWith("시외버스는 당일 시간표만 공개돼서") && "토요일" in it })
+        assertTrue(CoachWeekday.notice(LocalDate.of(2027, 1, 1), mon, suburb = false, failed = false).let { it.startsWith("국토교통부 시간표에서 이 날 편을 찾지 못해") && "일요일·공휴일" in it })
+    }
+
     @Test fun runsInOrder() {
         val db = CoachWeekday.parse(sample)
         assertEquals(

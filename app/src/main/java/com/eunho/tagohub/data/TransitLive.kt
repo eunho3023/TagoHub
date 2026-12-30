@@ -49,7 +49,7 @@ object TransitLive {
     }
 
     /** 실제 길로 찾은 걷기 하나 */
-    class Walked(val points: List<LatLng>, val meters: Int, val seconds: Int, val exitOut: String? = null, val exitIn: String? = null)
+    class Walked(val points: List<LatLng>, val meters: Int, val seconds: Int, val exitOut: String? = null, val exitIn: String? = null, val tunnel: Int = 0)
 
     /** 바깥 길이 직선의 이 배를 넘고 이만큼(m) 넘게 돌면, 역·건물 안 통로가 자료에 없어서일 수 있다고 알림 (웹 transitwalk.js 와 같음) */
     private const val DETOUR_X = 3
@@ -99,7 +99,7 @@ object TransitLive {
         }
         return p.copy(legs = legs, walkStartM = start, transferWalkM = max(0.0, transfer), walkEndM = end,
             walkPaths = p.walkPaths!!.mapIndexed { k, old -> walks[k]?.points?.takeIf { it.size >= 2 } ?: old },
-            fixedMinutes = 0, totalSec = null).timed((p.totalSec ?: (fixed * 60)) + delta)
+            walkTunnels = walks.sumOf { it?.tunnel ?: 0 }, fixedMinutes = 0, totalSec = null).timed((p.totalSec ?: (fixed * 60)) + delta)
     }
     private fun TripPlan.timed(sec: Int) = max(1, sec).let { copy(fixedMinutes = (it + 59) / 60, totalSec = it) }
 
@@ -183,12 +183,16 @@ object TransitLive {
             fun clock(s: Int) = "%02d:%02d".format(s / 3600 % 24, s / 60 % 60)
             val c = clock(s)
             if (leg.train) return "$c 출발 → ${clock(s + leg.rideSec)} 도착 (열차 시간표)"
-            return if (leg.subway) "$c 출발 (시간표)" else "${c}쯤 도착 (배차시간표)"
+            return if (leg.intercity) "${c}쯤 출발 (2025년 3월 평일 시간표)" else if (leg.subway) "$c 출발 (시간표)" else "${c}쯤 도착 (배차시간표)"
         }
         leg.afterAt?.let { return "지금 오는 버스는 닿기 전에 지나가요 · 그다음은 ${TripWhen.clock(it)}쯤 (실시간 + 배차 ${max(1, Math.round(leg.headSec / 60.0).toInt())}분 어림)" }
         if (leg.headSec <= 0) return null
         return "배차 약 ${max(1, Math.round(leg.headSec / 60.0).toInt())}분" + if (leg.headSec >= RARE_S) " · 드물게 다녀요, 시간표를 확인하세요" else ""
     }
+
+    /** 고속·시외버스가 든 경로의 주의 글, 없으면 null. [off]: 타는 날이 토·일·공휴일 (웹 transitlive.js coachNote 와 같음) */
+    fun coachNote(p: TripPlan, off: Boolean): String? = if (p.legs.none { it.intercity }) null else
+        "고속·시외버스는 2025년 3월 평일 자료로 찾았어요. 지금은 없어지거나 시간이 바뀌었을 수 있으니" + (if (off) ", 쉬는 날인 만큼 더더욱" else "") + " 대중교통 › 고속·시외버스 시간표나 터미널에서 확인하고 가세요"
 
     /** 갈아타려고 이만큼(초) 넘게 기다리면 경로에 따로 알림 (웹 LONG_WAIT_S 와 같음) */
     const val LONG_WAIT_S = 1200
