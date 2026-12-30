@@ -2,11 +2,9 @@ package com.eunho.tagohub.data
 
 import java.time.Duration
 import java.time.LocalDateTime
+import java.util.concurrent.ConcurrentHashMap
 
-/**
- * 새로고침했을 때 도착까지 남은 시간 맞추기. 버스는 서버가 같은 값을 다시 줄 때만 줄어든 값을 이어 셈 ([bus]),
- * 지하철은 같은 열차가 조금 늘어난 값으로 오면 줄어든 값을 유지 ([subway]).
- */
+/** 새로고침했을 때 지하철 도착까지 남은 시간 맞추기: 같은 열차가 조금 늘어난 값으로 오면 줄어든 값을 유지 ([subway]). 버스는 [RepeatClock] */
 object ArrivalSmoothing {
     /** 화면 값보다 이만큼(초) 넘게 늘면 같은 버스가 아니라고 보고 서버 값을 따름 */
     const val MAX_RISE_SEC = 180
@@ -14,32 +12,6 @@ object ArrivalSmoothing {
     /** 같은 버스로 보고 줄어든 값을 쓸지 */
     internal fun keepShown(shown: Int, server: Int, oldStops: Int?, newStops: Int?): Boolean =
         shown > 0 && server > shown && server - shown <= MAX_RISE_SEC && (oldStops == null || newStops == null || newStops <= oldStops)
-
-    /**
-     * 정류장 도착 목록: 서버 값을 그대로 따르되, 서버가 직전과 **똑같은 값**(같은 노선·남은 정류장·현재 정류장·남은 초)을 다시 주면
-     * 새 정보가 없는 것이므로 화면에서 줄어든 값을 이어 셈 (0 아래로도 → 떠난 버스는 목록 규칙이 뺌).
-     * 전주시처럼 버스가 다음 정류장에 닿을 때까지 같은 값을 주는 곳에서 "곧 도착 (1개 전)"이 몇 분씩 남던 것을 막음 (2026-12-01).
-     * 예전엔 서버 값이 3분 안쪽으로 늘어도 줄어든 값을 유지했는데, 신호·정체로 늦어진 버스가 실제보다 빨리 온다고 나와서
-     * 늘어난 값도 그대로 따름 (2026-12-07 사용자: 옛 TAGO 교통 앱이 더 정확).
-     * [prevServer] 는 직전에 받은 서버 값, [prevShown] 은 그때 화면에 쓴 값, [elapsedSec] 은 그 뒤 지난 초. 노선마다 빠른 순으로 짝지음
-     */
-    fun bus(prevServer: List<BusArrival>?, prevShown: List<BusArrival>?, elapsedSec: Int, next: List<BusArrival>): List<BusArrival> {
-        if (prevServer.isNullOrEmpty() || prevShown.isNullOrEmpty()) return next
-        fun byRoute(l: List<BusArrival>) = l.filter { it.arrSeconds != null }.groupBy { it.routeId }.mapValues { e -> e.value.sortedBy { it.arrSeconds } }
-        val server = byRoute(prevServer)
-        val shown = byRoute(prevShown)
-        val used = HashMap<String, Int>()
-        val out = next.toMutableList()
-        for (i in next.indices.sortedBy { next[it].arrSeconds ?: Int.MAX_VALUE }) {
-            val n = next[i]
-            if (n.arrSeconds == null) continue
-            val k = used.merge(n.routeId, 1, Int::plus)!! - 1
-            val ps = server[n.routeId]?.getOrNull(k) ?: continue
-            val sh = shown[n.routeId]?.getOrNull(k)?.arrSeconds ?: continue
-            if (ps.arrSeconds == n.arrSeconds && ps.prevStops == n.prevStops && ps.atStop == n.atStop) out[i] = n.copy(arrSeconds = sh - elapsedSec)
-        }
-        return out
-    }
 
     /** 지하철 도착 목록. 화면은 `seconds - (지금 - received)` 로 남은 시간을 그리므로, 바꾼 줄은 received 를 [now] 로 맞춘다 */
     fun subway(prev: List<SubwayArrival>?, next: List<SubwayArrival>, now: LocalDateTime): List<SubwayArrival> {
@@ -56,6 +28,36 @@ object ArrivalSmoothing {
             if (keepShown(shown, ns, null, null)) n.copy(seconds = shown, received = now) else n
         }
     }
+}
+
+/**
+ * 자료 시각이 없는 곳(TAGO·서울·경기·부산·광주·울산·대전·제주·여수): 버스가 다음 자리에 닿을 때까지 똑같은 남은 시간을 되풀이해 줌.
+ * 새로고침 단추를 누를 때마다 줄어든 시간이 그 값으로 되돌아가 늘어났음 (사용자 신고 2026-12-30)
+ * → 같은 줄(노선·남은 정류장·남은 초)이 다시 오면 처음 본 때부터 지난 초를 뺌. [KEEP_MS] 넘게 안 물었으면 새로 셈.
+ * 하한([BusArrival.floorSec])은 화면에서도 지킴: 두 정류장 넘게 남으면 정류장마다 20초, 바로 앞이면 0 ("곧 도착"인 채로 두고 시간만 보고 빼지 않음.
+ * [LATE_SEC] 넘게 그대로면 옛 자료로 보고 뺌). 서울 "곧 도착"은 늘 30초로 바꾼 말이라 이어 세지 않음. 웹 busdata.js holdRepeats 와 같음
+ */
+object RepeatClock {
+    private const val KEEP_MS = 90_000L
+    private const val LATE_SEC = 120
+    private class Seen(val at: Long, val last: Long)
+    private val seen = ConcurrentHashMap<List<Any?>, Seen>()
+
+    fun hold(list: List<BusArrival>, stopId: String, now: Long = System.currentTimeMillis()): List<BusArrival> {
+        if (seen.size > 2000) seen.values.removeIf { now - it.last > KEEP_MS }
+        return list.map { a ->
+            val raw = a.arrSeconds ?: return@map a
+            if (raw == 30 && a.routeId.startsWith("SEB")) return@map a
+            val v = seen.compute(listOf(stopId, a.routeId, a.prevStops, a.atStop, raw)) { _, o -> if (o == null || now - o.last > KEEP_MS) Seen(now, now) else Seen(o.at, now) }!!
+            val stops = a.prevStops ?: 0
+            val floor = if (stops >= 2) minOf(raw, stops * 20) else if (a.atStop.isNullOrBlank()) 0 else null
+            val left = raw - ((now - v.at) / 1000).toInt()
+            if (floor == null || (floor == 0 && left < -LATE_SEC)) a.copy(arrSeconds = left, rideSec = a.rideSec ?: raw)
+            else a.copy(arrSeconds = maxOf(floor, left), floorSec = floor, rideSec = a.rideSec ?: raw)
+        }
+    }
+
+    fun clear() = seen.clear()
 }
 
 /**

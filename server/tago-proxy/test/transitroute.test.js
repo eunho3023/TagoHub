@@ -50,11 +50,42 @@ test("대중교통: 걸어서 갈아타기 (버스 → 지하철)", () => {
 
 test("대중교통: 근처에 정류장이 없으면 없음, 조각 고르기", () => {
   assert.deepEqual(T.plan(net, { lat: 36, lng: 127 }, { lat: la, lng: lo }, null), []);
-  assert.deepEqual(T.tilesFor({ lat: 37.55, lng: 126.97 }, { lat: 37.49, lng: 127.02 }).sort(), ["75_253", "75_254"]);
+  assert.deepEqual(T.tilesFor({ lat: 37.55, lng: 126.97 }, { lat: 37.49, lng: 127.02 }).sort(), ["74_253", "74_254", "75_253", "75_254"]);
+  // 거꾸로 가도 같은 조각 (전에는 남서쪽으로 가면 끝 칸이 빠짐)
+  for (const [a, b] of [[[37.5045, 127.049], [37.266, 127.001]], [[37.5048, 127.0049], [37.5216, 126.9243]]]) {
+    const p = (x) => ({ lat: x[0], lng: x[1] }), go = T.tilesFor(p(a), p(b)).sort();
+    assert.deepEqual(go, T.tilesFor(p(b), p(a)).sort());
+    assert.ok(go.includes("74_253") && go.includes("75_253") && go.includes("75_254"), go.join());
+  }
   assert.deepEqual(T.tilesFor({ lat: 37.55, lng: 126.97 }, { lat: 35.11, lng: 129.04 }).sort(), ["70_258", "75_253"]);
   assert.equal(T.runs({ cum: [0, 100], first: 3600, last: 7200, head: 600 }, 1, 3700 + 100), true);
   assert.equal(T.runs({ cum: [0, 100], first: 3600, last: 7200, head: 600 }, 1, 9000), false);
   assert.equal(T.runs({ cum: [0], first: 86400 + 600, last: 86400 + 1800, head: 600 }, 0, 900), true);   // 24:10 = 새벽 0:10
+});
+
+test("대중교통: 막차가 지나면 못 타고, 첫차 전이면 첫차까지 기다림", () => {
+  const p = { cum: [0, 100], first: 3600, last: 7200, head: 1200 };
+  assert.equal(T.runs(p, 0, 7200), true);
+  assert.equal(T.runs(p, 0, 7201), false);             // 전에는 막차 뒤 15분까지 탈 수 있다고 함
+  assert.deepEqual(T.hoursWait(3600, 7200, 5000, 600), [600, false]);
+  assert.deepEqual(T.hoursWait(3600, 7200, 7000, 600), [200, false]);   // 막차까지만 기다림
+  assert.deepEqual(T.hoursWait(5.5 * 3600, 23 * 3600, 4 * 3600, 300), [5400, true]);
+  assert.equal(T.hoursWait(5.5 * 3600, 23 * 3600, 2 * 3600, 300), null);   // 3시간 넘게 남음
+  assert.deepEqual(T.hoursWait(19200, 82800, 96000, 300), [9600, true]);   // 전날 밤에 떠나 새벽 2:40 에 닿음 → 5:20 첫차
+  assert.deepEqual(T.hoursWait(5.5 * 3600, 24.5 * 3600, 900, 300), [300, false]);   // 새벽 0:15, 막차 24:30
+});
+
+test("대중교통: 걷는 시간이 바뀌면 첫차 기다림도 다시, 막차를 놓치면 표시", () => {
+  const bus = (hours, wait) => ({ type: "BUS", time: 600, wait, est: 300, headway: 600, hours, stops: [], vehicles: ["1"] });
+  const r = { totalTime: 1800 + 600, access: 0, steps: [{ type: "WALKING", time: 300 }, bus([20000, 80000], 1500)] };
+  T.retime(r, 20000 - 1500, null);
+  assert.equal(r.steps[1].wait, 1200);
+  assert.equal(r.steps[1].sched, 20000);
+  T.retime(r, 40000, null);
+  assert.equal(r.steps[1].wait, 300);
+  assert.equal(r.steps[1].sched, undefined);
+  T.retime(r, 79800, null);
+  assert.equal(r.missed, true);
 });
 
 test("대중교통: 노선 선에서 탄 구간만 자르기", () => {
@@ -108,4 +139,16 @@ test("서지 않는 지점(가상·미정차)에서는 타거나 내리지 않�
   const from = (net) => T.raptor(net, near, far, 36000)[0]?.legs.find((l) => l.p != null)?.i;
   assert.equal(from(mk("나")), 1);
   assert.notEqual(from(mk("나(가상)")), 1);
+});
+
+test("요일: 새벽 2시까지는 전날, 공휴일은 일요일, 토·일 배차와 시간표를 씀", async () => {
+  const R = await import("../site/js/transitroute.js");
+  const ms = (t) => Date.parse(t + "+09:00");
+  assert.deepEqual(["2026-12-30T12:00", "2027-01-01T12:00", "2027-01-01T01:30", "2027-01-02T12:00", "2027-01-03T12:00", "2027-01-04T01:00"].map((t) => R.dayKind(ms(t + ":00"))), [0, 2, 0, 1, 2, 2]);
+  assert.equal(R.dayKind(ms("2027-01-04T02:30:00")), 0);   // 월요일 첫차를 기다림
+  const tile = { stops: [["A", "가", 3750000, 12700000], ["B", "나", 3751000, 12700000]], pats: [["R", 0, "1", "", 600, 20000, 80000, [0, 1], [120], "", [1200, 0]]] };
+  assert.deepEqual([0, 1, 2].map((d) => R.buildNet([tile], d).pats[0].head), [600, 1200, 600]);
+  const f = { ids: ["A", "B"], seqs: [[0, 1]], d: { A: [600, 0], B: [601, 0] }, wk: ["B"] };
+  assert.deepEqual([...R.subLookup([f])].map(([k, v]) => [k, !!v.weekday]), [["A", false], ["B", true]]);
+  assert.equal(R.subLookup([{ ...f, allWeekday: true }]).get("A").weekday, true);
 });

@@ -82,7 +82,9 @@ class StationDetail(val group: StationGroup) {
 
     // 실시간 도착 (서울 API)
     val arrivals = MutableStateFlow<Load<List<SubwayArrival>>>(Load.Loading)
-    val arrivalsUpdated = MutableStateFlow<LocalTime?>(null)
+    /** 마지막으로 받은 때 (밀리초)와 그 뒤 새로 받지 못했는지 */
+    val arrivalsAt = MutableStateFlow<Long?>(null)
+    val arrivalsFailed = MutableStateFlow(false)
 
     // TAGO 역별 시간표·출구, KRIC 열차별 시간표·노선정보: 노선마다 역 ID 가 달라 노선 선택이 필요
     val tagoLines = MutableStateFlow<Load<List<SubwayStation>>>(Load.Loading)
@@ -152,8 +154,11 @@ class StationDetailController(
             fails = if (fetched is TagoResult.Success) 0 else fails + 1
             // 새로고침해도 남은 시간이 거꾸로 늘지 않게
             val r = if (fetched is TagoResult.Success) TagoResult.Success(com.eunho.tagohub.data.ArrivalSmoothing.subway((d.arrivals.value as? Load.Ok)?.value, fetched.data, java.time.LocalDateTime.now())) else fetched
-            if (r is TagoResult.Success || d.arrivals.value !is Load.Ok) d.arrivals.value = r.toLoad()
-            if (r is TagoResult.Success) d.arrivalsUpdated.value = LocalTime.now()
+            // 받아 둔 도착은 2분까지만: 더 묵으면 지나간 열차가 "곧 도착"으로 남음 (웹과 같음, 2026-12-30)
+            val old = d.arrivalsAt.value?.let { com.eunho.tagohub.data.LiveBadge.late(it, System.currentTimeMillis()) } != false
+            if (r is TagoResult.Success || old || d.arrivals.value !is Load.Ok) d.arrivals.value = r.toLoad()
+            if (r is TagoResult.Success) d.arrivalsAt.value = System.currentTimeMillis()
+            d.arrivalsFailed.value = r !is TagoResult.Success
             // 못 받으면 2·4·6초 뒤 다시(받아 둔 도착은 그대로), 다른 앱에 갔다 오면 바로
             com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(fails, 20_000), map = true)
         }

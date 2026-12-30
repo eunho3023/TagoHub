@@ -49,6 +49,9 @@ object TransitFare {
         return SBD_EXTRA[seg]
     }
 
+    /** 공항철도에서 청라국제도시를 지난 공항 쪽 역: 따로 정한 운임이라 모른다고 봄 (웹 AREX_FAR 와 같음) */
+    private val AREX_FAR = Regex("^(영종|운서|공항화물청사|인천공항[12]?(여객)?(터미널)?|인천국제공항)")
+
     /** 수도권 거리 추가: free km 까지 기본, 50km 까지 5km마다 100원, 그 뒤 8km마다 100원 */
     fun capitalExtra(km: Double, free: Int = 10): Int {
         if (km <= free) return 0
@@ -64,6 +67,7 @@ object TransitFare {
             val a: String; val f: Int
             if (s.subway) {
                 val t = SUBWAY[s.name] ?: return null
+                if (s.name == "공항철도" && listOf(s.from, s.to).any { AREX_FAR.containsMatchIn(stationKey(it)) }) return null
                 a = t.first; f = if (s.meters > 10000) t.third else t.second
                 if (s.name == "신분당선") extra += sinbundangExtra(s.from, s.to) ?: return null
             } else {

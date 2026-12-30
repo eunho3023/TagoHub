@@ -62,7 +62,7 @@ object TransitPick {
     /** 줄 세우기. 같으면 빠른 것 먼저 */
     fun sorted(plans: List<TripPlan>, sort: Sort): List<TripPlan> = plans.sortedWith(compareBy(by(sort)).thenBy { it.minutes })
 
-    /** 견줘서 가장 나은 점. 모두 같은 것은 붙이지 않음 (예: 다 환승 1번) */
+    /** 견줘서 가장 나은 점. 모두 같은 것은 붙이지 않음 (예: 다 환승 1번). 요금을 모르는 경로가 있으면 가장 싸다고 하지 않음 */
     fun bestTags(plans: List<TripPlan>): List<List<String>> {
         val out = plans.map { ArrayList<String>() }
         if (plans.size < 2) return out
@@ -70,7 +70,7 @@ object TransitPick {
             by(Sort.LessWalk) to "가장 적게 걸어요", by(Sort.Cheap) to "가장 싸요")
         for ((f, label) in kinds) {
             val v = plans.map(f); val best = v.min()
-            if (best == Int.MAX_VALUE || v.all { it == best }) continue
+            if (v.any { it == Int.MAX_VALUE } || v.all { it == best }) continue
             v.forEachIndexed { i, x -> if (x == best) out[i] += label }
         }
         return out

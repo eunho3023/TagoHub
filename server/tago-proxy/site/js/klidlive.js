@@ -68,6 +68,15 @@ export const STOP_GAP_M = 15, STOP_LEAD_S = 300, ASSUME_MPS = 5, ASSUME_FRESH_S 
  */
 export const WIN_PAD_M = 40;
 
+/**
+ * GPS 자리가 오는 버스(win.gps)는 다음 정류장까지 밀지 않음: 자료가 늦는 동안 5분까지 앞으로 밀어, 도착까지 5분 남은 버스가 정류장 바로 앞에 서서
+ * 기다렸음 (사용자 신고 2026-12-30 구례 7-5). 받은 자리에서 [GPS_LEAD_S]초·[GPS_LEAD_M]m 까지만, 빠르기는 목록의 "n분"(win.mps)의
+ * [GPS_LEAD_K]배까지, 받은 순간 서 있었으면 그 자리. 2026-12-30 저녁 교통안전공단 버스 11대 실측(GPS 는 보통 17~21초, 길면 3분마다 새로 옴):
+ * 평균 오차 받은 자리 그대로 170·282m, 전 방식 106·148m, 이 값 121·138m (구례·다른 시군), 정류장 앞에 먼저 가 기다린 시간은 3초→1초 (배수 한도가 없으면 26초)
+ * 정류장 자리만 오는 버스는 정류장 사이를 목록의 "n분"과 같은 빠르기(win.mps)로 감 → 먼저 가서 기다리지 않음
+ */
+export const GPS_LEAD_S = 120, GPS_LEAD_M = 800, GPS_LEAD_K = 2;
+
 /** 새 자리가 앞이면 이 시간(초) 안에 따라잡음 (한 번에 뛰지 않게) / 이보다 멀면 그냥 옮김 */
 export const CATCH_S = 15, JUMP_M = 1500;
 /** 처음 보인 지 이 시간(ms) 안에 선을 받으면 미끄러지지 않고 바로 예측 자리에 (화면을 막 열었을 때) */
@@ -120,11 +129,14 @@ export function liveTracker() {
       let target, vNow = o.v;   // 이번에 쓰는 빠르기 (정류장 모드에선 모르면 가정한 빠르기)
       if (stops && stops.length) {
         const age = Math.max(0, (now - f.at) / 1000), sec = Math.min(STOP_LEAD_S, age);
-        const v = o.v >= MOVING_MPS ? o.v : o.assume ? ASSUME_MPS : 0;
+        let v = o.v >= MOVING_MPS ? o.v : o.assume ? ASSUME_MPS : 0;
+        const gps = !!(win && win.gps);
+        if (gps) v = Number.isFinite(f.spd) && f.spd / 3.6 < MOVING_MPS ? 0 : o.v < MOVING_MPS ? 0 : win.mps > 0 ? Math.min(o.v, win.mps * GPS_LEAD_K) : o.v;
+        else if (win && win.mps > 0) v = win.assume ? win.mps : Math.min(v, win.mps);
         const next = stops.find((x) => x > o.s0 + STOP_GAP_M);
         let cap = next != null ? Math.max(o.s0, next - STOP_GAP_M) : line.len;
         if (wk && Number.isFinite(win.hi)) cap = Math.min(cap, Math.max(o.s0, win.hi));
-        target = Math.min(cap, o.s0 + v * sec); vNow = v;
+        target = Math.min(cap, o.s0 + (gps ? Math.min(GPS_LEAD_M, v * Math.min(GPS_LEAD_S, age)) : v * sec)); vNow = v;
       } else {
         const sec = Math.max(0, Math.min(LEAD_MAX_S, (now - f.at) / 1000));
         target = o.s0 + (o.v >= MOVING_MPS ? Math.min(LEAD_MAX_M, o.v * sec) : 0);

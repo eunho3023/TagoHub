@@ -13,13 +13,24 @@ object WidgetText {
     fun pickStops(favorites: List<Favorite>): List<Favorite> =
         favorites.filter { it.kind == Favorite.Kind.Stop }.take(MAX_STOPS)
 
-    /** "123번  3분 20초 · 2정류장 전" 줄 두 개 (곧 도착하는 순). 도착 정보가 없으면 안내 문구 */
-    fun arrivalLines(arrivals: List<BusArrival>): String {
-        if (arrivals.isEmpty()) return "도착 정보 없음"
+    /**
+     * "123번  14:23쯤 · 2정류장 전" 줄 두 개 (곧 도착하는 순). 위젯은 30분에 한 번만 새로 그려지므로 "3분 뒤" 대신 시각으로
+     * (2026-12-30: 전에는 "3분"이 30분 내내 남아 있었음). [nowSec] 은 받은 때(하루 중 초)
+     */
+    fun arrivalLines(arrivals: List<BusArrival>, nowSec: Int): String {
+        if (arrivals.isEmpty()) return if (nowSec in 1800..18000) "지금은 운행 시간이 아닐 수 있어요" else "오는 버스 없음"
         return arrivals
             .sortedBy { it.arrSeconds ?: Int.MAX_VALUE }
             .take(MAX_ARRIVALS)
-            .joinToString("\n") { "${it.routeNo}번  ${ArrivalText.line(it)}" }
+            .joinToString("\n") { a -> "${a.routeNo}번  ${line(a, nowSec)}" }
+    }
+
+    private fun line(a: BusArrival, nowSec: Int): String {
+        val sec = a.arrSeconds
+        // 출발 대기·시간을 모르는 것은 그대로
+        if (sec == null || a.waiting || a.departing || ArrivalText.implausible(a)) return ArrivalText.line(a)
+        val m = (nowSec + sec) / 60 % 1440
+        return "%02d:%02d쯤".format(m / 60, m % 60) + (a.prevStops?.takeIf { it > 0 }?.let { " · ${it}정류장 전" } ?: "")
     }
 
     fun failed(): String = "불러오지 못했어요"

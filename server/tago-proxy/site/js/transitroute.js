@@ -4,6 +4,7 @@
 // 첫차 전·막차 뒤 노선은 뺌. 결과 꼴: {status, routes:[{totalTime, totalDistance, transfers, fare, steps}]}.
 // 앱 data/TransitRouter.kt 와 같은 규칙.
 
+import { scheduleIso } from "./holidays.js";
 import { fareOf } from "./transitfare.js";
 import { clockKST } from "./railtrains.js";
 import { RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
@@ -13,12 +14,14 @@ export const KIND = { BUS: 0, EXPRESS: 1, AIRPORT: 2, SUBWAY: 3 };
 export const WALK_MPS = 4000 / 3600;        // 걷기 시속 4km
 export const DETOUR = 1.25;                  // 직선거리 → 걷는 거리
 export const ACCESS_M = 900;                 // 출발·도착에서 정류장까지 걸어갈 수 있는 직선거리
+export const FAR_ACCESS_M = 2000;            // 900m 안에 정류장이 하나도 없는 곳 (화엄사는 1.7km) 에서만
 export const TRANSFER_M = 300;               // 갈아탈 때 걸어갈 수 있는 정류장 사이 직선거리
 export const MAX_RIDES = 4;
 export const MAX_WAIT_S = 900;               // 배차를 몰라도 이 이상은 안 기다린다고 봄
 export const MAX_TRANSFER_WAIT_S = 3600;     // 갈아탈 때는 시각을 맞춰 나갈 수 없어 드문 노선은 배차 절반을 1시간까지 그대로 봄 (2026-12-22)
 export const UNKNOWN_WAIT_S = 600;           // 배차를 모를 때(하루 한 번 등) 기다림
 export const TRANSFER_EXTRA_S = 60;          // 갈아탈 때 더 드는 시간 (내리고 타는 데)
+export const FIRST_WAIT_S = 3 * 3600;        // 첫차를 이만큼까지는 기다림
 export const LIVE_SLACK_S = 30;              // 정류장에 닿기 이만큼 앞서 오는 차까지는 탈 수 있다고 봄
 export const MAX_KM = 600;                   // 직선거리가 이보다 멀면 찾지 않음
 
@@ -30,7 +33,7 @@ const walkSec = (m) => (m * DETOUR) / WALK_MPS;
 export const passOnly = (name) => /^\((가상|미정차|무정차)\)|\((가상|미정차|무정차)\)$/.test(name || "");
 
 /** 지역 조각들 → 노선망. 같은 정류장·같은 묶음은 한 번만 (조각마다 겹쳐 들어 있음) */
-export function buildNet(tiles) {
+export function buildNet(tiles, day = 0) {
   const idx = new Map(), id = [], name = [], lat = [], lng = [];
   const pats = [], seenPat = new Set();
   for (const t of tiles) {
@@ -47,7 +50,7 @@ export function buildNet(tiles) {
       seenPat.add(key);
       const cum = [0];
       for (const g of p[8]) cum.push(cum[cum.length - 1] + g);
-      pats.push({ live: p[0], kind: p[1], name: p[2], long: p[3], head: p[4], first: p[5], last: p[6], stops, cum, cate: p[9] || "" });
+      pats.push({ live: p[0], kind: p[1], name: p[2], long: p[3], head: (day && p[10]?.[day - 1]) || p[4], first: p[5], last: p[6], stops, cum, cate: p[9] || "" });
     }
   }
   const at = Array.from({ length: id.length }, () => []);
@@ -77,13 +80,25 @@ export function stopsNear(net, la, lo, r) {
 
 /** 묶음을 탈 때 기다리는 초 (배차의 절반). transfer: 갈아타서 타는 것인지 */
 export const waitOf = (p, transfer = false) => (p.head > 0 ? Math.min(transfer ? MAX_TRANSFER_WAIT_S : MAX_WAIT_S, p.head / 2) : UNKNOWN_WAIT_S);
-/** 지금(하루 중 초, now) 그 정류장(pos)에서 탈 수 있게 다니는지: 첫 정류장 출발이 첫차~막차 사이 */
-export function runs(p, pos, absSec) {
-  if (absSec == null) return true;
-  const dep = absSec - p.cum[pos];
+/**
+ * 그 정류장에 닿은 때(at, 하루 중 초)와 그 정류장의 첫차·막차(초)로 기다림 [초, 첫차를 기다리는지]. 탈 차가 없으면 null.
+ * w: 다니는 동안의 기다림 어림. 첫차 전이면 첫차까지(3시간 안), 막차가 가까우면 막차까지만, 막차가 지났으면 없음 (2026-12-30:
+ * 전에는 막차가 지난 뒤 15분까지도 탈 수 있다고 하고, 첫차 전에는 그 노선을 아예 빼 엉뚱하게 돌아갔음)
+ */
+export function hoursWait(first, last, at, w) {
+  if (at == null) return [w, false];
+  let best = null;
   // GTFS 는 자정 넘은 운행을 24:xx 로 씀 → 새벽에는 하루 더한 시각으로도 봄
-  return [dep, dep + 86400].some((d) => d >= p.first - 300 && d <= p.last + Math.max(300, Math.min(p.head || 0, 1800)));
+  // 밤을 넘겨 가는 경로는 at 이 24시를 넘음 → 다음 날 아침 첫차도 봄
+  for (const d of [at - 86400, at, at + 86400]) {
+    if (d < 0 || d > last || first - d > FIRST_WAIT_S) continue;
+    const x = d < first ? [first - d, true] : [Math.min(w, last - d), false];
+    if (!best || x[0] < best[0]) best = x;
+  }
+  return best;
 }
+/** 그 정류장(pos)에 at 에 닿으면 탈 수 있는지 */
+export const runs = (p, pos, at) => !!hoursWait(p.first + p.cum[pos], p.last + p.cum[pos], at, waitOf(p));
 
 /**
  * RAPTOR (배차 기반). from·to {lat, lng}, nowSec 하루 중 초(null 이면 시간 안 봄), ban 뺄 묶음 번호들.
@@ -91,8 +106,9 @@ export function runs(p, pos, absSec) {
  */
 export function raptor(net, from, to, nowSec = null, ban = new Set()) {
   const n = net.id.length;
-  const origin = stopsNear(net, from.lat, from.lng, ACCESS_M).slice(0, 80);
-  const dest = stopsNear(net, to.lat, to.lng, ACCESS_M).slice(0, 80);
+  const around = (p) => { const l = stopsNear(net, p.lat, p.lng, ACCESS_M); return l.length ? l.slice(0, 80) : stopsNear(net, p.lat, p.lng, FAR_ACCESS_M).slice(0, 12); };
+  const origin = around(from);
+  const dest = around(to);
   if (!origin.length || !dest.length) return [];
   const best = new Float64Array(n).fill(Infinity);                // 어느 라운드든 가장 빠른 도착
   let prev = new Float64Array(n).fill(Infinity);
@@ -119,19 +135,24 @@ export function raptor(net, from, to, nowSec = null, ban = new Set()) {
     }
     const improved = new Set();
     for (const [pi, start] of queue) {
-      const p = net.pats[pi], w = waitOf(p, k > 1) + (k > 1 ? TRANSFER_EXTRA_S : 0);
-      let base = Infinity, board = -1;
+      const p = net.pats[pi], w = waitOf(p, k > 1), extra = k > 1 ? TRANSFER_EXTRA_S : 0;
+      let base = Infinity, board = -1, bw = 0;
       for (let pos = start; pos < p.stops.length; pos++) {
         const s = p.stops[pos];
         if (net.pass[s]) continue;                 // 서지 않는 지점에서는 타지도 내리지도 않음
         // 내림: 지금 탄 차로 이 정류장에 더 빨리 닿으면
         if (board >= 0) {
           const t = base + p.cum[pos];
-          if (t < cur[s] && t < best[s] && t < bestTotal) { cur[s] = t; best[s] = t; par.set(s, { p: pi, i: board, j: pos }); improved.add(s); }
+          if (t < cur[s] && t < best[s] && t < bestTotal) { cur[s] = t; best[s] = t; par.set(s, { p: pi, i: board, j: pos, w: bw }); improved.add(s); }
         }
         // 탐: 앞 라운드에 이 정류장에 닿았고, 여기서 타는 게 더 이르면
         const a = prev[s];
-        if (a < Infinity && a + w - p.cum[pos] < base && runs(p, pos, nowSec == null ? null : nowSec + a + w)) { base = a + w - p.cum[pos]; board = pos; }
+        if (a < Infinity && a + extra - p.cum[pos] < base + 1) {
+          const h = hoursWait(p.first + p.cum[pos], p.last + p.cum[pos], nowSec == null ? null : nowSec + a + extra, w);
+          const b = h ? a + extra + h[0] - p.cum[pos] : Infinity;
+          // 같은 첫차를 기다리면 가까운 정류장에서
+          if (b < base - 1 || (b < base + 1 && (b < base && !h[1] || a < prev[p.stops[board]]))) { base = b; board = pos; bw = h[0]; }
+        }
       }
     }
     // 갈아타기 걷기 (한 번만): 이번 라운드에 차에서 내린 정류장에서 300m 안 정류장. 걸어서 닿은 곳에서 또 걷지 않게
@@ -168,7 +189,7 @@ function trace(net, parents, k, s) {
     // 이 라운드에 새로 닿은 게 아니면 앞 라운드에서 닿은 그대로 (도착 시각을 이어받음)
     if (!par) { k--; continue; }
     if (par.walk != null) { legs.unshift({ walk: [par.walk, s], m: par.m }); s = par.walk; continue; }
-    legs.unshift({ p: par.p, i: par.i, j: par.j });
+    legs.unshift({ p: par.p, i: par.i, j: par.j, w: par.w });
     s = net.pats[par.p].stops[par.i];
     k--;
   }
@@ -194,10 +215,12 @@ export function toRoute(net, r, nowSec, from = null) {
     m = Math.round(m * 1.15);
     dist += m;
     const subway = p.kind === KIND.SUBWAY;
+    // hours: 타는 정류장의 첫차·막차 (걷는 시간이 바뀌어 다시 맞출 때도 봄, retime)
+    const est = Math.round(waitOf(p, steps.some((s) => s.type !== "WALKING")));
     steps.push({
       type: subway ? "SUBWAY" : "BUS", guidance: null, distance: m, time: Math.round(p.cum[L.j] - p.cum[L.i]),
       stops: ss.map((s) => net.name[s]), vehicles: [busLabel(p)], points: pts,
-      stopIds: ss.map((s) => net.id[s]), last: net.name[p.stops[p.stops.length - 1]], routeId: p.live || null, kind: p.kind, cate: p.cate || "", wait: Math.round(waitOf(p, steps.some((s) => s.type !== "WALKING"))), headway: p.head || null,
+      stopIds: ss.map((s) => net.id[s]), last: net.name[p.stops[p.stops.length - 1]], routeId: p.live || null, kind: p.kind, cate: p.cate || "", wait: Math.round(L.w ?? est), est, hours: [p.first + p.cum[L.i], p.last + p.cum[L.i]], headway: p.head || null,
     });
   }
   const rides = steps.filter((s) => s.type !== "WALKING").length;
@@ -287,21 +310,21 @@ export function pickRoutes(routes, n = 5) {
 export function tilesFor(from, to, have = null) {
   const ty = (v) => Math.floor(v / TILE);
   const keys = new Set();
+  const pad = 0.012;   // 약 1km: 칸 가장자리 정류장. 어느 쪽으로 가든 바깥으로 넓힘 (2026-12-30: 남서쪽으로 가면 거꾸로 좁아졌음)
   const box = (la0, lo0, la1, lo1) => {
-    for (let y = ty(Math.min(la0, la1)); y <= ty(Math.max(la0, la1)); y++)
-      for (let x = ty(Math.min(lo0, lo1)); x <= ty(Math.max(lo0, lo1)); x++) keys.add(`${y}_${x}`);
+    for (let y = ty(Math.min(la0, la1) - pad); y <= ty(Math.max(la0, la1) + pad); y++)
+      for (let x = ty(Math.min(lo0, lo1) - pad); x <= ty(Math.max(lo0, lo1) + pad); x++) keys.add(`${y}_${x}`);
   };
-  const pad = 0.012;   // 약 1km: 칸 가장자리 정류장
   const km = meters(from.lat, from.lng, to.lat, to.lng) / 1000;
-  if (km <= 70) box(from.lat - pad, from.lng - pad, to.lat + pad, to.lng + pad);
-  else for (const p of [from, to]) box(p.lat - pad, p.lng - pad, p.lat + pad, p.lng + pad);
+  if (km <= 70) box(from.lat, from.lng, to.lat, to.lng);
+  else for (const p of [from, to]) box(p.lat, p.lng, p.lat, p.lng);
   return [...keys].filter((k) => !have || have.has(k));
 }
 
 const tileCache = new Map();
 let indexP = null;
 function loadIndex(base) {
-  if (!indexP) indexP = fetch(`${base}data/transit/index.json`).then((r) => (r.ok ? r.json() : null)).then((j) => (j ? Object.assign(new Set(j.tiles), { sub: new Set(j.sub || []) }) : null)).catch(() => { indexP = null; return null; });
+  if (!indexP) indexP = fetch(`${base}data/transit/index.json`).then((r) => (r.ok ? r.json() : null)).then((j) => (j ? Object.assign(new Set(j.tiles), { sub: new Set(j.sub || []), days: !!j.days }) : null)).catch(() => { indexP = null; return null; });
   return indexP;
 }
 function loadTile(key, base) {
@@ -319,11 +342,12 @@ export function subLookup(files) {
   const m = new Map();
   for (const f of files) {
     if (!f || !f.d) continue;
-    const seqs = f.seqs.map((q) => q.map((i) => f.ids[i]));
+    const seqs = f.seqs.map((q) => q.map((i) => f.ids[i])), weekday = f.allWeekday ? null : new Set(f.wk || []);
     for (const [k, flat] of Object.entries(f.d)) {
       if (m.has(k)) continue;
       const out = [];
       for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i] * 60, seqs[flat[i + 1]]]);
+      if (!weekday || weekday.has(k)) out.weekday = true;   // 주말·공휴일인데 평일 시간표뿐인 역
       m.set(k, out);
     }
   }
@@ -385,7 +409,9 @@ export function retime(r, nowSec, lookup) {
       waitFor(s, Math.max(0, Math.round(dep - at)));
       s.after = { last: Math.round(r.t0 + (last - nowSec) * 1000), dep: Math.round(r.t0 + (dep - nowSec) * 1000) }; changed = true;
     }
+    let fitted = s.type === "TRAIN" || !!s.after;
     if (s.type === "BUS" && s.times?.length) {
+      fitted = true;
       const at = nowSec + t;
       let dep = Infinity;
       for (const m of s.times) for (const v of [m * 60, m * 60 - 86400, m * 60 + 86400]) if (v >= at && v < dep) dep = v;
@@ -409,18 +435,31 @@ export function retime(r, nowSec, lookup) {
           for (const v of [d, d - 86400, d + 86400]) if (v >= at && v < dep) { dep = v; end = seq[seq.length - 1]; }
         }
         if (dep !== Infinity && dep - at <= 3 * 3600) {
-          take(s, at, dep);
+          take(s, at, dep); fitted = true;
+          if (deps.weekday) s.weekday = true; else delete s.weekday;
           s.destId = end;   // 어디 행인지 (subride.wayOf)
         } else if (deps.some(([, seq]) => { const i = seq.indexOf(a); return i >= 0 && seq.indexOf(z, i + 1) > i; })) {
-          r.missed = true;   // 이 구간을 가는 열차는 있는데 3시간 안에 없음 (막차가 지남)
+          r.missed = fitted = true;   // 이 구간을 가는 열차는 있는데 3시간 안에 없음 (막차가 지남)
         }
       }
+    }
+    // 시간표를 모르면 배차 어림. 첫차 전이면 첫차까지, 막차가 지났으면 못 탐
+    if (!fitted && s.hours) {
+      const at = nowSec + t, h = hoursWait(...s.hours, at, s.est);
+      if (!h) r.missed = true;
+      else if (h[1]) take(s, at, at + h[0]);
+      else if (Math.round(h[0]) !== s.wait || s.sched != null) { waitFor(s, Math.round(h[0])); delete s.sched; changed = true; }
     }
     t += (s.wait || 0) + (s.time || 0);
   }
   return changed;
 }
 
+/** 그 시각의 운행 요일 0 평일 · 1 토요일 · 2 일요일과 공휴일 (새벽 2시까지는 전날 운행: 첫차를 3시간까지 기다려 주므로 그 뒤는 그날 첫차) */
+export function dayKind(ms = Date.now()) {
+  const d = new Date(ms + 7 * 3600e3), iso = scheduleIso(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), d.getUTCDay() || 7);
+  return iso === 7 ? 2 : iso === 6 ? 1 : 0;
+}
 /** 한국 시각 하루 중 초 */
 export const kstDaySec = (ms = Date.now()) => Math.floor(((ms / 1000 + 9 * 3600) % 86400 + 86400) % 86400);
 
@@ -452,9 +491,10 @@ export async function findTransit(from, to, base = "", nowMs = Date.now(), text 
   if (!have) return { status: "NO_DATA", routes: [] };
   const tiles = (await Promise.all(tilesFor(from, to, have).map((k) => loadTile(k, base)))).filter(Boolean);
   if (!tiles.length && !railWait) return { status: "NO_RESULTS", routes: [] };
-  const net = buildNet(tiles);
+  const day = dayKind(nowMs), net = buildNet(tiles, day);
   // 지하철 시간표 (지하철이 있는 칸만, 못 받으면 배차 어림 그대로)
-  const subs = await Promise.all(tilesFor(from, to, have.sub).map((k) => loadTile("sub_" + k, base)));
+  const kind = have.days ? ["sub_", "sat_", "sun_"][day] : "sub_";
+  const subs = (await Promise.all(tilesFor(from, to, have.sub).map((k) => loadTile(kind + k, base)))).map((f) => (f && day && !have.days ? { ...f, allWeekday: true } : f));
   const lookup = subLookup(subs), now = kstDaySec(nowMs);
   let routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
   const rail = await railWait;

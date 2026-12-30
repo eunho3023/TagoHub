@@ -48,7 +48,8 @@ class TransitPickTest {
         assertEquals(listOf(a, c, b), TransitPick.sorted(all, Sort.LessTransfer))
         assertEquals(listOf(b, c, a), TransitPick.sorted(all, Sort.LessWalk))
         assertEquals(listOf(c, a, b), TransitPick.sorted(all, Sort.Cheap))   // 요금을 모르면 맨 뒤
-        assertEquals(listOf(listOf("가장 빨라요", "환승이 가장 적어요"), listOf("가장 적게 걸어요"), listOf("환승이 가장 적어요", "가장 싸요")), TransitPick.bestTags(listOf(a, b, c)))
+        assertEquals(listOf(listOf("가장 빨라요", "환승이 가장 적어요"), listOf("가장 적게 걸어요"), listOf("환승이 가장 적어요")), TransitPick.bestTags(listOf(a, b, c)))   // b 요금을 모르니 싸다고 하지 않음
+        assertEquals(listOf("환승이 가장 적어요", "가장 싸요").last(), TransitPick.bestTags(listOf(a, c))[1].last())
         assertEquals(listOf(emptyList<String>(), emptyList()), TransitPick.bestTags(listOf(a, a.copy())))
     }
 

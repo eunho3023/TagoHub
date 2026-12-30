@@ -11,7 +11,9 @@ data class BoardRule(val stops: Int? = null, val minutes: Int? = null) {
         if (a == null || a.scheduled || a.departUnknown) return false
         // 기점에 서 있는 버스는 가까워도 아직 출발 전이라 정류장 수로는 울리지 않음 (2026-12-24)
         if (!a.departing && stops != null && a.prevStops != null && a.prevStops <= stops) return true
-        val sec = a.arrSeconds?.minus(elapsedSec) ?: return false
+        // 두 정류장 넘게 남은 버스는 이어 센 값이 아니라 받은 값으로 (멈춰 선 버스에 울리지 않게, 웹 arriveStage 와 같음)
+        val raw = if ((a.floorSec ?: 0) > 0) a.rideSec ?: a.arrSeconds else a.arrSeconds
+        val sec = raw?.minus(elapsedSec) ?: return false
         return minutes != null && sec <= minutes * 60
     }
 

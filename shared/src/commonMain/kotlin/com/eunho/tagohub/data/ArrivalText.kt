@@ -28,7 +28,7 @@ object ArrivalText {
 
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
         if (implausible(a)) return line(a.copy(arrSeconds = null), elapsedSec).replace("정보없음 · ", "")
-        val sec = a.arrSeconds?.minus(elapsedSec)?.coerceAtLeast(0)
+        val sec = a.leftSec(elapsedSec)?.coerceAtLeast(0)
         // 언제쯤 떠나는지 시각도 (사용자 요청 2026-12-24)
         val due = a.departMin?.takeIf { a.departInSec != null }?.let { OriginWait.clock(it) + " 예정" }
         if (a.waiting) return listOfNotNull(a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "출발 대기", due, a.vehicleType?.takeIf { it.contains("저상") }?.let { "저상" }, a.crowd).joinToString(" · ")
@@ -95,6 +95,7 @@ object PassedBus {
     fun passed(a: BusArrival, elapsedSec: Int): Boolean {
         if (a.waiting || a.departing) return false   // 기점에서 출발을 기다리는 버스는 시간이 지나도 그대로 있음
         val sec = a.arrSeconds ?: return false
+        if (a.floorSec == 0 && elapsedSec <= 30) return false   // 막 받은 목록에 아직 있으면 안 온 버스 (RepeatClock)
         return sec - elapsedSec < -GRACE_SEC && (a.prevStops == null || a.prevStops!! <= 1)
     }
 }

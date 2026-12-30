@@ -120,3 +120,22 @@ test("정류장 자리만 오는 버스(전주): 정류장을 지난 때부터 �
   let p; for (let k = 21; k <= 400; k++) p = a.pos("j", line, arrived + k * 1000, stops, win);
   assert.ok(Math.abs(p.s - win.hi) < 1);
 });
+
+test("GPS 가 오는 버스: 자료가 늦어도 다음 정류장 앞까지 밀지 않고, 서 있으면 그 자리 (사용자 신고 2026-12-30 구례 7-5)", () => {
+  const go = line.cum[1], stops = [0, go * 0.95], at = 1_000_000, win = { lo: 0, hi: stops[1] - STOP_GAP_M, gps: true, mps: 3 };
+  const run = (spd) => {
+    const t = liveTracker();
+    t.update("g", { lat: 35.5, lng: 129 + E * 0.1, at, spd, dir: 90 });
+    let p; for (let k = 0; k <= 280; k++) p = t.pos("g", line, at + k * 1000, stops, win);
+    return p.s - go * 0.1;
+  };
+  assert.ok(Math.abs(run(50) - 720) < 5, `${run(50)}`);       // 시속 50km 로 달리던 버스: 목록 빠르기의 2배로 2분까지만 (전에는 정류장 앞까지 약 835m)
+  assert.ok(Math.abs(run(2)) < 1);                             // 서 있던 버스: 그대로
+});
+test("정류장 자리만 오는 버스는 목록의 걸리는 시간에 맞춰 감", () => {
+  const go = line.cum[1], stops = [0, go * 0.9], arrived = 1_000_000, mps = (go * 0.9) / 300, t = liveTracker();   // 다음 정류장까지 5분
+  const win = { lo: 0, hi: go * 0.9 - 80, assume: true, mps };
+  t.update("j", { lat: 35.5, lng: 129, at: arrived });
+  let p; for (let k = 0; k <= 150; k++) p = t.pos("j", line, arrived + k * 1000, stops, win);
+  assert.ok(Math.abs(p.s - go * 0.45) < 20, `${p.s}`);         // 절반이 지나면 절반 자리
+});

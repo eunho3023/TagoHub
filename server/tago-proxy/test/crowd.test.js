@@ -589,7 +589,28 @@ test("세종 예상 시간표만 세종 어림: 기록이 먼저, 뺀 노선·�
 });
 
 test("전주 도착: 같은 버스가 같은 값이면 처음 본 때부터 이어 셈, 값이 바뀌면 새로", async () => {
-  const { holdClock } = await import("../site/js/busdata.js");
+  const { holdClock, holdRepeats } = await import("../site/js/busdata.js");
+  // 자료 시각이 없는 곳: 같은 값이 다시 오면 새로고침해도 남은 시간이 늘지 않음 (사용자 신고 2026-12-30)
+  const m = new Map(), at = (sec, stops, s) => holdRepeats([{ routeId: "A", prevStops: stops, arrSeconds: sec }], "s", 1e6 + s * 1000, m)[0].arrSeconds;
+  assert.deepEqual([at(300, 5, 0), at(300, 5, 20), at(300, 5, 35), at(330, 5, 50)], [300, 280, 265, 330]);
+  assert.deepEqual([at(120, 5, 60), at(120, 5, 140), at(300, 5, 200)], [120, 100, 300]);
+  // 바로 앞 버스: 시간이 다 줄어도 아직 목록에 있으면 "곧 도착"인 채로 둠. 너무 오래 그대로면 뺌
+  const { passed, arrivalParts, arriveStage } = await import("../site/js/busdata.js"), h = (a, s, seen) => holdRepeats([a], "s", 1e6 + s * 1000, seen)[0];
+  const near = { routeId: "A", prevStops: 1, arrSeconds: 40 }, mn = new Map();
+  h(near, 0, mn);
+  assert.equal(h(near, 60, mn).arrSeconds, 0);
+  assert.equal(passed(h(near, 75, mn), 15), false);
+  h(near, 140, mn);
+  assert.equal(passed(h(near, 200, mn), 0), true);
+  // 하한에 닿은 버스는 화면에서도 그 아래로 안 내려가고(새로고침 때 안 늘어남), 받은 값이 멀면 "곧 도착" 알림도 안 함
+  const far = { routeId: "B", prevStops: 2, arrSeconds: 200 }, mf = new Map();
+  h(far, 0, mf); h(far, 80, mf);
+  const held = h(far, 165, mf);
+  assert.deepEqual([held.arrSeconds, arrivalParts(held, 0)[0], arriveStage(held)], [40, arrivalParts(held, 14)[0], 1]);
+  // 서울 "곧 도착"(늘 30초)은 이어 세지 않음
+  const soon = { routeId: "SEB1", prevStops: 0, arrSeconds: 30 }, ms = new Map();
+  h(soon, 0, ms);
+  assert.equal(h(soon, 60, ms).arrSeconds, 30);
   const seen = new Map(), t0 = 1_000_000;
   assert.equal(holdClock(seen, "s|b1", 1, 153, t0), 153);
   assert.equal(holdClock(seen, "s|b1", 1, 153, t0 + 15000), 138);

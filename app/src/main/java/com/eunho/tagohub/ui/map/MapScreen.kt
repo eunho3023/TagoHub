@@ -1492,7 +1492,7 @@ fun BusDetailScreen(vm: MapViewModel, runLoops: Boolean, onShowMap: () -> Unit, 
 
 /** 도착 정보를 언제 받았는지 한 줄 (웹 정류장 화면의 배지와 같은 말·색). 누르면 뜻 풀이. 목록 자리를 줄이지 않게 번호·방면과 같은 줄에 둠 */
 @Composable
-private fun StopLiveBadge(at: Long?, failed: Boolean) {
+internal fun StopLiveBadge(at: Long?, failed: Boolean) {
     val context = LocalContext.current
     val now by produceState(System.currentTimeMillis(), at) {
         while (true) {
@@ -1973,6 +1973,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     val stops by d.stops.collectAsStateWithLifecycle()
     val buses by d.buses.collectAsStateWithLifecycle()
     val busesAt by d.updated.collectAsStateWithLifecycle()
+    val busesFailed by d.failed.collectAsStateWithLifecycle()
     val r = info.valueOrNull()
     val color = busRouteColor(d.routeType ?: r?.routeType)
     var showTimetableStopPicker by rememberSaveable(d.routeId) { mutableStateOf(false) }
@@ -1990,7 +1991,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             line = listOfNotNull(r?.startName, r?.endName).joinToString(" → "),
             detail = listOfNotNull(
                 r?.interval?.let { "배차 ${it}분" },
-                if (noLive) "실시간 위치가 들어오지 않아요 (${if (com.eunho.tagohub.data.NoLiveText.onceADay(r?.firstTime, r?.lastTime)) "하루 1번 ${r?.firstTime}" else "운행 시간 ${r?.firstTime}~${r?.lastTime}"})" else "운행 중 ${buses.size}대",
+                if (noLive) "실시간 위치가 들어오지 않아요 (${if (com.eunho.tagohub.data.NoLiveText.onceADay(r?.firstTime, r?.lastTime)) "하루 1번 ${r?.firstTime}" else "운행 시간 ${r?.firstTime}~${r?.lastTime}"})" else com.eunho.tagohub.ui.bus.busCountText(buses.size, busesAt != null, busesFailed, r?.firstTime, r?.lastTime, clock.hour * 60 + clock.minute),
                 staleNote,
             ).joinToString(" · "),
             color = color,
@@ -3064,6 +3065,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
     val sort by t.sort.collectAsStateWithLifecycle()
     val mode by t.mode.collectAsStateWithLifecycle()
     val modeMinutes by t.modeMinutes.collectAsStateWithLifecycle()
+    val nextStart by t.nextStart.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
         if (destination != null) {
@@ -3148,6 +3150,17 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                         Spacer(Modifier.width(10.dp))
                         Text(hint.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         Text("도보 길 보기", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
+            // 막차가 지났거나 첫차 전이면 다음에 언제 떠나면 되는지 (누르면 그 시각으로 다시 찾음)
+            nextStart?.takeIf { plans is Load.Fail }?.let { at ->
+                val W = com.eunho.tagohub.data.TripWhen
+                if (at == 0L) MessageText("탈 차가 없어 다음 차를 찾고 있어요.") else {
+                    val w = com.eunho.tagohub.data.TripWhen(com.eunho.tagohub.data.TripWhen.Kind.Depart, at)
+                    MessageText("다음 차는 ${W.text(w).removeSuffix(" 출발")}쯤 나가면 탈 수 있어요.")
+                    Button(onClick = { t.setTripWhen(w) }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).heightIn(min = 48.dp), shape = CircleShape) {
+                        Text("${W.text(w)}로 찾기", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -3359,7 +3372,7 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, index: Int = 0, 
                 Text("분", Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 com.eunho.tagohub.ui.common.FitText(
-                    listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "),
+                    listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) } ?: "요금 모름").joinToString(" · "),
                     Modifier.padding(bottom = 5.dp), color = variant, maxSizeSp = 12f, minSizeSp = 9f,
                 )
             }
@@ -3457,7 +3470,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
                 val now = java.time.LocalTime.now()
                 val about = if (com.eunho.tagohub.data.TransitPick.rangeOf(p) != null) "쯤" else ""
                 if (p.leaveAt == null && p.t0 == null) Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}$about", style = MaterialTheme.typography.bodySmall, color = variant)
-                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) }).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) } ?: "요금 모름").joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
             }
         }
         PlanSpan(p, Modifier.padding(top = 2.dp))
@@ -3505,7 +3518,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
             p.legs.firstOrNull()?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l, now)?.let { (if (l.train) l.routeNo + " " else if (l.subway) "첫 열차 " else "첫 버스 ") + it } },
             // 버스·지하철로 역에 가는 경로도 기차 출발 시각을 바로 보이게
             p.legs.firstOrNull { it.train }?.takeIf { it !== p.legs.first() }?.let { l -> com.eunho.tagohub.data.TransitLive.legWaitText(l)?.let { l.routeNo + " " + it } },
-            p.fare?.let { "요금 " + fareText(p, it) },
+            
             p.source,
         ).filter { it.isNotBlank() }
         Text(parts.joinToString("   "), style = MaterialTheme.typography.bodySmall, color = variant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -3574,7 +3587,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
         item {
             Text(
                 "약 ${p.minutes}분   " + (if (p.stops > 0) "${p.stops}정류장   " else "") + "도보 ${p.walkMinutes}분" +
-                    (p.fare?.let { "   요금 " + fareText(p, it) + if (isPublicFare(p)) " (교통카드 성인)" else "" } ?: ""),
+                    (p.fare?.let { "   요금 " + fareText(p, it) + if (isPublicFare(p)) " (교통카드 성인)" else "" } ?: "   요금 모름"),
                 Modifier.padding(16.dp),
                 style = MaterialTheme.typography.titleMedium.merge(Tnum),
                 fontWeight = FontWeight.Bold,
@@ -3583,9 +3596,9 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
         item {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                 PlanSpan(p, Modifier.padding(bottom = 4.dp))
-                // 지하철 자료는 평일 시간표뿐 (웹과 같은 글)
-                if (p.leaveAt != null && p.legs.any { it.station && !it.train } && com.eunho.tagohub.data.DayKind.of(com.eunho.tagohub.data.TripWhen.date(p.leaveAt)) != com.eunho.tagohub.data.DayKind.Weekday) {
-                    Text("⚠ 지하철은 평일 시간표로 맞춘 시각이에요. 주말·공휴일에는 다를 수 있으니 막차를 꼭 확인하세요", Modifier.padding(bottom = 4.dp),
+                // 주말·공휴일인데 평일 시간표밖에 없는 역 (웹과 같은 글, TransitRouter 가 출처 글에 적음)
+                if (p.source?.contains(com.eunho.tagohub.data.TransitRouter.WEEKDAY_NOTE) == true) {
+                    Text("⚠ 이 지하철역은 평일 시간표밖에 없어 평일 시각으로 맞췄어요. 주말·공휴일에는 다를 수 있으니 막차를 꼭 확인하세요", Modifier.padding(bottom = 4.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
                 BasisRow(p, null)

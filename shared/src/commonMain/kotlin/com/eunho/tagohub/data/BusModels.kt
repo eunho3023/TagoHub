@@ -77,7 +77,12 @@ data class BusArrival(
     val departMin: Int? = null,
     /** 전주시가 준 소요 시간 그대로(초). [arrSeconds] 는 처음 본 때부터 줄여 세는 값이라, 기점에서 기다리는 버스는 이것에 출발까지 남은 초를 더함 */
     val rideSec: Int? = null,
+    /** 이어 센 줄의 하한(초): 화면에서도 이 아래로는 안 줄임 (RepeatClock). 0 이면 시간만 보고 지나간 것으로 빼지 않음 */
+    val floorSec: Int? = null,
 ) {
+    /** 받은 지 [elapsedSec] 초 뒤의 남은 초 (웹 busdata.js leftSec 과 같음) */
+    fun leftSec(elapsedSec: Int): Int? = arrSeconds?.minus(elapsedSec)?.let { s -> floorSec?.takeIf { it > 0 }?.let { maxOf(it, s) } ?: s }
+
     /** 기점에 서 있는데 언제 떠날지 모름: [arrSeconds] 는 바로 떠날 때의 값이라 기다림·알림에 쓰면 안 됨 */
     val departUnknown: Boolean get() = departing && departInSec == null
 }

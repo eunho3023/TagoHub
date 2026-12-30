@@ -34,6 +34,12 @@ test("지하철만: 10km 넘으면 5km마다 100원", () => {
   assert.equal(fareOf(R(sub("서울2호선", 18))), 1750);
 });
 
+test("공항철도: 청라국제도시를 지나 공항 쪽으로 가면 따로 정한 운임이라 모름", () => {
+  const arex = (from, to) => ({ type: "SUBWAY", vehicles: ["공항철도"], distance: 40000, stops: [from, to] });
+  for (const n of ["영종", "운서", "공항화물청사", "인천공항1터미널", "인천공항2터미널"]) assert.equal(fareOf(R(arex("서울", n))), null, n);
+  assert.equal(fareOf(R(arex("서울", "청라국제도시"))), 1550 + 600);
+});
+
 test("부산·대구·대전: 무료 환승, 도시철도는 10km 기준 구간", () => {
   assert.equal(fareOf(R(bus("2100_1", 5), sub("부산1호선", 12))), 1800);
   assert.equal(fareOf(R(sub("부산2호선", 6))), 1600);

@@ -9,6 +9,15 @@ import org.junit.Test
 
 /** 교통안전공단 버스정보시스템(tsbis.kr) 노선 버스 응답 (2026-12-08 실제 모양) */
 class TsbisTest {
+    @org.junit.Test fun 버스_수_자리에_받는_중과_운행_종료를_구별() {
+        fun t(n: Int, got: Boolean, failed: Boolean, now: Int) = com.eunho.tagohub.ui.bus.busCountText(n, got, failed, "06:10", "21:00", now)
+        org.junit.Assert.assertEquals("운행 중 2대", t(2, true, false, 600))
+        org.junit.Assert.assertEquals("버스 위치를 받는 중", t(0, false, false, 600))
+        org.junit.Assert.assertEquals("버스 위치를 받지 못했어요", t(0, false, true, 600))
+        org.junit.Assert.assertEquals("지금 운행 중인 버스가 없어요", t(0, true, false, 600))
+        org.junit.Assert.assertTrue(t(0, true, false, 120).startsWith("운행 종료 · 첫차 06:10"))
+    }
+
     private val now = Tsbis.time("20261208183500")!!
     private val body = """{"success":true,"data":[
         {"vehId":"371000001","plateNo":"경북70자9508","lowYn":"N","coordsX":128.7301,"coordsY":36.8931,"vehAngle":10,"vehVelocity":30,"eventTime":"20261208183353","curPnodeRouteSeq":null,"curStationId":null,"curStationNm":null},

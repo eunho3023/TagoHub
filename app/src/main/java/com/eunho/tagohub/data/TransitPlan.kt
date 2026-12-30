@@ -16,6 +16,8 @@ object TransitPlan {
         val options: List<RailRouter.Option> = emptyList(),
         /** 그 노선이 끝나는 정류장 이름, 시간표로 고른 지하철의 종착역 ID (어느 방면인지, [SubRide.wayOf]) */
         val lineEnd: String? = null, val destId: String? = null,
+        /** 배차로 어림한 기다림(초)과 타는 정류장의 첫차·막차(초) ([TransitRouter.hoursWait]) */
+        val estSec: Int? = null, val hours: Pair<Int, Int>? = null,
     )
     data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>)
 
@@ -53,7 +55,7 @@ object TransitPlan {
                 liveStopId = s.stopIds.firstOrNull(),
                 liveRouteId = s.routeId?.takeIf { it.isNotEmpty() },
                 liveAlightId = s.stopIds.lastOrNull(), walkBeforeSec = before.getOrElse(n) { 0 }, waitSec = s.waitSec, headSec = s.headSec, schedSec = s.sched,
-                stopIds = s.stopIds, lineEnd = s.lineEnd, destId = s.destId,
+                stopIds = s.stopIds, lineEnd = s.lineEnd, destId = s.destId, estSec = s.estSec, hours = s.hours,
             )
         }
         val firstRide = r.steps.indexOfFirst { it.type != "WALKING" }

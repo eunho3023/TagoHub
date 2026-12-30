@@ -22,17 +22,18 @@ class WidgetTextTest {
 
     @Test
     fun arrivalLinesShowTheTwoSoonestBuses() {
-        val text = WidgetText.arrivalLines(listOf(arr("300", 600, 5), arr("5", 80, 1), arr("12", 25), arr("99", null)))
+        val text = WidgetText.arrivalLines(listOf(arr("300", 600, 5), arr("5", 80, 1), arr("12", 25), arr("99", null)), 14 * 3600 + 20 * 60)
         val lines = text.lines()
         assertEquals(2, lines.size)
-        assertEquals("12번  곧 도착", lines[0])
-        assertTrue(lines[1], lines[1].startsWith("5번  1분 20초") && "1정류장 전" in lines[1])
+        assertEquals("12번  14:20쯤", lines[0])
+        assertEquals("5번  14:21쯤 · 1정류장 전", lines[1])
     }
 
     @Test
     fun arrivalLinesHandleEmptyAndUnknownTimes() {
-        assertEquals("도착 정보 없음", WidgetText.arrivalLines(emptyList()))
-        assertEquals("7번  정보없음", WidgetText.arrivalLines(listOf(arr("7", null))))
+        assertEquals("오는 버스 없음", WidgetText.arrivalLines(emptyList(), 50000))
+        assertEquals("지금은 운행 시간이 아닐 수 있어요", WidgetText.arrivalLines(emptyList(), 3 * 3600))
+        assertEquals("7번  정보없음", WidgetText.arrivalLines(listOf(arr("7", null)), 50000))
         assertEquals("불러오지 못했어요", WidgetText.failed())
     }
 }

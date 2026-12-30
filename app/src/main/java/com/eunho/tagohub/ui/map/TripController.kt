@@ -185,6 +185,8 @@ class TripController(
         if (dest.value != null) selectMode(mode.value)
     }
     val plans = MutableStateFlow<Load<List<TripPlan>>>(Load.Idle)
+    /** 지금 탈 차가 없을 때 다음에 떠나면 되는 때 (찾는 중이면 0, 모르면 null) */
+    val nextStart = MutableStateFlow<Long?>(null)
     val selected = MutableStateFlow<TripPlan?>(null)
     val mode = MutableStateFlow(PlanMode.Transit)
     val ridePlan = MutableStateFlow<Load<RidePlan>>(Load.Idle)
@@ -459,7 +461,8 @@ class TripController(
         fixedMinutes = (a.fixedMinutes ?: a.minutes) + (b.fixedMinutes ?: b.minutes) + 3, totalSec = null,
         fare = a.fare?.let { x -> b.fare?.let { x + it } },   // 한쪽 요금을 모르면 모름
         walkPaths = a.walkPaths.orEmpty() + b.walkPaths.orEmpty(),
-        source = "${a.source ?: "길찾기"} · 경유 ${allVias().joinToString(", ") { it.name }}",
+        // 뒤 구간만 평일 시간표뿐인 역을 타도 경고가 남게
+        source = "${a.source ?: "길찾기"} · 경유 ${allVias().joinToString(", ") { it.name }}" + com.eunho.tagohub.data.TransitRouter.WEEKDAY_NOTE.let { n -> if (b.source?.contains(n) == true && a.source?.contains(n) != true) n else "" },
     )
 
     fun edit(field: PlanField?) {
@@ -581,6 +584,7 @@ class TripController(
         mode.value = PlanMode.Transit
         ridePlan.value = Load.Idle
         canvas()?.setTrip(emptyList(), emptyList())
+        nextStart.value = null
         planJob = scope.launch {
             plans.value = Load.Loading
             val o = origin.value ?: (me() ?: locate())?.let { PlanPoint("내 위치", null, it.lat, it.lng) }
@@ -609,6 +613,7 @@ class TripController(
                 }
                 plans.value = Load.Fail("경유 경로를 찾지 못했어요. ${routeFailure(*statuses.toTypedArray())}")
                 prefetchTimes(LatLng(o.lat, o.lng), d)
+                if (statuses.all { it == "OK" || it == "NO_RESULTS" }) offerNext(pts, System.currentTimeMillis())
                 return@launch
             }
             val (status, found) = tracked {
@@ -618,6 +623,7 @@ class TripController(
                 plans.value = Load.Fail(routeFailure(status))
                 resetTimesIfRouteChanged(LatLng(o.lat, o.lng), d)
                 prefetchTimes(LatLng(o.lat, o.lng), d)
+                if (status == "NO_RESULTS") offerNext(listOf(o, d), System.currentTimeMillis())
                 return@launch
             }
             val shown = Load.Ok(found.sortedBy { it.minutes }.take(10))
@@ -636,6 +642,31 @@ class TripController(
         if (plans.value !== before && selected.value == null) return
         plans.value = Load.Ok(list)
         modeMinutes.value = modeMinutes.value + (PlanMode.Transit to list.minOf { it.minutes })
+    }
+
+    /** 탈 차가 없을 때 다음에 언제 떠나면 되는지 (웹 places.js nextStart 와 같음): 3시간씩 하루 뒤까지, 첫 차가 오기 2분 앞에 정류장에 닿게 */
+    private suspend fun offerNext(pts: List<PlanPoint>, from: Long) {
+        nextStart.value = 0
+        try {
+            var next: Long? = null
+            for (k in 1..8) {
+                val at = from + k * 3 * 3_600_000L
+                val found = if (pts.size > 2) {
+                    val (codes, l) = chain(pts, at)
+                    if (l.isEmpty() && codes.any { it != "OK" && it != "NO_RESULTS" }) break
+                    l
+                } else {
+                    val (code, l) = tracked { com.eunho.tagohub.data.TransitSearch.find(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng, at) }
+                    if (l.isEmpty() && code != "NO_RESULTS") break
+                    // 시간표로 맞춰 정말 탈 수 있는 것만 (모두 막차가 지났으면 시간표를 안 본 어림이 옴)
+                    val tt = com.eunho.tagohub.data.TransitRouter.lastTrains
+                    l.mapNotNull { com.eunho.tagohub.data.TransitLive.retime(it, com.eunho.tagohub.data.TransitRouter.kstDaySec(at), { null }, tt) }
+                }
+                next = found.minOfOrNull { maxOf(0, (it.legs.first().waitSec ?: 0) - 120) }?.let { (at + it * 1000L) / 60_000 * 60_000 }
+                if (next != null) break
+            }
+            nextStart.value = next?.takeIf { com.eunho.tagohub.data.TripWhen.error(it) == null }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { nextStart.value = null }
     }
 
     /** 경유지를 거치는 경로: 구간마다 받아 이어 붙임. (구간 결과 코드들, 빠른 순 경로, 탄 지하철 시간표) */
@@ -672,8 +703,7 @@ class TripController(
         val arrive = w.kind == com.eunho.tagohub.data.TripWhen.Kind.Arrive
         val pts = listOf(o) + vias + d
         val ol = LatLng(o.lat, o.lng)
-        note.value = "공공 자료(국가교통DB) 대중교통 길찾기 · ${W.text(w)} · 고른 날의 시간표, 없으면 배차 간격" +
-            (if (com.eunho.tagohub.data.DayKind.of(W.date(w.at)) != com.eunho.tagohub.data.DayKind.Weekday) " · 지하철은 평일 시간표라 주말·공휴일엔 다를 수 있어요" else "")
+        note.value = "공공 자료(국가교통DB) 대중교통 길찾기 · ${W.text(w)} · 고른 날의 시간표, 없으면 배차 간격"
         suspend fun take(at: Long): Pair<String, List<com.eunho.tagohub.data.TripWhen.Found>> {
             val day = W.dayStart(at)
             if (vias.isNotEmpty()) chain(pts, at).let { (st, l, tt) -> return (st.firstOrNull { it != "OK" } ?: "OK") to l.map { com.eunho.tagohub.data.TripWhen.Found(it, day, tt) } }
@@ -731,6 +761,7 @@ class TripController(
         }
         prefetchTimes(ol, d)
         if (selected.value == null) canvas()?.fitTo(pts.map { LatLng(it.lat, it.lng) })
+        if (!arrive && plans.value is Load.Fail && (all.isNotEmpty() || status == "NO_RESULTS")) offerNext(pts, w.at)
     }
 
     /** 경로들의 걷는 구간(두 점만 이은 선)을 실제 길로. 같은 구간은 한 번만 찾고, 못 찾으면 어림 그대로 (웹 walkSteps 와 같음) */

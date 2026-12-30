@@ -27,6 +27,7 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import openings  # noqa: E402
+import transit_days  # noqa: E402
 GTFS = os.path.join(HERE, "cache", "gtfs")
 OUT = os.path.join(HERE, "cache", "transit")
 
@@ -206,6 +207,23 @@ def rail():
     print(f"역 {len(deps):,} · 열차 차례 {len(seqs):,} · 열차 출발 {sum(len(v) for v in deps.values()):,}")
 
 
+def schedule_file():
+    """지하철 역 시간표(subway_schedule.tsv) 가운데 T 줄이 가장 많은 것: 배포하려고 만든 사이트 파일 · 매주 만든 것 · 앱 안 파일"""
+    root = os.path.dirname(HERE)
+    paths = [os.path.join(root, "server", "tago-proxy", "public", "data", "files", "subway_schedule.tsv"),
+             os.path.join(HERE, "out", "files", "subway_schedule.tsv"),
+             os.path.join(os.path.expanduser("~"), "TagoHub-data", "code", "pipeline", "out", "files", "subway_schedule.tsv"),
+             os.path.join(root, "app", "src", "main", "assets", "subway_schedule.tsv")]
+    best, most = None, 0
+    for p in paths:
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as f:
+                n = sum(line.startswith("T\t") for line in f)
+            if n > most:
+                best, most = p, n
+    return best if most > 3000 else None
+
+
 def load():
     with gzip.open(os.path.join(OUT, "patterns.pkl.gz"), "rb") as f:
         return pickle.load(f)
@@ -332,6 +350,32 @@ def tidy_stops(stops, st):
                                                  and far(out[i - 1], out[i + 1]) < min(far(out[i - 1], s), far(s, out[i + 1])) * 0.5)]
 
 
+def service(info, p):
+    """지금 노선표의 [첫차, 막차, 배차(분), 토 배차, 일 배차] 로 GTFS 묶음의 운행 시각을 고침 → (바꿀 값, 바뀌었는지).
+    GTFS 첫차는 중간에서 떠나는 차를 기점까지 거꾸로 늘려 잡아 한 시간 넘게 이르게 나온 노선이 4천 개였음 (2026-12-30).
+    믿지 않는 값: 00:00 첫차(모름을 뜻하는 곳이 많음), 22시간 넘는 운행, GTFS 는 여러 번인데 하루 한 번이라는 것"""
+    info = (list(info) + [None] * 5)[:5]
+    a, b = clock(info[0]), clock(info[1])
+    out, once = {}, False
+    if a and b is not None:
+        if b < a:
+            b += 86400
+        once = a == b and p["last"] - p["first"] > 3600 and p["n"] > 1
+        if b - a <= 22 * 3600 and not once:
+            out["first"], out["last"] = a, b
+    span = out.get("last", p["last"]) - out.get("first", p["first"])
+    ok = lambda m: not once and isinstance(m, (int, float)) and 3 <= m <= 300 and m * 60 <= span * 1.2  # noqa: E731
+    if ok(info[2]):
+        out["head"] = round(info[2] * 60)
+    elif p["head"] > span:
+        out["head"] = 0
+    week = [round(m * 60) if ok(m) else 0 for m in info[3:5]]
+    head = out.get("head", p["head"])
+    if any(w and w != head for w in week):
+        out["week"] = week
+    return out, any(abs(out.get(k, p[k]) - p[k]) > 900 for k in ("first", "last"))
+
+
 def refresh(ps, st, now, cates):
     """GTFS 묶음을 지금 노선표로 고침 → (묶음, 정류장, 분류, 센 것).
     - 뺌: 지금 노선표가 있는 지역인데 거기 없는 노선. 번호가 없는(TAGO 아닌) 노선은 같은 번호의 지금 노선이 그 정류장들을 지날 때만
@@ -374,7 +418,7 @@ def refresh(ps, st, now, cates):
             if hit >= len(cs) * 0.7:
                 return True
         return False
-    out, dropped, replaced, renamed = [], set(), set(), set()
+    out, dropped, replaced, renamed, hours = [], set(), set(), set(), set()
     for p in ps:
         kind, rid = kind_of(p["route"], p["info"]), live_route(p["route"])
         if kind == KIND_BUS and p["route"].startswith("BR_"):
@@ -391,6 +435,15 @@ def refresh(ps, st, now, cates):
         if no and no != display_name(p["info"], KIND_BUS):
             p = {**p, "info": (now[rid]["no"], *p["info"][1:])}
             renamed.add(rid)
+        if kind == KIND_BUS and rid in now:
+            # 노선표의 첫차·막차는 기점을 떠나는 시각: 반대쪽 종점이나 중간에서 떠나는 묶음(공항버스의 공항 출발 등)은 GTFS 시각 그대로, 배차만
+            info, head = now[rid]["info"], now[rid]["stops"][:1]
+            if not head or metres(st[p["stops"][0]][1:], head[0][2:4]) > 1000:
+                info = [None, None, *(list(info) + [None] * 5)[2:5]]
+            fix, big = service(info, p)
+            p = {**p, **fix}
+            if big:
+                hours.add(rid)
         out.append(p)
     kinds = defaultdict(lambda: defaultdict(int))
     for p in ps:
@@ -428,11 +481,13 @@ def refresh(ps, st, now, cates):
         head = round(info[2] * 60) if isinstance(info[2], (int, float)) and 0 < info[2] < 600 and last > first else heads.get(rid, 0)
         route = "BR_TAGO_" + rid
         long = f"{r['start']}->{r['end']}" if r["start"] and r["end"] else ""
-        out.append({"route": route, "line": route, "info": (r["no"], long, 0), "stops": ids, "off": off, "n": 0, "head": head, "first": first, "last": last})
+        p = {"route": route, "line": route, "info": (r["no"], long, 0), "stops": ids, "off": off, "n": 0, "head": head, "first": first, "last": last}
+        week = service(r["info"], p)[0].get("week")
+        out.append({**p, "week": week} if week else p)
         ks = kinds.get((rid[:3], r["type"])) or kinds.get(rid[:3])
         if ks and route not in cates:
             cates[route] = max(ks, key=ks.get)
-    return out, st, cates, {"뺀 노선": len(dropped), "바꾼 GTFS 노선": len(replaced), "새 노선": len(new), "정류장이 바뀐 노선": len(moved), "번호가 바뀐 노선": len(renamed)}
+    return out, st, cates, {"뺀 노선": len(dropped), "바꾼 GTFS 노선": len(replaced), "새 노선": len(new), "정류장이 바뀐 노선": len(moved), "번호가 바뀐 노선": len(renamed), "운행 시각을 고친 노선": len(hours)}
 
 
 def tile_of(lat, lng):
@@ -442,7 +497,8 @@ def tile_of(lat, lng):
 def write():
     """지역 조각: pipeline/cache/transit/tiles/<위도칸>_<경도칸>.json + index.json
     조각 = 그 칸에 정류장이 하나라도 있는 묶음 전부(묶음은 통째로) + 그 묶음들의 정류장.
-    stops: [[번호, 이름, 위도×1e5, 경도×1e5]], pats: [[실시간 노선 번호, 종류, 이름, 긴 이름, 배차 초(모르면 0), 첫 출발 초, 마지막 출발 초, [정류장 차례], [앞 정류장에서 걸리는 초]]]"""
+    stops: [[번호, 이름, 위도×1e5, 경도×1e5]], pats: [[실시간 노선 번호, 종류, 이름, 긴 이름, 배차 초(모르면 0), 첫 출발 초, 마지막 출발 초, [정류장 차례], [앞 정류장에서 걸리는 초], 요금 분류,
+    [토요일 배차 초, 일·공휴일 배차 초] (평일과 다를 때만, 모르면 0)]]"""
     d = load()
     ps, st = d["patterns"], d["stops"]
     cates = route_cates()
@@ -482,7 +538,7 @@ def write():
             head = p["head"]
             info = p["info"]
             pats.append([live_route(p["route"]), kind, display_name(info, kind), (info[1] if info and info[1] != "-" else ""), head, p["first"], p["last"], idx, gaps,
-                         cates.get(p["route"], "")])
+                         cates.get(p["route"], ""), *([p["week"]] if p.get("week") else [])])
         name = f"{ty}_{tx}"
         body = json.dumps({"v": 1, "tile": [ty, tx, TILE], "stops": stops, "pats": pats}, ensure_ascii=False, separators=(",", ":"))
         with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
@@ -491,18 +547,31 @@ def write():
         index.append(name)
     # 지하철 시간표 조각 sub_<칸>.json: 그 칸에 있는 역의 열차 출발.
     # {"v":2, "ids":[역…], "seqs":[[역 번호…] 열차가 서는 역 차례], "d":{"역":[출발 분, 차례 번호, …]}} (출발 분 차례)
-    subs, sub_total = [], 0
+    # sat_<칸>.json · sun_<칸>.json 은 토요일 · 일요일과 공휴일 (index.json 의 days 가 참일 때만 있음). wk: 그날 시간표가 없어 평일 것을 넣은 역
+    subs, sub_total, week_days = [], 0, False
     rp = os.path.join(OUT, "rail.pkl.gz")
     if os.path.exists(rp):
         with gzip.open(rp, "rb") as f:
-            rd = openings.rail(pickle.load(f), before)
+            week, kept = {"sub": pickle.load(f)}, set()
+        # 매주 받는 역 시간표가 있으면 평일도 지금 것으로, 토·일은 sat_·sun_ 조각으로 (없으면 전처럼 평일 GTFS 만)
+        sp = schedule_file()
+        if sp:
+            days, cnt = transit_days.build(week["sub"], d["stops"], transit_days.lines(d["patterns"]), sp)
+            if cnt["matched"] >= cnt["stations"] * 0.9:
+                kept = {stop_key(a) for a in days["kept"]}
+                week = {"sub": days["wk"], "sat": days["sat"], "sun": days["sun"]}
+                print(f"  지하철 요일 시간표 {sp}: 평일 {cnt['wk 출발']:,} · 토 {cnt['sat 출발']:,} · 일 {cnt['sun 출발']:,}, 원래 것을 쓰는 역 {len(days['kept'])}")
+            else:
+                print(f"  지하철 요일 시간표를 못 이음 ({cnt['matched']}/{cnt['stations']}역): 평일 GTFS 로")
         by = defaultdict(dict)
-        for a, dl in rd["deps"].items():
-            if a not in st:
-                continue
-            _, la, lo = st[a]
-            by[tile_of(la, lo)][a] = dl
-        for (ty, tx), ds in sorted(by.items()):
+        for day, raw in week.items():
+            rd = openings.rail(raw, before)
+            for a, dl in rd["deps"].items():
+                if a not in st or not dl:
+                    continue
+                _, la, lo = st[a]
+                by[(day, *tile_of(la, lo))][a] = (dl, rd["seqs"])
+        for (day, ty, tx), ds in sorted(by.items()):
             ids, iidx, seqs, sidx, d = [], {}, [], {}, {}
 
             def sid(x):
@@ -510,22 +579,24 @@ def write():
                     iidx[x] = len(ids)
                     ids.append(stop_key(x))
                 return iidx[x]
-            for a, dl in sorted(ds.items()):
+            for a, (dl, all_seqs) in sorted(ds.items()):
                 flat = []
                 for m, k in sorted(set(dl)):
                     if k not in sidx:
                         sidx[k] = len(seqs)
-                        seqs.append([sid(x) for x in rd["seqs"][k]])
+                        seqs.append([sid(x) for x in all_seqs[k]])
                     flat += [m, sidx[k]]
                 d[stop_key(a)] = flat
-            name = f"sub_{ty}_{tx}"
-            body = json.dumps({"v": 2, "ids": ids, "seqs": seqs, "d": d}, ensure_ascii=False, separators=(",", ":"))
+            name = f"{day}_{ty}_{tx}"
+            body = json.dumps({"v": 2, "ids": ids, "seqs": seqs, "d": d, **({"wk": sorted(kept & set(d))} if day != "sub" and kept & set(d) else {})}, ensure_ascii=False, separators=(",", ":"))
             with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
                 f.write(body)
             sub_total += len(body.encode("utf-8"))
-            subs.append(f"{ty}_{tx}")
+            if day == "sub":
+                subs.append(f"{ty}_{tx}")
+        week_days = "sat" in week
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
-        json.dump({"v": 1, "tile": TILE, "tiles": index, "sub": subs, "source": source}, f, ensure_ascii=False, separators=(",", ":"))
+        json.dump({"v": 1, "tile": TILE, "tiles": index, "sub": subs, "days": week_days, "source": source}, f, ensure_ascii=False, separators=(",", ":"))
     print(f"조각 {len(index)}개 · 모두 {total / 1e6:.1f}MB · 지하철 시간표 {len(subs)}개 {sub_total / 1e6:.1f}MB")
 
 

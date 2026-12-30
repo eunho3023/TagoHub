@@ -152,6 +152,12 @@ object TransitLive {
                 val next = last + max(1.0, ceil((at - SLACK_S - last) / leg.headSec)) * leg.headSec
                 leg = leg.copy(waitSec = max(0, Math.round(next - at).toInt()), estSec = est, afterAt = ms(next))
             }
+            // 시간표를 모르면 배차 어림. 첫차 전이면 첫차까지, 막차가 지났으면 못 탐
+            if (dep == null && leg.afterAt == null && leg.hours != null) {
+                val (w, first) = TransitRouter.hoursWait(leg.hours.first, leg.hours.second, at.toDouble(), est.toDouble()) ?: return null
+                val s = Math.round(w).toInt()
+                leg = leg.copy(waitSec = s, schedSec = if (first) Math.floorMod(at + s, 86400) else null)
+            }
             done(if (dep == null) leg else leg.copy(waitSec = dep - at, schedSec = Math.floorMod(dep, 86400), estSec = if (lives != null) est else leg.estSec, destId = end ?: leg.destId))
         }
         if (legs == p.legs) return p
