@@ -106,12 +106,21 @@ test("도시철도: 역 사이 선로 모양을 따라 (거꾸로 가도), 앱 �
 
 test("도시철도: 앱 파일로 노선마다 평일 낮 열차, 역 화면의 역에서 노선 찾기, 노선 화면 모양", () => {
   const d = metroData(asset("metro_trains.tsv"));
-  assert.deepEqual([...d.lines.keys()].sort(), ["BG:B1", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"]);
+  assert.deepEqual([...d.lines.keys()].sort(), ["BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"]);
   const ps = metroPositions(d, { iso: 1, sec: noon });
   for (const k of d.lines.keys()) assert.ok(ps.filter((p) => p.key === k).length >= 3, k);
   assert.equal(metroLineOf(d, { id: "MTRDG2xxx", line: "2호선" }), "DG:2");
   assert.equal(metroLineOf(d, { id: "MTRBGB10101", line: "부산김해경전철" }), "BG:B1");
-  assert.equal(metroLineOf(d, { id: "MTRBS1xxx", line: "1호선" }), null);   // 부산교통공사는 시각표 없음
+  assert.equal(metroLineOf(d, { id: "MTRBS1xxx", line: "1호선" }), "BS:1");   // 역별 시간표를 이어 만든 것 (build_busan_trains.py)
+  assert.equal(metroLineOf(d, { id: "MTRIC1xxx", line: "1호선" }), null);
+  const B = metroLine(d, "BS:1");
+  assert.deepEqual([B.name, B.stations.length, B.stations[0][0], B.stations.at(-1)[0]], ["부산 1호선", 40, "다대포해수욕장", "노포"]);
+  // 모든 부산 열차: 시각이 거꾸로 가거나 역 사이를 순간이동하지 않음
+  for (const day of ["8", "7", "9"]) for (const t of d.trains[day]) if (t.key.startsWith("BS:")) for (let i = 1; i < t.stops.length; i++) {
+    const a = t.stops[i - 1], b = t.stops[i];
+    assert.ok(b.arr > a.dep && b.dep >= b.arr, t.key + " " + t.no);
+    assert.ok(b.dep - a.dep >= 30 && b.dep - a.dep <= 480, `${t.key} ${t.no} ${a.code}→${b.code} ${b.dep - a.dep}초`);
+  }
   const L = metroLine(d, "DG:1");
   assert.ok(L.stations.length >= 30);
   assert.equal(L.edges.length, L.stations.filter((_, i) => i < L.edges.length + 1).length - 1);

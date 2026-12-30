@@ -16,8 +16,8 @@ import { liveInfo, noticesOf } from "./liveinfo.js";
 import { newStations, withNew, fixEnds, noteOf } from "./subwaynew.js";
 import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
 
-/** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 대구·대전·광주·부산김해경전철 */
-const METRO_OPS = new Set(["DG", "DJ", "GJ", "BG"]);
+/** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 부산·대구·대전·광주·부산김해경전철 */
+const METRO_OPS = new Set(["BS", "DG", "DJ", "GJ", "BG"]);
 let metroP = null;
 const metroFile = () => (metroP ||= Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => metroData(t, p)).catch((e) => { metroP = null; throw e; }));
 
@@ -34,7 +34,7 @@ export async function stationNamesByInitials(q, limit = 6) {
 
 // ── 노선 찾기 (사용자 요청 2026-12-07: 노선 번호로도) ──
 /** 시간표 열차 노선 화면이 있는 도시철도 (metro_trains.tsv 노선 열쇠) */
-const METRO_LINE_LIST = [["DG:1", "대구 1호선"], ["DG:2", "대구 2호선"], ["DG:3", "대구 3호선"], ["DJ:1", "대전 1호선"], ["GJ:1", "광주 1호선"], ["BG:B1", "부산김해경전철"]];
+const METRO_LINE_LIST = [["BS:1", "부산 1호선"], ["BS:2", "부산 2호선"], ["BS:3", "부산 3호선"], ["BS:4", "부산 4호선"], ["DG:1", "대구 1호선"], ["DG:2", "대구 2호선"], ["DG:3", "대구 3호선"], ["DJ:1", "대전 1호선"], ["GJ:1", "광주 1호선"], ["BG:B1", "부산김해경전철"]];
 /** 검색어에 맞는 노선 [{id, name, color}] (수도권: 실시간 노선 화면, 그 밖: "m:열쇠" 시간표 노선 화면) */
 export async function searchLines(q) {
   const seoul = Object.entries(await subwayLines().catch(() => ({}))).filter(([, L]) => lineMatches(L.name, q)).map(([id, L]) => ({ id, name: L.name, color: L.color }));
@@ -383,7 +383,7 @@ export function stationScreen(root, p) {
     h += `<div class="toolrow">${segs(noSat ? [["01", "평일"], ["03", "토요일·휴일"]] : [["01", "평일"], ["02", "토요일"], ["03", "일·공휴일"]], day, (k) => { day = k; loadSched(); })}<button class="link" ${act(() => { all = !all; draw(); })}>${all ? "다음 열차만" : "전체 시간표"}</button></div>`;
     // 서울 실시간 노선: 지도에 노선·열차 위치 (버스 노선 화면처럼)
     if (realtime) h += `<button class="link pad" ${act(() => go("subwayline", lineIdOf(s), { station: s.name }))}>${esc(s.line)} 노선·열차 위치 보기 ›</button>`;
-    // 대구·대전·광주·김해: 실시간 위치가 없어 시간표 위치로 (railtrains.js)
+    // 부산·대구·대전·광주·김해: 실시간 위치가 없어 시간표 위치로 (railtrains.js)
     else if (METRO_OPS.has(s.id.slice(3, 5))) h += `<button class="link pad" ${act(() => go("subwayline", "m:" + s.id, { station: s.name, line: s.line }))}>${esc(s.line)} 노선·열차 위치 보기 (시간표) ›</button>`;
     // 막 연 역은 시간표 대신 안내 글 (시간표가 오면 안 보임)
     h += noteOf(fresh, s.id) && !up?.length && !down?.length ? note(noteOf(fresh, s.id)) : liveHtml();

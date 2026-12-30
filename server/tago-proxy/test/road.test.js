@@ -27,7 +27,7 @@ test("실시간 신호: 남은 시간은 지난 만큼 줄고 0 밑으로 안 �
 });
 test("도로 화면은 없애고 레이어에 있음", () => {
   const topis = read("topis.js");
-  for (const k of ["burst", "jam", "signal", "rest", "event"]) assert.equal(topis.split(`["${k}", "`).length, 2, k);
+  for (const k of ["burst", "jam", "signal", "rest", "event"]) assert.equal([...topis.matchAll(new RegExp(`\\["${k}", "[가-힣]`, "g"))].length, 1, k);   // 이름이 붙은 줄만 (묶음 정의 LAYER_GROUPS 의 열쇠는 빼고)
   // 누른 점이 카드로 이어지게 지도·노선 화면 둘 다 새 점 이름을 앎
   for (const f of ["app.js", "bus.js"]) assert.match(read(f), /\^\(acc\|ev\|bu\|jm\|sl\|/);
   assert.ok(!read("more.js").includes('["road",'));

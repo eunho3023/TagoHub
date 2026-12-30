@@ -836,6 +836,7 @@ class VWorldCanvas(
             if (s.points.size < 2) continue
             val ov = if (s.dashed) line(s.points, s.color, 4f, null, dash = true) else line(s.points, s.color, 6f)
             ov.forEach(tripLineLayer::add)
+            if (s.over) continue
             if (animate) { drawIn(ov, s.points.map { GeoPoint(it.lat, it.lng) }, delay, s.dashed); delay += if (s.dashed) 220L else 420L }
         }
         for (m in marks) {

@@ -4,8 +4,8 @@ import java.time.DayOfWeek
 import java.time.LocalDateTime
 
 /**
- * 실시간 위치 API 가 없는 도시철도(대구·대전·광주·부산김해경전철)의 열차별 시각표 (assets/metro_trains.tsv,
- * pipeline/build_metro_trains.mjs 가 KRIC 역별 시각표로 만듦). 지도에 열차의 "시간표상 위치"를 그린다.
+ * 실시간 위치 API 가 없는 도시철도(대구·대전·광주·부산·부산김해경전철)의 열차별 시각표 (assets/metro_trains.tsv,
+ * pipeline/build_metro_trains.mjs 가 KRIC 역별 시각표로, 부산 1~4호선은 build_busan_trains.py 가 역별 시간표를 이어서 만듦). 지도에 열차의 "시간표상 위치"를 그린다.
  *   P 운영기관 노선 노선이름 역코드 역이름 위도 경도
  *   T 운영기관 노선 요일(8 평일·7 토·9 휴일) 열차번호 역코드@도착@출발;… (운행일 0시부터 초, 36진수, 새벽 4시 전은 +24시간)
  */
@@ -51,6 +51,7 @@ object MetroTrains {
 
     /** 노선 이름 앞에 붙일 도시 (색과 표시용: "대구 1호선") */
     fun city(op: String): String = when (op) {
+        "BS" -> "부산"
         "DG" -> "대구"
         "DJ" -> "대전"
         "GJ" -> "광주"

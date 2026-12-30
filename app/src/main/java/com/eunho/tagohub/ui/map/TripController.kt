@@ -293,9 +293,9 @@ class TripController(
     /** 도보·자전거 길 색: 자전거도로 초록, 차도 주황, 인도 표시 없는 터널·지하차도 빨강 (웹 SPAN_COLOR 와 같음). 도보는 터널만 */
     private fun spanSegments(spans: List<com.eunho.tagohub.data.WalkRouter.Span>, bicycle: Boolean) = spans.mapNotNull {
         when (it.kind) {
-            com.eunho.tagohub.data.WalkRouter.SpanKind.Tunnel -> if (it.meters >= 5) TripSegment(it.points, SPAN_TUNNEL.toInt(), false) else null
-            com.eunho.tagohub.data.WalkRouter.SpanKind.Road -> if (bicycle) TripSegment(it.points, SPAN_ROAD.toInt(), false) else null
-            com.eunho.tagohub.data.WalkRouter.SpanKind.Good -> if (bicycle) TripSegment(it.points, SPAN_GOOD.toInt(), false) else null
+            com.eunho.tagohub.data.WalkRouter.SpanKind.Tunnel -> if (it.meters >= 5) TripSegment(it.points, SPAN_TUNNEL.toInt(), false, over = true) else null
+            com.eunho.tagohub.data.WalkRouter.SpanKind.Road -> if (bicycle) TripSegment(it.points, SPAN_ROAD.toInt(), false, over = true) else null
+            com.eunho.tagohub.data.WalkRouter.SpanKind.Good -> if (bicycle) TripSegment(it.points, SPAN_GOOD.toInt(), false, over = true) else null
         }
     }
 
