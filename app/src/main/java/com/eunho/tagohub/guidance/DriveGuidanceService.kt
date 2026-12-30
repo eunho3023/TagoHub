@@ -378,10 +378,10 @@ class DriveGuidanceService : Service() {
         scope.launch {
             // 달리고 있으면 가는 방향으로 출발하는 경로를 받음 (반대 방향으로 유턴·회전하라는 안내 방지)
             val heading = if (loc.hasBearing() && loc.hasSpeed() && loc.speed >= HEADING_MIN_MPS) loc.bearing.toDouble() else null
-            var (status, route) = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, heading)
+            var (status, route) = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, heading, avoid = false)
             // 방향을 줘서 못 찾으면(도로 방향과 맞지 않는 곳 등) 방향 없이 한 번 더
             if (route == null && heading != null) {
-                val retry = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias)
+                val retry = com.eunho.tagohub.data.Drive.route(LatLng(loc.latitude, loc.longitude), dest, DriveGuidance.option, DriveGuidance.vias, avoid = false)
                 status = retry.first
                 route = retry.second
             }

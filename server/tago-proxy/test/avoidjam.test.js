@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { avoidJam, applyLive } from "../site/js/carlive.js";
 import { buildGraph, route } from "../site/js/carroute.js";
 import { lane } from "../site/js/routecalc.js";
-import { eventsOn, eventCount, mayBlock } from "../site/js/onway.js";
+import { eventsOn, eventsOnLegs, eventCount, mayBlock } from "../site/js/onway.js";
 
 // 출발 1 → 2 → 3 도착: 곧은 길(1>2>3)과 북쪽으로 도는 길(1>4>3)
 const N = { 1: [37, 127], 2: [37, 127.05], 3: [37, 127.1], 4: [37.02, 127.05], 0: [37, 126.99], 9: [37, 127.11] };
@@ -62,4 +62,11 @@ test("가는 길의 사고·공사: 길 위 것만 가는 차례로, 끝난 것�
   assert.equal(eventCount(got), "통제 1곳 · 사고 1곳 · 공사 1곳");
   assert.deepEqual(got.map(mayBlock), [false, true, false]);
   assert.deepEqual(eventsOn(undefined, got), []);
+  assert.equal(mayBlock({ msg: "지하차도 전면통제(지상통행 가능)" }), false);
+  assert.equal(eventsOn(parts, [ev(127.02), ev(127.0202, { msg: "같은 공사, 다른 기관", from: "2026-12-30 07:00" })], now).length, 1);
+  // 도시고속도로는 "올림픽대로"처럼 이름만 와도, 고속국도 위에서는 옆 일반도로 것을 뺌
+  const rank = (n) => eventsOn(parts.map((p) => ({ ...p, rank: n })), [ev(127.02, { road: "올림픽대로" }), ev(127.03, { road: "고속도로 강변북로" })], now).length;
+  assert.deepEqual([1, 2, 3].map(rank), [1, 2, 1]);
+  const legs = eventsOnLegs([{ m: 4000 }, { m: 9000, parts }], [ev(127.02)], now);
+  assert.equal(legs[0].at, eventsOn(parts, [ev(127.02)], now)[0].at + 4000);
 });

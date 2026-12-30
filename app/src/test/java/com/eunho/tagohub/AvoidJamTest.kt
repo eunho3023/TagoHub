@@ -45,6 +45,10 @@ class AvoidJamTest {
         val got = OnWay.on(straight.parts, listOf(ev(127.08), ev(127.02, "교통사고", msg = "추돌"), ev(127.02, "교통사고", msg = "추돌"), ev(127.03, road = "고속도로 경부선"),
             ev(127.04, to = "2026-12-29 10:00"), ev(127.05, lat = 37.002), ev(127.06, "통제", "", "전면통제")), now)
         assertEquals(listOf("교통사고", "통제", "공사"), got.map { it.event.kind })
+        fun at(rank: Int) = OnWay.on(listOf(part(1, 2, "길", 300.0, rank = rank)), listOf(ev(127.02, road = "올림픽대로"), ev(127.03, road = "고속도로 강변북로")), now).size
+        assertEquals(listOf(1, 2, 1), listOf(1, 2, 3).map(::at))
+        assertEquals(1, OnWay.on(straight.parts, listOf(ev(127.02), ev(127.0202, msg = "같은 공사, 다른 기관")), now).size)
+        assertEquals(false, ev(127.0, msg = "지하차도 전면통제(지상통행 가능)").mayBlock)
         assertEquals("통제 1곳 · 사고 1곳 · 공사 1곳", OnWay.count(got))
         assertEquals(listOf(false, true, false), got.map { it.event.mayBlock })
         val e = OnWay.parse("""{"at":1,"items":[{"road":"국도 1호선","kind":"공사","detail":null,"lat":37.1,"lng":127.2,"msg":"작업","from":"2026-12-30 09:00","to":null},{"road":"x"}]}""")

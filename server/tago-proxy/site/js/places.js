@@ -21,7 +21,7 @@ import { roadsideAt } from "./roadlayers.js";
 import { carToll, sumTolls } from "./cartoll.js";
 import { addTransfers, doorText } from "./subwaytransfer.js";
 import { addressOnly } from "./amenity.js";
-import { eventsOn, eventCount, mayBlock } from "./onway.js";
+import { eventsOnLegs, eventCount, mayBlock } from "./onway.js";
 import { eventWhen } from "./eventtime.js";
 import { NOW, isPlanned, isPast, whenError, whenText, toInput, fromInput, clockText, dayText, nearNow, spanOf, guessSec, latestStart, dayStart, daySec } from "./tripwhen.js";
 
@@ -314,12 +314,12 @@ async function car(opt = dir.carOpt) {
   const near = legs.every(Boolean) && nearNow(when, legs.reduce((s, x) => s + x.sec, 0));
   const live = (r) => withLive(r, LIVE_IO), events = near ? roadEvents() : [];
   // 막혀서 늦어지면 다른 길도 찾아 지금 더 빠른 쪽 (최단거리는 거리로 고르는 것이라 그대로)
-  if (near) legs = await Promise.all(legs.map(async (r, i) => { const x = await live(r); return opt === "shortest" ? x : avoidJam(x, find[i], live); }));
+  if (near) legs = await Promise.all(legs.map(async (r, i) => { const x = await live(r); return opt === "shortest" ? x : avoidJam(x, async (known) => { const n = await find[i](known); return opt === "notoll" && n?.toll && !r.toll ? null : n; }, live); }));   // 무료도로를 골랐으면 막혀도 유료 길로 바꾸지 않음
   if (legs.every(Boolean)) {
     // 통행료는 이 기기에서 표를 찾아 셈 (지난 요금소를 서버로 보내지 않음)
     await Promise.all(legs.map(async (x) => { if (x.toll && x.parts) x.fare = await carToll(x.parts); }));
     return { sec: legs.reduce((s, x) => s + x.sec, 0), m: legs.reduce((s, x) => s + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps), hwNote: highwayNote(legs), plain: legs.some((x) => x.plain),
-      at: Date.now(), near, saved: legs.reduce((s, x) => s + (x.saved || 0), 0), events: eventsOn(legs.flatMap((x) => x.parts || []), await events), roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
+      at: Date.now(), near, saved: legs.reduce((s, x) => s + (x.saved || 0), 0), events: eventsOnLegs(legs, await events), roads: legs.flatMap((x) => x.roads), live: { m: legs.reduce((s, x) => s + (x.live?.m || 0), 0), all: legs.reduce((s, x) => s + (x.live?.all || x.m), 0) },
       tollRoad: legs.some((x) => x.toll) ? true : legs.some((x) => x.toll == null) ? null : false, fare: sumTolls(legs),
       // 회전 안내: 구간마다 출발·도착을 빼고 이어 붙임 (경유지 도착은 경유로)
       guides: legs.flatMap((x, i) => x.guides.filter((g) => g.type !== 100 && (g.type !== 101 || i === legs.length - 1))
@@ -431,7 +431,7 @@ export function directionsScreen(root, p, ctx) {
   /** 자동차를 보고 있으면 나머지 조건도 차례로 찾아 단추에 시간·통행료를 함께 (앱은 카드 네 장) */
   let comparing = false;
   async function compareCars() {
-    if (comparing || dir.mode !== "car" || !dir.other.car || dir.other.car.none) return;
+    if (comparing || dir.mode !== "car" || !dir.other.car || dir.other.car.err) return;
     comparing = true;
     try {
       for (;;) {
@@ -447,7 +447,7 @@ export function directionsScreen(root, p, ctx) {
   /** 자동차 조건 단추: 이름 아래 시간·통행료 */
   const carChip = ([k, l]) => {
     const r = dir.other.cars?.[k], toll = !r || r.none ? "" : r.fare ? ` · ${won(r.fare.won)}${r.fare.more ? "+" : ""}` : r.tollRoad ? " · 유료" : r.tollRoad === false ? " · 무료" : "";
-    return `${l}<small>${!r ? "…" : r.none ? "없음" : duration(Math.max(1, Math.ceil(r.sec / 60))) + toll}</small>`;
+    return `${l}<small>${!r ? "…" : r.err ? "못 받음" : r.none ? "없음" : duration(Math.max(1, Math.ceil(r.sec / 60))) + toll}</small>`;
   };
   const carChips = () => CAR_OPTS.forEach((o) => { const el = root.querySelector(`[data-car="${o[0]}"]`); if (el) el.innerHTML = carChip(o); });
   const minutesOf = (k) => {

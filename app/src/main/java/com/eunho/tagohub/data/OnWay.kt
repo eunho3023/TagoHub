@@ -17,14 +17,17 @@ import kotlin.math.hypot
 object OnWay {
     class Event(val kind: String, val detail: String, val road: String, val msg: String, val from: String?, val to: String?, val lat: Double, val lng: Double) {
         val label get() = if (kind == "교통사고") "사고" else if (kind == "기타돌발") "돌발" else kind.ifBlank { "돌발" }
-        /** 못 지나갈 수도 있는 것 */
-        val mayBlock get() = BLOCK.containsMatchIn("$detail $msg")
+        /** 못 지나갈 수도 있는 것 ("지하차도 전면통제(지상통행 가능)"은 지나갈 수 있음) */
+        val mayBlock get() = "$detail $msg".let { BLOCK.containsMatchIn(it) && !PASS.containsMatchIn(it) }
         fun text(at: Int) = listOfNotNull(NavText.short(at.toDouble()) + " 지점", road, msg, EventTime.period(from, to)).filter { it.isNotBlank() }.joinToString(" · ")
     }
     /** [at] 출발부터 m */
     class Hit(val event: Event, val at: Int)
 
     private val BLOCK = Regex("""전면\s*(통제|차단)|폐쇄|통행\s*금지|전체차로""")
+    private val PASS = Regex("""통행\s*가능""")
+    /** 같은 일을 두 기관이 따로 알려 준 것: 종류와 시작한 날이 같고 80m 안 */
+    private fun same(a: Event, b: Event) = a.kind == b.kind && a.from?.take(10) == b.from?.take(10) && hypot((a.lat - b.lat) * KY, (a.lng - b.lng) * 88_000) < 80
     private const val NEAR_M = 40.0
     private const val KY = 111_000.0
     private const val TTL_MS = 3 * 60_000L
@@ -67,8 +70,8 @@ object OnWay {
             var best = NEAR_M; var at = -1.0
             for (q in boxes) {
                 if (x.lat < q.s || x.lat > q.n || x.lng < q.w || x.lng > q.e) continue
-                // 고속도로 위 일은 고속도로를 달릴 때만, 아래 일반도로 일은 일반도로를 달릴 때만
-                if (highway != null && highway != (q.p.rank <= 2) && !q.p.ramp) continue
+                // 고속도로 위 일은 고속도로를 달릴 때만, 아래 일반도로 일은 일반도로를 달릴 때만. 도시고속도로(2)는 자료마다 "고속도로 강변북로"·"올림픽대로"로 달라 둘 다 맞음
+                if (!q.p.ramp && (if (highway == true) q.p.rank > 2 else highway == false && q.p.rank == 1)) continue
                 var gone = 0.0
                 for ((a, b) in q.p.pts.zipWithNext()) {
                     val ax = (a.lng - x.lng) * kx; val ay = (a.lat - x.lat) * KY
@@ -84,7 +87,8 @@ object OnWay {
             val key = "${x.kind}|${x.road}|${x.msg.ifBlank { "${x.lat},${x.lng}" }}"
             if (out[key].let { it == null || it.at > at }) out[key] = Hit(x, at.toInt())
         }
-        return out.values.sortedBy { it.at }
+        val sorted = out.values.sortedBy { it.at }
+        return sorted.filterIndexed { i, x -> sorted.take(i).none { same(it.event, x.event) } }
     }
 
     private val ORDER = listOf("통제", "사고", "재난", "돌발", "공사")

@@ -681,8 +681,11 @@ object Drive {
                 val ms = if (bearing == null) CarLive.TIMEOUT_MS else CarLive.TIMEOUT_DRIVING_MS
                 val now = CarLive.refresh(it, ms)
                 val best = if (!avoid || option == DriveOption.Shortest) now
-                    else CarLive.avoidJam(now, { known -> CarRouter.find(a, b, option, vias, bearing, known) }, { x -> CarLive.refresh(x, ms) })
-                return "OK" to if (bearing == null) OnWay.attach(best) else best
+                    else CarLive.avoidJam(now, { known ->
+                        // 무료도로를 골랐으면 막혀도 유료 길로 바꾸지 않음
+                        CarRouter.find(a, b, option, vias, bearing, known)?.takeUnless { x -> option == DriveOption.NoToll && x.tollRoad == true && it.tollRoad != true }
+                    }, { x -> CarLive.refresh(x, ms) })
+                return "OK" to if (avoid && bearing == null) OnWay.attach(best) else best
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
