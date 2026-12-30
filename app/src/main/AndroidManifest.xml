@@ -121,6 +121,12 @@
             android:exported="false"
             android:foregroundServiceType="location" />
 
+        <!-- 도보 음성 안내(GPS + 음성). 켜 둔 동안만 동작하고 알림에 표시됨. 도착하면 끝남 -->
+        <service
+            android:name=".guidance.WalkService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <!-- 승차 알림(도착 정보 20초마다 + 음성·진동). 켜 둔 동안만 동작하고 알림에 표시됨. 버스가 가까워지면 알리고 끝남 -->
         <service
             android:name=".guidance.BoardService"

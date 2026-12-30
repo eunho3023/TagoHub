@@ -13,7 +13,11 @@ object AssetText {
 
     fun read(name: String): String? =
         StopDb.peek()?.let { db -> runCatching { db.file(name) }.getOrNull() }
-            ?: app?.let { c -> runCatching { c.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrNull() }
+            ?: asset(name)
+
+    /** 앱 안 파일만 (DB 의 것을 읽지 못했을 때 되돌아갈 곳) */
+    fun asset(name: String): String? =
+        app?.let { c -> runCatching { c.assets.open(name).bufferedReader(Charsets.UTF_8).use { it.readText() } }.getOrNull() }
 
     /** 지금 [read] 가 어느 판을 주는지 (DB 판이 바뀌면 다시 읽으려고): "db:버전" 또는 "asset" */
     fun stamp(name: String): String =

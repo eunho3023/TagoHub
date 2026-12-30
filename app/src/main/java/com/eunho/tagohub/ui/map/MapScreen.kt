@@ -530,6 +530,7 @@ fun MapScreen(
             itsRoadLabels.filterKeys { it in overlays }.forEach { (id, label) ->
             }
             AlightStatusCard()
+            WalkStatusCard()
             // 새로고침할 때 화면 위를 가로지르던 진행 줄은 지움 (사용자 요청 2026-11-30)
         }
 
@@ -3193,6 +3194,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 )
                                 Text(distance, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                            if (result.mode == PlanMode.Walk && result.path.size > 1) WalkGuideButton(destination?.name ?: "도착지", result.path, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                             RideSpan(result, Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
                             if (result.kinds.isNotEmpty()) Text(
                                 result.kinds, Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
