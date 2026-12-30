@@ -59,6 +59,7 @@ object TrainStationGeo {
     }.toList()
 
     /** 파일에 있는 역 (운행하지 않는 역은 뺌), 이름순. 파일이 없으면 빈 목록 */
+    fun stations(): List<Station> { ensure(); return all }
     fun places(): List<Place> = run { ensure(); all }.filter { it.served }.map { Place(it.id, it.name, it.city.ifBlank { null }) }.sortedBy { it.name }
 
     /**

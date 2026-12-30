@@ -4,11 +4,11 @@
 // 앱처럼 수단마다 걸리는 시간을 함께 보여 주고, 경유지 5곳까지. 집·회사·학교 저장, 최근 목적지.
 import { getText, esc, distText, onReturn, tryLater, BASE, cachedText, scheduleDay } from "./core.js";
 import { EXFLOW_COLORS, FLOW_OLD_MS, exflowNow, freshHighway, flowFresh, roadTileNow, townTileNow } from "./exflow.js";
-import { localPlaces, placeKey, withinKm } from "./placefallback.js";
+import { localPlaces, placeKey, withinKm, addressLike } from "./placefallback.js";
 import { rough, roughRange, sortPlaces, tripSpot, meters } from "./rough.js";
 import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
 import { parseStations } from "./stations.js";
-import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops, stopNamesNear } from "./busdata.js";
+import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops, stopNamesNear, hasInitials, choIndexOf } from "./busdata.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { basisOf, rangeOf, walkSec, orderOf, bestTags, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
@@ -56,6 +56,15 @@ function changed() { dir.routes = null; dir.picked = null; dir.other = {}; }
 
 let stationsP = null;
 const stationGroups = () => (stationsP ||= cachedText("data/files/subway_stations.tsv").then(parseStations).catch((e) => { stationsP = null; throw e; }));
+/** 초성(ㄱㄴㅇ·강ㄴㅇ): 지하철역·기차역·정류장 이름에서. 검색어를 보내지 않음 (앱 InitialPlaces 와 같음) */
+async function initialPlaces(q, near) {
+  const [groups, trains, stops] = await Promise.all([stationGroups().catch(() => []),
+    cachedText("data/files/train_stations.tsv").then((t) => t.split("\n").map((l) => l.trim().split("\t")).filter((f) => f[1] && f[5] !== "0").map((f) => ({ name: f[1], lat: +f[3], lng: +f[4], train: true }))).catch(() => []),
+    searchStops(q, 40).catch(() => [])]);
+  // 지하철역과 같은 자리의 기차역은 한 번만
+  const own = trains.filter((t) => !groups.some((g) => placeKey(g.name) === placeKey(t.name) && meters(g.lat, g.lng, t.lat, t.lng) < 1000));
+  return localPlaces(q, [...groups, ...own], stops, near, 15, choIndexOf);
+}
 /** 브이월드 대신 이 사이트의 역(subway_stations.tsv)·정류장(data/names) 자료로 (placefallback.js) */
 async function fallbackPlaces(q, near) {
   const [groups, stops] = await Promise.all([stationGroups().catch(() => []), searchStops(placeKey(q) || q, 40).catch(() => [])]);
@@ -72,10 +81,13 @@ export async function similarNames(q) {
 export async function searchPlaces(q, near, r = null) {
   // 공공기관(브이월드): 서버가 정리한 모양 그대로. r(km)을 주면 그 둘레 안에서만 (「현 지도에서 검색」)
   // 자리는 뭉뚱그려 보내고(rough.js), 거리로 거르고 줄 세우는 것은 여기서 정확한 자리로
+  if (hasInitials(q)) { const l = await initialPlaces(q, near); return r ? withinKm(l, near, Number(r)) : l; }
   const at = r && near ? roughRange(near, r) : rough(near);
+  // 주소를 쳤으면 그 주소를 맨 앞에 (장소 검색은 "세종대로 110" 을 못 찾음, 2026-12-30)
+  const addrP = !r && addressLike(q) ? getText("w/pub/address", { q: q.trim() }).then(JSON.parse).then((b) => (b.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng)).map((p) => ({ ...p, addr: true }))).catch(() => []) : [];
   const body = await getText("w/pub/place", { q: q.trim(), x: at?.lng, y: at?.lat, ...(at?.r ? { r: at.r } : {}) }).then(JSON.parse).catch(() => ({ vwerr: "fetch" }));
   let places = (body.places || []).filter((p) => p.name && Number.isFinite(p.lat) && Number.isFinite(p.lng));
-  places = r ? withinKm(places, near, Number(r)) : sortPlaces(places, q, near);
+  places = r ? withinKm(places, near, Number(r)) : [...(await addrP), ...sortPlaces(places, q, near)];
   if (places.length) return places;
   // 범위 검색에서 브이월드가 "없다"고 답했으면 그대로 없음. 못 답한 거면(vwerr) 일반 검색처럼 이 사이트 자료로 (그 범위 안만, 2026-12-20 ChatGPT 점검)
   if (r && !body.vwerr) return places;

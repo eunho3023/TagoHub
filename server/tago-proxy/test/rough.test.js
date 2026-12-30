@@ -40,6 +40,8 @@ test("장소를 정확한 자리에서 다시 줄 세움: 꼭 맞는 이름, 가
   const l = [{ name: "하이마트 군산점", lat: 35.97, lng: 126.7 }, { name: "롯데하이마트 나", lat: 35.83, lng: 127.15 }, { name: "롯데하이마트 가", lat: 35.8242, lng: 127.148 }, { name: "하이마트", lat: 37.5, lng: 127 }];
   assert.deepEqual(sortPlaces(l, "하이마트", at).map((p) => p.name), ["하이마트", "롯데하이마트 가", "롯데하이마트 나", "하이마트 군산점"]);
   assert.equal(sortPlaces(l, "하이마트", null), l);
+  assert.equal(sortPlaces([...l, { name: "세종대로 110", lat: 37.56, lng: 126.97, addr: true }], "하이마트", at)[0].addr, true);   // 주소는 늘 앞
+  assert.equal(sortPlaces(l, "ㅎㅇㅁㅌ", at), l);
 });
 
 test("가게: 칸 가운데에서 45곳이 안 차면 한 번만, 차면 아홉 자리로. 보내는 자리는 칸에서만 나옴", async () => {

@@ -9,6 +9,7 @@ globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
 const { choIndexOf, choFile, hasInitials } = await import("../site/js/busdata.js");
+const { localPlaces } = await import("../site/js/placefallback.js");
 
 test("초성만, 섞어서, 띄어쓰기 무시", () => {
   assert.equal(choIndexOf("강남역", "ㄱㄴㅇ"), 0);
@@ -47,4 +48,16 @@ test("앞에 지역 이름이 붙은 정류장 검색: 대전시청 → 대전�
   assert.deepEqual(cityPrefix("광주시청", names).map((x) => x.code), ["24", "31250"]);
   assert.deepEqual(cityPrefix("대전역", names), []);
   assert.deepEqual(cityPrefix("포항", names), []);
+});
+
+test("초성으로 역·정류장 고르기: 역 먼저, 꼭 맞는 이름 먼저", () => {
+  const p = (name, lat, lng) => ({ name, lat, lng });
+  const st = [p("강남", 37.498, 127.027), p("강남구청", 37.517, 127.041), p("신강남", 37.5, 127.0), { ...p("전주", 35.85, 127.16), train: true }];
+  const bs = [p("강남역", 37.4981, 127.0271), p("구남역", 35.2, 129.0)];
+  const names = (q) => localPlaces(q, st, bs, null, 15, choIndexOf).map((x) => x.name);
+  assert.equal(names("ㄱㄴㅇ")[0], "강남역");
+  assert.deepEqual(names("ㄱㄴ"), ["강남역", "강남구청역", "신강남역", "강남역", "구남역"]);
+  assert.deepEqual(names("ㅈㅈㅇ"), ["전주역"]);
+  assert.equal(localPlaces("ㅈㅈㅇ", st, bs, null, 15, choIndexOf)[0].category, "기차역");
+  assert.deepEqual(names("ㅋㅋ"), []);
 });

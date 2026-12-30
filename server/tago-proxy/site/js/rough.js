@@ -62,10 +62,12 @@ const COMMON = /^(약국|병원|의원|치과|한의원|내과|카페|편의점|
 const TRANSIT = /철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사/;
 /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움. 차례 규칙은 서버 vworldPlaces 와 같음: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 */
 export function sortPlaces(list, query, at) {
-  if (!at) return list;
+  // 초성 검색(ㄱㄴㅇ)은 역 먼저·꼭 맞는 이름 먼저로 이미 줄을 세웠음 (placefallback.js)
+  if (!at || /[ㄱ-ㅎ]/.test(query || "")) return list;
   const q = String(query || "").replace(/\s+/g, "");
   return list.map((p, i) => {
     const d = meters(at.lat, at.lng, p.lat, p.lng), n = String(p.name).replace(/\s+/g, "");
-    return { p, i, d, r: (n === q && (d <= 20000 || !COMMON.test(q)) ? 0 : d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (TRANSIT.test(p.category || "") ? 0 : 1) };
+    // 주소로 찾은 곳(addr)은 늘 맨 앞
+    return { p, i, d, r: p.addr ? -1 : (n === q && (d <= 20000 || !COMMON.test(q)) ? 0 : d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (TRANSIT.test(p.category || "") ? 0 : 1) };
   }).sort((x, y) => x.r - y.r || x.d - y.d || x.i - y.i).map((x) => x.p);
 }
