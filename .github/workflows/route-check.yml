@@ -23,3 +23,8 @@ jobs:
       - name: 시도별 대표 구간 길찾기
         working-directory: server/tago-proxy
         run: node tools/route_check.mjs --base https://tabolkka.pages.dev/
+      # 자동차·도보·자전거 길, 장소 검색, 도시철도 시간표, 자료를 언제 만들었는지 (앞 단계가 실패해도 봄)
+      - name: 자동차·도보·자전거·검색·자료 나이
+        if: always()
+        working-directory: server/tago-proxy
+        run: node tools/web_check.mjs --base https://tabolkka.pages.dev/

@@ -248,6 +248,12 @@ fun MorePage(
                     modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
                 )
 
+                // 정류장·노선 자료를 언제 것으로 만들었는지 (웹 설정 화면과 같은 글)
+                val made by androidx.compose.runtime.produceState<String?>(null) {
+                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.eunho.tagohub.data.StopDb.madeText(runCatching { com.eunho.tagohub.data.StopDb.peek()?.version() }.getOrNull()) }
+                }
+                made?.let { Text(it, fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) }
+
                 // 버전을 7번 누르면 개발자 모드(키 설정 안내·모의주행 같은 개발자용 표시)가 켜지고 꺼짐
                 val devContext = LocalContext.current
                 var taps by remember { mutableStateOf(0) }

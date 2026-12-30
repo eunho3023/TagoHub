@@ -10,6 +10,7 @@ import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
 import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
+import { norm } from "./trainfare.js";
 import * as Edits from "./edits.js";
 import { parseWeekday, weekdayTrips, weekdayNote, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
 
@@ -177,8 +178,7 @@ export function tripList(root, list, now, row) {
 export const nowMin = (st) => { if (st.day) return -1; const t = seoulNow(); return t.h * 60 + t.mi; };
 
 // ── 기차 ──
-/** 역 이름 맞추기. 시간표 파일의 수서발 역은 앞에 S ("S수서") → 떼지 않아 수서·동탄을 고를 수 없었음 (2026-12-25) */
-export const norm = (n) => { const t = n.replace(/\(.*?\)/g, "").replace(/\s+/g, "").replace(/^S(?=[가-힣])/, ""); return t === "여수엑스포" || t === "여수EXPO" ? "여수EXPO" : t === "평택지제" ? "지제" : t; };
+export { norm };
 let trainsP = null, stationsP = null;
 function trains() {
   if (!trainsP) trainsP = cachedText("data/files/train_timetable.tsv").then((t) => t.split("\n").map((l) => {
@@ -227,7 +227,7 @@ const planMin = (s, day) => { const d = String(s || "").replace(/\D/g, ""); if (
  * 국토교통부 그날 열차 (출발역 → 도착역): 종류·요금, 그리고 시간표 파일에 없는 열차를 채우는 데 씀.
  * 시간표 파일은 한국철도공사 운행 기록이라 주말 열차가 적음 (일요일 217편, 평일 871편, 2026-11) → 국토교통부가 더 많이 주면 그쪽을 씀
  */
-async function trainApi(depId, arrId, day) {
+export async function trainApi(depId, arrId, day) {
   try {
     const rows = xmlRows(await getText("w/dg/1613000/TrainInfo/GetStrtpntAlocFndTrainInfo", { depPlaceId: depId, arrPlaceId: arrId, depPlandTime: day }));
     const seen = new Set();

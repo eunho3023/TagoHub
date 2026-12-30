@@ -444,6 +444,11 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
     }
 
     companion object {
+        /** "202612272139" → "버스 정류장·노선 자료 기준일: 2026년 12월 27일 …" (웹 more.js 와 같은 글, 버전이 없으면 null) */
+        fun madeText(version: String?): String? = Regex("^(\\d{4})(\\d\\d)(\\d\\d)").find(version.orEmpty())?.destructured?.let { (y, m, d) ->
+            "버스 정류장·노선 자료 기준일: ${y}년 ${m.toInt()}월 ${d.toInt()}일 (매주 새로 받아요. 도착·위치는 볼 때마다 실시간)"
+        }
+
         /** 데이터 버전이 바뀌면 기기에서 새로 복사 (교통안전공단 정류장·노선 반영) */
         private const val VERSION = "20261013c"
         @Volatile private var instance: StopDb? = null

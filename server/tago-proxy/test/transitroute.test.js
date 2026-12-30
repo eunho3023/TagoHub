@@ -132,6 +132,17 @@ test("대중교통: 지하철 시간표로 기다림 (내릴 역에 서는 열�
   assert.equal(x.missed, true);
 });
 
+test("지하철 공식 환승 시간: 좌표가 300m 넘게 떨어진 잠실 2↔8호선도 표의 시간으로 갈아탐", async () => {
+  const { transfersOf } = await import("../site/js/transferwalk.js"), P = "RS_ACC1_S-1-";
+  const far = T.buildNet([{ stops: [["X", "가", 3750000, 12700000], [P + "0216", "잠실", 3750000, 12705000], [P + "2815", "잠실", 3750500, 12705000], ["Y", "나", 3755000, 12705000]],
+    pats: [["", 3, "서울2호선", "", 300, 18000, 86400, [0, 1], [300], ""], ["", 3, "서울8호선", "", 300, 18000, 86400, [2, 3], [300], ""]] }]);
+  const r = T.plan(far, { lat: 37.5, lng: 127 }, { lat: 37.55, lng: 127.05 }, 12 * 3600)[0];
+  assert.deepEqual(r.steps.map((s) => s.type), ["SUBWAY", "WALKING", "SUBWAY"]);
+  const sec = transfersOf(P + "0216").find(([id]) => id === P + "2815")[1];
+  assert.ok(Math.abs(r.steps[1].time - sec) <= 2, `${r.steps[1].time} ${sec}`);
+  assert.equal(transfersOf(P + "2815").find(([id]) => id === P + "0216")[1], sec);   // 양방향
+});
+
 test("서지 않는 지점(가상·미정차)에서는 타거나 내리지 않음", () => {
   for (const [n, v] of [["한남대교(가상)", true], ["금산IC(미정차)", true], ["(가상)양산JC", true], ["달전(무정차)", true], ["제주버스터미널(가상정류소)", false], ["가상리창고", false], ["안현JC(경유)", false]]) assert.equal(T.passOnly(n), v, n);
   const mk = (n) => T.buildNet([{ stops: [["A", "가", 3750000, 12700000], ["B", n, 3750000, 12702000], ["C", "다", 3750000, 12705000]], pats: [["R", 0, "1", "", 600, 0, 86400, [0, 1, 2], [300, 300], ""]] }]);

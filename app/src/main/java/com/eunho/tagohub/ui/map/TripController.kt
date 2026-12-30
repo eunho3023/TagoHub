@@ -488,6 +488,7 @@ class TripController(
         transferWalkM = a.transferWalkM + b.transferWalkM + a.walkEndM + b.walkStartM,
         fixedMinutes = (a.fixedMinutes ?: a.minutes) + (b.fixedMinutes ?: b.minutes) + 3, totalSec = null,
         fare = a.fare?.let { x -> b.fare?.let { x + it } },   // 한쪽 요금을 모르면 모름
+        groundFare = a.groundFare?.let { x -> b.groundFare?.let { x + it } },
         walkPaths = a.walkPaths.orEmpty() + b.walkPaths.orEmpty(),
         // 뒤 구간만 평일 시간표뿐인 역을 타도 경고가 남게
         source = "${a.source ?: "길찾기"} · 경유 ${allVias().joinToString(", ") { it.name }}" + com.eunho.tagohub.data.TransitRouter.WEEKDAY_NOTE.let { n -> if (b.source?.contains(n) == true && a.source?.contains(n) != true) n else "" },
@@ -655,6 +656,7 @@ class TripController(
                 if (joined.isNotEmpty()) {
                     val first = Load.Ok(joined)
                     plans.value = first
+                    askFares(joined)
                     resetTimesIfRouteChanged(LatLng(o.lat, o.lng), d)
                     modeMinutes.value = modeMinutes.value + (PlanMode.Transit to joined.minOf { it.minutes })
                     prefetchTimes(LatLng(o.lat, o.lng), d)
@@ -679,6 +681,7 @@ class TripController(
             }
             val shown = Load.Ok(found.sortedBy { it.minutes }.take(10))
             plans.value = shown
+            askFares(shown.value)
             resetTimesIfRouteChanged(LatLng(o.lat, o.lng), d)
             modeMinutes.value = modeMinutes.value + (PlanMode.Transit to found.minOf { it.minutes })
             prefetchTimes(LatLng(o.lat, o.lng), d)
@@ -686,6 +689,11 @@ class TripController(
             // 공공 자료 경로: 걷는 시간을 실제 길로 먼저 고치고(그래야 어느 차를 탈 수 있는지 맞음), 기다림을 실시간 도착으로 고쳐 다시 늘어놓음 (TransitLive)
             showLive(shown, liveWaits(realWalks(shown.value), com.eunho.tagohub.data.TransitRouter.lastTrains))
         }
+    }
+
+    /** 기차를 타는 경로가 있으면 기차 요금을 받음 (화면은 [com.eunho.tagohub.data.TrainFare.known] 을 봄) */
+    private fun askFares(l: List<TripPlan>, day: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))) {
+        if (l.any { p -> p.legs.any { it.train } }) scope.launch { com.eunho.tagohub.data.TrainFare.load(repo, l, day) }
     }
 
     /** 실시간으로 다시 맞춘 목록으로 바꿈. 그사이 하나를 열어 보고 있으면 목록만 (연 경로는 스스로 새로 맞춤) */
@@ -766,6 +774,7 @@ class TripController(
             withContext(Dispatchers.Default) { w.fit(l, { f, leg -> times[Triple(f.day, leg.liveStopId, leg.liveRouteId)] }) }.take(8)
         fun show(l: List<TripPlan>): Load.Ok<List<TripPlan>> {
             modeMinutes.value = modeMinutes.value + (PlanMode.Transit to l.minOf { it.minutes })
+            askFares(l, W.date(w.at))
             return Load.Ok(l).also { plans.value = it }
         }
         resetTimesIfRouteChanged(ol, d)

@@ -2645,6 +2645,18 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     bus = v.lineId == com.eunho.tagohub.data.CoachAll.LAYER,
                 ) { if (fixing && st.lateKey != null && next in 0..i) pick = i }
             }
+            // 중련: 짝 열차가 붙기 전·갈라진 뒤에 혼자 달리는 역과 시각
+            t.solos.forEach { (title, l) ->
+                item { Text("중련 $title", Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold) }
+                itemsIndexed(l) { i, st ->
+                    MetroTimelineRow(
+                        name = st.name, color = color, isFirst = i == 0, isLast = i == l.lastIndex, trainHere = false, focused = false,
+                        isOrigin = false, nextStop = false, past = (if (i == l.lastIndex) st.arrSec else st.depSec) <= now,
+                        time = (if (i == 0) hm(st.planDepSec) else if (i == l.lastIndex || st.planArrSec == st.planDepSec) hm(st.planArrSec) else "${hm(st.planArrSec)}–${hm(st.planDepSec)}") + if (st.late > 0) " +${st.late}분" else "",
+                        plain = true,
+                    ) {}
+                }
+            }
         }
     }
 }
@@ -2690,6 +2702,8 @@ private fun MetroTimelineRow(
     time: String? = null,
     /** 고속·시외버스: "역" 대신 출발·도착, 버스 그림 */
     bus: Boolean = false,
+    /** "종착역" 같은 꼬리말을 붙이지 않음 (중련 짝이 혼자 달리는 구간) */
+    plain: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
@@ -2758,7 +2772,7 @@ private fun MetroTimelineRow(
                 if (isPrevious) add("전역")
                 if (trainHere) add(if (time != null) "지금 정차 중" else "열차 현재 위치")
                 if (nextStop) add("다음 정차")
-                if (isLast) add(if (bus) "도착" else if (time != null) "종착역" else "종점")
+                if (isLast && !plain) add(if (bus) "도착" else if (time != null) "종착역" else "종점")
             }
             if (tags.isNotEmpty()) {
                 Text(
@@ -3225,8 +3239,9 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                     var kindName by rememberSaveable { mutableStateOf(PlanKind.All.name) }
                     val kind = PlanKind.entries.firstOrNull { it.name == kindName }?.takeIf { it in kinds } ?: PlanKind.All
                     val list = remember(allPlans, kind) { allPlans.filter { kind.matches(it) } }
-                    val shown = remember(list, sort) { com.eunho.tagohub.data.TransitPick.sorted(list, sort) }
-                    val best = remember(shown) { com.eunho.tagohub.data.TransitPick.bestTags(shown) }
+                    val fares by com.eunho.tagohub.data.TrainFare.known.collectAsStateWithLifecycle()
+                    val shown = remember(list, sort, fares) { com.eunho.tagohub.data.TransitPick.sorted(list, sort) }
+                    val best = remember(shown, fares) { com.eunho.tagohub.data.TransitPick.bestTags(shown) }
                     Column(Modifier.fillMaxSize()) {
                         if (kinds.size > 2) androidx.compose.foundation.lazy.LazyRow(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
@@ -3355,7 +3370,8 @@ private fun PlanCardPager(shown: List<TripPlan>, sortLabel: String, t: TripContr
     // 실시간으로 시각만 바뀐 것은 같은 목록으로 봄 (보던 카드·지도를 그대로)
     val same = shown.joinToString("/") { com.eunho.tagohub.data.RailRouter.rideKey(it).orEmpty() }
     var pv by remember(same) { mutableStateOf(0) }
-    val best = remember(shown) { com.eunho.tagohub.data.TransitPick.bestTags(shown) }
+    val fares by com.eunho.tagohub.data.TrainFare.known.collectAsStateWithLifecycle()
+    val best = remember(shown, fares) { com.eunho.tagohub.data.TransitPick.bestTags(shown) }
     LaunchedEffect(same, pv) { shown.getOrNull(pv)?.let { t.preview(it) } }
     Column(modifier.fillMaxWidth()) {
         // 고른 경로에서 미리 알아야 할 것 (지도에 그린 그 경로. 짧은 화면에서도 보이게 카드 위에)
@@ -3420,7 +3436,7 @@ private fun MiniPlanCard(p: TripPlan, tag: String, on: Boolean, index: Int = 0, 
                 Text("분", Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.weight(1f))
                 com.eunho.tagohub.ui.common.FitText(
-                    listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) } ?: "요금 모름").joinToString(" · "),
+                    listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", costText(p)).joinToString(" · "),
                     Modifier.padding(bottom = 5.dp), color = variant, maxSizeSp = 12f, minSizeSp = 9f,
                 )
             }
@@ -3518,7 +3534,7 @@ private fun PlanCard(p: TripPlan, tag: String? = null, index: Int = 0, onClick: 
                 val now = java.time.LocalTime.now()
                 val about = if (com.eunho.tagohub.data.TransitPick.rangeOf(p) != null) "쯤" else ""
                 if (p.leaveAt == null && p.t0 == null) Text("${now.format(clock)} – ${now.plusMinutes(p.minutes.toLong()).format(clock)}$about", style = MaterialTheme.typography.bodySmall, color = variant)
-                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", p.fare?.let { fareText(p, it) } ?: "요금 모름").joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
+                Text(listOfNotNull(if (p.legs.size == 1) "직통" else "환승 ${p.legs.size - 1}회", costText(p)).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = if (p.legs.size == 1) ModeColor.BusText else variant, fontWeight = FontWeight.Bold)
             }
         }
         PlanSpan(p, Modifier.padding(top = 2.dp))
@@ -3597,6 +3613,20 @@ private fun PlanSpan(p: TripPlan, modifier: Modifier = Modifier) {
 private fun isPublicFare(p: TripPlan) = p.source?.startsWith("공공") == true
 private fun fareText(p: TripPlan, won: Int) = (if (isPublicFare(p)) "약 " else "") + "%,d".format(won) + "원"
 
+/** 요금 글. 기차가 있으면 기차 어른 일반실 요금을 더하고, 버스·지하철 요금만 모르면 기차 요금만 (웹 places.js sumHtml 과 같음) */
+@Composable
+private fun costText(p: TripPlan, long: Boolean = false): String {
+    val fares by com.eunho.tagohub.data.TrainFare.known.collectAsStateWithLifecycle()
+    val c = com.eunho.tagohub.data.TrainFare.cost(p, fares)
+    val all = c.all; val rail = c.rail
+    val head = if (long) "요금 " else ""
+    return when {
+        all != null -> head + fareText(p, all) + if (!long || !isPublicFare(p)) "" else if (rail == null) " (교통카드 성인)" else " (기차 어른 일반실 ${"%,d".format(rail)}원${if (all > rail) " + 교통카드" else ""})"
+        rail != null -> if (long) "기차 요금 ${fareText(p, rail)} (버스·지하철 요금은 모름)" else "기차만 ${fareText(p, rail)}"
+        else -> "요금 모름"
+    }
+}
+
 /** 무엇으로 맞춘 시간인지 (실시간·시간표·어림) + 어림이면 시간 범위 (웹 길찾기의 basisrow 와 같음) */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -3635,7 +3665,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
         item {
             Text(
                 "약 ${p.minutes}분   " + (if (p.stops > 0) "${p.stops}정류장   " else "") + "도보 ${p.walkMinutes}분" +
-                    (p.fare?.let { "   요금 " + fareText(p, it) + if (isPublicFare(p)) " (교통카드 성인)" else "" } ?: "   요금 모름"),
+                    "   " + costText(p, long = true),
                 Modifier.padding(16.dp),
                 style = MaterialTheme.typography.titleMedium.merge(Tnum),
                 fontWeight = FontWeight.Bold,

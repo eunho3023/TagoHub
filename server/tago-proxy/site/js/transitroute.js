@@ -8,6 +8,7 @@ import { scheduleIso } from "./holidays.js";
 import { fareOf } from "./transitfare.js";
 import { clockKST } from "./railtrains.js";
 import { packTrains, unpackTrains, RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
+import { transfersOf } from "./transferwalk.js";
 
 export const TILE = 0.5;
 export const KIND = { BUS: 0, EXPRESS: 1, AIRPORT: 2, SUBWAY: 3 };
@@ -61,7 +62,13 @@ export function buildNet(tiles, day = 0) {
     const k = Math.floor(lat[i] / G) + "," + Math.floor(lng[i] / G);
     (grid.get(k) || grid.set(k, []).get(k)).push(i);
   }
-  return { id, name, lat, lng, pats, at, grid, G, pass: name.map(passOnly) };
+  // 지하철 환승역끼리 걷는 거리: 공식 환승 시간이 있으면 그것 (직선 어림과 셈이 같게 거리로 바꿔 둠)
+  const xfer = new Map();
+  id.forEach((x, i) => {
+    const l = transfersOf(x)?.filter(([b]) => idx.has(b)).map(([b, sec]) => [idx.get(b), (sec * WALK_MPS) / DETOUR]);
+    if (l?.length) xfer.set(i, l);
+  });
+  return { id, name, lat, lng, pats, at, grid, G, xfer, pass: name.map(passOnly) };
 }
 
 /** 점에서 r(m) 안 정류장 [[정류장, 거리m]] 가까운 순 */
@@ -160,7 +167,10 @@ export function raptor(net, from, to, nowSec = null, ban = new Set()) {
     const rode = [...improved].map((s) => [s, cur[s]]);
     const rodeSet = new Set(improved);
     for (const [s, arr] of rode) {
-      for (const [t, m] of stopsNear(net, net.lat[s], net.lng[s], TRANSFER_M)) {
+      let near = stopsNear(net, net.lat[s], net.lng[s], TRANSFER_M);
+      const own = net.xfer?.get(s);
+      if (own) near = [...near.filter(([t]) => !own.some((x) => x[0] === t)), ...own];
+      for (const [t, m] of near) {
         if (t === s || rodeSet.has(t)) continue;
         const v = arr + walkSec(m);
         if (v < cur[t] && v < best[t]) { cur[t] = v; best[t] = v; par.set(t, { walk: s, m }); improved.add(t); }

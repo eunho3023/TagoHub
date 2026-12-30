@@ -135,7 +135,7 @@ data class TimedLate(val no: String, val avg: Boolean, val user: Boolean, val fr
  * 시간표 열차의 출발역 → 종착역과 정차역 (웹 topis.js 열차 카드와 같음).
  * [clock]: 지금이 이 열차 운행일 0시부터 몇 초인지 (창이 떠 있는 동안 다시 셈)
  */
-data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, val clock: () -> Int)
+data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, /** 중련 짝이 따로 달리는 구간 (제목, 정차역) */ val solos: List<Pair<String, List<TimedStop>>> = emptyList(), val clock: () -> Int)
 
 /** 버스 탭 / 지하철 탭 — 같은 지도 화면을 레이어만 다르게 */
 /** Transit = 버스·지하철을 한 지도에 (정류장·역·버스·열차 모두) */
@@ -2418,13 +2418,16 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (run.train == null) return null
         val pair = rail.positions(LocalDateTime.now()).firstOrNull { it.no == no && it.coupled.isNotEmpty() }   // 중련이면 두 번호를 함께
         val shift = if (m >= 1440) 86_400 else 0   // 어제 출발해 자정을 넘긴 열차
-        val stops = rail.stopsOf(run).map { TimedStop(it.name, it.arr * 60, it.dep * 60, it.planArr * 60, it.planDep * 60, it.late, it.key) }
+        fun timed(it: com.eunho.tagohub.data.RailTrains.StopLate) = TimedStop(it.name, it.arr * 60, it.dep * 60, it.planArr * 60, it.planDep * 60, it.late, it.key)
+        val stops = rail.stopsOf(run).map(::timed)
+        val day = java.time.LocalDate.now().minusDays(if (shift > 0) 1 else 0)
+        val solos = rail.solosOf(run, day.dayOfWeek.value).map { it.title to it.stops.map(::timed) }
         val live = rail.liveOf(run)
         val late = com.eunho.tagohub.data.TrainLate.let { TimedLate(no, live?.avg == true, live?.user == true, it.from(no), it.canReset(no), com.eunho.tagohub.data.MapEdits.admin.value) }
         return TrainView(
             lineId = "rail", lineName = run.kind, dest = pair?.dests ?: run.destName, trainId = id, trainNo = pair?.let { "${it.nos} 중련" } ?: no, status = null, path = emptyList(),
             focusNorm = null, trainAtNorm = null,
-            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
+            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late, solos) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
         )
     }
 

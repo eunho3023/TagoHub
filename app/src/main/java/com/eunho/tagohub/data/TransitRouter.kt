@@ -63,6 +63,8 @@ object TransitRouter {
     class Pat(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val cum: IntArray, val cate: String = "")
     class Net(
         val id: List<String>, val name: List<String>, val lat: DoubleArray, val lng: DoubleArray,
+        /** 지하철 환승역 → (다른 노선 역, 거리m): 공식 환승 시간을 걷기 어림과 셈이 같게 거리로 바꾼 것 (웹 transitroute.js xfer 와 같음) */
+        val xfer: Map<Int, List<Pair<Int, Double>>> = emptyMap(),
         val pats: List<Pat>, val at: Array<IntArray>, private val grid: Map<Long, IntArray>, val pass: BooleanArray = BooleanArray(name.size) { passOnly(name[it]) },
     ) {
         /** 점에서 r(m) 안 정류장 (정류장, 거리m) 가까운 순 */
@@ -126,7 +128,12 @@ object TransitRouter {
         pats.forEachIndexed { pi, p -> p.stops.forEachIndexed { pos, s -> atL[s].add(pi); atL[s].add(pos) } }
         val gridL = HashMap<Long, ArrayList<Int>>()
         for (i in id.indices) gridL.getOrPut(Net.key(floor(lat[i] / Net.G).toLong(), floor(lng[i] / Net.G).toLong())) { ArrayList() }.add(i)
-        return Net(id, name, lat.toDoubleArray(), lng.toDoubleArray(), pats,
+        val xfer = HashMap<Int, List<Pair<Int, Double>>>()
+        id.forEachIndexed { i, x ->
+            val l = TransferWalk.of(x).mapNotNull { (b, sec) -> idx[b]?.let { it to sec * WALK_MPS / DETOUR } }
+            if (l.isNotEmpty()) xfer[i] = l
+        }
+        return Net(id, name, lat.toDoubleArray(), lng.toDoubleArray(), xfer, pats,
             Array(id.size) { atL[it].toIntArray() }, gridL.mapValues { it.value.toIntArray() })
     }
 
@@ -220,7 +227,9 @@ object TransitRouter {
             val rode = improved.map { it to cur[it] }
             val rodeSet = HashSet(improved)
             for ((s, arr) in rode) {
-                for ((t, m) in net.near(net.lat[s], net.lng[s], TRANSFER_M)) {
+                val own = net.xfer[s].orEmpty()
+                val near = net.near(net.lat[s], net.lng[s], TRANSFER_M)
+                for ((t, m) in if (own.isEmpty()) near else near.filter { (t, _) -> own.none { it.first == t } } + own) {
                     if (t == s || t in rodeSet) continue
                     val v = arr + walkSec(m)
                     if (v < cur[t] && v < best[t]) { cur[t] = v; best[t] = v; par[t] = Par.Walk(s, m); improved += t }

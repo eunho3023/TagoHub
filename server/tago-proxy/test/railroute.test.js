@@ -5,6 +5,7 @@ import { retime, pickRoutes, packTransit, unpackTransit } from "../site/js/trans
 import { waitText, firstRide } from "../site/js/transitlive.js";
 import { inStation } from "../site/js/transitwalk.js";
 import { fareOf } from "../site/js/transitfare.js";
+import { fareTable, fareIn, applyFares } from "../site/js/trainfare.js";
 
 // 가 ─ 나 ─ 다 ─ 라 (남쪽으로 약 50km 씩), 나 에서 갈라지는 마
 const ST = [["가", 37.5, 127], ["나(시청)", 37.05, 127], ["다", 36.6, 127], ["라", 36.15, 127], ["마", 37.05, 127.6]]
@@ -41,6 +42,23 @@ test("기차 길찾기: 가장 빠른 열차, 다음 열차, KTX 아닌 열차",
   assert.equal(r[0].steps[0].wait, 20 * 60);
   assert.deepEqual(r[2].steps[0].stops, ["가", "나", "다", "라"]);
   assert.equal(r[0].fare, null);
+});
+
+test("기차 요금: 그 열차, 없으면 같은 종류의 싼 요금, 역까지 버스 요금과 더함", () => {
+  const t = fareTable([{ no: "101", kind: "KTX", fare: 59800 }, { no: "201", kind: "KTX-산천", fare: 53000 }, { no: "1201", kind: "무궁화호", fare: 28600 }, { no: "103", kind: "KTX", fare: null }]);
+  assert.equal(fareIn(t, "KTX 101"), 59800);
+  assert.equal(fareIn(t, "KTX 103"), 53000);   // KTX 끼리는 가장 싼 것
+  assert.equal(fareIn(t, "KTX-산천 999"), 53000);
+  assert.equal(fareIn(t, "ITX-마음 1001"), null);
+  assert.equal(fareIn(undefined, "KTX 101"), null);
+  const r = go(580 * 60);
+  assert.equal(r[0].ground, 0);   // 역까지 걸음
+  applyFares(r, (k) => (k === "가>라" ? t : undefined));
+  assert.deepEqual(r.map((x) => x.fare), [59800, 53000, 28600]);
+  r[0].ground = null; applyFares(r, () => t);
+  assert.deepEqual([r[0].fare, r[0].railFare], [null, 59800]);
+  applyFares(r, () => undefined);
+  assert.equal(r[1].fare, null);
 });
 
 test("기차 길찾기: 일꾼에서 건너온 경로도 늦으면 똑같이 다음 열차로", () => {
