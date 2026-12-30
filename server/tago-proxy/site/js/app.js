@@ -181,13 +181,14 @@ export async function nearbyMarks() {
   return { stops: MapView.zoom() < 15 ? [] : await stopsIn(b.s, b.w, b.n, b.e).catch(() => []) };
 }
 /** 역 카드에서 노선을 누르면: 역 찾기로 그 노선 역 번호를 찾아 역 화면 */
-export async function openStation(g, line) {
+export async function openStation(g, line, still = () => true) {
   try {
     const row = pickSearchRow(await subway.searchStations(g.name), g.name, line);
+    if (!still()) return false;   // 그사이 다른 화면으로 감
     // 여러 노선이 서는 역이면 역 화면 위에서 노선을 바꿀 수 있게 노선 목록도 넘김
-    if (row) return go("subway", row.id, { name: row.name, line: row.line, lines: g.lines && g.lines.length > 1 ? g.lines.join("|") : null });
+    if (row) { go("subway", row.id, { name: row.name, line: row.line, lines: g.lines && g.lines.length > 1 ? g.lines.join("|") : null }); return true; }
   } catch (e) { /* 아래 */ }
-  alert("역 정보를 받지 못했어요. 잠시 뒤 다시 해 주세요.");
+  if (still()) alert("역 정보를 받지 못했어요. 잠시 뒤 다시 해 주세요.");
 }
 /** 정류장 지도: 확대하면 보이는 곳 정류장, 누르면 바로 정류장 화면(고치기 중엔 카드) (지도 위에 겹쳐 그림) */
 /** 지도 버스 다시 받는 주기: 15초 (사용자 요청 2026-11-25, 5초였을 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 사이엔 새로고침 단추 */

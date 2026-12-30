@@ -6,16 +6,16 @@ import { act, icon, note, bindInput, sectionHead, rollText, staggerIn, say } fro
 import { go, isWide } from "./nav.js";
 import { rough, sortPlaces } from "./rough.js";
 import { searchSpot, askSpot, baseHtml, baseMode } from "./searchbase.js";
-import { Favorites, FavOrder, Recent, HomeWork, Usage, byTime, timeScore } from "./store.js";
+import { Favorites, FavOrder, Recent, SearchLog, HomeWork, Usage, byTime, timeScore } from "./store.js";
 import { toKorean, weak, TIP } from "./suggest.js";
 import { syncState } from "./favs.js";
 import * as B from "./busdata.js";
 import * as Sync from "./sync.js";
 import { remember } from "./bus.js";
-import { searchPlaces, pickPlace, similarNames } from "./places.js";
+import { searchPlaces, findStations, pickPlace, similarNames } from "./places.js";
 import { latestNotice, noticesReady } from "./more.js";
 import { locate, geoMessage } from "./geo.js";
-import { stopsMap, placeCard } from "./app.js";
+import { stopsMap, placeCard, openStation } from "./app.js";
 import { searchLines } from "./subway.js";
 import { MapView } from "./map.js";
 import { ChipResults, SearchPins } from "./chips.js";
@@ -142,29 +142,35 @@ export function render(root, _p, ctx) {
   const ends = (k, i, name) => `<button class="mini" data-end="from:${k}:${i}" aria-label="${esc(name)} 출발로">출발</button><button class="mini" data-end="to:${k}:${i}" aria-label="${esc(name)} 도착으로">도착</button>`;
   const placeRow = (f, pl, i) => `<div class="row srow"><button class="grow plain" data-pi="${i}">${icon("pin", 20)}<span class="grow"><b>${esc(pl.name)}</b><small>${esc([km(f, pl), pl.category, pl.address].filter(Boolean).join(" · "))}</small></span></button>${ends("p", i, pl.name)}</div>`;
   const stopRow = (f, s, i) => { remember(s); return `<div class="row srow"><button class="grow plain" data-si="${i}">${icon("bus", 20)}<span class="grow"><b>${esc(s.name)}</b><small data-sinfo="${i}">${esc([km(f, s), s.no ? "정류장 번호 " + s.no : null].filter(Boolean).join(" · "))}</small></span></button>${ends("s", i, s.name)}</div>`; };
+  const stationRow = (f, g, i) => `<div class="row srow"><button class="grow plain" data-gi="${i}">${icon("subway", 20)}<span class="grow"><b>${esc(stName(g))}</b><small>${esc([km(f, g), (g.lines || []).join(" · ")].filter(Boolean).join(" · "))}</small></span></button>${ends("g", i, stName(g))}</div>`;
   const lineRow = (L, i) => `<button class="row" data-li="${i}">${icon("subway", 20)}<span class="badge" style="background:${L.color}">${esc(L.name.slice(0, 8))}</span><b class="grow">${esc(L.name)}</b></button>`;
   const routeRow = (x, i) => `<button class="row" data-ri="${i}">${icon("bus", 20)}<span class="badge" style="background:${busColor(x.type)}">${esc(x.no)}</span><span class="grow"><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`;
-  const leave = () => { st.q = ""; st.done = false; st.tab = null; SearchPins.set([]); };
+  const stName = (g) => (/역$/.test(g.name) ? g.name : g.name + "역");
+  const leave = () => { SearchLog.add(st.q); st.q = ""; st.done = false; st.tab = null; SearchPins.set([]); };
   // 장소를 누르면 지도에서 그 자리와 장소 카드 (주소·입주 시설·가까운 역 + 출발·경유·도착). 전에는 바로 길찾기로 넘어가 어디인지 볼 수 없었음 (2026-12-30)
   const openPlace = (pl) => {
+    SearchLog.add(st.q);
     // 결과 모두가 보이게 맞추는 것은 건너뜀 (누른 곳으로 바로)
     st.done = true; st.tab = "place"; keepFit = true; draw(); keepFit = false;
     MapView.view(pl.lat, pl.lng, 17);
     placeCard([pl.lat, pl.lng], pl);
     sheetTo("peek");
   };
+  // 역 번호를 받아야 열 수 있음: 받을 때까지(못 받으면 계속) 결과를 그대로 둠
+  const openGroup = async (g) => { SearchLog.add(st.q); if (await openStation(g, g.lines[0], () => alive)) { st.q = ""; st.done = false; st.tab = null; } };
   const openStop = (s) => { leave(); go("stop", s.id, { lat: s.lat, lng: s.lng }); };
   /** 목록 단추에 할 일 붙이기 + 정류장은 서는 노선 번호와 방면(다음 정류장)을 늦게 채움 */
   const bindRows = (f, places, stops, my) => {
     body.querySelectorAll("button[data-pi]").forEach((b) => b.addEventListener("click", () => openPlace(places[+b.dataset.pi])));
     body.querySelectorAll("button[data-si]").forEach((b) => b.addEventListener("click", () => openStop(stops[+b.dataset.si])));
+    body.querySelectorAll("button[data-gi]").forEach((b) => b.addEventListener("click", () => openGroup(f.stations[+b.dataset.gi])));
     body.querySelectorAll("button[data-li]").forEach((b) => b.addEventListener("click", () => { const L = f.lines[+b.dataset.li]; leave(); go("subwayline", L.id, { line: L.name }); }));
     body.querySelectorAll("button[data-ri]").forEach((b) => b.addEventListener("click", () => { const x = f.routes[+b.dataset.ri]; leave(); go("route", x.id, { city: x.city, no: x.no, type: x.type }); }));
     body.querySelectorAll("button[data-end]").forEach((b) => b.addEventListener("click", () => {
-      const [end, k, i] = b.dataset.end.split(":"), x = (k === "p" ? places : stops)[+i];
+      const [end, k, i] = b.dataset.end.split(":"), x = (k === "p" ? places : k === "g" ? f.stations : stops)[+i];
       if (!x) return;
       leave();
-      pickPlace(end, { name: x.name, lat: x.lat, lng: x.lng, address: x.address || null });
+      pickPlace(end, { name: k === "g" ? stName(x) : x.name, lat: x.lat, lng: x.lng, address: x.address || null });
     }));
     body.querySelectorAll("button[data-say]").forEach((b) => b.addEventListener("click", () => {
       st.q = b.dataset.say; st.done = false; st.tab = null;
@@ -185,7 +191,7 @@ export function render(root, _p, ctx) {
   };
   /** 비슷한 이름 단추 줄 (f.say: 추천 말들). 처음 부르면 찾기 시작하고, 찾으면 다시 그림 */
   const sayRow = (f) => {
-    const none = f.places != null && weak(f.q, f.places.map((p) => p.name), f.stops.length + f.lines.length + f.routes.length);
+    const none = f.places != null && weak(f.q, f.places.map((p) => p.name), f.stations.length + f.stops.length + f.lines.length + f.routes.length);
     if (f.say === undefined && (none || f.ko)) {
       f.say = f.ko ? [f.ko] : [];
       if (none) similarNames(f.ko || f.q).then((l) => {
@@ -199,19 +205,20 @@ export function render(root, _p, ctx) {
   let enterKey = null;
   function paintSearch(f) {
     const my = seq, q = f.q, places = f.places || [];
-    if (f.places != null) say(`${q} 검색 결과: 장소 ${places.length}곳, 정류장 ${f.stops.length}곳, 노선 ${f.lines.length + f.routes.length}개`);
+    if (f.places != null) say(`${q} 검색 결과: 장소 ${places.length}곳, 역 ${f.stations.length}곳, 정류장 ${f.stops.length}곳, 노선 ${f.lines.length + f.routes.length}개`);
     if (!st.done) {
       // 치는 중: 미리 보기
       SearchPins.set([]); dropRebtn();
       const ps = places.slice(0, 4), ss = f.stops.slice(0, 6), ls = f.lines.slice(0, 2), rs = f.routes.slice(0, 4);
       body.innerHTML = baseHtml(() => { found = null; draw(); }) + `<div class="list"><button class="row" id="seeall">${icon("search", 20)}<b class="grow">「${esc(q)}」 검색 결과 보기</b></button></div>` + sayRow(f) +
+        (f.stations.length ? sectionHead("지하철역") + `<div class="list">${f.stations.map((g, i) => stationRow(f, g, i)).join("")}</div>` : "") +
         (f.places == null ? note("장소 찾는 중...") : ps.length ? sectionHead("장소") + `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : "") +
         (ss.length ? sectionHead("정류장") + `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : "") +
         (ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "") +
-        (f.places != null && !ps.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요. " + TIP) + (f.placesFailed ? `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>` : "")
+        (f.places != null && !ps.length && !f.stations.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요. " + TIP) + (f.placesFailed ? `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>` : "")
           : f.placesFailed ? note("장소는 지금 찾지 못했어요. 역·정류장·노선만 보여요") + `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 장소 다시 찾기</b></button></div>` : "") +
         `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(q)}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
-      body.querySelector("#seeall").addEventListener("click", () => { st.done = true; draw(); });
+      body.querySelector("#seeall").addEventListener("click", () => { SearchLog.add(st.q); st.done = true; draw(); });
       body.querySelector("#aibtn")?.addEventListener("click", () => aiPlaces(q, my));
       body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
       bindRows(f, ps, ss, my);
@@ -219,7 +226,7 @@ export function render(root, _p, ctx) {
     }
     // 검색 결과: 탭 (장소를 먼저, 없으면 정류장, 그다음 노선)
     const nRoute = f.lines.length + f.routes.length;
-    if (!st.tab) st.tab = f.places == null || places.length ? "place" : f.stops.length ? "stop" : "route";
+    if (!st.tab) st.tab = f.places == null || places.length ? "place" : f.stops.length || f.stations.length ? "stop" : "route";
     const tab = (k, label, n) => `<button class="stab${st.tab === k ? " on" : ""}" data-tab="${k}">${label}${n != null ? ` <small>${n}</small>` : ""}</button>`;
     let list = "", pins = [];
     if (st.tab === "place") {
@@ -230,12 +237,13 @@ export function render(root, _p, ctx) {
       pins = ps.map((pl, i) => ({ id: "sp:p:" + i, lat: pl.lat, lng: pl.lng, color: PIN, ring: "#fff", r: 9, label: i < 10 ? pl.name : null, labelColor: PIN }));
     } else if (st.tab === "stop") {
       const ss = f.stops.slice(0, 60);
-      list = ss.length ? `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : note("찾은 정류장이 없어요. 정류장 안내판의 번호로도 찾을 수 있어요");
+      list = ss.length || f.stations.length ? `<div class="list">${f.stations.map((g, i) => stationRow(f, g, i)).join("")}${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : note("찾은 정류장이 없어요. 정류장 안내판의 번호로도 찾을 수 있어요");
       pins = ss.slice(0, 30).map((s, i) => ({ id: "sp:s:" + i, lat: s.lat, lng: s.lng, color: PIN, ring: "#fff", r: 10, bus: true, label: i < 10 ? s.name : null, labelColor: PIN }));
+      pins = [...f.stations.map((g, i) => ({ id: "sp:g:" + i, lat: g.lat, lng: g.lng, color: PIN, ring: "#fff", r: 10, label: stName(g), labelColor: PIN })), ...pins];
     } else {
       list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` : note("찾은 노선이 없어요. 버스 번호나 「2호선」처럼 찾아보세요");
     }
-    body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장", f.stops.length)}</div>` +
+    body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장·역", f.stops.length + f.stations.length)}</div>` +
       (st.tab !== "route" ? baseHtml(() => { found = null; draw(); }) : "") + (f.at && st.tab !== "route" ? `<p class="muted chipnote">${orderText(f)}</p>` : "") + sayRow(f) + list;
     body.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; draw(); }));
     body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
@@ -243,7 +251,7 @@ export function render(root, _p, ctx) {
     const ek = q + "|" + st.tab + "|" + (st.tab === "place" ? f.places != null : 1);
     if (ek !== enterKey) { enterKey = ek; staggerIn(body.querySelector(".list")); }
     bindRows(f, st.tab === "place" ? places.slice(0, 15) : [], st.tab === "stop" ? f.stops.slice(0, 60) : [], my);
-    SearchPins.set(pins, (d) => { const [, k, i] = d.id.split(":"); if (k === "p") openPlace(places[+i]); else openStop(f.stops[+i]); });
+    SearchPins.set(pins, (d) => { const [, k, i] = d.id.split(":"); if (k === "p") openPlace(places[+i]); else if (k === "g") openGroup(f.stations[+i]); else openStop(f.stops[+i]); });
     // 결과가 보이게 지도를 맞춤 (탭·결과가 바뀔 때 한 번). 지도 가운데 15km 안 결과가 있으면 그것만 (멀리 같은 이름까지 넣으면 나라 전체로 멀어짐)
     const key = st.tab + "|" + pins.map((p) => p.id + p.lat).join(",");
     if (pins.length && key !== fitKey) {
@@ -296,8 +304,8 @@ export function render(root, _p, ctx) {
         // 정류장 이름 찾기는 기기 안에서 (이름 목록 파일만 받음, 검색어·위치는 보내지 않음). 정류장 번호·버스 노선 번호·지하철 노선으로도 (2026-12-07)
         // 이름 목록 파일은 검색어로 "시작"하는 이름만 있어서, 가까운 순의 기준 자리 둘레(약 8km) 정류장 중 이름에 검색어가 든 것도 ("전북교육청 동암고")
         const key = st.q.trim().replace(/ /g, ""), d = 0.07;
-        let [named, byNo, routes, lines, around] = await Promise.all([
-          B.searchStops(st.q, 60).catch(() => null), B.searchStopsByNo(st.q).catch(() => []), B.searchRoutes(st.q, 30).catch(() => []), searchLines(st.q).catch(() => []),
+        let [named, byNo, routes, lines, stations, around] = await Promise.all([
+          B.searchStops(st.q, 60).catch(() => null), B.searchStopsByNo(st.q).catch(() => []), B.searchRoutes(st.q, 30).catch(() => []), searchLines(st.q).catch(() => []), findStations(st.q, at).catch(() => []),
           at ? B.stopsIn(at.lat - d, at.lng - d * 1.2, at.lat + d, at.lng + d * 1.2, 100000).then((ss) => ss.filter((s) => s.name.replace(/ /g, "").includes(key))).catch(() => []) : [],
         ]);
         if (my !== seq || !alive) return;
@@ -306,7 +314,7 @@ export function render(root, _p, ctx) {
         // 정류장은 가까운 순: 내 위치나 지도 가운데 가운데 고른 쪽 (searchbase.js, 2026-12-23 사용자). 번호로 찾은 것은 맨 앞
         const dist = (p) => (at ? meters(at.lat, at.lng, p.lat, p.lng) : 0);
         const stops = [...byNo, ...(named || []).filter((s) => !seen.has(s.id)).sort((a, b) => dist(a) - dist(b))];
-        found = { q: st.q.trim(), at, stops, routes, lines, places: null, dist, ko: toKorean(st.q) };
+        found = { q: st.q.trim(), at, stops, routes, lines, stations, places: null, dist, ko: toKorean(st.q) };
         // 장소 (공공 장소 검색 /w/pub/place): 받는 대로 채움. 버스 정류장·승강장은 「정류장」에 있으니 뺌
         const f0 = found;
         // 서버에는 약 1km 로 뭉뚱그린 자리만 보내고 (askSpot), 정확한 자리는 받은 뒤 순서에만 씀
@@ -320,7 +328,7 @@ export function render(root, _p, ctx) {
       paintSearch(found);
       return;
     }
-    const favStops = homeStops(), favSt = Favorites.stations.items, rec = Recent.places.items;
+    const favStops = homeStops(), favSt = Favorites.stations.items, rec = Recent.places.items, words = SearchLog.words.items;
     const home = HomeWork.home, work = HomeWork.work, school = HomeWork.school;
     const tile = (label, ic, run) => `<button class="tile" ${act(run)}><span class="tile-ic">${icon(ic, 26)}</span><span>${label}</span></button>`;
     body.innerHTML = `${liveSection()}
@@ -331,6 +339,9 @@ export function render(root, _p, ctx) {
         ${tile("즐겨찾기", "star", () => body.querySelector("#fav")?.scrollIntoView({ behavior: "smooth" }))}
         ${tile("최근", "clock", () => body.querySelector("#rec")?.scrollIntoView({ behavior: "smooth" }))}
       </div>
+      ${words.length ? `<section class="sec"><h3 class="flex"><span class="grow">최근 검색</span><button class="link" aria-label="최근 검색 ${st.wordEdit ? "지우기 끝내기" : "지우기"}" ${act(() => { st.wordEdit = !st.wordEdit; draw(); })}>${st.wordEdit ? "끝내기" : "지우기"}</button></h3><div class="pills">${words.slice(0, st.wordEdit ? 10 : 6).map((w) => st.wordEdit
+        ? `<button class="pillbtn" aria-label="${esc(w)} 지우기" ${act(() => { SearchLog.remove(w); if (!SearchLog.words.items.length) st.wordEdit = false; draw(); })}>${esc(w)} ✕</button>`
+        : `<button class="pillbtn" ${act(() => searchWord(w))}>${esc(w)}</button>`).join("")}</div></section>` : ""}
       <section id="rec" class="sec"><h3 class="flex"><span class="grow">최근 목적지</span>${rec.length ? `<button class="link" ${act(() => { st.recEdit = !st.recEdit; draw(); })}>${st.recEdit ? "끝내기" : "지우기"}</button>` : ""}</h3>${rec.length ? `<div class="pills">${rec.slice(0, st.recEdit ? 10 : 6).map((p) => st.recEdit
         ? `<button class="pillbtn" aria-label="${esc(p.name)} 지우기" ${act(() => { Recent.removePlace(p); if (!Recent.places.items.length) st.recEdit = false; draw(); })}>${esc(p.name)} ✕</button>`
         : `<button class="pillbtn" ${act(() => startDirections(p))}>${esc(p.name)}</button>`).join("")}</div>` : `<p class="muted">길찾기한 곳이 여기에 남아요.</p>`}</section>
@@ -538,6 +549,14 @@ export function render(root, _p, ctx) {
     out.querySelectorAll("button[data-i]").forEach((b) => b.addEventListener("click", () => { st.q = ""; startDirections(ps[+b.dataset.i]); }));
   }
 
+  /** 최근 검색어를 다시 찾음 (바로 결과 화면) */
+  function searchWord(w) {
+    st.q = w; st.done = true; st.tab = null; SearchLog.add(w);
+    const inp = root.querySelector("#q");
+    if (inp) inp.value = w;
+    draw();
+  }
+
   function searchByName() {
     const q = root.querySelector("#q");
     if (!q) return;
@@ -592,6 +611,7 @@ export function render(root, _p, ctx) {
     if (e.key !== "Enter" || !qInput.value.trim()) return;
     e.preventDefault();
     st.q = qInput.value; st.done = true; st.tab = null;
+    SearchLog.add(st.q);
     qInput.blur();
     draw();
   });

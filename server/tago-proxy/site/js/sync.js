@@ -4,7 +4,7 @@
 import { cachedText } from "./core.js";
 import * as Account from "./account.js";
 import { policyOn, autoState } from "./newpolicy.js";
-import { reloadStored, Favorites, Recent, HomeWork, onStored } from "./store.js";
+import { reloadStored, Favorites, Recent, SearchLog, HomeWork, onStored } from "./store.js";
 import { parseStations, pickSearchRow } from "./stations.js";
 import { merge, stationKeyer, decodeFavs, decodeRecent, FAV, REC } from "./syncmerge.js";
 import { searchStations } from "./subway.js";
@@ -145,6 +145,7 @@ export function enable(take = false) {
   if (!a) return;
   const s = read();
   reloadStored();
+  if (take) SearchLog.words.clear();   // 최근 검색어는 이 브라우저에만 있어 맞출 것이 없음: 앞사람 것을 남기지 않음
   if (!enabled()) write({ user: a.username, base: null, ...(take ? { drop: (s?.user === a.username && s.drop) || snapshot() } : {}) });
   run();
 }

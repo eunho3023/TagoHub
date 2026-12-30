@@ -216,6 +216,11 @@ sealed class BusDest {
          */
         val gps = HashMap<String, GpsTracker.State>()
 
+        /** 위치가 GPS 가 아니라 버스가 지난 정류장뿐인 노선 (웹 배지 「정류장 기준」) */
+        val byStop = MutableStateFlow(false)
+        /** GPS 자리를 한 번이라도 봤는지: 한 대가 마침 정류장에 서 있다고 [byStop] 이 되지 않게 */
+        internal var gpsSeen = false
+
         /** 노선 모양·정류장으로 GPS 진행 거리 계산 (모양이 늦게 오면 다시 만듦) */
         internal var geom: RouteGeom? = null
 
@@ -1014,6 +1019,10 @@ internal suspend fun refreshBusData(repo: TagoRepository, d: BusDest.Route) {
     if (!d.background && Tsbis.isTsbis(d.routeId)) busOrdsScope.launch { runCatching { findSiblings(d) } }
     // 버스가 정류장을 옮겨 간 실제 시간으로 이 노선의 도로 상황(평소 대비 느림/빠름)을 갱신
     val buses = d.buses.value
+    // 정류장 목록을 못 받았으면 어느 쪽인지 모름 → 적지 않음
+    val known = d.stops.value.valueOrNull().orEmpty()
+    if (!d.gpsSeen) d.gpsSeen = known.isNotEmpty() && buses.any { com.eunho.tagohub.data.BusSource.gps(it, known) }
+    d.byStop.value = known.isNotEmpty() && buses.isNotEmpty() && !d.gpsSeen
     if (buses.isNotEmpty()) RouteBusCache.put(d.routeId, buses)
     // 차량이 정류장에 처음 보인 시각(GPS 없는 버스의 출발 어림)과 정류장 도착 기록(요일별 예상 시간표)
     BusSeen.update(d.routeId, buses)

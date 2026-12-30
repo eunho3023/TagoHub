@@ -1285,8 +1285,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 .map { p -> p.copy(distance = com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, p.lat, p.lng).toInt()) }
                 // 범위 검색은 자리를 뭉뚱그리느라 조금 넓게 받았으므로 보이는 범위로 거름
                 .filter { p -> r == null || (p.distance ?: 0) <= r * 1000 }
-                // 가까운 순, 주소로 찾은 곳은 맨 앞
-                .withIndex().sortedWith(compareBy({ it.index >= addr.size }, { it.value.distance })).map { it.value }
+                // 주소로 찾은 곳은 맨 앞. 처음 찾을 때는 이름이 꼭 맞는 곳 먼저(치는 중 미리 보기·웹과 같음), 「현 지도에서 검색」은 가까운 순만
+                .let { l ->
+                    val rest = l.drop(addr.size)
+                    l.take(addr.size) + if (r == null) com.eunho.tagohub.data.RoughSpot.sortPlaces(rest, v.q, LatLng(v.lat, v.lng)) else rest.sortedBy { it.distance }
+                }
                 .map { p -> p.copy(distance = searchMeters(v.lat, v.lng, p.lat, p.lng)) }
             if (searchView.value?.q != v.q) return@launch
             searchPlacesFound.value = list
@@ -1534,7 +1537,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         clearBusSearch()
         panel.value = MapPanel.Plan
         trip.editing.value = null
-        trip.results.value = Load.Idle
+        trip.clearSearch()
         if (asOrigin) trip.origin.value = point else trip.dest.value = point
         if (trip.dest.value != null) trip.plan()
     }
@@ -1695,6 +1698,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         busy = busy,
         homeWork = com.eunho.tagohub.data.HomeWorkStore(prefs),
         byInitials = { q, near -> initialPlaces(q, near) },
+        similar = { similarNames(it) },
     )
     val stations = StationDetailController(viewModelScope, repo, seoul)
     private var index: StationIndex? = null

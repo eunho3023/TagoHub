@@ -3,7 +3,7 @@
 import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay, seoulNow } from "./core.js";
 import { edgesOf, fitOffset, FIT_DAYS } from "./routerows.js";
 import * as Edits from "./edits.js";
-import { seoulTime } from "./busahead.js";
+import { seoulTime, dropOld } from "./busahead.js";
 
 /** 화면에 보일 노선 번호: 포항 TAGO "206(기본)" → "206", "206(기본-자명경유)" → "206(자명경유)" (앱 Mappers.routeNo 와 같음) */
 export const cleanNo = (s) => String(s ?? "").replace(/\(기본\)/g, "").replace(/\(기본-/g, "(").trim();
@@ -1867,7 +1867,7 @@ async function positionsRaw(r, { background = false } = {}) {
     const sid = seoulId(r.id), gid = ggId(r.id);
     if (sid) {
       const rows = findRows(JSON.parse(await getText("w/bus/seoul/pos/" + sid)), "vehId");
-      return { state: "ok", buses: rows.filter((x) => x.isrunyn !== "0").map((x) => ({ nodeId: x.lastStnId ? "SEB" + x.lastStnId : null, ord: int(x.sectOrd), vehicleNo: str(x.plainNo) || str(x.vehId), lat: num(x.gpsY), lng: num(x.gpsX), dataAt: seoulTime(x.dataTm), crowd: crowdSeoul(x.congetion ?? x.congestion, x.isFullFlag), kind: seoulKind(x.busType) })) };
+      return { state: "ok", buses: dropOld(rows.filter((x) => x.isrunyn !== "0").map((x) => ({ nodeId: x.lastStnId ? "SEB" + x.lastStnId : null, ord: int(x.sectOrd), vehicleNo: str(x.plainNo) || str(x.vehId), lat: num(x.gpsY), lng: num(x.gpsX), dataAt: seoulTime(x.dataTm), crowd: crowdSeoul(x.congetion ?? x.congestion, x.isFullFlag), kind: seoulKind(x.busType) }))) };
     }
     // 경기 노선 id(GGB+9자리)는 경기 버스(GBIS)로. 대전 터미널에 서는 경기 시외버스(8302 시흥-대전 등)는 도시가 대전이라
     // TAGO 에 묻고 있었는데 TAGO 에는 그 노선이 없어 늘 빈 답 — TAGO 위치 하루 한도만 썼음 (2026-11-25)
@@ -1883,7 +1883,7 @@ async function positionsRaw(r, { background = false } = {}) {
     // 부산: 부산 BIMS 먼저 (TAGO 보다 빠르고 GPS·자료 시각·저상을 줌), 못 받으면 아래 TAGO
     if (/^BSB\d{10}$/.test(r.id)) {
       const bs = busanBusRows(await getText("w/dg/6260000/BusanBIMS/busInfoByRouteId", { lineid: r.id.slice(3) }).catch(() => ""));
-      if (bs) return { state: "ok", buses: bs };
+      if (bs) return { state: "ok", buses: dropOld(bs) };
     }
     // 광주: 광주 BIS 먼저 (TAGO 보다 빠름), 못 받으면 아래 TAGO
     let regionFailed = false;
