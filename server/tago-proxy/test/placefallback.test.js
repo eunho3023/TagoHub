@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { localPlaces, withinKm } from "../site/js/placefallback.js";
+import { localPlaces, withinKm, addressLike } from "../site/js/placefallback.js";
 
 const groups = [
   { name: "홍대입구", lat: 37.557, lng: 126.924, lines: ["2호선", "공항철도"] },
@@ -36,4 +36,9 @@ test("withinKm: 지도 범위(가운데에서 km) 밖은 뺌, 가운데나 반�
 test("맞는 것이 없거나 빈 검색어", () => {
   assert.deepEqual(localPlaces("스타벅스", groups, stops), []);
   assert.deepEqual(localPlaces("  ", groups, stops), []);
+});
+
+test("주소처럼 생긴 말만 주소로 물음", () => {
+  for (const q of ["세종대로 110", "노송광장로10", "서노송동 568-1", "종로3가 10", "도고리 산 12", "세종대로110길 5"]) assert.equal(addressLike(q), true, q);
+  for (const q of ["전주 61", "61", "강남역 3번 출구", "102번", "전주역"]) assert.equal(addressLike(q), false, q);
 });

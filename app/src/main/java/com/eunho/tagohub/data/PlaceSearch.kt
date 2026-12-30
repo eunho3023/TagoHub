@@ -34,6 +34,20 @@ object PlaceSearch {
     }
 }
 
+/** 초성 검색(ㄱㄴㅇ·강ㄴㅇ): 앱 안의 지하철역·기차역·정류장 이름에서 고름. 역 먼저, 꼭 맞는 이름 먼저, 가까운 순 (웹 placefallback.js localPlaces 와 같음) */
+object InitialPlaces {
+    fun pick(q: String, stations: List<Place2>, stops: List<Place2>, near: LatLng?, limit: Int = 15): List<Place2> {
+        val k = q.replace(" ", "")
+        if (k.isEmpty()) return emptyList()
+        fun one(name: String): Int { val i = com.eunho.tagohub.core.Chosung.indexOf(name, k); return if (i < 0) -1 else if (i > 0) 2 else if (name.replace(" ", "").length == k.length) 0 else 1 }
+        // "ㄱㄴㅇ" 은 "강남역" 과도, "ㄱㄴ" 은 "강남" 과도 꼭 맞게
+        fun rank(name: String, station: Boolean) = if (!station || name.endsWith("역")) one(name) else if (one(name) == 0) 0 else one(name + "역")
+        fun best(l: List<Place2>, station: Boolean) = l.map { it to rank(it.name, station) }.filter { it.second >= 0 }
+            .sortedWith(compareBy({ it.second }, { near?.let { n -> com.eunho.tagohub.core.Geo.meters(n.lat, n.lng, it.first.lat, it.first.lng).toDouble() } ?: 0.0 })).map { it.first }
+        return (best(stations, true).take(8).map { if (it.name.endsWith("역")) it else it.copy(name = it.name + "역") } + best(stops, false)).take(limit)
+    }
+}
+
 /** 대중교통 경로: 공공 자료(국가교통DB 전국 GTFS, [TransitRouter])로만 찾음 */
 object TransitSearch {
     /** 경로가 없거나 실패하면 결과 코드([TransitPlan.message])와 함께 빈 목록 */
@@ -81,6 +95,10 @@ object GeoLookup {
         return w.legal?.let { it to null }
             ?: (null to "이 위치(%.4f, %.4f)의 법정동 코드를 찾지 못했습니다. (바다·국외이거나 응답이 비어 있음)".format(lat, lng))
     }
+
+    /** 주소처럼 생긴 말: 길·동·리 이름 뒤에 번호 ("세종대로 110", "서노송동 568-1"). "전주 61"(버스 번호)은 아님. 웹 placefallback.js addressLike 와 같음 */
+    private val ADDRESS = Regex("[가-힣0-9](로|길|동|리|가|읍|면)\\s*(산\\s*)?\\d")
+    fun addressLike(q: String) = ADDRESS.containsMatchIn(q)
 
     /** 주소로 좌표 변환 (브이월드) */
     suspend fun address(q: String): List<Place2> =

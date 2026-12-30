@@ -1138,7 +1138,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         // 장소 검색은 초성을 못 알아듣고 엉뚱한 결과만 줌 → 초성이 섞인 말은 지하철역·정류소 등 앱 안 자료로만 찾음
         if (q.isBlank() || Chosung.hasInitials(q)) return emptyList()
         // 주소처럼 보이면(숫자가 있으면) 주소 검색 결과를 앞에 (브이월드 주소로 좌표 변환)
-        val addr = if (q.any(Char::isDigit)) com.eunho.tagohub.data.GeoLookup.address(q) else emptyList()
+        val addr = if (com.eunho.tagohub.data.GeoLookup.addressLike(q)) com.eunho.tagohub.data.GeoLookup.address(q) else emptyList()
         return addr + com.eunho.tagohub.data.RoughSpot.sortPlaces(com.eunho.tagohub.data.PlaceSearch.search(q, askSpot()), q, sortSpot())
     }
 
@@ -1277,7 +1277,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         // 서버에는 약 1km 로 뭉뚱그린 자리만 보냄 ([askSpot]). 지도를 아직 못 열었으면 자리 없이 전국에서 찾음
         val near = if (r == null) askSpot() else viewSpot()
         searchPlaceJob = viewModelScope.launch {
-            val addr = if (r == null && v.q.any(Char::isDigit)) runCatching { com.eunho.tagohub.data.GeoLookup.address(v.q) }.getOrDefault(emptyList()) else emptyList()
+            val addr = if (r == null && com.eunho.tagohub.data.GeoLookup.addressLike(v.q)) runCatching { com.eunho.tagohub.data.GeoLookup.address(v.q) }.getOrDefault(emptyList()) else emptyList()
             val found = runCatching { com.eunho.tagohub.data.PublicGeo.places(v.q, near, r.takeIf { near != null }) }.getOrNull().orEmpty()
             val list = (addr + found)
                 // 정류장은 정류장 탭에 (장소 목록에서 뺌)
@@ -1285,7 +1285,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 .map { p -> p.copy(distance = com.eunho.tagohub.core.Geo.meters(v.lat, v.lng, p.lat, p.lng).toInt()) }
                 // 범위 검색은 자리를 뭉뚱그리느라 조금 넓게 받았으므로 보이는 범위로 거름
                 .filter { p -> r == null || (p.distance ?: 0) <= r * 1000 }
-                .sortedBy { it.distance }
+                // 가까운 순, 주소로 찾은 곳은 맨 앞
+                .withIndex().sortedWith(compareBy({ it.index >= addr.size }, { it.value.distance })).map { it.value }
                 .map { p -> p.copy(distance = searchMeters(v.lat, v.lng, p.lat, p.lng)) }
             if (searchView.value?.q != v.q) return@launch
             searchPlacesFound.value = list
@@ -1693,6 +1694,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         center = { lastView?.let { LatLng(it.first, it.second) } },
         busy = busy,
         homeWork = com.eunho.tagohub.data.HomeWorkStore(prefs),
+        byInitials = { q, near -> initialPlaces(q, near) },
     )
     val stations = StationDetailController(viewModelScope, repo, seoul)
     private var index: StationIndex? = null
@@ -2692,6 +2694,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val first = q.trim().firstOrNull() ?: return@withContext emptyList()
         val stops = if (first in '가'..'힣') com.eunho.tagohub.data.StopDb.peek()?.namesFrom(first).orEmpty() else emptyList()
         com.eunho.tagohub.data.Suggest.similar(q, (index?.groups.orEmpty().map { it.name } + com.eunho.tagohub.data.TrainStationGeo.places().map { it.name }).map { if (it.endsWith("역")) it else it + "역" } + stops)
+    }
+
+    /** 길찾기의 초성 검색: 지하철역·기차역·정류장 (웹 places.js initialPlaces 와 같음) */
+    private suspend fun initialPlaces(q: String, near: LatLng?): List<com.eunho.tagohub.data.Place2> = withContext(Dispatchers.IO) {
+        fun key(n: String) = n.removeSuffix("역")
+        val sub = index?.groups.orEmpty().map { com.eunho.tagohub.data.Place2(it.name, it.displayLines.joinToString(" · "), it.lat, it.lng, "지하철역") }
+        val names = sub.groupBy { key(it.name) }
+        // 지하철역과 같은 자리의 기차역은 한 번만
+        val rail = com.eunho.tagohub.data.TrainStationGeo.stations().filter { it.served }.mapNotNull { s -> s.point?.let { com.eunho.tagohub.data.Place2(s.name, "기차역", it.lat, it.lng, "기차역") } }
+            .filter { t -> names[key(t.name)].orEmpty().none { com.eunho.tagohub.core.Geo.meters(it.lat, it.lng, t.lat, t.lng) < 1000 } }
+        val stops = stopDb?.searchInitials(q)?.take(40).orEmpty().mapNotNull { com.eunho.tagohub.data.Place2(it.name, "버스 정류장" + (it.nodeNo?.takeIf { n -> n.isNotBlank() }?.let { n -> " $n" } ?: ""), it.lat ?: return@mapNotNull null, it.lng ?: return@mapNotNull null, "버스정류장") }
+        com.eunho.tagohub.data.InitialPlaces.pick(q, sub + rail, stops, near)
     }
 
     fun searchStations(q: String, limit: Int = 8): List<StationGroup> {

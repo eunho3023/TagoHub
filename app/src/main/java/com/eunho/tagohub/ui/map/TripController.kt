@@ -140,6 +140,8 @@ class TripController(
     private val busy: MutableStateFlow<Int>,
     /** 집·회사 (휴대폰에 저장) */
     val homeWork: com.eunho.tagohub.data.HomeWorkStore,
+    /** 초성 검색: 앱 안의 역·정류장 (검색어, 가까운 순의 기준) */
+    private val byInitials: suspend (String, LatLng?) -> List<com.eunho.tagohub.data.Place2> = { _, _ -> emptyList() },
 ) {
     val origin = MutableStateFlow<PlanPoint?>(null)
     val dest = MutableStateFlow<PlanPoint?>(null)
@@ -485,7 +487,8 @@ class TripController(
         searchJob = scope.launch {
             delay(250)
             results.value = Load.Loading
-            if (!PlaceSearch.available) {
+            val initials = com.eunho.tagohub.core.Chosung.hasInitials(k)
+            if (!initials && !PlaceSearch.available) {
                 results.value = Load.Fail("장소 검색 서버 주소가 설정되지 않았어요.")
                 return@launch
             }
@@ -498,7 +501,15 @@ class TripController(
                 base, com.eunho.tagohub.data.SearchBase.map.value, editing.value == PlanField.Origin, spot(origin.value), spot(dest.value))
             val here = near?.let { LatLng(it.lat, it.lng) }
             val ask = com.eunho.tagohub.data.SearchBase.ask(base, view)
-            val response = tracked { PlaceSearch.searchResult(k, ask).map { com.eunho.tagohub.data.RoughSpot.sortPlaces(it, k, here) } }
+            // 주소를 쳤으면 그 주소를 맨 앞에, 초성이면 서버에 묻지 않고 앱 안의 역·정류장에서
+            val response = if (initials) Result.success(byInitials(k, here)) else tracked {
+                coroutineScope {
+                    val addr = async { if (com.eunho.tagohub.data.GeoLookup.addressLike(k)) com.eunho.tagohub.data.GeoLookup.address(k) else emptyList() }
+                    val found = PlaceSearch.searchResult(k, ask).map { com.eunho.tagohub.data.RoughSpot.sortPlaces(it, k, here) }
+                    val a = addr.await()
+                    if (a.isEmpty()) found else Result.success(a + found.getOrDefault(emptyList()))
+                }
+            }
             resultsBase.value = near
             results.value = response.fold(
                 onSuccess = { places -> Load.Ok(places.map { PlanPoint(it.name, it.address, it.lat, it.lng) }) },
