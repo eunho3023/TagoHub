@@ -35,7 +35,8 @@ test("줄 세우기와 가장 나은 점", () => {
   assert.deepEqual(orderOf(all, "transfer"), [0, 2, 1]);
   assert.deepEqual(orderOf(all, "walk"), [1, 2, 0]);
   assert.deepEqual(orderOf(all, "fare"), [2, 0, 1]);   // 요금을 모르면 맨 뒤
-  assert.deepEqual(bestTags(all), [["가장 빨라요", "환승이 가장 적어요"], ["가장 적게 걸어요"], ["환승이 가장 적어요", "가장 싸요"]]);
+  assert.deepEqual(bestTags(all), [["가장 빨라요", "환승이 가장 적어요"], ["가장 적게 걸어요"], ["환승이 가장 적어요"]]);   // b 요금을 모르니 싸다고 하지 않음
+  assert.ok(bestTags([a, c])[1].includes("가장 싸요"));
   assert.deepEqual(bestTags([a]), [[]]);
   assert.deepEqual(bestTags([a, { ...a }]), [[], []]);
 });

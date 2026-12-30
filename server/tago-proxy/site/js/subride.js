@@ -96,7 +96,23 @@ const without = (adj, x) => adj.map((l, i) => (i === x ? [] : l.filter((j) => j 
 const chainTo = (adj, a, b) => { const c = routeAhead(adj, a, b); return c[c.length - 1] === b ? c : null; };
 /** 역 사이를 달리는 초 어림 (평균 시속 45km + 역마다 35초) */
 const hopSec = (line, i, j) => meters(line.stations[i].slice(1), line.stations[j].slice(1)) / 12.5 + 35;
-const kst = (t) => Date.parse(String(t || "").replace(" ", "T") + "+09:00");
+/**
+ * 역 화면의 실시간 도착 줄을 지금(now) 것으로: 서울시가 자료를 만든 뒤(recv, ms) 지난 만큼 남은 초를 빼고, 이미 지나갔거나 10분 넘게 묵은 줄은 뺌.
+ * 줄: {recv, seconds, code, text, …} (2026-12-30: 전에는 뺀 것 없이 그대로 보여 실제보다 늦게 온다고 나왔음. 앱 arrivalMain 과 같은 규칙)
+ */
+export function agedArrivals(rows, now = Date.now()) {
+  const out = [];
+  for (const r of rows || []) {
+    const age = r.recv ? Math.max(0, (now - r.recv) / 1000) : 0;
+    if (age > 600 || (r.code === 2 && age > 40) || (r.code === 1 && age > 60) || (r.code === 0 && age > 90)) continue;
+    if (!(r.seconds > 0)) { if (age <= 300) out.push(r); continue; }
+    const left = Math.round(r.seconds - age);
+    if (left < -60) continue;
+    out.push({ ...r, seconds: Math.max(0, left), text: left < 60 && /분 후$/.test(r.text) ? "곧 도착" : r.text });
+  }
+  return out;
+}
+export const kst = (t) => Date.parse(String(t || "").replace(" ", "T") + "+09:00");
 
 /**
  * 도착 행들 가운데 이 단계(타는 역 → 내릴 역)를 가는 열차 [{sec, prev, dest, express, guess}] (이른 순).

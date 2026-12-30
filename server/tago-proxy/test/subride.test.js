@@ -10,6 +10,15 @@ const idOf = (n) => Object.keys(sub.names).find((k) => sub.names[k] === n);
 const at = (line, n) => lines[line].stations.find((s) => s[0] === n).slice(1);
 const step = (label, line, names) => ({ type: "SUBWAY", vehicles: [label], stops: names, stopIds: names.map(idOf), points: names.map((n) => at(line, n.replace(/\(.*/, ""))), time: 120, wait: 100 });
 const NOW = Date.parse("2026-12-30T15:40:30+09:00");
+test("역 화면 도착: 자료를 만든 뒤 지난 만큼 빼고 지나간 열차는 뺌", () => {
+  const now = Date.parse("2026-12-30T15:42:00+09:00"), at = (s) => now - s * 1000;
+  const out = S.agedArrivals([
+    { id: 1, recv: at(90), seconds: 300, code: 99, text: "5분 후" }, { id: 2, recv: at(150), seconds: 180, code: 99, text: "3분 후" },
+    { id: 3, recv: at(300), seconds: 180, code: 99, text: "3분 후" }, { id: 4, recv: at(700), seconds: 900, code: 99, text: "15분 후" },
+    { id: 5, recv: at(50), seconds: null, code: 2, text: "출발" }, { id: 6, recv: at(20), seconds: null, code: 5, text: "전역 도착" }], now);
+  assert.deepEqual(out.map((x) => [x.id, x.seconds, x.text]), [[1, 210, "5분 후"], [2, 30, "곧 도착"], [6, null, "전역 도착"]]);
+});
+
 const row = (o) => ({ updnLine: "", btrainSttus: "일반", barvlDt: "0", arvlCd: "99", recptnDt: "2026-12-30 15:40:30", ...o });
 
 test("자료: 역 사이 선로와 출구가 거의 모든 역에", () => {

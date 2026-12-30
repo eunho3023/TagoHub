@@ -54,14 +54,14 @@ export function orderOf(routes, sort) {
   return ix.sort((a, b) => (k[a] === k[b] ? 0 : k[a] < k[b] ? -1 : 1) || routes[a].totalTime - routes[b].totalTime || a - b);
 }
 
-/** 견줘서 가장 나은 점 [["가장 빨라요"], …]. 모두 같은 것은 붙이지 않음 (예: 다 환승 1번) */
+/** 견줘서 가장 나은 점 [["가장 빨라요"], …]. 모두 같은 것은 붙이지 않음 (예: 다 환승 1번). 요금을 모르는 경로가 있으면 가장 싸다고 하지 않음 */
 export function bestTags(routes) {
   const out = routes.map(() => []);
   if (routes.length < 2) return out;
   const min = (r) => Math.ceil(r.totalTime / 60);
   for (const [f, label] of [[min, "가장 빨라요"], [BY.transfer, "환승이 가장 적어요"], [BY.walk, "가장 적게 걸어요"], [BY.fare, "가장 싸요"]]) {
     const v = routes.map(f), best = Math.min(...v);
-    if (!Number.isFinite(best) || v.every((x) => x === best)) continue;
+    if (!v.every(Number.isFinite) || v.every((x) => x === best)) continue;
     v.forEach((x, i) => { if (x === best) out[i].push(label); });
   }
   return out;

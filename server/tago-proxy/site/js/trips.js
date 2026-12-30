@@ -235,7 +235,7 @@ async function trainApi(depId, arrId, day) {
       no: r.trainno.replace(/^0+/, "") || "0", kind: r.traingradename || null, fare: parseInt(r.adultcharge, 10) > 0 ? parseInt(r.adultcharge, 10) : null,
       depMin: planMin(r.depplandtime, day), arrMin: planMin(r.arrplandtime, day),
     })).filter((x) => x.depMin != null && x.arrMin != null && !seen.has(x.no + "|" + x.depMin) && seen.add(x.no + "|" + x.depMin)).sort((a, b) => a.depMin - b.depMin);
-  } catch (e) { return []; }
+  } catch (e) { return null; }   // 못 받은 것 (열차가 없는 것 [] 과 다름)
 }
 /** from 에서 to 로 가는 그날 직통 열차 (출발 순) */
 function directTrips(all, d, from, to) {
@@ -304,8 +304,11 @@ export function trainScreen(root, chipsHtml) {
   let alive = true, trips = null, failed = false, stations = [], transfers = null, showTransfers = false;
   trainStations().then((s) => { stations = s; if (train.editing) draw(); }).catch(() => {});
   const search = () => { train.searched = true; train.editing = null; RecentRoutes.add("train", train.dep, train.arr); load(); };
+  /** 국토교통부 열차 조회를 못 받았을 때 (운임·새로 생긴 편이 빠졌을 수 있음) */
+  let apiFailed = false;
+  const apiNote = () => (apiFailed ? note("국토교통부 열차 조회를 받지 못해, 들고 있는 시간표로만 보여 드려요. 운임이나 새로 생긴 열차가 빠졌을 수 있어요.") + `<button class="link pad" ${act(() => load())}>다시 받기</button>` : "");
   const load = async () => {
-    trips = null; failed = false; transfers = null; showTransfers = false;
+    trips = null; failed = apiFailed = false; transfers = null; showTransfers = false;
     draw();
     if (!train.dep || !train.arr) return;
     const t = dayOf(train), d = isoDay(t);
@@ -319,7 +322,10 @@ export function trainScreen(root, chipsHtml) {
     if (ds && as && !failed) {
       const want = `${train.dep}|${train.arr}|${train.day}`;
       const api = await trainApi(ds.id, as.id, ymd(t));
-      if (!alive || want !== `${train.dep}|${train.arr}|${train.day}` || !api.length) return;
+      if (!alive || want !== `${train.dep}|${train.arr}|${train.day}`) return;
+      apiFailed = !api;
+      if (!api) draw();
+      if (!api?.length) return;
       if (api.length > trips.length) {
         // 시간표 파일보다 국토교통부가 더 많으면 그쪽 (주말 등). 직통이 생겼으면 환승은 버튼으로
         trips = api;
@@ -391,13 +397,13 @@ export function trainScreen(root, chipsHtml) {
     const done = (html) => { root.innerHTML = h + html; bindDate(root, train, MAX, redraw); };
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (failed) return done(note("시간표를 받지 못했어요. " + tryLater()));
-    if (!trips.length) return done(note(`${train.dep} → ${train.arr} 그날 직통 열차가 시간표에 없어요`) + transferHtml());
+    if (!trips.length) return done(note(`${train.dep} → ${train.arr} 그날 직통 열차가 시간표에 없어요`) + apiNote() + transferHtml());
     // 역 시간표·열차 정차역 (사용자 요청 2026-12-10 "버스 시간표처럼 역 누르면 정차·출발 시간")
     const dd = train.day || 0;
     const stLinks = `<div class="flexrow"><button class="link pad" ${act(() => go("trainstation", train.dep, { day: dd }))}>${esc(train.dep)}역 시간표</button><button class="link pad" ${act(() => go("trainstation", train.arr, { day: dd }))}>${esc(train.arr)}역 시간표</button></div>`;
     const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)} · <button class="link" ${act(() => go("traintrip", x.no, { day: dd }))}>정차역 ›</button></small></span>
       <span class="right"><b class="sm">${esc([x.kind, x.no].filter(Boolean).join(" "))}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done(stLinks + r.html + transferHtml());
+    done(stLinks + r.html + apiNote() + transferHtml());
     if (!showTransfers && !pickedTrain()) r.after();
   }
   if (pickedTrain()) trainTab = "time";

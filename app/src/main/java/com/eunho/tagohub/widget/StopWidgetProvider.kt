@@ -74,7 +74,7 @@ class StopWidgetProvider : AppWidgetProvider() {
     private suspend fun arrivalText(f: Favorite): String =
         withTimeoutOrNull(12_000L) {
             when (val r = runCatching { cardArrivalsFor(Graph.repo, f.toStop()) }.getOrNull()) {
-                is TagoResult.Success -> WidgetText.arrivalLines(r.data)
+                is TagoResult.Success -> WidgetText.arrivalLines(r.data, com.eunho.tagohub.data.TransitRouter.kstDaySec())
                 else -> WidgetText.failed()
             }
         } ?: WidgetText.failed()

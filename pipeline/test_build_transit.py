@@ -57,6 +57,13 @@ def main():
     # 자리가 틀린 정류장: 번호를 물려받아 자리가 다른 것, 혼자 튀는 것은 빼고 GTFS 자리는 그대로
     bad = [[stop(1), "딴곳", 36.2, 127.1], [stop(2), "정류장2", 35.806, 127.1], [stop(90), "튐", 36.3, 127.1], [stop(3), "정류장3", 35.809, 127.1]]
     assert [s[0] for s in bt.tidy_stops(bad, ST)] == [stop(2), stop(3)]
+    # 운행 시각: 지금 노선표로, 믿기 어려운 값은 GTFS 그대로
+    p = pat("BR_TAGO_JUB000000002", "102", range(0, 8))
+    assert bt.service(["06:30", "21:00", 20, 30, 35], p)[0] == {"first": 23400, "last": 75600, "head": 1200, "week": [1800, 2100]}
+    assert bt.service(["06:30", "00:10", None, None, None], p) == ({"first": 23400, "last": 87000}, True)
+    assert bt.service(["00:00", "23:00", None], p) == ({}, False) and bt.service([None, None, 700], p) == ({}, False)
+    assert bt.service(["08:40", "08:40", 8], p) == ({}, False)                      # GTFS 는 여러 번 다님
+    assert bt.service(["08:40", "08:40", 8], {**p, "n": 1, "first": 31000, "last": 31000, "head": 0})[0] == {"first": 31200, "last": 31200}
     print("ok")
 
 

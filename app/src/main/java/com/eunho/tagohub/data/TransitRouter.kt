@@ -30,6 +30,8 @@ object TransitRouter {
     const val WALK_MPS = 4000.0 / 3600
     const val DETOUR = 1.25
     const val ACCESS_M = 900.0
+    /** 900m 안에 정류장이 하나도 없는 곳(화엄사는 1.7km)에서만 */
+    const val FAR_ACCESS_M = 2000.0
     const val TRANSFER_M = 300.0
     const val MAX_RIDES = 4
     const val MAX_WAIT_S = 900.0
@@ -37,6 +39,8 @@ object TransitRouter {
     const val MAX_TRANSFER_WAIT_S = 3600.0
     const val UNKNOWN_WAIT_S = 600.0
     const val TRANSFER_EXTRA_S = 60.0
+    /** 첫차를 이만큼까지는 기다림 */
+    const val FIRST_WAIT_S = 3 * 3600
     const val MAX_KM = 600.0
     const val TRANSFER_COST_S = 300
     const val SOURCE = "공공 자료(국가교통DB 전국 대중교통)"
@@ -54,7 +58,7 @@ object TransitRouter {
     /** 조각 하나 (서버 JSON 그대로): stops [id, 이름, 위도e5, 경도e5], pats [노선ID, 종류, 이름, 긴이름, 배차, 첫차, 막차, [정류장], [구간초]] */
     class TileData(val stops: List<StopRow>, val pats: List<PatRow>)
     class StopRow(val id: String, val name: String, val lat: Double, val lng: Double)
-    class PatRow(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val gaps: IntArray, val cate: String = "")
+    class PatRow(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val gaps: IntArray, val cate: String = "", /** 토요일·일요일(공휴일) 배차 초 (평일과 다를 때만) */ val week: IntArray? = null)
 
     class Pat(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val cum: IntArray, val cate: String = "")
     class Net(
@@ -95,13 +99,13 @@ object TransitRouter {
         val pats = root["pats"].l().mapNotNull { r ->
             val a = r.l(); if (a.size < 9) return@mapNotNull null
             PatRow(a[0].s(), a[1].i(), a[2].s(), a[4].i(), a[5].i(), a[6].i(),
-                a[7].l().map { it.i() }.toIntArray(), a[8].l().map { it.i() }.toIntArray(), a.getOrNull(9).s())
+                a[7].l().map { it.i() }.toIntArray(), a[8].l().map { it.i() }.toIntArray(), a.getOrNull(9).s(), a.getOrNull(10)?.l()?.map { it.i() }?.toIntArray())
         }
         return TileData(stops, pats)
     }
 
     /** 조각들 → 노선망. 같은 정류장·같은 묶음은 한 번만 (조각마다 겹쳐 들어 있음) */
-    fun buildNet(tiles: List<TileData>): Net {
+    fun buildNet(tiles: List<TileData>, day: Int = 0): Net {
         val idx = HashMap<String, Int>()
         val id = ArrayList<String>(); val name = ArrayList<String>(); val lat = ArrayList<Double>(); val lng = ArrayList<Double>()
         val pats = ArrayList<Pat>(); val seen = HashSet<String>()
@@ -115,7 +119,7 @@ object TransitRouter {
                 if (!seen.add(p.live + "|" + p.name + "|" + p.first + "|" + stops.joinToString(","))) continue
                 val cum = IntArray(stops.size)
                 for (k in 1 until stops.size) cum[k] = cum[k - 1] + (p.gaps.getOrNull(k - 1) ?: 0)
-                pats += Pat(p.live, p.kind, p.name, p.head, p.first, p.last, stops, cum, p.cate)
+                pats += Pat(p.live, p.kind, p.name, p.week?.getOrNull(day - 1)?.takeIf { it > 0 } ?: p.head, p.first, p.last, stops, cum, p.cate)
             }
         }
         val atL = Array(id.size) { ArrayList<Int>() }
@@ -128,30 +132,42 @@ object TransitRouter {
 
     fun waitOf(p: Pat, transfer: Boolean = false) = if (p.head > 0) min(if (transfer) MAX_TRANSFER_WAIT_S else MAX_WAIT_S, p.head / 2.0) else UNKNOWN_WAIT_S
 
-    /** 하루 중 초(abs)에 그 정류장(pos)에서 탈 수 있게 다니는지 (GTFS 의 24:xx 는 새벽) */
-    fun runs(p: Pat, pos: Int, abs: Double?): Boolean {
-        if (abs == null) return true
-        val dep = abs - p.cum[pos]
-        val after = max(300, min(p.head, 1800)).toDouble()
-        return listOf(dep, dep + 86400).any { it >= p.first - 300 && it <= p.last + after }
+    /**
+     * 그 정류장에 닿은 때(at, 하루 중 초)와 그 정류장의 첫차·막차(초)로 기다림 (초, 첫차를 기다리는지). 탈 차가 없으면 null.
+     * w: 다니는 동안의 기다림 어림. 첫차 전이면 첫차까지(3시간 안), 막차가 가까우면 막차까지만, 막차가 지났으면 없음 (웹 hoursWait 와 같음, 2026-12-30)
+     */
+    fun hoursWait(first: Int, last: Int, at: Double?, w: Double): Pair<Double, Boolean>? {
+        if (at == null) return w to false
+        var best: Pair<Double, Boolean>? = null
+        // GTFS 의 24:xx 는 새벽 → 하루 더한 시각으로도 봄
+        // 밤을 넘겨 가는 경로는 at 이 24시를 넘음 → 다음 날 아침 첫차도 봄
+        for (d in doubleArrayOf(at - 86400, at, at + 86400)) {
+            if (d < 0 || d > last || first - d > FIRST_WAIT_S) continue
+            val x = if (d < first) first - d to true else min(w, last - d) to false
+            if (best == null || x.first < best.first) best = x
+        }
+        return best
     }
+    /** 하루 중 초(at)에 그 정류장(pos)에 닿으면 탈 수 있는지 */
+    fun runs(p: Pat, pos: Int, at: Double?): Boolean = hoursWait(p.first + p.cum[pos], p.last + p.cum[pos], at, waitOf(p)) != null
 
     sealed class Leg {
-        class Ride(val p: Int, val i: Int, val j: Int) : Leg()
+        class Ride(val p: Int, val i: Int, val j: Int, val w: Double) : Leg()
         class Walk(val a: Int, val b: Int, val m: Double) : Leg()
     }
     class Found(val rides: Int, val total: Double, val legs: List<Leg>, val first: Int, val access: Double, val last: Int, val egress: Double)
 
     private sealed class Par {
-        class Ride(val p: Int, val i: Int, val j: Int) : Par()
+        class Ride(val p: Int, val i: Int, val j: Int, val w: Double) : Par()
         class Walk(val from: Int, val m: Double) : Par()
     }
 
     /** RAPTOR (배차 기반). now 하루 중 초(null 이면 시간 안 봄), ban 뺄 묶음. 라운드마다 더 빠른 도착만 */
     fun raptor(net: Net, fromLat: Double, fromLng: Double, toLat: Double, toLng: Double, now: Int? = null, ban: Set<Int> = emptySet()): List<Found> {
         val n = net.id.size
-        val origin = net.near(fromLat, fromLng, ACCESS_M).take(80)
-        val dest = net.near(toLat, toLng, ACCESS_M).take(80)
+        fun around(la: Double, lo: Double) = net.near(la, lo, ACCESS_M).take(80).ifEmpty { net.near(la, lo, FAR_ACCESS_M).take(12) }
+        val origin = around(fromLat, fromLng)
+        val dest = around(toLat, toLng)
         if (origin.isEmpty() || dest.isEmpty()) return emptyList()
         val best = DoubleArray(n) { Double.POSITIVE_INFINITY }
         var prev = DoubleArray(n) { Double.POSITIVE_INFINITY }
@@ -182,17 +198,22 @@ object TransitRouter {
             val improved = HashSet<Int>()
             for ((pi, start) in queue) {
                 val p = net.pats[pi]
-                val w = waitOf(p, k > 1) + if (k > 1) TRANSFER_EXTRA_S else 0.0
-                var base = Double.POSITIVE_INFINITY; var board = -1
+                val w = waitOf(p, k > 1); val extra = if (k > 1) TRANSFER_EXTRA_S else 0.0
+                var base = Double.POSITIVE_INFINITY; var board = -1; var bw = 0.0
                 for (pos in start until p.stops.size) {
                     val s = p.stops[pos]
                     if (net.pass[s]) continue   // 서지 않는 지점에서는 타지도 내리지도 않음
                     if (board >= 0) {
                         val t = base + p.cum[pos]
-                        if (t < cur[s] && t < best[s] && t < bestTotal) { cur[s] = t; best[s] = t; par[s] = Par.Ride(pi, board, pos); improved += s }
+                        if (t < cur[s] && t < best[s] && t < bestTotal) { cur[s] = t; best[s] = t; par[s] = Par.Ride(pi, board, pos, bw); improved += s }
                     }
                     val a = prev[s]
-                    if (a < Double.POSITIVE_INFINITY && a + w - p.cum[pos] < base && runs(p, pos, now?.let { it + a + w })) { base = a + w - p.cum[pos]; board = pos }
+                    if (a < Double.POSITIVE_INFINITY && a + extra - p.cum[pos] < base + 1) {
+                        val h = hoursWait(p.first + p.cum[pos], p.last + p.cum[pos], now?.let { it + a + extra }, w) ?: continue
+                        val b = a + extra + h.first - p.cum[pos]
+                        // 같은 첫차를 기다리면 가까운 정류장에서
+                        if (b < base - 1 || (b < base + 1 && (b < base && !h.second || a < prev[p.stops[board]]))) { base = b; board = pos; bw = h.first }
+                    }
                 }
             }
             // 갈아타기 걷기 (한 번만): 이번 라운드에 내린 정류장에서 300m 안. 내린 정류장은 걷기로 덮지 않음
@@ -228,7 +249,7 @@ object TransitRouter {
             when (val par = parents[k][s]) {
                 null -> k--
                 is Par.Walk -> { legs.add(0, Leg.Walk(par.from, s, par.m)); s = par.from }
-                is Par.Ride -> { legs.add(0, Leg.Ride(par.p, par.i, par.j)); s = net.pats[par.p].stops[par.i]; k-- }
+                is Par.Ride -> { legs.add(0, Leg.Ride(par.p, par.i, par.j, par.w)); s = net.pats[par.p].stops[par.i]; k-- }
             }
         }
         return if (access.containsKey(s)) legs to s else null
@@ -248,15 +269,17 @@ object TransitRouter {
     }
 
     /** 지하철 시간표: 역 → [(출발 초(그날 0시부터, 자정 넘으면 86400 이상), 그 열차가 서는 역 차례)] */
-    class Timetable(val deps: Map<String, List<Pair<Int, List<String>>>>)
+    class Timetable(val deps: Map<String, List<Pair<Int, List<String>>>>, /** 주말·공휴일인데 평일 시간표뿐인 역 */ val weekday: Set<String> = emptySet())
 
     /** 시간표 조각 sub_<칸>.json 들 → [Timetable] ({"v":2, "ids", "seqs", "d":{역:[분, 차례 번호, …]}}) */
-    fun parseSubs(texts: List<String>): Timetable {
+    fun parseSubs(texts: List<String>, allWeekday: Boolean = false): Timetable {
+        val weekday = HashSet<String>()
         val out = HashMap<String, List<Pair<Int, List<String>>>>()
         for (text in texts) {
             val root = runCatching { MiniJson.parse(text) }.getOrNull() as? Map<*, *> ?: continue
             val ids = root["ids"].l().map { it.s() }
             val seqs = root["seqs"].l().map { q -> q.l().map { ids.getOrElse(it.i()) { "" } } }
+            if (allWeekday) (root["d"] as? Map<*, *>)?.keys?.mapTo(weekday) { it.toString() } else root["wk"].l().mapTo(weekday) { it.s() }
             for ((k, v) in (root["d"] as? Map<*, *>).orEmpty()) {
                 val key = k.toString()
                 if (key in out) continue
@@ -264,7 +287,7 @@ object TransitRouter {
                 out[key] = (0 until flat.size / 2).mapNotNull { n -> seqs.getOrNull(flat[2 * n + 1].i())?.let { flat[2 * n].i() * 60 to it } }
             }
         }
-        return Timetable(out)
+        return Timetable(out, weekday)
     }
 
     /** 지하철 구간 a → z 를 지금(at, 하루 중 초) 뒤 처음 떠나는, z 에 서는 열차 출발 초. 3시간 안에 없으면 null. 시간표에 없는 역이면 -1 */
@@ -301,15 +324,22 @@ object TransitRouter {
                 for (x in 1 until pts.size) m += meters(pts[x - 1].lat, pts[x - 1].lng, pts[x].lat, pts[x].lng)
                 val sub = p.kind == SUBWAY
                 if (rideN++ > 0) t += TRANSFER_EXTRA_S
-                var wait = waitOf(p, rideN > 1)
+                var wait = if (now == null) waitOf(p, rideN > 1) else L.w; var fitted = false
+                val hours = p.first + p.cum[L.i] to p.last + p.cum[L.i]
                 var sched: Int? = null; var dest: String? = null
                 if (sub && tt != null && now != null) {
                     val atSec = now + t.roundToInt()
                     when (val dep = nextTrain(tt, net.id[ss.first()], net.id[ss.last()], atSec) { dest = it }) {
                         null -> return null
                         -1 -> {}
-                        else -> { total += (dep - atSec) - wait; wait = (dep - atSec).toDouble(); sched = Math.floorMod(dep, 86400) }
+                        else -> { fitted = true; total += (dep - atSec) - wait; wait = (dep - atSec).toDouble(); sched = Math.floorMod(dep, 86400) }
                     }
+                }
+                // 앞에서 탄 지하철을 시간표로 옮겼으면 닿는 때가 달라짐: 그 시각으로 다시 봄 (막차가 지났으면 못 탐, 첫차를 기다리면 그 시각을 앎). 웹 retime 과 같음
+                if (now != null && !fitted) {
+                    val (w, isFirst) = hoursWait(hours.first, hours.second, now + t, waitOf(p, rideN > 1)) ?: return null
+                    total += w - wait; wait = w
+                    if (isFirst) sched = Math.floorMod(hours.first, 86400)
                 }
                 val ride = p.cum[L.j] - p.cum[L.i]
                 fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt(), net.name[ss.first()], net.name[ss.last()])
@@ -317,6 +347,7 @@ object TransitRouter {
                 steps += TransitPlan.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
                     ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
                     stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt(), headSec = p.head, sched = sched,
+                    estSec = waitOf(p, rideN > 1).roundToInt(), hours = hours,
                     lineEnd = net.name[p.stops.last()], destId = dest)
             }
         }
@@ -385,17 +416,26 @@ object TransitRouter {
     /** 출발·도착을 덮는 조각들: 70km 안이면 둘을 감싼 칸 전부, 멀면 두 끝 둘레만 */
     fun tilesFor(from: LatLng, to: LatLng, have: Set<String>? = null): List<String> {
         fun t(v: Double) = floor(v / TILE).toInt()
+        val pad = 0.012
         val keys = LinkedHashSet<String>()
         fun box(la0: Double, lo0: Double, la1: Double, lo1: Double) {
-            for (y in t(min(la0, la1))..t(max(la0, la1))) for (x in t(min(lo0, lo1))..t(max(lo0, lo1))) keys += "${y}_$x"
+            // 어느 쪽으로 가든 바깥으로 넓힘 (2026-12-30: 남서쪽으로 가면 거꾸로 좁아졌음)
+            for (y in t(min(la0, la1) - pad)..t(max(la0, la1) + pad)) for (x in t(min(lo0, lo1) - pad)..t(max(lo0, lo1) + pad)) keys += "${y}_$x"
         }
-        val pad = 0.012
-        if (meters(from.lat, from.lng, to.lat, to.lng) / 1000 <= 70) box(from.lat - pad, from.lng - pad, to.lat + pad, to.lng + pad)
-        else for (p in listOf(from, to)) box(p.lat - pad, p.lng - pad, p.lat + pad, p.lng + pad)
+        if (meters(from.lat, from.lng, to.lat, to.lng) / 1000 <= 70) box(from.lat, from.lng, to.lat, to.lng)
+        else for (p in listOf(from, to)) box(p.lat, p.lng, p.lat, p.lng)
         return keys.filter { have == null || it in have }
     }
 
     /** 한국 시각 하루 중 초 */
+    /** 그 시각의 운행 요일 0 평일 · 1 토요일 · 2 일요일과 공휴일 (새벽 2시까지는 전날 운행: 첫차를 3시간까지 기다려 주므로 그 뒤는 그날 첫차, 웹 transitroute.js dayKind 와 같음) */
+    fun dayKind(ms: Long = System.currentTimeMillis()): Int =
+        when (Holidays.scheduleDay(java.time.Instant.ofEpochMilli(ms - 2 * 3_600_000L).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate())) {
+            java.time.DayOfWeek.SATURDAY -> 1
+            java.time.DayOfWeek.SUNDAY -> 2
+            else -> 0
+        }
+
     fun kstDaySec(ms: Long = System.currentTimeMillis()): Int = Math.floorMod(ms / 1000 + 9 * 3600, 86400L).toInt()
 
     // ── 받기 ──
@@ -405,6 +445,8 @@ object TransitRouter {
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build() }
     private var index: Set<String>? = null
     private var subIndex: Set<String> = emptySet()
+    /** 토·일 시간표 조각(sat_·sun_)도 있는지 */
+    private var subDays = false
     private val subCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 8
     }
@@ -435,6 +477,7 @@ object TransitRouter {
         val have = index ?: withContext(Dispatchers.IO) {
             get("$base/data/transit/index.json")?.let { body ->
                 val root = runCatching { MiniJson.parse(body) }.getOrNull() as? Map<*, *>
+                subDays = root?.get("days")?.toString() == "true"   // MiniJson 은 참을 글자로 줌
                 subIndex = (root?.get("sub") as? List<*>)?.map { it.toString() }?.toSet().orEmpty()
                 (root?.get("tiles") as? List<*>)?.map { it.toString() }?.toSet()
             }
@@ -444,30 +487,32 @@ object TransitRouter {
         val tiles = coroutineScope { keys.map { async { tile(base, it) } }.awaitAll() }.filterNotNull()
         if (tiles.isEmpty()) return (if (keys.isEmpty()) "NO_RESULTS" else "NO_DATA") to emptyList()
         // 지하철 시간표 (지하철이 있는 칸만, 못 받으면 배차 어림 그대로)
+        val day = dayKind(nowMs)
+        val part = if (subDays) listOf("sub_", "sat_", "sun_")[day] else "sub_"
         val subTexts = coroutineScope {
-            tilesFor(from, to, subIndex).map { k ->
+            tilesFor(from, to, subIndex).map { part + it }.map { k ->
                 async {
-                    synchronized(subCache) { subCache[k] } ?: withContext(Dispatchers.IO) { get("$base/data/transit/sub_$k.json") }
+                    synchronized(subCache) { subCache[k] } ?: withContext(Dispatchers.IO) { get("$base/data/transit/$k.json") }
                         ?.also { synchronized(subCache) { subCache[k] = it } }
                 }
             }.awaitAll()
         }.filterNotNull()
         val routes = RouteWork.lock.withLock {
             withContext(Dispatchers.Default) {
-                val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts)
+                val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts, allWeekday = day > 0 && !subDays)
                 lastTrains = tt
-                val net = buildNet(tiles); val now = kstDaySec(nowMs)
+                val net = buildNet(tiles, day); val now = kstDaySec(nowMs)
                 val base = plan(net, from, to, now, tt)
                 // 기차 (KTX·ITX·무궁화 …): 멀 때만
                 val rail = if (trains && km >= RailRouter.MIN_KM) RailTrains.load() else null
                 if (rail == null) base else {
-                    val day = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).dayOfWeek.value
-                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, day), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
+                    val dow = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).dayOfWeek.value
+                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, dow), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
                 }
             }
         }
         val plans = TransitPlan.dedupe(routes.mapNotNull { r ->
-            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철 시간표는 평일 기준" else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
+            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { s -> s.type == "SUBWAY" && s.stopIds.firstOrNull()?.let { it in lastTrains?.weekday.orEmpty() } == true }) " · 이 지하철역은 평일 시간표로 맞춘 시각이에요. 주말·공휴일에는 다를 수 있어요" else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
         })
         // 지하철 구간은 선로 모양으로
         val sub = if (plans.any { p -> p.legs.any { it.subway } }) withContext(Dispatchers.IO) { SubRide.data() } else null

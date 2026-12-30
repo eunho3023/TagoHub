@@ -478,7 +478,8 @@ private fun MetroAlert(n: com.eunho.tagohub.data.LiveInfo.Notice) {
 @Composable
 private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick: ((SubwayArrival) -> Unit)?) {
     val state by d.arrivals.collectAsStateWithLifecycle()
-    val updated by d.arrivalsUpdated.collectAsStateWithLifecycle()
+    val updated by d.arrivalsAt.collectAsStateWithLifecycle()
+    val failed by d.arrivalsFailed.collectAsStateWithLifecycle()
     val day by d.dayType.collectAsStateWithLifecycle()
     val upDown by d.upDown.collectAsStateWithLifecycle()
     val schedule by d.schedule.collectAsStateWithLifecycle()
@@ -550,8 +551,15 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
+                com.eunho.tagohub.ui.map.StopLiveBadge(updated, failed)
             }
-            LoadView(state, isEmpty = { it.isEmpty() }, emptyText = "현재 도착·출발 예정인 열차가 없어요.") { list ->
+            // 오는 열차가 없으면 고른 노선·방향 시간표로 첫차 전인지 막차 뒤인지
+            val none = (schedule as? Load.Ok)?.value?.map { it.serviceMinute }?.takeIf { it.isNotEmpty() && day == DayType.today() }?.let { m ->
+                val n = LocalTime.now().let { it.hour * 60 + it.minute }.let { if (it < 180) it + 1440 else it }
+                fun clock(x: Int) = "%02d:%02d".format(x / 60 % 24, x % 60)
+                if (n < m.min()) "아직 첫차 전이에요. 첫차는 ${clock(m.min())}이에요." else if (n > m.max()) "오늘 운행이 끝났어요. 막차는 ${clock(m.max())}였어요." else null
+            }
+            LoadView(state, isEmpty = { it.isEmpty() }, emptyText = none ?: "현재 도착·출발 예정인 열차가 없어요.") { list ->
                 val now by produceState(LocalDateTime.now()) {
                     while (true) {
                         delay(1000)

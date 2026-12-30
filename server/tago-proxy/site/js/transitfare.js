@@ -55,6 +55,9 @@ export function sinbundangExtra(from, to) {
   return SBD_EXTRA[seg] ?? null;
 }
 
+/** 공항철도에서 수도권 통합요금이 아닌 역 (청라국제도시 지나 공항 쪽): 이 구간을 타면 따로 정한 운임이라 모른다고 봄 */
+const AREX_FAR = /^(영종|운서|공항화물청사|인천공항[12]?(여객)?(터미널)?|인천국제공항)/;
+
 /** 수도권 거리 추가 (free km 까지 기본, 50km 까지 5km마다 100원, 그 뒤 8km마다 100원) */
 export function capitalExtra(km, free = 10) {
   if (km <= free) return 0;
@@ -78,6 +81,7 @@ export function fareOf(r) {
       const t = SUBWAY[s.vehicles[0]];
       if (!t) return null;
       a = t[0];
+      if (s.vehicles[0] === "공항철도" && [(s.stops || [])[0], (s.stops || []).at(-1)].some((n) => AREX_FAR.test(stationKey(n)))) return null;
       f = (s.distance || 0) > 10000 ? t[2] : t[1];
       if (s.vehicles[0] === "신분당선") {
         const e = sinbundangExtra((s.stops || [])[0], (s.stops || []).at(-1));

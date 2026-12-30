@@ -589,7 +589,12 @@ test("세종 예상 시간표만 세종 어림: 기록이 먼저, 뺀 노선·�
 });
 
 test("전주 도착: 같은 버스가 같은 값이면 처음 본 때부터 이어 셈, 값이 바뀌면 새로", async () => {
-  const { holdClock } = await import("../site/js/busdata.js");
+  const { holdClock, holdRepeats } = await import("../site/js/busdata.js");
+  // 자료 시각이 없는 곳: 같은 값이 다시 오면 새로고침해도 남은 시간이 늘지 않음 (사용자 신고 2026-12-30)
+  const m = new Map(), at = (sec, stops, s) => holdRepeats([{ routeId: "A", prevStops: stops, arrSeconds: sec }], "s", 1e6 + s * 1000, m)[0].arrSeconds;
+  assert.deepEqual([at(300, 5, 0), at(300, 5, 20), at(300, 5, 35), at(330, 5, 50)], [300, 280, 265, 330]);
+  assert.deepEqual([at(120, 5, 60), at(120, 5, 140), at(300, 5, 200)], [120, 100, 300]);
+  assert.deepEqual([at(40, 1, 300), at(40, 1, 360)], [40, -20]);
   const seen = new Map(), t0 = 1_000_000;
   assert.equal(holdClock(seen, "s|b1", 1, 153, t0), 153);
   assert.equal(holdClock(seen, "s|b1", 1, 153, t0 + 15000), 138);

@@ -889,7 +889,7 @@ export function dropRepeated(list) {
 }
 async function tagoArrivals(city, node) {
   const rows = xmlRows(await getText("w/dg/1613000/ArvlInfoInqireService/getSttnAcctoArvlPrearngeInfoList", { cityCode: city, nodeId: currentId(node) }));
-  return dropRepeated(rows.map((r) => ({ routeId: r.routeid || "", routeNo: cleanNo(r.routeno), routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city })));
+  return holdRepeats(dropRepeated(rows.map((r) => ({ routeId: r.routeid || "", routeNo: cleanNo(r.routeno), routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city }))), "T" + node);
 }
 
 // ── 교통안전공단 정류장(TSB…) 도착: 전국 52개 시군 ──
@@ -975,7 +975,7 @@ export function jeonjuType(cls, no, start, end) {
  * 전주 도착 시간을 이어 셈 (2026-12-18 사용자 "이미 도착했는데 1분 28초"). 전주시 RTime 은 버스가 정류장을 옮길 때만 바뀜
  * (62번 "남부시장 · 1정류장 전 · 153초"가 1분 40초 넘게 그대로였다가 목록에서 빠짐). 받을 때마다 그 값부터 다시 세면 줄지 않으니,
  * 같은 버스(bidNo)가 남은 정류장·RTime 이 그대로면 처음 본 때부터 지난 초를 뺌 (정류장·홈 카드·즐겨찾기 모두).
- * 0 아래로도 셈: 그대로 다 지나면 passed() 가 뺌 (carryArrivals 와 같은 규칙). 앱은 ArrivalSmoothing.bus 가 같은 일을 함
+ * 0 아래로도 셈: 그대로 다 지나면 passed() 가 뺌 (carryArrivals 와 같은 규칙). 앱 JeonjuClock 과 같음
  */
 export function holdClock(seen, key, rstop, rtime, now) {
   if (!key || rtime == null) return rtime;
@@ -988,6 +988,24 @@ export function holdClock(seen, key, rstop, rtime, now) {
   return rtime - Math.floor((now - v.at) / 1000);
 }
 const jeonjuSeen = new Map();
+/**
+ * 자료 시각이 없는 곳(TAGO·서울·경기·부산·광주·울산·대전·제주·여수): 버스가 다음 자리에 닿을 때까지 똑같은 남은 시간을 되풀이해 줌.
+ * 새로고침할 때마다 줄어든 시간이 그 값으로 되돌아가 늘어났음 (사용자 신고 2026-12-30) → 같은 줄(노선·남은 정류장·남은 초)이 다시 오면 처음 본 때부터 지난 초를 뺌.
+ * [REPEAT_KEEP_MS] 넘게 안 물었으면 새로 셈. 두 정류장 넘게 남은 버스는 정류장마다 20초 아래로는 안 줄임 (멈춰 선 버스가 "곧 도착"이 되지 않게). 앱 RepeatClock 과 같음
+ */
+const repeatSeen = new Map(), REPEAT_KEEP_MS = 90000;
+export function holdRepeats(list, stopId, now = Date.now(), seen = repeatSeen) {
+  if (seen.size > 2000) for (const [k, x] of seen) if (now - x.last > REPEAT_KEEP_MS) seen.delete(k);
+  return list.map((a) => {
+    if (a.arrSeconds == null) return a;
+    const key = [stopId, a.routeId, a.prevStops, a.atStop, a.arrSeconds].join("|"), v = seen.get(key);
+    if (!v || now - v.last > REPEAT_KEEP_MS) { seen.set(key, { at: now, last: now }); return a; }
+    v.last = now;
+    const floor = a.prevStops >= 2 ? Math.min(a.arrSeconds, a.prevStops * 20) : -Infinity;
+    const sec = Math.max(floor, a.arrSeconds - Math.floor((now - v.at) / 1000));
+    return sec === a.arrSeconds ? a : { ...a, arrSeconds: sec, rideSec: a.rideSec ?? a.arrSeconds };
+  });
+}
 /** 전주시 버스정보 정류장 도착 (줄 이름 <list>, RTime 초, RStop 남은 정류장, bidNo 버스) */
 async function jeonjuArrivals(id) {
   const x = await getText("w/bus/jeonju/arrival/" + id.slice(3));
@@ -1116,15 +1134,15 @@ export function yeosuArrivalList(xml) {
  * 지역 API 가 있으면 TAGO 보다 먼저, 못 받거나 비었을 때만 TAGO (2026-12-07 사용자: "각 지역 api 있으면 그걸로")
  */
 function localArrivals(s) {
-  if (/^BSB\d{9,10}$/.test(s.id)) return getText("w/dg/6260000/BusanBIMS/stopArrByBstopid", { bstopid: s.id.slice(3) }).then(busanArrivalList);
-  if (/^KJB\d{1,6}$/.test(s.id) && String(s.city) === "24") return getText("w/dg/6290000/gj_bis/arriveInfo", { BUSSTOP_ID: s.id.slice(3) }).then(gwangjuArrivalList);
-  if (/^YEB\d{9}$/.test(s.id)) return getText("w/dg/4810000/arrive/getArrInfoByStopID", { busStopID: s.id.slice(3) }).then(yeosuArrivalList);
+  if (/^BSB\d{9,10}$/.test(s.id)) return getText("w/dg/6260000/BusanBIMS/stopArrByBstopid", { bstopid: s.id.slice(3) }).then((x) => holdRepeats(busanArrivalList(x), s.id));
+  if (/^KJB\d{1,6}$/.test(s.id) && String(s.city) === "24") return getText("w/dg/6290000/gj_bis/arriveInfo", { BUSSTOP_ID: s.id.slice(3) }).then((x) => holdRepeats(gwangjuArrivalList(x), s.id));
+  if (/^YEB\d{9}$/.test(s.id)) return getText("w/dg/4810000/arrive/getArrInfoByStopID", { busStopID: s.id.slice(3) }).then((x) => holdRepeats(yeosuArrivalList(x), s.id));
   if (/^JUB\d{9}$/.test(s.id)) return jeonjuArrivals(s.id);
-  if (/^JEB\d{9}$/.test(s.id)) return jejuArrivals(s.id);
-  if (/^USB\d{9}$/.test(s.id)) return ulsanArrivals(s.id);
+  if (/^JEB\d{9}$/.test(s.id)) return jejuArrivals(s.id).then((l) => holdRepeats(l, s.id));
+  if (/^USB\d{9}$/.test(s.id)) return ulsanArrivals(s.id).then((l) => holdRepeats(l, s.id));
   if (tsbOnly(s)) return tsbisArrivals(s.id);
-  if (/^DJB\d{7}$/.test(s.id)) return getText("w/bus/daejeon/arrival/" + s.id.slice(3)).then(daejeonArrivalList);
-  if (ggId(s.id) && ggCity(s.city)) return getText("w/bus/gg/arrival/" + ggId(s.id)).then(ggArrivals);
+  if (/^DJB\d{7}$/.test(s.id)) return getText("w/bus/daejeon/arrival/" + s.id.slice(3)).then((x) => holdRepeats(daejeonArrivalList(x), s.id));
+  if (ggId(s.id) && ggCity(s.city)) return getText("w/bus/gg/arrival/" + ggId(s.id)).then((x) => holdRepeats(ggArrivals(x), s.id));
   return null;
 }
 
@@ -1161,7 +1179,7 @@ export async function arrivals(stop, { quickMs = null, reuse = null, farMs = 0 }
         if (p && tsb.has(id)) return p.then((l) => (l === SLOW ? tagoArrivals(c, id) : withFar(c, id, l)), () => tagoArrivals(c, id));
         return p ? p.then((l) => (l !== SLOW && l.length ? [] : tagoArrivals(c, id)), () => tagoArrivals(c, id)) : tagoArrivals(c, id);
       }),
-      ...t.metro.map(async (p) => seoulArrivals(await getText(p))),
+      ...t.metro.map(async (p) => holdRepeats(seoulArrivals(await getText(p)), p)),
     ]);
     if (res.every((r) => r.status === "rejected")) throw res[0].reason;
     const seen1 = new Set(), seen2 = new Set();
@@ -2086,7 +2104,7 @@ export async function withDepartures(list, startOf, waitingAt = () => false) {
 }
 /**
  * 전주처럼 버스가 다음 정류장에 닿을 때까지 같은 값(같은 정류장·남은 정류장 수)을 주는 곳: 새로 받아도 다 줄어든 값을
- * 처음 값으로 되돌리지 않고 0 아래로 이어 셈 → 지나간 버스가 빠짐 (앱 ArrivalSmoothing.bus 와 같음).
+ * 처음 값으로 되돌리지 않고 0 아래로 이어 셈 → 지나간 버스가 빠짐.
  * 예전엔 새로 받을 때마다 "1분 35초 (1개 전)"로 돌아가 "곧 도착"이 몇 분씩 되풀이됐음 (2026-12-01 전주 녹화)
  */
 export function carryArrivals(prev, list, now = Date.now()) {

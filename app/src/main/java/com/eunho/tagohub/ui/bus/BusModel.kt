@@ -88,6 +88,16 @@ internal fun staleBusNote(at: LocalTime?, now: LocalTime, hasBuses: Boolean): St
     return if (min >= 10) "연결이 불안정해요 · 10분 넘게 새 위치를 못 받았어요" else "연결이 불안정해요 · ${min}분 전에 받은 위치예요 (다시 받는 중)"
 }
 
+/** 새 위치를 이만큼(초) 못 받으면 있던 버스를 지움 */
+internal const val DROP_BUS_SEC = 600L
+
+/** 노선 화면의 버스 수 자리: 받는 중 · 받지 못함 · 운행 종료(첫차 전)를 "0대"와 구별 (웹 bus.js status 와 같은 뜻) */
+internal fun busCountText(count: Int, got: Boolean, failed: Boolean, first: String?, last: String?, nowMin: Int): String = when {
+    count > 0 -> "운행 중 ${count}대"
+    !got -> if (failed) "버스 위치를 받지 못했어요" else "버스 위치를 받는 중"
+    else -> com.eunho.tagohub.data.NoLiveText.describe(first, last, null, nowMin)?.takeIf { it.main == "운행 종료" }?.let { "운행 종료 · ${it.sub}" } ?: "지금 운행 중인 버스가 없어요"
+}
+
 /** 버스 위치가 이만큼 오래되면 "연결이 불안정해요" (초) */
 internal const val STALE_BUS_SEC = 60L
 
@@ -144,8 +154,8 @@ sealed class BusDest {
         /** 실시간 도착을 한 번이라도 보여 줬는지 (새로고침해도 안 비움) — 그 뒤로는 지역 도착을 끝까지 기다림 */
         internal var shownLive = false
 
-        /** 서버가 마지막으로 준 도착 목록 (새로고침해도 안 비움: 직전과 같은 정보인지 알아보는 데 씀) */
-        internal var lastServer: List<BusArrival>? = null
+        /** 도착 정보를 한 번이라도 받았는지 (새로고침해도 안 비움) */
+        internal var gotOnce = false
 
         /**
          * 도착정보 위에 띄울 안내: 새로고침이 실패해 이전 정보를 보여주는 중일 때. (정상이면 null)
@@ -176,6 +186,8 @@ sealed class BusDest {
         val stopsReady = CompletableDeferred<Unit>()
         val buses = MutableStateFlow<List<BusLocation>>(emptyList())
         val updated = MutableStateFlow<LocalTime?>(null)
+        /** 마지막에 위치를 받지 못했는지 */
+        val failed = MutableStateFlow(false)
 
         /** 이 노선엔 버스가 없는데 다니고 있는 같은 번호의 다른 갈래 (노선, 버스 수). 구례 7-4 는 갈래가 셋 (사용자 신고 2026-12-30) */
         val siblings = MutableStateFlow<List<Pair<BusRoute, Int>>>(emptyList())
@@ -354,7 +366,7 @@ private suspend fun tsbArrivals(repo: TagoRepository, s: BusStop, farMs: Long): 
     val near = (Graph.tsbis.arrivals(s.nodeId) as? TagoResult.Success)?.data ?: return null
     val city = tagoCity(repo, s)
     val key = "$city|${s.nodeId}"
-    val job = refreshHeld("far:", tsbFar, key) { repo.stopArrivals(city, s.nodeId) }
+    val job = refreshHeld("far:", tsbFar, key) { held(s, repo.stopArrivals(city, s.nodeId)) }
     val wait = maxOf(farMs, if (near.isEmpty()) QUICK_LOCAL_MS else 0L)
     if (wait > 0 && System.currentTimeMillis() - (tsbFar[key]?.got ?: 0L) > FAR_KEEP_MS) kotlinx.coroutines.withTimeoutOrNull(wait) { job?.join() }
     val age = System.currentTimeMillis() - (tsbFar[key]?.got ?: 0L)
@@ -374,16 +386,20 @@ private suspend fun askBusOrds(repo: TagoRepository, routeId: String, city: Stri
     return out
 }
 
+/** 새 정보 없이 같은 값이 다시 온 줄은 이어 셈 ([com.eunho.tagohub.data.RepeatClock]). 전주·교통안전공단은 받을 때 이미 셈 */
+private fun held(s: BusStop, r: TagoResult<List<BusArrival>>): TagoResult<List<BusArrival>> =
+    if (r is TagoResult.Success) TagoResult.Success(com.eunho.tagohub.data.RepeatClock.hold(r.data, s.nodeId)) else r
+
 private suspend fun arrivalsRaw(repo: TagoRepository, s: BusStop, quickMs: Long?, farMs: Long): TagoResult<List<BusArrival>> {
-    if (SeoulBus.isSeoul(s.nodeId)) return s.nodeNo?.let { Graph.seoulBus.arrivals(it) } ?: TagoResult.Success(emptyList())
+    if (SeoulBus.isSeoul(s.nodeId)) return s.nodeNo?.let { held(s, Graph.seoulBus.arrivals(it)) } ?: TagoResult.Success(emptyList())
     tsbArrivals(repo, s, farMs)?.let { return it }
-    val fetchLocal = localArrivals(s) ?: return repo.stopArrivals(tagoCity(repo, s), s.nodeId)
+    val fetchLocal = localArrivals(s) ?: return held(s, repo.stopArrivals(tagoCity(repo, s), s.nodeId))
     if (com.eunho.tagohub.data.ArrivalMerge.localOnly(s.nodeId)) return fetchLocal()
     return kotlinx.coroutines.coroutineScope {
-        val localJob = async { runCatching { fetchLocal() }.getOrNull() }
+        val localJob = async { runCatching { held(s, fetchLocal()) }.getOrNull() }
         if (quickMs != null) kotlinx.coroutines.withTimeoutOrNull(quickMs) { localJob.join() }
         if (!localJob.isCompleted) {
-            val tago = repo.stopArrivals(tagoCity(repo, s), s.nodeId)
+            val tago = held(s, repo.stopArrivals(tagoCity(repo, s), s.nodeId))
             if ((tago as? TagoResult.Success)?.data?.isNotEmpty() == true) {
                 localJob.cancel()
                 return@coroutineScope tago
@@ -391,7 +407,7 @@ private suspend fun arrivalsRaw(repo: TagoRepository, s: BusStop, quickMs: Long?
         }
         val local = localJob.await()
         if ((local as? TagoResult.Success)?.data?.isNotEmpty() == true) com.eunho.tagohub.data.ArrivalMerge.preferLocal(local, TagoResult.Success(emptyList()))
-        else com.eunho.tagohub.data.ArrivalMerge.preferLocal(local, repo.stopArrivals(tagoCity(repo, s), s.nodeId))
+        else com.eunho.tagohub.data.ArrivalMerge.preferLocal(local, held(s, repo.stopArrivals(tagoCity(repo, s), s.nodeId)))
     }
 }
 
@@ -741,8 +757,8 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) = coro
         is TagoResult.Success -> {
             if (arr.data.isNotEmpty()) d.shownLive = true
             // 서버가 직전과 똑같은 정보를 줘도 따로 알리지 않음 (예전 "정보가 직전과 같아요" 안내는 사용자 요청으로 뺌, 2026-12-17)
-            val prevServer = d.lastServer
-            d.lastServer = arr.data
+            val firstTime = !d.gotOnce
+            d.gotOnce = true
             d.checked.value = System.currentTimeMillis()
             d.note.value = null
             if (arr.data.isNotEmpty() || d.emptyStreak >= 1 || d.lastArrivals.isNullOrEmpty()) {
@@ -750,10 +766,9 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) = coro
                 // 남은 정류장을 줄였는데, 위치·도착 자료의 정류장 순번이 어긋나면 오는 버스가 빠졌음 (2026-12-07 사용자).
                 // 받은 남은 시간·정류장 수를 그대로. 예전엔 늘어난 값을 3분까지 무시하고 줄어든 값을 유지했는데,
                 // 버스가 신호·정체로 늦어져도 화면은 계속 줄어 실제보다 빨리 온다고 나왔음 (2026-12-07 사용자: 옛 앱이 더 정확).
-                // 서버가 직전과 똑같은 값을 다시 준 버스만 화면에서 줄어든 값을 이어 셈 ([ArrivalSmoothing.bus])
+                // 직전과 똑같은 값을 다시 준 버스는 받을 때 이미 이어 세어 있음 ([held], JeonjuClock)
                 fun apply(got: List<BusArrival>) {
-                    val elapsed = d.updated.value?.let { java.time.Duration.between(it, LocalTime.now()).seconds.toInt().coerceIn(0, 600) } ?: 0
-                    d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(prevServer, d.lastArrivals, elapsed, got)
+                    d.lastArrivals = got
                     d.updated.value = LocalTime.now()
                     publishBoard(d, db)
                 }
@@ -764,11 +779,11 @@ internal suspend fun loadStopBoard(repo: TagoRepository, d: BusDest.Stop) = coro
                 apply(soon ?: arr.data)
                 // 출발 시각만 더해 바꿈: 세기 시작한 시각([BusDest.Stop.updated])은 그대로라 지난 초를 빼지 않음
                 if (soon == null) {
-                    d.lastArrivals = com.eunho.tagohub.data.ArrivalSmoothing.bus(prevServer, d.lastArrivals, 0, fixed.await())
+                    d.lastArrivals = fixed.await()
                     publishBoard(d, db)
                 }
                 // 처음 열 때 위치가 늦으면 조금 더 기다려 지나간 버스를 뺌 (다음 새로고침까지 남지 않게)
-                if (prevServer == null) d.lastArrivals?.let { l ->
+                if (firstTime) d.lastArrivals?.let { l ->
                     val near = fixByPosition(repo, d.stop, l, PassedByPosition.CLAIM_MAX, 8_000)
                     if (near != l) { d.lastArrivals = near; publishBoard(d, db) }
                 }
@@ -986,7 +1001,13 @@ private suspend fun findSiblings(d: BusDest.Route) {
 }
 
 internal suspend fun refreshBusData(repo: TagoRepository, d: BusDest.Route) {
+    val before = d.updated.value
     fetchBusData(repo, d)
+    d.failed.value = d.updated.value === before
+    // 10분 넘게 새 위치를 못 받으면 지움: 이미 지나간 버스를 지금 자리처럼 보이지 않게 (웹 bus.js 와 같음, 2026-12-30)
+    if (d.failed.value && before != null && java.time.Duration.between(before, LocalTime.now()).seconds.let { Math.floorMod(it, 86_400L) } > DROP_BUS_SEC) {
+        d.buses.value = emptyList(); d.updated.value = null
+    }
     // 같은 번호 노선(기점·종점이 다른 변형)이 버스 위치를 공유하는 지역이 있어서(전주: 변형마다 같은 버스가 옴, 번호로 TAGO 노선을 고르는 세종·원주·포항),
     // 운행 시각이 지난 변형 노선에는 다른 변형의 버스가 잡힘 → 그 노선의 운행 시각 밖이면 버스를 비움
     if (d.buses.value.isNotEmpty() && !variantRunning(d)) d.buses.value = emptyList()

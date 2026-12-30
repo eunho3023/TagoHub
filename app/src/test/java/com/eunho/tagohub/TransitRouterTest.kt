@@ -11,6 +11,17 @@ import kotlin.math.cos
 
 /** 웹 test/transitroute.test.js 와 같은 작은 노선망으로 */
 class TransitRouterTest {
+    @org.junit.Test fun 요일마다_다른_배차와_시간표를_씀() {
+        fun ms(t: String) = java.time.OffsetDateTime.parse("$t:00+09:00").toInstant().toEpochMilli()
+        org.junit.Assert.assertEquals(listOf(0, 2, 0, 1, 2, 2, 0),
+            listOf("2026-12-30T12:00", "2027-01-01T12:00", "2027-01-01T01:30", "2027-01-02T12:00", "2027-01-03T12:00", "2027-01-04T01:00", "2027-01-04T02:30").map { com.eunho.tagohub.data.TransitRouter.dayKind(ms(it)) })
+        val tile = com.eunho.tagohub.data.TransitRouter.parseTile("""{"stops":[["A","가",3750000,12700000],["B","나",3751000,12700000]],"pats":[["R",0,"1","",600,20000,80000,[0,1],[120],"",[1200,0]]]}""")!!
+        org.junit.Assert.assertEquals(listOf(600, 1200, 600), (0..2).map { com.eunho.tagohub.data.TransitRouter.buildNet(listOf(tile), it).pats[0].head })
+        val sub = """{"v":2,"ids":["A","B"],"seqs":[[0,1]],"d":{"A":[600,0],"B":[601,0]},"wk":["B"]}"""
+        org.junit.Assert.assertEquals(setOf("B"), com.eunho.tagohub.data.TransitRouter.parseSubs(listOf(sub)).weekday)
+        org.junit.Assert.assertEquals(setOf("A", "B"), com.eunho.tagohub.data.TransitRouter.parseSubs(listOf(sub), allWeekday = true).weekday)
+    }
+
     private val la = 37.5
     private val lo = 127.0
     private val dLo = 1000 / (111320 * cos(la * Math.PI / 180))
@@ -64,14 +75,38 @@ class TransitRouterTest {
 
     @Test fun 정류장이_없으면_없음_조각고르기_운행시간() {
         assertTrue(TransitRouter.plan(net, LatLng(36.0, 127.0), LatLng(la, lo), null).isEmpty())
-        assertEquals(listOf("75_253", "75_254"), TransitRouter.tilesFor(LatLng(37.55, 126.97), LatLng(37.49, 127.02)).sorted())
+        assertEquals(listOf("74_253", "74_254", "75_253", "75_254"), TransitRouter.tilesFor(LatLng(37.55, 126.97), LatLng(37.49, 127.02)).sorted())
         assertEquals(listOf("70_258", "75_253"), TransitRouter.tilesFor(LatLng(37.55, 126.97), LatLng(35.11, 129.04)).sorted())
         val p = TransitRouter.Pat("", 0, "x", 600, 3600, 7200, intArrayOf(0, 1), intArrayOf(0, 100))
         assertTrue(TransitRouter.runs(p, 1, 3800.0))
         assertTrue(!TransitRouter.runs(p, 1, 9000.0))
         val late = TransitRouter.Pat("", 0, "x", 600, 86400 + 600, 86400 + 1800, intArrayOf(0), intArrayOf(0))
         assertTrue(TransitRouter.runs(late, 0, 900.0))
+        // 거꾸로 가도 같은 조각
+        val a = LatLng(37.5045, 127.049); val b = LatLng(37.266, 127.001)
+        assertEquals(TransitRouter.tilesFor(b, a).sorted(), TransitRouter.tilesFor(a, b).sorted())
+        assertTrue("75_253" in TransitRouter.tilesFor(a, b))
         assertEquals(0, TransitRouter.kstDaySec(15L * 3600 * 1000))   // UTC 15시 = 한국 자정
+    }
+
+    @Test fun 막차가_지나면_못_타고_첫차_전이면_첫차까지() {
+        val p = TransitRouter.Pat("", 0, "x", 1200, 3600, 7200, intArrayOf(0), intArrayOf(0))
+        assertTrue(TransitRouter.runs(p, 0, 7200.0)); assertTrue(!TransitRouter.runs(p, 0, 7201.0))
+        assertEquals(600.0 to false, TransitRouter.hoursWait(3600, 7200, 5000.0, 600.0))
+        assertEquals(200.0 to false, TransitRouter.hoursWait(3600, 7200, 7000.0, 600.0))
+        assertEquals(5400.0 to true, TransitRouter.hoursWait(19800, 82800, 14400.0, 300.0))
+        assertEquals(null, TransitRouter.hoursWait(19800, 82800, 7200.0, 300.0))
+        assertEquals(9600.0 to true, TransitRouter.hoursWait(19200, 82800, 96000.0, 300.0))
+        assertEquals(300.0 to false, TransitRouter.hoursWait(19800, 88200, 900.0, 300.0))
+        // 04:30 에 찾으면 05:00 첫차 버스 9 를 기다리는 길
+        val r = TransitRouter.plan(net, LatLng(la, lo), LatLng(la, lo + 4 * dLo), 4 * 3600 + 1800)[0]
+        val bus = r.steps.single { it.type == "BUS" }
+        assertEquals("9", bus.vehicles[0].name); assertEquals(18000, bus.sched)
+        assertEquals(1800.0, r.steps.takeWhile { it.type == "WALKING" }.sumOf { it.time } + bus.waitSec!!.toDouble(), 5.0)
+        // 다시 맞출 때: 막차가 지나면 뺌
+        val plan = TransitPlan.toPlan(r, "")!!
+        assertEquals(null, com.eunho.tagohub.data.TransitLive.retime(plan, 21700, { null }, null))
+        assertEquals(null, com.eunho.tagohub.data.TransitLive.retime(plan, 20000, { null }, null)!!.legs[0].schedSec)
     }
 
     @Test fun 지하철_시간표로_기다림() {

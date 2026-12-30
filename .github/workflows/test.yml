@@ -101,7 +101,7 @@ jobs:
         run: python3 pipeline/test_build_train_delays.py
 
       - name: 길찾기 노선망을 지금 노선표로 고치기 시험 (파이썬)
-        run: python3 pipeline/test_build_transit.py
+        run: python3 pipeline/test_build_transit.py && python3 pipeline/test_transit_days.py
 
       - name: 곧 여는 역·옮기는 터미널 스위치 시험 (파이썬)
         run: python3 pipeline/test_openings.py
