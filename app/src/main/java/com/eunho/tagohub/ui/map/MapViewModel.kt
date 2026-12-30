@@ -1537,7 +1537,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         clearBusSearch()
         panel.value = MapPanel.Plan
         trip.editing.value = null
-        trip.results.value = Load.Idle
+        trip.clearSearch()
         if (asOrigin) trip.origin.value = point else trip.dest.value = point
         if (trip.dest.value != null) trip.plan()
     }

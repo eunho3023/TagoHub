@@ -57,7 +57,9 @@ export const OLD_POS_MS = 10 * 60000;
  * 기기 시계가 틀려도 다 사라지지 않게 같은 답의 가장 새 시각과 견주고, 모두 묵은 답은 한 시간까지 봐 줌. 시각을 모르면 둠
  */
 export function dropOld(buses, now = Date.now()) {
-  const newest = Math.max(...buses.map((b) => b.dataAt || 0));
+  // 앞선 시각(어제 23:50 을 오늘로 읽은 것, 시계가 빠른 단말기)은 기준으로 삼지 않음. 모두 앞서면 기기 시계가 느린 것
+  const times = buses.map((b) => b.dataAt || 0), past = times.filter((t) => t <= now + 2 * 60000 && t);
+  const newest = Math.max(...(past.length ? past : times));
   return buses.filter((b) => !b.dataAt || (newest - b.dataAt <= OLD_POS_MS && now - b.dataAt <= 6 * OLD_POS_MS));
 }
 /** 서울 dataTm "20261116201530" (한국 시각) → epoch ms */

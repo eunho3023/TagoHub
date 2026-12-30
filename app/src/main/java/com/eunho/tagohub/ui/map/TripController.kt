@@ -306,7 +306,7 @@ class TripController(
     fun goTo(place: com.eunho.tagohub.data.SavedPlace) {
         saving.value = null
         editing.value = null
-        results.value = Load.Idle
+        clearSearch()
         dest.value = PlanPoint(place.name, null, place.lat, place.lng)
         plan()
     }
@@ -314,7 +314,7 @@ class TripController(
     /** 집/회사 장소 검색 시작 (고른 곳은 길찾기 대신 저장됨) */
     fun startSaving(kind: com.eunho.tagohub.data.SavedKind) {
         editing.value = PlanField.Dest
-        results.value = Load.Idle
+        clearSearch()
         saving.value = kind
     }
 
@@ -338,7 +338,7 @@ class TripController(
         origin.value = null
         dest.value = null
         editing.value = PlanField.Dest
-        results.value = Load.Idle
+        clearSearch()
         plans.value = Load.Idle
         via.value = null
         carVias.value = emptyList()
@@ -477,6 +477,12 @@ class TripController(
     fun edit(field: PlanField?) {
         if (field == null || saving.value != null) saving.value = null
         editing.value = field
+        clearSearch()
+    }
+
+    /** 찾던 것을 그만둠: 늦게 온 결과·추천이 다음 검색칸에 남지 않게 */
+    fun clearSearch() {
+        searchJob?.cancel()
         results.value = Load.Idle
         hints.value = emptyList()
     }
@@ -565,12 +571,12 @@ class TripController(
             homeWork.set(kind, com.eunho.tagohub.data.SavedPlace(p.name, p.lat, p.lng))
             saving.value = null
             editing.value = null
-            results.value = Load.Idle
+            clearSearch()
             return
         }
         if (editing.value == PlanField.Via && p != null) {
             editing.value = null
-            results.value = Load.Idle
+            clearSearch()
             addCarVia(p)
             return
         }
@@ -583,7 +589,7 @@ class TripController(
             PlanField.Via, null -> Unit
         }
         editing.value = null
-        results.value = Load.Idle
+        clearSearch()
         if (dest.value != null) plan()
     }
 

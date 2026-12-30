@@ -156,7 +156,8 @@ export function render(root, _p, ctx) {
     placeCard([pl.lat, pl.lng], pl);
     sheetTo("peek");
   };
-  const openGroup = (g) => { leave(); openStation(g, g.lines[0]); };
+  // 역 번호를 받아야 열 수 있음: 받을 때까지(못 받으면 계속) 결과를 그대로 둠
+  const openGroup = async (g) => { SearchLog.add(st.q); if (await openStation(g, g.lines[0], () => alive)) { st.q = ""; st.done = false; st.tab = null; } };
   const openStop = (s) => { leave(); go("stop", s.id, { lat: s.lat, lng: s.lng }); };
   /** 목록 단추에 할 일 붙이기 + 정류장은 서는 노선 번호와 방면(다음 정류장)을 늦게 채움 */
   const bindRows = (f, places, stops, my) => {

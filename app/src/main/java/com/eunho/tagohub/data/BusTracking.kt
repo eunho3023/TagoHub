@@ -49,7 +49,9 @@ object BusSource {
 
     /** 자료 시각이 오래된 버스를 뺌. 휴대폰 시계가 틀려도 다 사라지지 않게 가장 새 시각과 견주고, 모두 묵은 답은 한 시간까지 봐 줌 */
     fun dropOld(buses: List<BusLocation>, now: Long = System.currentTimeMillis()): List<BusLocation> {
-        val newest = buses.mapNotNull { it.dataAtMs }.maxOrNull() ?: return buses
+        val times = buses.mapNotNull { it.dataAtMs }.ifEmpty { return buses }
+        // 앞선 시각(어제 23:50 을 오늘로 읽은 것, 시계가 빠른 단말기)은 기준으로 삼지 않음. 모두 앞서면 휴대폰 시계가 느린 것
+        val newest = times.filter { it <= now + 2 * 60_000L }.maxOrNull() ?: times.max()
         return buses.filter { b -> b.dataAtMs?.let { newest - it <= OLD_MS && now - it <= 6 * OLD_MS } ?: true }
     }
 }

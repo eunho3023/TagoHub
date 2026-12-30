@@ -28,5 +28,7 @@ class BusSourceTest {
         assertEquals(3, left(0, 9, 12, null))
         assertEquals(2, left(20, 25))
         assertEquals(0, left(120))
+        assertEquals(3, left(-30, 0, 5))   // 한 대의 시각이 앞서 있어도 나머지가 사라지지 않음
+        assertEquals(2, left(-30, -28))
     }
 }

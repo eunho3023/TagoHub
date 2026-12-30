@@ -2799,7 +2799,7 @@ private fun PlannerPanel(vm: MapViewModel) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         when {
             // 경유지는 출발·도착 칸이 없어서 아래 검색칸으로
-            editing != null -> PlanSearch(t, editing!!, showBox = saving != null || editing == PlanField.Via)
+            editing != null -> PlanSearch(t, editing!!, showBox = saving != null || editing == PlanField.Via, onQuery = { q = it })
             selected != null -> PlanDetail(t, selected!!)
             else -> PlanList(t, cards = true)
         }
@@ -2858,6 +2858,7 @@ fun PlannerPage(vm: MapViewModel, onShowMap: () -> Unit, modifier: Modifier = Mo
                 editing != null -> PlanSearch(
                     t, editing!!,
                     showBox = saving != null,
+                    onQuery = { q = it },
                     onPickOnMap = if (saving == null && editing != PlanField.Via) ({ vm.keepPlannerForMap(); onShowMap() }) else null,
                 )
                 selected != null -> PlanDetail(t, selected!!)
@@ -2954,7 +2955,7 @@ private fun PlanPointField(
 }
 
 @Composable
-private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = true, onPickOnMap: (() -> Unit)? = null) {
+private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = true, onQuery: (String) -> Unit = {}, onPickOnMap: (() -> Unit)? = null) {
     val results by t.results.collectAsStateWithLifecycle()
     val saving by t.saving.collectAsStateWithLifecycle()
     val near by t.resultsBase.collectAsStateWithLifecycle()
@@ -2982,7 +2983,11 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("이걸 찾으세요?", Modifier.align(Alignment.CenterVertically), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            hints.forEach { h -> com.eunho.tagohub.ui.common.PillChip(h, false, { q = h; t.search(h) }) }
+            hints.forEach { h -> com.eunho.tagohub.ui.common.PillChip(h, false, {
+                // 보이는 입력칸을 바꿈: 여기 검색칸이 없으면 위 출발·도착 칸 ([onQuery])
+                if (showBox) q = h else onQuery(h)
+                t.search(h)
+            }) }
         }
         LazyColumn(Modifier.weight(1f)) {
             if (field == PlanField.Origin) {

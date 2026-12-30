@@ -1019,8 +1019,10 @@ internal suspend fun refreshBusData(repo: TagoRepository, d: BusDest.Route) {
     if (!d.background && Tsbis.isTsbis(d.routeId)) busOrdsScope.launch { runCatching { findSiblings(d) } }
     // 버스가 정류장을 옮겨 간 실제 시간으로 이 노선의 도로 상황(평소 대비 느림/빠름)을 갱신
     val buses = d.buses.value
-    if (!d.gpsSeen) d.gpsSeen = d.stops.value.valueOrNull().orEmpty().let { s -> s.isNotEmpty() && buses.any { com.eunho.tagohub.data.BusSource.gps(it, s) } }
-    d.byStop.value = buses.isNotEmpty() && !d.gpsSeen
+    // 정류장 목록을 못 받았으면 어느 쪽인지 모름 → 적지 않음
+    val known = d.stops.value.valueOrNull().orEmpty()
+    if (!d.gpsSeen) d.gpsSeen = known.isNotEmpty() && buses.any { com.eunho.tagohub.data.BusSource.gps(it, known) }
+    d.byStop.value = known.isNotEmpty() && buses.isNotEmpty() && !d.gpsSeen
     if (buses.isNotEmpty()) RouteBusCache.put(d.routeId, buses)
     // 차량이 정류장에 처음 보인 시각(GPS 없는 버스의 출발 어림)과 정류장 도착 기록(요일별 예상 시간표)
     BusSeen.update(d.routeId, buses)
