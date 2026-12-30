@@ -13,10 +13,9 @@
 
 자료: 부산교통공사 보도자료 2026-12-24(역 차례·25분·첫차·배차·2호선 연장·역 이름), 역 자리는 OpenStreetMap 역 건물(ODbL),
 북울산: 코레일 누리집의 공식 동해선 시간표에 2026-12-31부터 북울산~부전으로 올라와 있음(2026-12-28 확인, 켜면 그 시각을 씀. 켜기 전에 그날 실제 운행을 확인).
-해운대구 발표 2026-11-24(중동 1758), 김해시 발표 2026-12-21. 역 번호·막차·역 사이 시간은 발표되지 않아 아래에 어림이라고 적음
+해운대구 발표 2026-11-24(중동 1758), 김해시 발표 2026-12-21. 양산선: 역 번호는 국토교통부 역 목록(2026-12-31 확인), 역별 시각표는 국가철도공단(yangsan_times.py). 2호선 양산~양산중앙 시간만 아래에 어림이라고 적음
 """
 import json
-import math
 import pathlib
 import sys
 
@@ -25,26 +24,29 @@ FLAGS = ROOT / "pipeline/openings.json"
 ASSETS = ROOT / "app/src/main/assets"
 PUBLIC = ROOT / "server/tago-proxy/public/data/files"
 DONGHAE = ROOT / "pipeline/static_times/donghae_20261231.tsv"
+YANGSAN_T = ROOT / "pipeline/static_times/yangsan_20261231.tsv"
 SITE = ROOT / "server/tago-proxy/site/subway_new.json"
 MOVED = ROOT / "server/tago-proxy/src/moved.js"
 
 NOPO, YANGSAN, JUNGANG = "RS_ACC1_S-2-0134", "RS_ACC1_S-2-0243", "RS_ACC1_S-2-0244"
 TAEHWA, BUKULSAN = "RS_ACC1_S-2-8023", "RS_ACC1_S-2-8024"
 OLD_YANGSAN = "양산(시청.동원과학기술대학교)"
-# 양산선 역: (우리가 붙인 코드, 이름, 위도, 경도, 길찾기 역 번호). 노포·양산중앙은 개찰구를 안 나가고 갈아타므로 1·2호선 역과 같은 번호
-LINE_YS = [("Y1", "노포", 35.284687, 129.094967, NOPO), ("Y2", "사송", 35.30349, 129.07881, "RS_YS_Y2"),
-           ("Y3", "내송", 35.31543, 129.06579, "RS_YS_Y3"), ("Y4", "양산시청", 35.33503, 129.03559, "RS_YS_Y4"),
-           ("Y5", "양산중앙", 35.34388, 129.03284, JUNGANG), ("Y6", "신기", 35.35333, 129.03807, "RS_YS_Y6"),
-           ("Y7", "북정", 35.36146, 129.04117, "RS_YS_Y7")]
-YS_TOTAL = 25 * 60
-YS_HEAD = 630                      # 7분 30초~13분 30초, 하루 219회 → 가운데쯤
-YS_FIRST = {"N": 5 * 3600 + 15 * 60, "S": 5 * 3600 + 16 * 60}   # 노포발, 북정발
-YS_LAST = 22 * 3600 + 30 * 60      # 막차는 발표 전. 막차가 지났는데 안내하지 않게 일부러 이르게 (화면에는 안 보임)
+# 양산선 역: (철도공단 역 코드, 국토교통부 번호는 앞에 MTRYSY1, 이름, 위도, 경도, 길찾기 역 번호). 노포·양산중앙은 개찰구를 안 나가고 갈아타므로 1·2호선 역과 같은 번호
+LINE_YS = [("101", "노포", 35.284687, 129.094967, NOPO), ("102", "사송", 35.30349, 129.07881, "RS_YS_102"),
+           ("103", "내송", 35.31543, 129.06579, "RS_YS_103"), ("104", "양산시청", 35.33503, 129.03559, "RS_YS_104"),
+           ("105", "양산중앙", 35.34388, 129.03284, JUNGANG), ("106", "신기", 35.35333, 129.03807, "RS_YS_106"),
+           ("107", "북정", 35.36146, 129.04117, "RS_YS_107")]
+# 앞 역 출발부터 다음 역 출발까지 초 (마지막은 도착). 하루 내내 같음
+YS_GAPS = {"N": [377, 224, 463, 201, 158, 100], "S": [162, 207, 177, 430, 200, 266]}
+YS_HEAD = 820                      # 낮 13분 40초 (출퇴근 때는 7분). 시각표 조각을 못 받았을 때 씀
+YS_FIRST = {"N": 5 * 3600 + 15 * 60 + 50, "S": 5 * 3600 + 16 * 60 + 10}   # 노포발, 북정발
+YS_LAST = {"N": 23 * 3600 + 19 * 60 + 21, "S": 23 * 3600 + 19 * 60 + 41}
 JUNGANG_S, BUKULSAN_S = 120, 510   # 양산→양산중앙 어림, 태화강→북울산은 코레일 시간표 (8~9분)
 HAEUNDAE = (35.167056, 129.170359)  # 중동 1758
 JANGYU = (35.200353, 128.818844)    # 무계동 42
+JANGYU_AT = 7 * 3600 + 35 * 60
 
-YS_NOTE = "2026년 12월 31일 개통. 첫차는 노포 05:15, 북정 05:16이고 출퇴근 때 7분 30초, 그 밖에는 13분 30초 간격이에요. 역마다의 시간표와 막차는 공공 자료가 나오면 보여 드려요."
+YS_NOTE = "2026년 12월 31일 개통. 첫차는 노포 05:15, 북정 05:16이고 막차는 두 역 모두 23:19예요."
 JA_NOTE = "2026년 12월 31일 2호선이 여기까지 늘어났어요. 이 역의 시간표는 공공 자료가 나오면 보여 드려요."
 BU_NOTE = "동해선 광역전철이 여기까지 늘어났어요. 이 역의 시간표는 공공 자료가 나오면 보여 드려요."
 
@@ -101,7 +103,7 @@ def kric(lines, on):
         put("BS", "부산교통공사", "2", "2호선", "243", "양산")
         put("BS", "부산교통공사", "2", "2호선", "244", "양산중앙", "243")
         for code, name, *_ in LINE_YS:
-            put("YS", "우진메트로양산", "Y", "양산선", code, name)
+            put("YS", "우진메트로양산", "Y1", "양산선", code, name)
     if on["bukulsan"]:
         put("KR", "한국철도공사", "K6", "동해", "K133", "북울산", "K132")
     return lines
@@ -111,7 +113,7 @@ def new_stations(on):
     """국토부 역 목록에 아직 없는 역 [id, 이름, 노선]"""
     out = []
     if on["yangsan"]:
-        out += [["MTRBS20244", "양산중앙", "2호선"]] + [["MTRYS" + c, n, "양산선"] for c, n, *_ in LINE_YS]
+        out += [["MTRBS20244", "양산중앙", "2호선"]] + [["MTRYSY1" + c, n, "양산"] for c, n, *_ in LINE_YS]
     if on["bukulsan"]:
         out += [["MTRKRK6K133", "북울산", "동해"]]
     return out
@@ -126,9 +128,22 @@ def donghae(lines):
     return [l for l in lines if not (l.startswith("T\t") and l.split("\t")[1] in ids)] + new
 
 
+def yangsan(lines):
+    """양산선 역별 시각표 (철도공단). 국토교통부가 시각표를 주면 손대지 않음"""
+    if any(l.startswith("T\tMTRYSY1") for l in lines):
+        return lines
+    return lines + YANGSAN_T.read_text(encoding="utf-8").splitlines()
+
+
+def extra_times(lines, on):
+    if on["yangsan"]:
+        lines = yangsan(lines)
+    return donghae(lines) if on["bukulsan"] else lines
+
+
 def official(lines, on):
     """웹은 이 파일을 국토교통부보다 먼저 봄 (site/js/subwayofficial.js)"""
-    return donghae(lines) if on["bukulsan"] else lines
+    return extra_times(lines, on)
 
 
 def schedule(lines, on):
@@ -149,7 +164,7 @@ def schedule(lines, on):
         if not any(l.split("\t")[:2] == ["S", sid] for l in lines):
             at = max((i for i, l in enumerate(lines) if l.startswith("S\t")), default=-1)
             lines.insert(at + 1, "\t".join(["S", sid, name, line, ""]))
-    return donghae(lines) if on["bukulsan"] else lines
+    return extra_times(lines, on)
 
 
 def terminals(lines, on):
@@ -171,7 +186,7 @@ def site(on):
     if on["yangsan"]:
         out["names"]["MTRBS20243"] = "양산"
         out["ends"].append({"op": "MTRBS2", "from": OLD_YANGSAN, "to": "양산중앙", "at": "MTRBS20243"})
-        out["notes"].update({"MTRYS" + c: YS_NOTE for c, *_ in LINE_YS})
+        out["notes"].update({"MTRYSY1" + c: YS_NOTE for c, *_ in LINE_YS})
         out["notes"]["MTRBS20244"] = JA_NOTE
     if on["bukulsan"]:
         out["notes"]["MTRKRK6K133"] = BU_NOTE
@@ -205,10 +220,6 @@ def apply(on=None):
 
 
 # ── 길찾기 노선망 (build_transit.write) ──
-def metres(a, b):
-    return math.hypot((a[0] - b[0]) * 110574, (a[1] - b[1]) * 111320 * math.cos(math.radians(a[0])))
-
-
 def extend(p, end, new, gap):
     """end 로 끝나는 묶음은 new 까지, end 에서 떠나는 묶음은 new 부터"""
     if p["stops"][-1] == end:
@@ -220,18 +231,15 @@ def extend(p, end, new, gap):
 
 
 def yangsan_patterns():
-    pos = [(la, lo) for _, _, la, lo, _ in LINE_YS]
     ids = [i for *_, i in LINE_YS]
-    d = [metres(a, b) for a, b in zip(pos, pos[1:])]
-    gaps = [round(YS_TOTAL * x / sum(d)) for x in d]      # 역 사이 시간은 발표 전: 25분을 거리로 나눔
     out = []
     for way, name in (("N", "북정행"), ("S", "노포행")):
-        ss, gs = (ids, gaps) if way == "N" else (ids[::-1], gaps[::-1])
+        ss = ids if way == "N" else ids[::-1]
         off = [0]
-        for g in gs:
+        for g in YS_GAPS[way]:
             off.append(off[-1] + g)
         out.append({"route": "RR_ACC1_YANGSAN_" + way, "line": "RAIL:양산선", "info": ("양산선", f"양산선<{name}>", 1), "stops": ss, "off": off,
-                    "n": 110, "head": YS_HEAD, "first": YS_FIRST[way], "last": YS_LAST})
+                    "n": 95, "head": YS_HEAD, "first": YS_FIRST[way], "last": YS_LAST[way]})
     return out
 
 
@@ -247,9 +255,11 @@ def transit(ps, st, on=None):
         old = {k for k, v in st.items() if k.startswith("BS_ACC3_") and v[0].startswith("장유(장유농협)")}
         new = "BS_ACC3_JANGYU"
         st[new] = ("장유여객터미널[김해]", *JANGYU)
-        # 터미널 07:35 → 장유농협 07:40 (2027년 2월 말까지 두 곳 모두 섬)
-        ps = [extend(p, next(e for e in (p["stops"][0], p["stops"][-1]) if e in old), new, 300)
-              if (p["info"] and p["info"][0] in ("해운대-장유", "장유-해운대") and {p["stops"][0], p["stops"][-1]} & old and new not in p["stops"]) else p for p in ps]
+        # 터미널에서는 해운대행 하루 한 번만 떠나고 돌아오는 버스는 없음 (뉴스경남 2026-12-29). 터미널 07:35 → 장유농협 07:40.
+        # 한 시간마다 다니는 것으로 적힌 GTFS 묶음은 그대로 두고, 터미널에서 떠나는 한 편만 따로 넣음
+        go = next((p for p in ps if p["info"] and p["info"][0] == "장유-해운대" and p["stops"][0] in old), None)
+        if go:
+            ps.append({**extend(go, go["stops"][0], new, 300), "route": go["route"] + "_JANGYU", "n": 1, "head": 0, "first": JANGYU_AT, "last": JANGYU_AT})
     if on["yangsan"]:
         st[JUNGANG] = ("양산중앙", 35.34388, 129.03284)
         ps = [extend(p, YANGSAN, JUNGANG, JUNGANG_S) if p["route"].startswith("RR_") else p for p in ps]
@@ -282,6 +292,15 @@ def rail(rd, ps, on=None):
             elif s[0] == end:
                 deps.setdefault(new, []).extend((m - round(gap / 60), k) for m, q in rd["deps"].get(end, []) if q == k)
                 seqs[k] = (new,) + tuple(s)
+    if on["yangsan"]:
+        # 양산선 열차 출발 (요일마다 같음). 도중에 떠나는 열차도 종점까지 같은 차례라 두 줄이면 됨
+        ids = {"MTRYSY1" + c: i for c, *_, i in LINE_YS}
+        way = {"D": len(seqs), "U": len(seqs) + 1}
+        seqs += [tuple(ids.values()), tuple(ids.values())[::-1]]
+        for l in YANGSAN_T.read_text(encoding="utf-8").splitlines():
+            c = l.split("\t")
+            if c[2] == "01":
+                deps.setdefault(ids[c[1]], []).extend((int(e[:-1], 36), way[c[3]]) for e in c[5].split() if e[-1].islower())
     return {"seqs": seqs, "deps": deps}
 
 
