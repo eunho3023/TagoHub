@@ -14,6 +14,8 @@ object TransitPlan {
         val headSec: Int = 0, val sched: Int? = null,
         /** 기차: 같은 두 역을 바로 가는 그날 열차들 (앞이 늦으면 다음 열차로, [RailRouter.take]) */
         val options: List<RailRouter.Option> = emptyList(),
+        /** 그 노선이 끝나는 정류장 이름, 시간표로 고른 지하철의 종착역 ID (어느 방면인지, [SubRide.wayOf]) */
+        val lineEnd: String? = null, val destId: String? = null,
     )
     data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>)
 
@@ -51,6 +53,7 @@ object TransitPlan {
                 liveStopId = s.stopIds.firstOrNull(),
                 liveRouteId = s.routeId?.takeIf { it.isNotEmpty() },
                 liveAlightId = s.stopIds.lastOrNull(), walkBeforeSec = before.getOrElse(n) { 0 }, waitSec = s.waitSec, headSec = s.headSec, schedSec = s.sched,
+                stopIds = s.stopIds, lineEnd = s.lineEnd, destId = s.destId,
             )
         }
         val firstRide = r.steps.indexOfFirst { it.type != "WALKING" }
@@ -65,11 +68,10 @@ object TransitPlan {
             walkEndM = walk.filter { it.index > lastRide }.sumOf { it.value.distance }.toDouble(),
             legs = legs,
             transferWalkM = walk.filter { it.index in (firstRide + 1) until lastRide }.sumOf { it.value.distance }.toDouble(),
-            fixedMinutes = (r.totalTime + 59) / 60,
+            fixedMinutes = (r.totalTime + 59) / 60, totalSec = r.totalTime,
             source = source,
             fare = r.fare,
             walkPaths = walk.map { it.value.points }.filter { it.size >= 2 },
-            estWaitSec = rides.first().waitSec,
         )
     }
 

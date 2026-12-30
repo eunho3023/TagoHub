@@ -21,7 +21,7 @@ class TransitPickTest {
         rideSec = 600, waitSec = wait, headSec = head, schedSec = sched, walkBeforeSec = walk, subway = subway)
     private val stop = BusStop("", "a", "가", null, null, null)
     private fun plan(vararg legs: TripLeg, min: Int = 20, start: Double = 0.0, end: Double = 0.0, fare: Int? = 1500, first: Int? = null) =
-        TripPlan(stop, stop, start, end, legs.toList(), fixedMinutes = min, estWaitSec = legs[0].waitSec, fare = fare, firstWaitSec = first)
+        TripPlan(stop, stop, start, end, legs.toList().let { l -> if (first == null) l else listOf(l[0].copy(live = com.eunho.tagohub.data.LegLive(first))) + l.drop(1) }, fixedMinutes = min, fare = fare)
 
     @Test fun 무엇으로_맞춘_시간인지() {
         assertEquals(Basis.Guess, TransitPick.basisOf(plan(leg())))
