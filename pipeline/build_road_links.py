@@ -22,6 +22,10 @@
   python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --reshape --out <road_links> --city-out <road_links_city> --centerlines <도로중심선 폴더>
 
   python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --its <trafficInfo.json> --out pipeline/cache/road_links
+
+도시고속도로(102: 강변북로·올림픽대로·동부간선·신천대로…, --express, 2026-12-30): 지도에는 칠하지 않고(서울은 TOPIS 가 칠함) 자동차 길찾기 시간에만 쓰는 링크 목록.
+위 --out 을 만든 뒤에 돌림. <out>/express.json {"l": [[링크, 시작 노드, 끝 노드, "", 0], …]} 를 쓰고 ids.tsv 에 링크 번호를 더함:
+  python pipeline/build_road_links.py --nodelink <NODELINKDATA.zip> --its <trafficInfo.json> --express --out pipeline/cache/road_links
 """
 import argparse
 import json
@@ -39,6 +43,8 @@ from lane_side import GAP, LANE_M, LaneSide, read_lanes  # noqa: E402
 RANKS = {"103", "104", "105", "106"}
 CITY = "104"
 TOWN = "107"
+EXPRESS = "102"
+EXPRESS_FILE = "express.json"
 TOWN_TILE = 0.1
 TOWN_IN_TILE = 5   # 0.5도 칸 한 변에 드는 0.1도 칸 수
 # 서울 시내 도로는 서울시 교통정보(TOPIS) 층이 따로 칠함 (웹 topis.js SEOUL 과 같은 범위) → 광역시도(104)는 이 안을 뺌
@@ -198,7 +204,7 @@ def poly(side, lid):
 
 def reshape(links, lanes, out):
     """만들어 둔 [out] 폴더의 링크 목록은 그대로 두고 선 모양만 다시 (국가교통정보센터 응답 없이)"""
-    files = {n: json.load(open(os.path.join(out, n), encoding="utf-8")) for n in os.listdir(out) if n.endswith(".json") and n != "index.json"}
+    files = {n: json.load(open(os.path.join(out, n), encoding="utf-8")) for n in os.listdir(out) if n.endswith(".json") and n not in ("index.json", EXPRESS_FILE)}
     side = LaneSide(links, [r[0] for v in files.values() for r in v["l"] if r[0] in links], lanes)
     size = 0
     for n, v in files.items():
@@ -215,7 +221,7 @@ def realign(links, lanes, dirs, centerlines, log=print):
     """만들어 둔 폴더들([dirs])의 링크 목록은 그대로, 선을 도로중심선에 맞춰 다시 (center_align.py)"""
     from build_walk_tiles import simplify
     files = {os.path.join(d, n): json.load(open(os.path.join(d, n), encoding="utf-8"))
-             for d in dirs for n in os.listdir(d) if n.endswith(".json") and n != "index.json"}
+             for d in dirs for n in os.listdir(d) if n.endswith(".json") and n not in ("index.json", EXPRESS_FILE)}
     ids = {r[0] for v in files.values() for r in v["l"] if r[0] in links}
     side = LaneSide(links, ids, lanes)
     lines = {}
@@ -304,6 +310,38 @@ def write_town(tiles, out, data=None):
     return size
 
 
+def write_express(links, data, out):
+    """도시고속도로 본선 중 자료 있는 링크 → [out]/express.json 과 ids.tsv (다시 돌려도 한 번만 들어감). → 링크 수"""
+    rows, tiles = [], {}
+    for lid, v in sorted(links.items()):
+        if v[3] != EXPRESS or v[4] or lid not in data:
+            continue
+        i = len(v[6]) // 2
+        mid = ic.grs80_to_wgs84(v[6][i], v[7][i])
+        rows.append([lid, v[0], v[1], "", 0])
+        tiles.setdefault(tile_of(*mid), []).append(lid)
+    ids_path = os.path.join(out, "ids.tsv")
+    have = {}
+    with open(ids_path, encoding="utf-8") as f:
+        for line in f:
+            k, ids = line.rstrip("\n").split("\t")
+            have[k] = ids.split(",")
+    old = os.path.join(out, EXPRESS_FILE)
+    before = set()
+    if os.path.exists(old):
+        with open(old, encoding="utf-8") as f:
+            before = {l[0] for l in json.load(f)["l"]}
+    for k in set(have) | set(tiles):
+        have[k] = [i for i in have.get(k, []) if i not in before] + tiles.get(k, [])
+    with open(old, "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"l": rows}, f, ensure_ascii=False, separators=(",", ":"))
+    with open(ids_path, "w", encoding="utf-8", newline="\n") as f:
+        for k in sorted(have):
+            if have[k]:
+                f.write(k + "\t" + ",".join(have[k]) + "\n")
+    return len(rows)
+
+
 def its_ids(path):
     with open(path, encoding="utf-8") as f:
         j = json.load(f)
@@ -367,7 +405,14 @@ def main():
     ap.add_argument("--stops", help="버스 정류장 DB (주면 index.json 에 칸·시도별 링크 수, 시도별 점검용)")
     ap.add_argument("--reshape", action="store_true", help="--out 의 링크 목록은 그대로, 선 모양만 다시")
     ap.add_argument("--centerlines", help="--reshape 와 함께: 도로중심선(.cl) 폴더. --out 과 --city-out 을 함께 맞춤")
+    ap.add_argument("--express", action="store_true", help="만들어 둔 --out 에 도시고속도로 링크 목록만 더함 (--its 필요, 길찾기 시간용)")
     a = ap.parse_args()
+    if a.express:
+        if not a.its or not a.out:
+            ap.error("--express 는 --its 와 --out 이 필요함")
+        links, _ = read_links(a.nodelink)
+        print(f"도시고속도로 링크 {write_express(links, its_ids(a.its), a.out):,}개 → {a.out}/{EXPRESS_FILE}")
+        return
     if a.centerlines:
         links, _ = read_links(a.nodelink)
         n, m = realign(links, read_lanes(a.nodelink), [d for d in (a.out, a.city_out) if d], a.centerlines)

@@ -56,6 +56,13 @@ test("고속도로는 국가교통정보센터 먼저, 없으면 도로공사 �
   assert.equal(x.sec, 72 + 60);
 });
 
+test("도시고속도로는 한 파일 목록과 국도 칸의 속도로", async () => {
+  const asked = [], text = JSON.stringify({ l: [["21", 1, 2, "", 0]] });
+  const io = { text: async (p) => { asked.push(p); return text; }, highway: async () => null, road: async (t, c) => { asked.push(t + c); return { 21: 20 }; } };
+  assert.equal((await withLive(route([part(1, 2, { rank: 2 })]), io)).sec, 180);
+  assert.deepEqual(asked, ["data/files/road_links/express.json", "254_74false"]);
+});
+
 test("안내 글: 반영한 비율, 없으면 제한속도 어림", () => {
   assert.match(liveNote({ m: 720, all: 1000 }), /72%/);
   assert.match(liveNote({ m: 720, all: 1000 }, 0, 19 * 60000), /지금 도로 속도/);

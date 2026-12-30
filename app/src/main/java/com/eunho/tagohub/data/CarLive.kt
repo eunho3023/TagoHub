@@ -161,6 +161,11 @@ object CarLive {
                         val s = RoadFlow.speedsNow(t, city = false) ?: return@launch
                         put(ps, file("data/files/road_links/$t.json") ?: return@launch) { id, _ -> s[id] }
                     }
+                    // 도시고속도로(강변북로·올림픽대로·신천대로…): 링크 목록은 한 파일, 속도는 국도와 같은 칸 (웹 carlive.js 와 같음)
+                    for ((t, ps, _) in topTiles(main.filter { it.rank == 2 }, 2, ROAD_TILES, 100.0)) launch {
+                        val s = RoadFlow.speedsNow(t, city = false) ?: return@launch
+                        put(ps, file("data/files/road_links/express.json") ?: return@launch) { id, _ -> s[id] }
+                    }
                     for ((t, ps, _) in topTiles(main.filter { it.rank == 7 }, 10, CITY_TILES, 200.0)) launch {
                         val s = RoadFlow.speedsNow(RoadFlow.townParent(t), city = true) ?: return@launch
                         put(ps, file("data/files/road_links_city/$t.json") ?: return@launch) { id, _ -> s[id] }

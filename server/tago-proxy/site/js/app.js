@@ -542,9 +542,10 @@ function askWhere(lat, lng) {
   asked.quick.catch(() => {}); asked.full.catch(() => {});
   return asked;
 }
-MapView.onContext((ll) => {
+/** [known]: 검색 결과에서 고른 곳 {name, address} — 이름은 그대로 두고 주소·입주 시설·가까운 역만 채움 */
+export function placeCard(ll, known = null) {
   const my = ++pickSeq;
-  const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
+  const place = { name: known?.name || "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: known?.address || null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
   let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
   let lot = null, zip = null;   // 지번 주소·우편번호: 카카오·네이버 지도처럼 도로명 아래 "(지번) … · (우) …" (2026-12-20 사용자)
@@ -556,6 +557,7 @@ MapView.onContext((ll) => {
     if (full) return;
     if (last) full = true;
     lot = w.parcel || null; zip = w.zip || null; lots = Array.isArray(w.lots) && w.lots.length > 1 ? w.lots : null;
+    if (known) { place.address = place.address || w.road || w.parcel || null; named = true; return; }
     // 이름이 "둔산로 100 (둔산동)"처럼 주소뿐이면 이름으로 치지 않음
     if (w.name) { place.name = w.name; named = !(w.road && w.name.startsWith(w.road)); } else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
@@ -599,7 +601,7 @@ MapView.onContext((ll) => {
     // 상가정보 가게 + 상가정보에 없는 그 주소의 기관·시설 (교육청·어린이집·은행 지점, 2026-12-17)
     const list = here && !here.none ? [...(here.at || []).map((x) => ({ ...x, at: true })), ...(here.places || [])] : [];
     // 건물 안을 눌렀으면 건물 도로명주소로: 한 건물이 지번 여러 개에 걸쳐 있어도(대형 건물·단지) 어디를 누르든 같은 주소·같은 목록 (2026-12-17 사용자)
-    if (here && !here.none && here.address) {
+    if (!known && here && !here.none && here.address) {
       place.address = here.address;
       if (here.building) place.name = here.building; else if (!named) place.name = here.address;
     }
@@ -651,7 +653,8 @@ MapView.onContext((ll) => {
   nearby.then(fill);
   resting.then(fill);
   stationing.then(fill);
-}, (ll) => askWhere(+ll[0].toFixed(6), +ll[1].toFixed(6)));
+}
+MapView.onContext((ll) => placeCard(ll), (ll) => askWhere(+ll[0].toFixed(6), +ll[1].toFixed(6)));
 // 다른 화면으로 가면 고르기 카드는 닫음
 window.addEventListener("hashchange", () => { pickSeq++; pickCard.style.display = "none"; });
 

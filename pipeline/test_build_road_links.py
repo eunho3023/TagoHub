@@ -101,6 +101,20 @@ def test_town_tiles_and_ids():
         assert json.load(open(os.path.join(d, "index.json"), encoding="utf-8")) == {"T": 0.1, "tiles": ["1271_358", "1274_359", "1275_358"]}
 
 
+def test_express_list_added_once():
+    import json, os, tempfile
+    links = {"1000000001": link(1, 2, rank="102"), "1000000002": link(2, 3, rank="102"), "1000000003": link(3, 4, rank="103")}
+    links = {k: (*v[:6], [200000.0, 200100.0], [500000.0, 500100.0]) for k, v in links.items()}
+    k = br.tile_of(*br.ic.grs80_to_wgs84(200100.0, 500100.0))
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "ids.tsv"), "w", encoding="utf-8") as f:
+            f.write("9_9\tA,B\n" + k + "\tC\n")
+        for _ in range(2):
+            assert br.write_express(links, {"1000000001", "1000000003"}, d) == 1   # 자료 없는 것·국도는 뺌
+        assert sorted(open(os.path.join(d, "ids.tsv"), encoding="utf-8").read().split()) == sorted(["9_9", "A,B", k, "C,1000000001"])
+        assert json.load(open(os.path.join(d, "express.json"), encoding="utf-8")) == {"l": [["1000000001", 1, 2, "", 0]]}
+
+
 def test_nearest_sido_and_counts():
     near = br.NearestSido([(36.35, 127.38, "대전"), (36.60, 127.00, "충남")])
     assert near(36.36, 127.40) == "대전" and near(36.58, 127.02) == "충남"

@@ -891,3 +891,10 @@ a.mini { display: inline-flex; align-items: center; }
 .mini:disabled { color: var(--muted); opacity: .4; cursor: default; }
 /* 새 판 알림 (fresh.js) */
 .freshbar { position: fixed; left: 50%; top: calc(72px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 5000; padding: 11px 20px; border: 0; border-radius: 999px; background: #1d4ed8; color: #fff; font: 600 14px/1.2 inherit; font-family: inherit; box-shadow: 0 4px 16px rgba(0,0,0,.3); cursor: pointer; white-space: nowrap; }
+/* 화면 읽기에만 들리는 안내 (ui.js say) */
+.sr-say { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 좁은 화면: 장소 카드 글은 한 줄 폭을 다 쓰고 단추는 그 아래 (글이 눌려 여러 줄이 됐음, 2026-12-30) */
+@media (max-width: 700px) {
+  .pick-card { flex-wrap: wrap; justify-content: flex-end; }
+  .pick-card .pickbody { flex: 1 0 100%; }
+}
