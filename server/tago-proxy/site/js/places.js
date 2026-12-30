@@ -89,7 +89,7 @@ export async function searchPlaces(q, near, r = null) {
 }
 
 /** 실시간을 받는 곳: 버스는 정류장 도착(busdata.js), 지하철은 서울시 실시간 도착(subride.js, 수도권만) */
-const LIVE_DEPS = { stopAt, arrivals: (s) => cardArrivals(s, { patience: 8000 }), trains: async (s) => (R.liveLine(s) ? askTrains(s) : null), pick: (s, x, o) => R.trainsFor(s, x, o) };
+const LIVE_DEPS = { stopAt, arrivals: (s) => cardArrivals(s, { patience: 8000, farMs: 6000 }), trains: async (s) => (R.liveLine(s) ? askTrains(s) : null), pick: (s, x, o) => R.trainsFor(s, x, o) };
 /** 보고 있는 경로의 실시간이 이보다 오래됐으면 바로 새로 받음 (경로를 막 골랐을 때) */
 const FRESH_MS = 20000;
 /** 어느 방면을 타야 하는지 한 줄: "시청 방면 (내선순환)", 버스는 "○○ 방면 · 다음 정류장 △△" */

@@ -137,8 +137,8 @@ async function route(request, env, ctx) {
 
 /** 묶어 묻기 (/w/batch): 한 번에 이만큼까지. 하나가 바깥에 2~4번(저장소 확인·중계·저장) 물어서 한 요청의 바깥 요청 한도(50) 안에 들게 */
 export const BATCH_MAX = 8;
-/** 묶어 물어도 되는 길: 버스 도착·위치(/w/bus/)와 공공데이터포털(/w/dg/) GET 만 */
-export const batchable = (p) => typeof p === "string" && /^\/w\/(bus|dg)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
+/** 묶어 물어도 되는 길: 버스 도착·위치(/w/bus/·/w/tsbis/)와 공공데이터포털(/w/dg/) GET 만 */
+export const batchable = (p) => typeof p === "string" && /^\/w\/(bus|dg|tsbis)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
 /**
  * 웹 묶어 묻기 (/w/batch?p=/w/bus/…&p=/w/dg/…, 화면 core.js getText): 지도에 보이는 노선 40개 버스 위치를 15초마다 하나씩 물어
  * 대전 지도를 가만히 둬도 20초에 52번 요청했음 (2026-12-10). 같은 서버 길을 안에서 차례로 불러 [{s: 상태, t: 글}] 로 돌려줌.
@@ -890,11 +890,11 @@ async function klidWeb(request, url, env, ctx) {
   return cachedJson(request, env, ctx, `https://cache.tagohub/klid/${r.op}/${r.code}/${r.page}`, upstream, r.ttl, (b) => /"resultCode"\s*:\s*"K0"/.test(b));
 }
 
-/** 교통안전공단 버스정보시스템 노선 버스 위치 (proxy.js tsbisWebRequest). 우리 앱 이름을 밝혀 물음, 정상(success true)만 저장 */
+/** 교통안전공단 버스정보시스템 노선 버스 위치·정류장 도착 (proxy.js tsbisWebRequest). 우리 앱 이름을 밝혀 물음, 정상(success true)만 저장 */
 async function tsbisWeb(request, url, env, ctx) {
   const r = tsbisWebRequest(url.pathname);
   if (!r) return new Response("not allowed", { status: 404, headers: WEB_HEADERS });
-  return cachedJson(request, env, ctx, "https://cache.tagohub/tsbis/vehicles/" + r.id, r.url, r.ttl, (b) => /"success"\s*:\s*true/.test(b),
+  return cachedJson(request, env, ctx, `https://cache.tagohub/tsbis/${r.kind}/${r.id}`, r.url, r.ttl, (b) => /"success"\s*:\s*true/.test(b),
     { "User-Agent": "TagoHub/1.0 (bus info app; tabolkka.pages.dev)", Referer: "https://www.tsbis.kr/search" });
 }
 

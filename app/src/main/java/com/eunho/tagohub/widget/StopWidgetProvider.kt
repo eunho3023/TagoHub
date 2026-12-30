@@ -64,8 +64,8 @@ class StopWidgetProvider : AppWidgetProvider() {
     private suspend fun load(context: Context): List<Pair<String, String>> {
         val favs = FavoriteCodec.decode(context.getSharedPreferences("bus", Context.MODE_PRIVATE).getString("favorites", null))
         val stops = WidgetText.pickStops(favs)
-        // 교통안전공단 정류장(TS…)은 정류장 DB 가 있어야 도시를 알 수 있음
-        if (stops.any { it.cityCode.startsWith("TS") }) runCatching { StopDb.get(context) }
+        // 교통안전공단 정류장(TS…·TSB…)은 정류장 DB 가 있어야 도시와 서는 노선을 알 수 있음
+        if (stops.any { it.cityCode.startsWith("TS") || com.eunho.tagohub.data.Tsbis.isTsbis(it.id) }) runCatching { StopDb.get(context) }
         return coroutineScope {
             stops.map { f -> async { f.name to arrivalText(f) } }.awaitAll()
         }

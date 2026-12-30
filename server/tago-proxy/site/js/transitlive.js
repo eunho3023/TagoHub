@@ -17,6 +17,9 @@ export const accessSec = (r) => { const i = firstRide(r); return i < 0 ? 0 : r.s
 /** 도착 정보 한 줄이 이 버스 단계의 노선인지: 노선 ID 가 같거나, 번호가 같음 (자료 시점과 노선 ID 가 바뀐 노선) */
 export function sameRoute(a, s) {
   if (a.routeId && s.routeId && bare(a.routeId) === bare(s.routeId)) return true;
+  // 한 정류장에 두 시군의 같은 번호가 섬 (701번 등 254곳): 교통안전공단 노선끼리 시군(번호 앞 세 자리)이 다르면 다른 버스
+  const tsb = (id) => /^TSB(\d{3})\d{6}$/.exec(id || "")?.[1];
+  if (tsb(a.routeId) && tsb(s.routeId) && tsb(a.routeId) !== tsb(s.routeId)) return false;
   return !!a.routeNo && cleanNo(a.routeNo) === cleanNo(s.vehicles?.[0]);
 }
 

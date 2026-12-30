@@ -892,6 +892,72 @@ async function tagoArrivals(city, node) {
   return dropRepeated(rows.map((r) => ({ routeId: r.routeid || "", routeNo: cleanNo(r.routeno), routeType: str(r.routetp), vehicleType: str(r.vehicletp), prevStops: int(r.arrprevstationcnt), arrSeconds: int(r.arrtime), city })));
 }
 
+// ── 교통안전공단 정류장(TSB…) 도착: 전국 52개 시군 ──
+// 공공데이터포털(TAGO)은 이 지역 답이 보통 2~3초, 길면 9초 걸리고 1~2분 옛것인데 교통안전공단 버스정보시스템은 0.1초
+// (2026-12-30 구례 사용자 보고 "늦게 뜬다", 12곳 같은 순간 비교). 다만 먼 버스(약 20정류장 밖)는 TAGO 에만 있어 뒤에서 받아 더함
+/** 공단의 노선 종류 이름("일반형농어촌버스") → 색이 같은 우리 이름 */
+const tsbisType = (t) => (/농어촌/.test(t || "") ? "농어촌" : /마을/.test(t || "") ? "마을버스" : /좌석|직행|급행|광역/.test(t || "") ? t : "일반버스");
+/** tsbis.kr 정류장 도착 응답 → 도착 목록. 남은 초는 자료 시각(procTime) 기준이라 지난 만큼 뺌. success 가 아니면 null (앱 Tsbis.arrivals 와 같음) */
+export function tsbisArrivalList(j, now = Date.now()) {
+  if (!j || j.success !== true || !Array.isArray(j.data)) return null;
+  const out = [];
+  for (const r of j.data) for (const b of r.buses || []) {
+    const at = tsbisTime(b.procTime), sec = int(b.arrvTimeSeconds);
+    if (at == null || sec == null || !r.routeId || now - at > TSBIS_FRESH_MS) continue;
+    // 이미 지나간 버스(다 줄었고 바로 앞이던 것, 1분 넘게 지난 것)는 뺌
+    const left = sec - Math.max(0, Math.floor((now - at) / 1000)), stops = int(b.remainStaCnt);
+    if (left < -60 || (left < -3 && (stops == null || stops <= 1))) continue;
+    // 지금 있는 정류장(curStationNm)은 넣지 않음: 기점 이름과 같으면 "기점 출발 전"으로 바뀌는데, 구례 노선은 기점·종점이 모두 터미널이고 출발 시각표도 없음
+    out.push({ routeId: "TSB" + r.routeId, routeNo: cleanNo(r.routeNm), routeType: tsbisType(r.routeTyNm), vehicleType: null, prevStops: stops,
+      arrSeconds: Math.max(0, left), city: TSB_CITY[String(r.routeId).slice(0, 3)] || null });
+  }
+  return out.sort((a, b) => a.arrSeconds - b.arrSeconds);
+}
+/** 공단 자료가 보여 주는 거리 밖으로 보는 정류장 수 (구례·거창에서 18~20정류장 앞 버스까지 줌) */
+export const TSB_FAR_STOPS = 20;
+/**
+ * TAGO 도착([far], [ageSec]초 전에 받음)에서 공단 자료([near])에 없는 먼 버스만. TAGO 가 1~2분 옛것이라 같은 버스가 두 번 보이지 않게:
+ * 공단에 그 노선 버스가 n대 있으면 TAGO 의 앞 n대와, 그새(받은 뒤 + TAGO 가 늦는 2분) 옮겨 왔을 만큼 가까운 것은 같은 버스로 봄, 한 대도 없으면 [TSB_FAR_STOPS]정류장 밖만 (가까운데 공단에 없으면 이미 지나간 버스)
+ */
+export function tsbFarOnly(near, far, ageSec = 0) {
+  const near2 = 2 + Math.ceil((ageSec + 120) / 30);   // 30초에 한 정류장
+  const n = new Map(), last = new Map(), seen = new Map(), out = [];
+  for (const a of near) { n.set(a.routeId, (n.get(a.routeId) || 0) + 1); last.set(a.routeId, Math.max(last.get(a.routeId) ?? 0, a.prevStops ?? 0)); }
+  for (const a of [...far].sort((x, y) => (x.arrSeconds ?? 1e9) - (y.arrSeconds ?? 1e9))) {
+    const k = (seen.get(a.routeId) || 0) + 1;
+    seen.set(a.routeId, k);
+    if (a.arrSeconds == null || a.prevStops == null) continue;
+    if (n.has(a.routeId) ? k <= n.get(a.routeId) || a.prevStops <= last.get(a.routeId) + near2 : a.prevStops < TSB_FAR_STOPS) continue;
+    const s = a.arrSeconds - ageSec;
+    if (s > 0) out.push({ ...a, arrSeconds: s });
+  }
+  return out;
+}
+/** 교통안전공단 노선만 서는 정류장 (강릉 GNB 등 다른 지역 노선도 서는 교통안전공단 정류장은 공단 도착에 그 노선이 없어 예전대로 TAGO) */
+export const tsbOnly = (s) => /^TSB\d{9}$/.test(s.id) && !!s.routes?.length && s.routes.every((id) => /^TSB\d{9}$/.test(id));
+async function tsbisArrivals(id) {
+  const l = tsbisArrivalList(JSON.parse(await getText("w/tsbis/arrivals/" + id.slice(3))));
+  if (!l) throw new Error("교통안전공단 도착 응답 실패");
+  return l;
+}
+/** TAGO 에서 뒤로 받아 둔 먼 버스 (시군|정류장 → {at, list, p}). 못 받아도 at 을 남겨 잇달아 묻지 않음 */
+const tsbFar = new Map(), TSB_FAR_ASK_MS = 25000, TSB_FAR_KEEP_MS = 120000;
+/** 먼 버스를 새로 받을 때가 됐으면 받는 Promise (아니면 null) */
+function askTsbFar(city, id) {
+  const k = city + "|" + id, m = tsbFar.get(k);
+  if (m?.p) return m.p;
+  if (m && Date.now() - m.at < TSB_FAR_ASK_MS) return null;
+  const v = { at: m?.at ?? 0, list: m?.list || [], got: m?.got ?? 0 };
+  v.p = tagoArrivals(city, id).then((l) => { v.list = l; v.got = Date.now(); }, () => {}).finally(() => { v.at = Date.now(); v.p = null; });
+  tsbFar.set(k, v);
+  if (tsbFar.size > 100) for (const [q, x] of tsbFar) if (!x.p && Date.now() - x.at > TSB_FAR_KEEP_MS) tsbFar.delete(q);
+  return v.p;
+}
+function heldTsbFar(city, id, near) {
+  const m = tsbFar.get(city + "|" + id), age = m?.got ? Date.now() - m.got : Infinity;
+  return age <= TSB_FAR_KEEP_MS ? tsbFarOnly(near, m.list, Math.floor(age / 1000)) : [];
+}
+
 /** 정류장 실시간 도착: {state: "ok"|"unsupported"|"failed", list, at} */
 /** 전주 노선 종류 (앱 JeonjuMappers.routeType): 간선(4자리 번호, 6001·6002 처럼 기점=종점이어도) / 순환(기점과 종점이 같은 노선, 예: 2번) / 일반.
  *  cls(brtClass)는 종류가 아니라 가지 번호(3-1 의 1)라 쓰지 않음 */
@@ -1046,7 +1112,7 @@ export function yeosuArrivalList(xml) {
 }
 
 /**
- * 정류장의 지역 자체 도착 (경기 GBIS·전주시·제주 BIS·울산·대전·부산 BIMS·광주 BIS·여수). 없으면 null.
+ * 정류장의 지역 자체 도착 (경기 GBIS·전주시·제주 BIS·울산·대전·부산 BIMS·광주 BIS·여수, 교통안전공단 52개 시군). 없으면 null.
  * 지역 API 가 있으면 TAGO 보다 먼저, 못 받거나 비었을 때만 TAGO (2026-12-07 사용자: "각 지역 api 있으면 그걸로")
  */
 function localArrivals(s) {
@@ -1056,6 +1122,7 @@ function localArrivals(s) {
   if (/^JUB\d{9}$/.test(s.id)) return jeonjuArrivals(s.id);
   if (/^JEB\d{9}$/.test(s.id)) return jejuArrivals(s.id);
   if (/^USB\d{9}$/.test(s.id)) return ulsanArrivals(s.id);
+  if (tsbOnly(s)) return tsbisArrivals(s.id);
   if (/^DJB\d{7}$/.test(s.id)) return getText("w/bus/daejeon/arrival/" + s.id.slice(3)).then(daejeonArrivalList);
   if (ggId(s.id) && ggCity(s.city)) return getText("w/bus/gg/arrival/" + ggId(s.id)).then(ggArrivals);
   return null;
@@ -1071,7 +1138,7 @@ export const localOnly = (id) => /^JUB\d{9}$/.test(id);
  * 정류장 도착. quickMs 를 주면(화면을 처음 열 때) 지역 도착이 그 안에 안 오는 정류장은 TAGO 도착을 먼저 쓰고,
  * 결과의 later(Promise) 가 지역 도착까지 받은 결과를 줌 — 전주시 서버가 가끔 6~7초 걸려 첫 화면이 10초쯤 비었음
  */
-export async function arrivals(stop, { quickMs = null, reuse = null } = {}) {
+export async function arrivals(stop, { quickMs = null, reuse = null, farMs = 0 } = {}) {
   try {
     const t = await targets(stop);
     // 경기·전주·제주 정류장: 지역 자체 도착을 먼저 (앱과 같음). 같은 정류장·같은 순간에 비교하니 TAGO 보다 1~2분 새롭고 버스가 더 많았음.
@@ -1082,12 +1149,16 @@ export async function arrivals(stop, { quickMs = null, reuse = null } = {}) {
     // 처음 열 때: quickMs 안에 안 오는 지역 도착은 "늦음"으로 보고 그 정류장은 TAGO 를 먼저 (지역 도착은 later 로)
     const SLOW = Symbol("slow"), slow = new Set(), shown = new Map();
     for (const [id, p] of locals) shown.set(id, quickMs == null || localOnly(id) ? p : Promise.race([p, new Promise((r) => setTimeout(() => r(SLOW), quickMs))]).then((l) => { if (l === SLOW) slow.add(id); return l; }));
+    // 교통안전공단 정류장: 공단 도착을 바로 보여 주고, TAGO 에만 있는 먼 버스는 받아 둔 것을 더함. 처음이면 TAGO 가 온 뒤 later 로 한 번 더
+    const tsb = new Set([stop, ...(await sameSpot(stop))].filter(tsbOnly).map((s) => s.id)), farFirst = [];
+    const withFar = (c, id, l) => { const p = askTsbFar(c, id); if (p && Date.now() - (tsbFar.get(c + "|" + id)?.got || 0) > TSB_FAR_KEEP_MS) farFirst.push(p); return heldTsbFar(c, id, l); };
     // 지역마다 한꺼번에 물음 (차례로 물으면 느린 지역들의 시간을 더한 만큼 늦음)
     const res = await Promise.allSettled([
       ...[...shown.values()].map((p) => p.then((l) => (l === SLOW ? [] : l))),
       ...t.tago.map(([c, id]) => {
         const p = shown.get(id);
         if (p && localOnly(id)) return p.then(() => []);   // 못 받으면 이것도 실패 → 화면이 못 받았다고 알림
+        if (p && tsb.has(id)) return p.then((l) => (l === SLOW ? tagoArrivals(c, id) : withFar(c, id, l)), () => tagoArrivals(c, id));
         return p ? p.then((l) => (l !== SLOW && l.length ? [] : tagoArrivals(c, id)), () => tagoArrivals(c, id)) : tagoArrivals(c, id);
       }),
       ...t.metro.map(async (p) => seoulArrivals(await getText(p))),
@@ -1099,7 +1170,11 @@ export async function arrivals(stop, { quickMs = null, reuse = null } = {}) {
       // 같은 버스가 두 곳(시군)에서 다른 노선 ID 로 올 때만 하나로: 번호·분·남은 정류장이 다 같을 때 (본선·지선이 같은 분에 와도 남겨 둠)
       .filter((a) => { const k = a.routeNo + "|" + Math.floor((a.arrSeconds ?? -60) / 60) + "|" + (a.prevStops ?? ""); return !seen2.has(k) && seen2.add(k); })
       .sort((a, b) => (a.arrSeconds ?? 1e9) - (b.arrSeconds ?? 1e9));
-    const later = slow.size ? Promise.allSettled([...slow].map((id) => locals.get(id))).then(() => arrivals(stop, { reuse: locals })) : null;   // 이미 받은 지역 도착을 그대로 씀 (다시 묻지 않음)
+    // 한 번만 묻는 길찾기는 먼 버스까지 [farMs] 동안 기다렸다 줌 (later 를 보지 않음)
+    if (farMs && farFirst.length) { await Promise.race([Promise.allSettled(farFirst), new Promise((r) => setTimeout(r, farMs))]); return arrivals(stop); }
+    // 이미 받은 지역 도착을 그대로 씀 (다시 묻지 않음). 먼 버스만 기다린 것이면 공단 도착을 새로 (몇 초 지났고 0.1초면 옴)
+    const later = slow.size ? Promise.allSettled([...slow].map((id) => locals.get(id))).then(() => arrivals(stop, { reuse: locals }))
+      : farFirst.length ? Promise.allSettled(farFirst).then(() => arrivals(stop)) : null;
     // 일부(다른 시군 TAGO 등)를 못 받았으면 partial: 화면이 원인(막힌 자료)을 함께 보여 줌
     return { state: "ok", list, at: Date.now(), later, partial: res.some((r) => r.status === "rejected") };
   } catch (e) {
@@ -1801,6 +1876,13 @@ async function positionsRaw(r, { background = false } = {}) {
       const jj = await jeonjuPositions(r);
       if (jj) return { state: "ok", buses: jj };
     }
+    // 교통안전공단 노선(TSB…): 교통안전공단 버스정보시스템을 먼저. 같은 순간 비교하니 0.07초(TAGO 는 보통 2.7초, 길면 12초)이고
+    // 영동·진천·괴산·진안·무주는 TAGO 가 0대인데 여기에는 다니는 버스가 있었음 (2026-12-30 구례 사용자 보고, 52개 시군 408개 노선).
+    // 못 받을 때만 아래 TAGO
+    if (/^TSB\d{9}$/.test(r.id)) {
+      const tb = await tsbisPositions(r).catch(() => null);
+      if (tb) return { state: "ok", buses: tb.length || background ? tb : heldTsbTago(r) };
+    }
     // 교통안전공단 노선(TSB…)도 TAGO 도시 코드가 있으면 TAGO 에 물음: 구례(36330) 6-1번처럼 TAGO 가 같은 id 로 버스 위치를 줌
     // (예전엔 TSB 를 통째로 막아 "실시간 버스 위치는 웹 버전에서 볼 수 없어요"로 보였음, 2026-11-27)
     if (!r.city || !/^\d+$/.test(r.city) || metroId(r.id, r.city)) return { state: "unsupported", buses: [] };
@@ -1816,9 +1898,6 @@ async function positionsRaw(r, { background = false } = {}) {
     if (!rows.length) {
       const kb = await klidRoutePositions(r).catch(() => null);
       if (kb && kb.length) return { state: "ok", buses: kb };
-      // 교통안전공단 노선(TSB)은 교통안전공단 버스정보시스템(tsbis.kr): 홍천·봉화·합천은 TAGO 0대일 때 여기에 버스가 있었음 (2026-12-08)
-      const tb = /^TSB\d{9}$/.test(r.id) ? await tsbisPositions(r).catch(() => null) : null;
-      if (tb && tb.length) return { state: "ok", buses: tb };
     }
     if (tagoBad) return { state: "failed", buses: [] };
     // 지역 BIS 를 못 받았는데(광주 BIS 하루 한도 초과 등) TAGO 도 비었으면 "다니는 버스 없음"이 아니라 받지 못함:
@@ -2343,7 +2422,43 @@ export function tsbisBuses(j, stops = [], now = Date.now(), id = "") {
   return out;
 }
 async function tsbisPositions(r) {
-  return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops, Date.now(), r.id) || [];
+  return tsbisBuses(JSON.parse(await getText("w/tsbis/vehicles/" + r.id.slice(3))), r.stops, Date.now(), r.id);
+}
+/**
+ * 노선 화면에서 공단 자료에 버스가 없을 때: 바로 "없음"으로 답하고, 혹시 TAGO 에만 있는지는 뒤에서 물어 다음 새로고침에 씀.
+ * 마지막 정류장에 있는 버스는 이미 다 돈 버스라 뺌 (구례 4-10: 공단은 0대, TAGO 는 터미널에 도착한 버스가 남아 있었음)
+ */
+const tsbTago = new Map(), TSB_TAGO_MS = 40000;
+function heldTsbTago(r) {
+  const m = tsbTago.get(r.id), now = Date.now();
+  if (r.city && /^\d+$/.test(r.city) && (!m || (!m.busy && now - m.at > 30000))) {
+    const v = { at: now, got: m?.got ?? 0, buses: m?.buses || [], busy: true };
+    tsbTago.set(r.id, v);
+    tagoPositions(r.city, currentId(r.id), false).then((t) => {
+      if (/<errMsg>|<returnReasonCode>/.test(t.slice(0, 2000))) return;
+      v.buses = xmlRows(t).map((x) => ({ nodeId: str(x.nodeid), ord: int(x.nodeord), vehicleNo: str(x.vehicleno), lat: num(x.gpslati), lng: num(x.gpslong) }));
+      v.got = Date.now();
+    }).catch(() => {}).finally(() => { v.at = Date.now(); v.busy = false; });
+    if (tsbTago.size > 100) for (const [k, x] of tsbTago) if (!x.busy && now - x.at > TSB_TAGO_MS) tsbTago.delete(k);
+  }
+  return m && now - m.got <= TSB_TAGO_MS ? tsbUnfinished(m.buses, r.stops) : [];
+}
+/** 마지막 정류장에 도착한 버스를 뺀 것 */
+export function tsbUnfinished(buses, stops = []) {
+  const last = stops.length ? stops[stops.length - 1] : null;
+  return last ? buses.filter((b) => (b.ord != null && last.seq != null ? b.ord < last.seq : b.nodeId !== last.id)) : buses;
+}
+/**
+ * 같은 번호의 다른 갈래 노선 중 지금 버스가 다니는 것 [{id, city, no, type, first, last, n}] (교통안전공단 노선만).
+ * 구례 7-4 는 갈래가 셋이라 하나를 열면 "운행 중인 버스가 없어요"인데 다른 갈래로 두 대가 다니고 있었음 (사용자 보고 2026-12-30)
+ */
+export async function siblingBuses(r, { max = 8, pos = (x) => positions(x, { background: true }) } = {}) {
+  if (!/^TSB\d{9}$/.test(r.id) || !r.city || !r.no) return [];
+  if (!byNoP) byNoP = cached("data/routes_by_no.json").catch(() => { byNoP = null; return {}; });
+  const ids = (((await byNoP) || {})[r.city]?.[r.no] || []).filter((id) => id !== r.id && /^TSB\d{9}$/.test(id)).slice(0, max);
+  if (!ids.length) return [];
+  const [sums, got] = await Promise.all([routeSums(ids).catch(() => ({})), Promise.all(ids.map((id) => pos({ id, city: r.city }).catch(() => null)))]);
+  return ids.map((id, i) => ({ id, city: r.city, no: r.no, type: sums[id]?.type || r.type || null, first: sums[id]?.first || null, last: sums[id]?.last || null, n: got[i]?.state === "ok" ? got[i].buses.length : 0 })).filter((x) => x.n);
 }
 /**
  * 차고지에 서 있는 차 빼기: 같은 정류장 자리에 3대 넘게 몰린 차는 운행 중이 아님.

@@ -2001,6 +2001,15 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
             onFavorite = { vm.toggleFavorite(vm.routeFavorite(d)) },
             onRefresh = vm::refreshNow,
         )
+        val siblings by d.siblings.collectAsStateWithLifecycle()
+        siblings.forEach { (s, n) ->
+            val times = listOfNotNull(s.firstTime, s.lastTime).distinct()
+            Text(
+                "같은 ${s.routeNo}번 다른 노선${if (times.isEmpty()) "" else if (times.size == 1) "(${times[0]} 출발)" else "(${times[0]}~${times[1]})"}에 ${n}대 운행 중 ›",
+                Modifier.fillMaxWidth().clickable { vm.showSibling(d, s) }.heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+                color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+            )
+        }
         val admin by com.eunho.tagohub.data.MapEdits.editing.collectAsStateWithLifecycle()   // 설정에서 지도 고치기를 시작했을 때만
         if (admin) MapEditLinks(listOf("노선 모양 고치기" to { vm.startRouteShapeEdit() }))
         // 목록일 땐 정보 카드·첫차·막차 알림이 정류장 목록과 함께 스크롤됨 (고정이면 목록이 들어갈 자리가 없어짐). 배치도에서만 위에 고정
@@ -2580,7 +2589,8 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
                     late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
                     lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
-                    v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "평일 시간표로 어림한 자리예요. 실시간이 아니고, 쉬는 날에는 다니지 않는 편일 수 있어요."
+                    v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "실시간 위치가 아니라 예상 위치예요. ${com.eunho.tagohub.data.CoachWeekday.SOURCE} 시간표로 계산해서, 그 뒤 바뀐 편은 다를 수 있어요." +
+                        if (com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now()).value > 5) " 오늘은 쉬는 날이라 다니지 않는 편일 수 있어요." else ""
                     else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
                 },
                 Modifier.weight(1f).padding(vertical = 4.dp),

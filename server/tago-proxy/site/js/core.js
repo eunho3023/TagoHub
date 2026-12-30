@@ -21,12 +21,12 @@ export async function getText(path, query) {
 }
 
 /**
- * 묶어 묻기 (서버 /w/batch, src/index.js webBatch): 버스 도착·위치(w/bus/)·공공데이터포털(w/dg/)은 BATCH_WAIT_MS 동안 모아 BATCH_MAX 개씩 한 번에.
+ * 묶어 묻기 (서버 /w/batch, src/index.js webBatch): 버스 도착·위치(w/bus/·w/tsbis/)·공공데이터포털(w/dg/)은 BATCH_WAIT_MS 동안 모아 BATCH_MAX 개씩 한 번에.
  * 지도에 보이는 노선 40개 버스 위치를 15초마다 하나씩 물어 대전 지도를 가만히 둬도 20초에 52번 요청했음 (2026-12-10).
  * 묶음이 통째로 안 되거나(예전 서버 등) 하나가 서버 안에서 실패(s: 0)하면 그것만 예전처럼 따로 물음
  */
 export const BATCH_MAX = 8, BATCH_WAIT_MS = 15;
-export const batchable = (p) => /^\/w\/(bus|dg)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
+export const batchable = (p) => /^\/w\/(bus|dg|tsbis)\/[^?#]*(\?[^#]*)?$/.test(p) && !p.includes("..");
 let queue = [], flushTimer = null, batchOff = 0;
 function batched(rel, url) {
   if (Date.now() < batchOff) return fetchText(url);
