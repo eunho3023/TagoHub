@@ -13,6 +13,11 @@ class Chain(unittest.TestCase):
         got = b.chain(["A", "B", "C"], {"A": [310], "B": [300, 312], "C": [303, 315]})
         self.assertEqual(sorted(got), [[("A", 310), ("B", 312), ("C", 315)], [("B", 300), ("C", 303)]])
 
+    def test_midway_start_right_after_the_through_train(self):
+        # A→B 는 4분: B 를 301분에 떠나는 것은 B 에서 시작하는 열차, 304분이 A 에서 온 열차
+        got = b.chain(["A", "B"], {"A": [300], "B": [301, 304]}, {("A", "B"): 3})
+        self.assertEqual(sorted(got), [[("A", 300), ("B", 304)], [("B", 301)]])
+
     def test_too_far_is_another_train(self):
         self.assertEqual(sorted(b.chain(["A", "B"], {"A": [300], "B": [330]})), [[("A", 300)], [("B", 330)]])
 

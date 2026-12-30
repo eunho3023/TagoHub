@@ -42,10 +42,12 @@ def norm(name):
     return s[:-1] if s.endswith("역") and len(s) > 2 else s
 
 
-def chain(order, deps):
-    """order: 가는 차례의 역, deps: 역 → [출발 분(오름차순)] (종점이 같은 열차들) → [[(역, 분)…]…]"""
-    done, live = [], []
+def chain(order, deps, least=None):
+    """order: 가는 차례의 역, deps: 역 → [출발 분(오름차순)] (종점이 같은 열차들) → [[(역, 분)…]…].
+    least: (역, 다음 역) → 적어도 걸리는 분. 그보다 일찍 떠나는 것은 그 역에서 시작하는 열차 (호포·신평 출발 열차가 앞 열차와 이어졌음)"""
+    done, live, prev = [], [], None
     for s in order:
+        need, prev = (least or {}).get((prev, s), 0), s
         left = collections.deque(sorted(deps.get(s, [])))
         if not left:
             done += live
@@ -54,7 +56,7 @@ def chain(order, deps):
         nxt = []
         for tr in sorted(live, key=lambda x: x[-1][1]):
             t = tr[-1][1]
-            while left and left[0] < t:   # 앞 역에 없던 출발: 여기서 시작하는 열차
+            while left and left[0] < t + need:   # 앞 역에 없던 출발: 여기서 시작하는 열차
                 nxt.append([(s, left.popleft())])
             if left and left[0] - t <= MAX_HOP:
                 tr.append((s, left.popleft()))
@@ -64,6 +66,16 @@ def chain(order, deps):
         nxt += [[(s, t)] for t in left]
         live = nxt
     return done + live
+
+
+def least_hops(trains):
+    """이웃 역 사이 가운데값보다 1분 짧은 것까지만 (시각이 분 단위라 1분은 흔들림). 2분 안쪽 구간은 같은 분에 떠나는 것도 있어 그대로"""
+    d = collections.defaultdict(list)
+    for tr in trains:
+        for (a, t), (b, u) in zip(tr, tr[1:]):
+            d[a, b].append(u - t)
+    mid = {k: statistics.median_low(v) for k, v in d.items()}
+    return {k: m - 1 if m >= 3 else 0 for k, m in mid.items()}
 
 
 def hops(trains):
@@ -125,7 +137,7 @@ def build(schedule, stations):
                 continue
             p.append("\t".join(["P", "BS", line, f"{line}호선", s[5:], names[s], str(pos[s][0]), str(pos[s][1])]))
         n = collections.Counter()
-        found = {}
+        found, ways = {}, {}
         for (ln, day, ud, end), deps in table.items():
             if ln != line or end not in order:
                 if ln == line:
@@ -135,7 +147,10 @@ def build(schedule, stations):
             down = statistics.mean(order.index(s) for s in deps) > order.index(end)
             way = [s for s in (reversed(order) if down else order)]
             way = way[: way.index(end) + 1]
-            found[day, ud, end] = (chain(way, deps), way)
+            ways[day, ud, end] = (way, deps)
+        # 한 번 이어 역 사이 걸리는 시간을 알아낸 뒤, 그 시간으로 다시 이음
+        least = least_hops([tr for way, deps in ways.values() for tr in chain(way, deps)])
+        found = {k: (chain(way, deps, least), way) for k, (way, deps) in ways.items()}
         mean = {}
         for trains, _ in found.values():
             for k, v in hops(trains).items():

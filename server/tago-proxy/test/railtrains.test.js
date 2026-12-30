@@ -116,6 +116,8 @@ test("도시철도: 앱 파일로 노선마다 평일 낮 열차, 역 화면의 
   const B = metroLine(d, "BS:1");
   assert.deepEqual([B.name, B.stations.length, B.stations[0][0], B.stations.at(-1)[0]], ["부산 1호선", 40, "다대포해수욕장", "노포"]);
   // 모든 부산 열차: 시각이 거꾸로 가거나 역 사이를 순간이동하지 않음
+  // 증산→호포는 4분: 호포에서 시작하는 열차와 섞여 순식간에 닿지 않음
+  for (const t of d.trains["8"]) if (t.key === "BS:2") { const i = t.stops.findIndex((s) => s.code === "20240"); if (i >= 0 && t.stops[i + 1]?.code === "20239") assert.ok(t.stops[i + 1].dep - t.stops[i].dep >= 180, t.no); }
   for (const day of ["8", "7", "9"]) for (const t of d.trains[day]) if (t.key.startsWith("BS:")) for (let i = 1; i < t.stops.length; i++) {
     const a = t.stops[i - 1], b = t.stops[i];
     assert.ok(b.arr > a.dep && b.dep >= b.arr, t.key + " " + t.no);

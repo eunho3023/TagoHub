@@ -2441,7 +2441,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val dest = names.lastOrNull { it != null } ?: return null
         val lineName = mt.displayLine(dest)
         return TrainView(
-            lineId = lineKey, lineName = lineName, dest = dest.name, trainId = id, trainNo = no, status = null, path = emptyList(),
+            lineId = lineKey, lineName = lineName, dest = dest.name, trainId = id, trainNo = no.takeUnless { lineKey.startsWith("BS:") }, status = null, path = emptyList(),   // 부산은 번호가 자료에 없어 우리가 붙인 차례
             focusNorm = null, trainAtNorm = null,
             timed = TimedTrain(lineName, subwayLineColor(lineName).toArgb(), t.stops.mapIndexedNotNull { k, s -> names[k]?.let { TimedStop(it.name, s.arr, s.dep) } }) {
                 mt.serviceClock(LocalDateTime.now()).second
