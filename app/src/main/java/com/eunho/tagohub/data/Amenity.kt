@@ -41,13 +41,13 @@ object Amenity {
      * 예전에 켜 둔 저장값도 LAYERS 에 없어서 그려지지 않음
      */
     // 화장실·기업은행도 (2026-12-24 사용자). 주차장은 [cardNear] 가 Parking 자료로 함께
-    val CARD = setOf("amenity_toilet", "amenity_ibk", "amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer")
+    val CARD = setOf("amenity_toilet", "amenity_ibk", "amenity_wheel", "amenity_repair", "amenity_drowsy", "amenity_mobility", "amenity_transfer", "amenity_sight")
     /** 지도 층에서 뺀 종류 (카드에만 보임). 졸음쉼터·이동지원센터·환승센터도 (2026-12-23 사용자) */
-    val CARD_ONLY = CARD
+    val CARD_ONLY = CARD - "amenity_sight"
     val CARD_NAMES = mapOf(Parking.LAYER to "주차장", "amenity_toilet" to "화장실", "amenity_ibk" to "은행", "amenity_wheel" to "전동휠체어 충전", "amenity_repair" to "자동차 정비",
-        "amenity_drowsy" to "졸음쉼터", "amenity_mobility" to "교통약자 이동지원센터", "amenity_transfer" to "환승센터")
+        "amenity_drowsy" to "졸음쉼터", "amenity_mobility" to "교통약자 이동지원센터", "amenity_transfer" to "환승센터", "amenity_sight" to "관광·문화")
     /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자, 웹 amenity.js CARD_FAR) */
-    val CARD_FAR = mapOf(Parking.LAYER to 80, "amenity_toilet" to 100, "amenity_drowsy" to 250, "amenity_mobility" to 100, "amenity_transfer" to 200)
+    val CARD_FAR = mapOf(Parking.LAYER to 80, "amenity_toilet" to 100, "amenity_drowsy" to 250, "amenity_mobility" to 100, "amenity_transfer" to 200, "amenity_sight" to 120)
     const val CARD_NEAR_M = 60
     const val CARD_PER_KIND = 3
     val LAYERS: Set<String> get() = KINDS.keys - CARD_ONLY - "amenity_sight"
@@ -67,9 +67,9 @@ object Amenity {
             .filter { it.third <= maxOf(maxM, CARD_FAR[it.first] ?: 0) }.sortedBy { it.third }
             .filter { (layer) -> count.merge(layer, 1, Int::plus)!! <= per }
             .map { (layer, p, m) ->
-                // 자리 설명에 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
-                val raw = if (layer == "amenity_repair") p.lines.getOrNull(1) else p.lines.firstOrNull()
-                Near(layer, p.name, raw.orEmpty().split(" · ").filter { it.isNotBlank() && it != p.name }.joinToString(" · "), m)
+                // 두 줄을 이어서 (정비소 첫 줄은 주소라 뺌, 웹 amenity.js cardDesc 와 같음). 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대")
+                val raw = (if (layer == "amenity_repair") p.lines.drop(1) else p.lines).joinToString(" · ")
+                Near(layer, p.name, raw.split(" · ").filter { it.isNotBlank() && it != p.name }.joinToString(" · "), m)
             }
     }
 

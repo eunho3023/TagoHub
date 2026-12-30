@@ -165,6 +165,10 @@ test("갈아탈 때 오래 기다리는 경로 안내: 시간표로 아는 것 �
   const ride = (no, o) => ({ type: "BUS", vehicles: [no], ...o }), first = ride("1", { headway: 7200, wait: 900 }), walk = { type: "WALKING" };
   assert.equal(L.longWait({ steps: [walk, first, walk] }), null);
   assert.equal(L.longWait({ steps: [first, ride("10", { sched: 30000, wait: 600, headway: 7200 })] }), null);
+  assert.match(L.tightWait({ steps: [first, ride("10", { sched: 30000, wait: 60, headway: 1800 })] }), /^10 갈아탈 시간이 빠듯해요. 놓치면 다음 차까지 약 30분/);
+  assert.equal(L.tightWait({ steps: [ride("10", { sched: 30000, wait: 60, headway: 1800 })] }), null);   // 첫 차
+  assert.equal(L.tightWait({ steps: [first, ride("10", { wait: 60, headway: 1800 })] }), null);   // 시각을 모름
+  assert.equal(L.tightWait({ steps: [first, ride("10", { sched: 30000, wait: 60, headway: 300 })] }), null);   // 자주 다님
   assert.equal(L.longWait({ steps: [first, walk, ride("10", { sched: 30000, wait: 1500 })] }), "10 갈아탈 때 약 25분 기다려요");
   assert.equal(L.longWait({ steps: [first, ride("10", { headway: 3600, wait: 1800 })] }), "10 배차가 약 60분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요");
 });

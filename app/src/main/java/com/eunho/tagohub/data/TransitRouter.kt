@@ -351,7 +351,8 @@ object TransitRouter {
                     if (isFirst) sched = Math.floorMod(hours.first, 86400)
                 }
                 val ride = p.cum[L.j] - p.cum[L.i]
-                fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt(), net.name[ss.first()], net.name[ss.last()])
+                fareRides += TransitFare.Ride(sub, p.name, p.cate, p.kind, (m * 1.15).roundToInt(), net.name[ss.first()], net.name[ss.last()],
+                    LatLng(net.lat[ss.first()], net.lng[ss.first()]), LatLng(net.lat[ss.last()], net.lng[ss.last()]))
                 t += wait + ride
                 steps += TransitPlan.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
                     ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else when (p.kind) { EXPRESS -> "시외·고속"; AIRPORT -> "공항"; else -> null })), pts,

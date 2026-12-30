@@ -65,7 +65,11 @@ object RoughSpot {
     private val COMMON = Regex("^(약국|병원|의원|치과|한의원|내과|카페|편의점|은행|마트|식당|음식점|주유소|주차장|미용실|빵집|학교|도서관|공원|화장실|호텔|모텔)$")
     private val TRANSIT = Regex("철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사")
 
-    /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 (서버 vworldPlaces 와 같음) */
+    /** 찾는 곳에 딸린 자리: 검색어에 없으면 그곳 자체보다 뒤로 */
+    private val PART = Regex("(번 ?출구|정문|후문|주차장|ATM|365코너|금연구역|흡연구역|충전소)$")
+
+    /** 장소 검색 결과를 정확한 자리에서 다시 줄 세움: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순.
+     * 20km 안에서는 검색어로 시작하지 않는 이름은 1km, 딸린 자리(주차장·출구)는 3km 더 먼 것으로 침 (웹 rough.js 와 같음) */
     fun sortPlaces(list: List<Place2>, query: String, at: LatLng?): List<Place2> {
         if (at == null) return list
         val space = Regex("\\s+")
@@ -74,7 +78,7 @@ object RoughSpot {
             val d = Geo.meters(at.lat, at.lng, p.lat, p.lng).toDouble()
             val n = p.name.replace(space, "")
             val r = (if (n == q && (d <= 20_000 || !COMMON.matches(q))) 0 else if (d <= 20_000) 1 else if (n.startsWith(q)) 2 else 3) * 2 + (if (TRANSIT.containsMatchIn(p.category.orEmpty())) 0 else 1)
-            Triple(p, r, d)
+            Triple(p, r, d + (if (n.startsWith(q)) 0 else 1000) + (if (PART.containsMatchIn(n) && !PART.containsMatchIn(q)) 3000 else 0))
         }.sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
     }
 }

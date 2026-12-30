@@ -217,6 +217,16 @@ class TripController(
     /** 고른 출발·도착 시각 (null 이면 지금 출발) */
     val tripWhen = MutableStateFlow<com.eunho.tagohub.data.TripWhen?>(null)
 
+    /** 「육교 적게」 켜고 끄기: 걷는 길이 달라지므로 다시 찾음 */
+    fun setEasyWalk(on: Boolean) {
+        if (com.eunho.tagohub.data.EasyWalk.on.value == on) return
+        com.eunho.tagohub.data.EasyWalk.set(on)
+        // 앞 설정으로 찾던 시간이 뒤늦게 덮어쓰지 않게 멈추고, 달라지는 도보·대중교통 시간만 비움
+        timesJob?.cancel(); refill = true
+        modeMinutes.value = modeMinutes.value - PlanMode.Walk - PlanMode.Transit
+        if (dest.value != null) selectMode(mode.value)
+    }
+
     fun setTripWhen(w: com.eunho.tagohub.data.TripWhen?) {
         if (tripWhen.value == w) return
         tripWhen.value = w
@@ -250,6 +260,8 @@ class TripController(
     }
 
     private var timesJob: Job? = null
+    /** 「육교 적게」를 바꾸며 멈춘 다른 수단 시간을 도보를 찾은 뒤 마저 받음 */
+    private var refill = false
 
     /**
      * 수단 탭마다 걸리는 시간을 한 번에 (앱·웹 같게): 아직 안 받은 자동차·도보·자전거를 뒤에서 받아 [modeMinutes] 에만 넣음.
@@ -470,6 +482,7 @@ class TripController(
             val path = r.first; val m = r.second; val sec = r.third
             resetTimesIfRouteChanged(o, d)
             modeMinutes.value = modeMinutes.value + ((if (bicycle) PlanMode.Bicycle else PlanMode.Walk) to (sec + 59) / 60)
+            if (refill) { refill = false; prefetchTimes(o, d) }
             // 출발·도착 점과 가장 가까운 길 사이(운동장·건물 안 등 길이 없는 곳)는 옅은 회색 점선으로 따로
             canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) SPAN_GOOD.toInt() else WALK, !bicycle)) + spanSegments(r.spans, bicycle) + r.gaps.map { TripSegment(it, GAP_GRAY, true) },
                 listOf(TripMark(o.lat, o.lng, "출", MARK_START)) + viaLatLngs.map { TripMark(it.lat, it.lng, "경", MARK_TRANSFER) } + TripMark(d.lat, d.lng, "도", MARK_END))

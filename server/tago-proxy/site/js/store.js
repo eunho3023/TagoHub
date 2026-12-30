@@ -7,7 +7,7 @@ const storedListeners = new Set();
 export function onStored(f) { storedListeners.add(f); return () => storedListeners.delete(f); }
 function storeSet(k, v) {
   put(k, v);
-  if (/^(fav(Stops|Stations)|recent|home$|work$|school$)/.test(k)) storedListeners.forEach((f) => { try { f(k); } catch (e) { console.error(e); } });
+  if (/^(fav(Stops|Stations|Routes)|recent|home$|work$|school$)/.test(k)) storedListeners.forEach((f) => { try { f(k); } catch (e) { console.error(e); } });
 }
 
 const clean = (s) => String(s ?? "").replace(/[\t\n]/g, " ");
@@ -25,6 +25,9 @@ export function decStop(l) {
 // 지하철역: id, 이름, 노선
 export function encStation(s) { return [s.id, s.name, s.line].map(clean).join("\t"); }
 export function decStation(l) { const f = l.split("\t"); return f.length < 3 ? null : { id: f[0], name: f[1], line: f[2] }; }
+// 버스 노선: id, 번호, 종류, 시군, 기점, 종점 (앱 Favorites.kt 의 Route 와 같은 내용)
+export function encRoute(r) { return [r.id, r.no, r.type || "", r.city || "", r.start || "", r.end || ""].map(clean).join("\t"); }
+export function decRoute(l) { const f = l.split("\t"); return f.length < 4 || !f[0] ? null : { id: f[0], no: f[1], type: f[2] || null, city: f[3], start: f[4] || null, end: f[5] || null }; }
 // 장소: 이름, 위도, 경도, 주소
 export function encPlace(p) { return [p.name, p.lat, p.lng, p.address || ""].map(clean).join("\t"); }
 export function decPlace(l) {
@@ -70,6 +73,9 @@ const samePlace = (a, b) => a.name === b.name && a.lat === b.lat && a.lng === b.
 export const Favorites = {
   stops: list("favStops", decStop, encStop, 30, false),
   stations: list("favStations", decStation, encStation, 30, false),
+  routes: list("favRoutes", decRoute, encRoute, 30, false),
+  hasRoute(id) { return this.routes.items.some((x) => x.id === id); },
+  toggleRoute(r) { this.routes.reload(); this.hasRoute(r.id) ? this.routes.remove((x) => x.id === r.id) : this.routes.add(r, byId); },
   hasStop(s) { return this.stops.items.some((x) => x.id === s.id); },
   hasStation(s) { return this.stations.items.some((x) => x.id === s.id); },
   toggleStop(s) { this.stops.reload(); this.hasStop(s) ? this.stops.remove((x) => x.id === s.id) : this.stops.add({ ...s, routes: [] }, byId); },
@@ -80,7 +86,7 @@ export const Favorites = {
  * 다른 탭에서 바뀐 즐겨찾기·최근 기록을 이 탭에도 (2026-12-25). 예전엔 탭마다 처음 읽은 것을 들고 있어서,
  * 한 탭에서 「내 계정 것만」으로 바꾼 뒤 다른 탭이 앞사람 것을 다시 계정에 올릴 수 있었음 (sync.js 가 맞추기 직전에 부름)
  */
-export function reloadStored() { [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.reload()); }
+export function reloadStored() { [Favorites.stops, Favorites.stations, Favorites.routes, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.reload()); }
 
 /** 홈에서 즐겨찾기 정류장을 내가 정한 순서 그대로 볼지 (순서를 바꾸면 켜짐). 아니면 이 시간에 자주 보는 순서 */
 export const FavOrder = {
@@ -117,7 +123,7 @@ export const HomeWork = {
 
 /** 이 브라우저에 남긴 즐겨찾기·집·회사·학교·최근 기록·자주 연 시간을 모두 지움 (내 데이터 삭제, 2026-12-30). 화면 모드·글자 크기는 둠 */
 export function forgetAll() {
-  [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.clear());
+  [Favorites.stops, Favorites.stations, Favorites.routes, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.clear());
   ["home", "work", "school"].forEach((k) => HomeWork.save(k, null));
   FavOrder.set(false); storeSet("usage", "");
   try { Object.keys(localStorage).filter((k) => k.startsWith("tagohub.recent.")).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 개인 창 등 */ }

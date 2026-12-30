@@ -379,6 +379,9 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         copied += 1
     meta = dict(db.execute("SELECT k, v FROM meta").fetchall()) if "meta" in tables else {}
     version = meta.get("version")
+    fresh = fresh_files(db, tables, out, assets, version) if copied else []
+    if fresh:
+        print("매주 새로 만든 파일로 바꿈: " + ", ".join(sorted(fresh)), flush=True)
     try:
         changes = json.loads(meta.get("route_changes") or "{}")
     except ValueError:
@@ -396,6 +399,37 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
     if total > 19000:
         raise SystemExit(f"파일이 {total}개라 무료 요금제 한도(2만 개)에 가까워요")
     return manifest
+
+
+def asset_time(f: pathlib.Path):
+    """앱 자료 파일이 저장소에서 마지막으로 바뀐 때 "202612281530" (DB 판 번호와 같은 UTC, 모르면 None)"""
+    import datetime, subprocess
+    try:
+        t = subprocess.run(["git", "log", "-1", "--format=%ct", "--", str(f)], cwd=ROOT, capture_output=True, text=True, timeout=30).stdout.strip()
+        return datetime.datetime.fromtimestamp(int(t), datetime.timezone.utc).strftime("%Y%m%d%H%M") if t else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def fresh_files(db, tables, out: pathlib.Path, assets: pathlib.Path, version, when=asset_time) -> list:
+    """매주 새로 만들어 DB 에 함께 넣는 파일(build_data.FILES: 배·지하철 시간표 등)이 저장소 것보다 새것이면 그것으로.
+    앱은 DB 의 것을 쓰는데 웹만 저장소의 옛 파일을 쓰고 있었음 (2026-12-30). 개통일에 맞춰 고친 파일(openings.py)은 켜져 있는 동안 저장소 것 그대로"""
+    if "files" not in tables or not version:
+        return []
+    import openings
+    held = set(openings.FILES) if any(openings.flags().values()) else set()
+    parts = defaultdict(list)
+    for name, body in db.execute("SELECT name, body FROM files ORDER BY name, part"):
+        parts[name].append(body)
+    done = []
+    for name, body in parts.items():
+        f = assets / name
+        t = when(f) if f.exists() else None
+        if name in held or not t or t >= str(version):
+            continue
+        (out / "files" / name).write_text("".join(body), encoding="utf-8", newline="")
+        done.append(name)
+    return done
 
 
 def main(argv=None):

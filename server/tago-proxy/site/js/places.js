@@ -21,6 +21,7 @@ import { roadsideAt } from "./roadlayers.js";
 import { carToll, sumTolls } from "./cartoll.js";
 import { addTransfers, doorText } from "./subwaytransfer.js";
 import { addressOnly } from "./amenity.js";
+import { easyWalk, setEasyWalk, addBroken, EASY_NAME, EASY_NOTE } from "./easywalk.js";
 import { eventsOnLegs, eventCount, mayBlock } from "./onway.js";
 import { eventWhen } from "./eventtime.js";
 import { loadFares, applyFares, fareText } from "./trainfare.js";
@@ -41,7 +42,7 @@ const findRide = later("findRide"), findDrive = later("findDrive"), withLive = l
 // 찾은 길에만 쓰는 것: 길이 있으면 이미 받은 뒤 (아직이면 빈 글)
 const now = (name) => (...a) => (R ? R[name](...a) : "");
 const addWalks = now("addWalks"), kindText = now("kindText"), liveNote = now("liveNote"), rideLine = now("rideLine"), walkHint = now("walkHint"),
-  trackSteps = now("trackSteps"), walkGuide = now("walkGuide"), guideText = now("guideText"), exitText = now("exitText"), waitText = now("waitText"), timeNote = now("timeNote"), longWait = now("longWait"), coachNote = now("coachNote"), kstDaySec = now("kstDaySec"), retime = now("retime"), dropSameTrains = now("dropSameTrains"), cloneStep = now("cloneStep"), rideKey = now("rideKey");
+  trackSteps = now("trackSteps"), walkGuide = now("walkGuide"), guideText = now("guideText"), exitText = now("exitText"), waitText = now("waitText"), timeNote = now("timeNote"), longWait = now("longWait"), tightWait = now("tightWait"), coachNote = now("coachNote"), kstDaySec = now("kstDaySec"), retime = now("retime"), dropSameTrains = now("dropSameTrains"), cloneStep = now("cloneStep"), rideKey = now("rideKey");
 
 export { MY_PLACE };
 /** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */
@@ -292,7 +293,7 @@ function joinRoutes(parts) {
 
 /** 도보·자전거 한 구간 {sec, m, pts} (못 찾으면 null) */
 async function rideLeg(kind, a, b) {
-  const pub = await findRide([a.lat, a.lng], [b.lat, b.lng], kind, BASE);
+  const pub = await findRide([a.lat, a.lng], [b.lat, b.lng], kind === "walk" && easyWalk() ? "easy" : kind, BASE);
   return pub;
 }
 /** 도보·자전거: 경유지가 있으면 구간을 이어 붙임 */
@@ -355,7 +356,7 @@ const about = (r) => (/^(live|sched)$/.test(basisOf(r)) ? "" : "약 ");
 const rangeText = (r) => { const g = rangeOf(r); return g ? `기다림에 따라 ${duration(g[0])}~${duration(g[1])}` : ""; };
 /** 지하철 갈아타기 안내 (빨리 갈아타는 칸·문, 엘리베이터 길은 눌러서 펼침) */
 const changeHtml = (c, si) => `${c.doors.length ? `<small class="live">${esc(`${doorText(c.doors)}에서 내리면 ${c.to} 갈아타기가 빨라요`)}</small>` : ""}${c.lift.length
-  ? `<details class="lift" data-ch="${si}"${c.open ? " open" : ""}><summary>엘리베이터로 ${esc(c.to)} 갈아타기</summary><ol>${c.lift.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></details>` : ""}`;
+  ? `<details class="lift" data-ch="${si}"${c.open ?? easyWalk() ? " open" : ""}><summary>엘리베이터로 ${esc(c.to)} 갈아타기</summary><ol>${c.lift.map((t) => `<li>${esc(t)}</li>`).join("")}</ol></details>` : ""}`;
 const sumHtml = (r) => `${about(r)}${duration(Math.ceil(r.totalTime / 60))} · 환승 ${r.transfers}번 · ${walkText(r)} · ${fareText(r, true)}`;
 /** 떠나는·닿는 시각 (지금 출발은 찾은 때부터, 실시간을 받은 뒤에) */
 const spanHtml = (r) => (r.leaveAt ? esc(spanText(r.leaveAt, r.arriveAt, !!about(r))) : r.t0 != null ? esc(spanText(r.t0, r.t0 + r.totalTime * 1000, true)) : "");
@@ -411,7 +412,7 @@ export function directionsScreen(root, p, ctx) {
     if (dir.to && !dir.from) fillFrom(() => drawNow?.());
     draw();
   };
-  const sig = () => JSON.stringify([[dir.from, ...dir.vias, dir.to].map((x) => x && [x.lat, x.lng]), dir.when]);
+  const sig = () => JSON.stringify([[dir.from, ...dir.vias, dir.to].map((x) => x && [x.lat, x.lng]), dir.when, easyWalk()]);
   /** 자동차 시간은 5분 지나면 지금 도로 속도로 다시 (받는 동안은 있던 것 그대로). 예전엔 몇 시간 전 속도를 "지금 도로 속도"라고 했음 (2026-12-25) */
   function renewCar() {
     const o = dir.other.car, key = sig(), opt = dir.carOpt;
@@ -581,7 +582,7 @@ export function directionsScreen(root, p, ctx) {
     }
     // 고른 시각이 지났으면 지금 출발로
     if (isPast(dir.when) && (dir.picked == null || !dir.routes)) { dir.when = NOW; changed(); }
-    html += `<div class="whenbar"><button class="pillbtn ${isPlanned(dir.when) ? "on" : ""}" aria-label="출발·도착 시각 정하기: ${esc(whenText(dir.when))}" ${act(openWhen)}>${icon("clock", 16)}<span>${esc(whenText(dir.when))}</span><i aria-hidden="true">▾</i></button></div>`;
+    html += `<div class="whenbar"><button class="pillbtn ${isPlanned(dir.when) ? "on" : ""}" aria-label="출발·도착 시각 정하기: ${esc(whenText(dir.when))}" ${act(openWhen)}>${icon("clock", 16)}<span>${esc(whenText(dir.when))}</span><i aria-hidden="true">▾</i></button>${dir.mode === "transit" || dir.mode === "walk" ? `<button class="pillbtn ${easyWalk() ? "on" : ""}" aria-pressed="${easyWalk()}" title="${EASY_NOTE}" ${act(() => { setEasyWalk(!easyWalk()); changed(); draw(); })}>${EASY_NAME}</button>` : ""}</div>${easyWalk() && (dir.mode === "transit" || dir.mode === "walk") ? `<small class="easynote">${EASY_NOTE}</small>` : ""}`;
     if (!dir.from || !dir.to) { root.innerHTML = html + note(dir.locating === "wait" ? "내 위치를 출발지로 정하는 중이에요" : "출발·도착 장소를 골라 주세요"); return; }
     // 수단 고르기: 받은 수단은 걸리는 시간도 (앱처럼)
     // 수단 탭: 아이콘·이름 아래 걸리는 시간, 고른 탭 밑줄이 옆으로 미끄러져 옮겨 감 (지난 자리 --x0 → 지금 --x)
@@ -613,7 +614,7 @@ export function directionsScreen(root, p, ctx) {
         ${r.steps.some((s) => s.type === "SUBWAY" && s.weekday && s.sched != null) ? `<div class="step"><small class="warnline">⚠ 이 지하철역은 평일 시간표밖에 없어 평일 시각으로 맞췄어요. 주말·공휴일에는 다를 수 있으니 막차를 꼭 확인하세요</small></div>` : ""}
         ${coachNote(r) ? `<div class="step"><small class="warnline">⚠ ${esc(coachNote(r, dayOn(isPlanned(dir.when) ? dir.when.at : Date.now()) > 5))}</small></div>` : ""}
         <div class="basis" data-t="basis">${basisHtml(r)}</div>
-        ${longWait(r) ? `<div class="step"><small class="warnline">⚠ ${esc(longWait(r))}</small></div>` : ""}
+        ${[longWait(r), tightWait(r), ...(easyWalk() && r.broken || [])].filter(Boolean).map((t) => `<div class="step"><small class="warnline">⚠ ${esc(t)}</small></div>`).join("")}
         <div class="step start"><span class="sico" style="--c:#2E9E5B">${icon("pin", 14)}</span><span class="grow"><b>${esc(dir.from.name)}</b><small>출발</small></span></div>
         ${r.steps.map((s, si) => `<div class="step ${s.type.toLowerCase()}" style="--c:${stepColor(s.type)}"><span class="sico">${icon(s.type === "BUS" ? "bus" : s.type === "SUBWAY" ? "subway" : s.type === "TRAIN" ? "train" : s.type === "VIA" ? "pin" : "walk", 14)}</span><span class="grow">${
           s.type === "VIA" ? `<b>${esc(s.name)}</b><small>들렀다 가기 (갈아타기 여유 ${VIA_BUFFER_S / 60}분 포함)</small>` :
@@ -636,6 +637,7 @@ export function directionsScreen(root, p, ctx) {
       root.querySelectorAll("details[data-ch]").forEach((d) => d.addEventListener("toggle", () => { r.steps[d.dataset.ch].change.open = d.open; }));
       if (r.steps.some((s) => s.type === "SUBWAY" && !s.tracked)) loadSub().then((d) => { if (trackSteps(r, d) && shown()) draw(); });
       if (r.steps.some((s) => s.lives && Date.now() - s.lives.at > FRESH_MS)) renewLive();
+      addBroken(r).then((ch) => { if (ch && shown()) draw(); });
       addTransfers(r).then((ch) => { if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
       walkSteps(r, BASE).then((ch) => { if (ch && r.leaveAt && isPlanned(dir.when)) fitOne(r, dir.when); if (ch && alive && dir.routes?.[dir.picked] === r) draw(); });
       busShapes(r).then((ch) => {
@@ -721,7 +723,9 @@ export function directionsScreen(root, p, ctx) {
     const extra = dir.mode === "car" ? (o.fare ? `통행료 약 ${won(o.fare.won)}${o.fare.more ? " + 다른 유료도로" : ""}` : o.tollRoad ? "유료도로 지나요" : o.tollRoad === false ? "통행료 없음" : "") : kindText(o, dir.mode);
     const sp = spanOf(dir.when, o.sec);
     const span = sp ? `<div class="span">${esc(spanText(sp.leave, sp.arrive, true))}</div>${sp.late ? note("지금 나가도 고른 시각보다 늦어요") : ""}${dir.mode === "car" && !o.near ? note("그때 길이 얼마나 막힐지는 알 수 없어요. 출퇴근 시간이면 더 일찍 나서세요") : ""}` : "";
-    const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
+    // 도보·자전거: 꺾는 길 (눌러서 펼침). 자동차는 아래에 바로 (앱 MapScreen.kt 도 같음)
+    const ways = dir.mode === "car" ? [] : walkGuide(o.pts) || [];
+    const turns = ways.length > 1 ? `<details class="lift"><summary>가는 길 ${ways.length}단계 보기</summary><ol>${ways.map((g) => `<li>${esc(guideText(g, distText))}</li>`).join("")}</ol></details>` : (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
     root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${span}${o.fare ? note("통행료는 한국도로공사 요금표의 승용차(1종) 정상 요금이에요. 경차·전기차·출퇴근·주말 할인과 할증은 넣지 않아 실제와 다를 수 있어요." + (o.fare.more ? " 터널·다리처럼 요금표에 없는 유료도로 요금은 따로 내요." : "")) : ""}${o.hwNote ? note(o.hwNote) : ""}${forced}${o.saved ? note(`지금 막히는 길을 피해 약 ${duration(Math.max(1, Math.round(o.saved / 60)))} 빠른 길로 골랐어요`) : ""}${eventsHtml(o.events)}${dir.mode === "car" ? "" : spanNote(o, dir.mode)}${turns}` +
       note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live, o.at)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길을" : "자전거도로를"} 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. ${dir.mode === "walk" ? "자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, 보행자 통행 금지 표지가 있으면 들어가지 마세요" : "자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, 자전거 통행 금지 표지를 꼭 확인하세요"}`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));

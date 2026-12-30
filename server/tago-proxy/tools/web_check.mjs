@@ -39,6 +39,14 @@ export function metroCounts(tsv) {
   return n;
 }
 
+/** 오늘 다니는 열차 가운데 우리 시간표에 없는 것의 번호. live: 국토교통부 열차 번호들, tsv: train_timetable.tsv */
+export const missingTrains = (live, tsv) => { const have = new Set(tsv.split("\n").map((l) => l.split("\t")[0])); return live.filter((n) => !have.has(n)); };
+/** air_schedule.tsv 에서 오늘(20261230) 뒤로도 다니는 편의 비율 */
+export function airValid(tsv, ymd) {
+  const ends = tsv.split("\n").map((l) => l.split("\t")).filter((f) => f.length > 9).map((f) => f[9].trim().replace(/-/g, ""));
+  return ends.length ? ends.filter((e) => e >= ymd).length / ends.length : 0;
+}
+
 async function main() {
   const i = process.argv.indexOf("--base"), base = i > 0 ? process.argv[i + 1] : "https://tabolkka.pages.dev/";
   const bad = [], count = {};
@@ -54,6 +62,19 @@ async function main() {
     const n = metroCounts(await get("data/files/metro_trains.tsv")), none = Object.keys(METROS).filter((k) => !(n[k] > 100));
     return none.length ? none.map((k) => METROS[k]).join(", ") + " 열차가 없음" : null;
   });
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10).replace(/-/g, "");
+  await tried("열차 시간표", async () => {
+    // 서울→부산, 용산→광주송정: 국토교통부가 오늘 다닌다고 하는 열차가 우리 시간표에 있는지
+    const tsv = await get("data/files/train_timetable.tsv"), live = [];
+    for (const [a, b] of [["NAT010000", "NAT014445"], ["NAT010032", "NAT031857"]]) {
+      const t = await get(`w/dg/1613000/TrainInfo/GetStrtpntAlocFndTrainInfo?depPlaceId=${a}&arrPlaceId=${b}&depPlandTime=${today}&numOfRows=300&pageNo=1`);
+      live.push(...[...t.matchAll(/<trainno>0*(\d+)</gi)].map((m) => m[1]));
+    }
+    if (!live.length) return null;   // 국토교통부가 그날 열차를 주지 않는 날이 있음
+    const none = missingTrains(live, tsv);
+    return none.length > live.length * 0.1 ? `${live.length}편 가운데 ${none.length}편이 우리 시간표에 없음 (${none.slice(0, 8).join(", ")})` : null;
+  });
+  await tried("항공 시간표", async () => { const v = airValid(await get("data/files/air_schedule.tsv"), today); return v < 0.5 ? `앞으로 다니는 편이 ${Math.round(v * 100)}%뿐` : null; });
   for (const [name, lat, lng] of PLACES) await tried("장소 검색", async () => {
     const t = await get("w/pub/place?q=" + encodeURIComponent(name)), rows = JSON.parse(t), list = Array.isArray(rows) ? rows : rows.places || rows.items || rows.list || [];
     return list.slice(0, 5).some((p) => meters(+(p.lat ?? p.y), +(p.lng ?? p.x), lat, lng) < 1500) ? null : `${name}: 앞 5곳에 없음 (${list.length}곳)`;

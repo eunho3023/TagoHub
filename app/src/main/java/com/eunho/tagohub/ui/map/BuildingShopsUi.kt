@@ -138,13 +138,21 @@ fun PlaceNearAmenity(lat: Double, lng: Double) {
             val wait = if (x.layer == "amenity_mobility") com.eunho.tagohub.data.LiveInfo.taxiOf(taxis, lat, lng, x.desc)?.text else null
             val kind = com.eunho.tagohub.data.Amenity.CARD_NAMES[x.layer] ?: ""
             Text(
-                listOfNotNull(kind, x.name + if (x.m >= 15) " ${x.m}m" else "", x.desc.ifBlank { null }, wait).joinToString(" · "),
+                telLinks(listOfNotNull(kind, x.name + if (x.m >= 15) " ${x.m}m" else "", x.desc.ifBlank { null }, wait).joinToString(" · ")),
                 // 졸음쉼터는 주소만 있는 자리라 크게 (2026-12-24 사용자 "졸음쉼터인데 주소만 나와")
                 style = if (x.layer == "amenity_drowsy") MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelSmall,
                 color = if (x.layer == "amenity_drowsy") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
+}
+
+/** 글 속 전화번호를 누르면 전화 화면이 열리게 (웹 amenity.js telLinks 와 같음) */
+private val TEL = Regex("(?<![\\d-])(0\\d{1,3}-\\d{3,4}-\\d{4}|1\\d{3}-\\d{4})(?![\\d-])")
+internal fun telLinks(text: String): androidx.compose.ui.text.AnnotatedString = androidx.compose.ui.text.buildAnnotatedString {
+    append(text)
+    val look = androidx.compose.ui.text.TextLinkStyles(androidx.compose.ui.text.SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline))
+    for (m in TEL.findAll(text)) addLink(androidx.compose.ui.text.LinkAnnotation.Url("tel:" + m.value, look), m.range.first, m.range.last + 1)
 }
 
 /**

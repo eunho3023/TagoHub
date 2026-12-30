@@ -147,6 +147,15 @@ export function longWait(r) {
   return rare ? `${name(rare)} 배차가 약 ${Math.round(rare.headway / 60)}분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요` : null;
 }
 
+/** 여유가 이보다 짧고(초) 배차가 이보다 길면(초) 빠듯한 환승으로 알림 */
+const TIGHT_S = 120, TIGHT_HEAD_S = 600;
+/** 시각을 아는 갈아타는 차인데 여유가 2분도 안 되고, 놓치면 10분 넘게 기다리는 것. 없으면 null. 앱 TransitLive.tightWait 와 같음 */
+export function tightWait(r) {
+  const s = r.steps.filter((x) => x.type === "BUS" || x.type === "SUBWAY" || x.type === "TRAIN").slice(1)
+    .filter((x) => x.type !== "TRAIN" && (x.sched != null || x.live) && x.wait < TIGHT_S && x.headway >= TIGHT_HEAD_S).sort((a, b) => b.headway - a.headway)[0];
+  return s ? `${s.vehicles?.[0] || (s.type === "BUS" ? "버스" : "지하철")} 갈아탈 시간이 빠듯해요. 놓치면 다음 차까지 약 ${Math.round(s.headway / 60)}분이에요` : null;
+}
+
 /** 고속·시외버스 단계인지 (transitroute.js KIND.EXPRESS) */
 export const coachStep = (s) => s.type === "BUS" && s.kind === 1;
 /** 고속·시외버스가 든 경로의 주의 글, 없으면 null. off: 타는 날이 토·일·공휴일. 앱 TransitLive.coachNote 와 같음 */

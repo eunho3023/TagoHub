@@ -15,7 +15,7 @@ class AmenityNearTest {
             ("amenity_repair" to at("정비", 30, listOf("서울 어딘가 1", "02-111-1111")))
         val got = Amenity.nearOf(list, 37.5, 127.0)
         assertEquals(listOf("가" to 10, "나" to 20, "정비" to 30, "다" to 40), got.map { it.name to it.m })
-        assertEquals("1층 현관 · 동시 2대", got[0].desc)
+        assertEquals("1층 현관 · 동시 2대 · 02-000-0000", got[0].desc)
         assertEquals("02-111-1111", got[2].desc)
     }
 

@@ -328,7 +328,7 @@ export function render(root, _p, ctx) {
       paintSearch(found);
       return;
     }
-    const favStops = homeStops(), favSt = Favorites.stations.items, rec = Recent.places.items, words = SearchLog.words.items;
+    const favStops = homeStops(), favSt = Favorites.stations.items, favR = Favorites.routes.items, anyFav = favStops.length || favSt.length || favR.length, rec = Recent.places.items, words = SearchLog.words.items;
     const home = HomeWork.home, work = HomeWork.work, school = HomeWork.school;
     const tile = (label, ic, run) => `<button class="tile" ${act(run)}><span class="tile-ic">${icon(ic, 26)}</span><span>${label}</span></button>`;
     body.innerHTML = `${liveSection()}
@@ -345,7 +345,7 @@ export function render(root, _p, ctx) {
       <section id="rec" class="sec"><h3 class="flex"><span class="grow">최근 목적지</span>${rec.length ? `<button class="link" ${act(() => { st.recEdit = !st.recEdit; draw(); })}>${st.recEdit ? "끝내기" : "지우기"}</button>` : ""}</h3>${rec.length ? `<div class="pills">${rec.slice(0, st.recEdit ? 10 : 6).map((p) => st.recEdit
         ? `<button class="pillbtn" aria-label="${esc(p.name)} 지우기" ${act(() => { Recent.removePlace(p); if (!Recent.places.items.length) st.recEdit = false; draw(); })}>${esc(p.name)} ✕</button>`
         : `<button class="pillbtn" ${act(() => startDirections(p))}>${esc(p.name)}</button>`).join("")}</div>` : `<p class="muted">길찾기한 곳이 여기에 남아요.</p>`}</section>
-      <section id="fav" class="sec"><h3 class="flex"><span class="grow">즐겨찾기${favStops.length || favSt.length ? favSync() : ""}</span>${favStops.length || favSt.length ? `<button class="link" ${act(() => go("favs"))}>관리</button>` : ""}</h3>${favStops.length || favSt.length ? `<div class="card">${[
+      <section id="fav" class="sec"><h3 class="flex"><span class="grow">즐겨찾기${anyFav ? favSync() : ""}</span>${anyFav ? `<button class="link" ${act(() => go("favs"))}>관리</button>` : ""}</h3>${anyFav ? `<div class="card">${[
         ...favStops.map((s) => {
           remember(s);
           const got = st.first.get(s.id), a = got?.a;
@@ -357,7 +357,9 @@ export function render(root, _p, ctx) {
         }),
         ...favSt.map((s) => `<button class="crow" ${act(() => go("subway", s.id, { name: s.name, line: s.line }))}>
             <span class="badge" style="background:${subwayColor(s.line)}">${icon("subway", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${esc(s.line)}</span></button>`),
-      ].join("")}</div>` : `<p class="muted">정류장이나 역 화면의 ☆ 를 누르면 여기에 모여요.</p>`}</section>
+        ...favR.map((r) => `<button class="crow" ${act(() => go("route", r.id, { city: r.city, no: r.no, type: r.type || "" }))}>
+            <span class="badge" style="background:${busColor(r.type)}">${esc(r.no)}</span><b class="grow">${esc([r.start, r.end].filter(Boolean).join(" ↔ ") || "버스 노선")}</b></button>`),
+      ].join("")}</div>` : `<p class="muted">정류장·역·노선 화면의 ☆ 를 누르면 여기에 모여요.</p>`}</section>
       <section class="sec"><h3 class="flex"><span class="grow">내 주변 정류장</span>${"geolocation" in navigator ? `<button class="link" ${act(findNear)}>${st.near ? "다시 찾기" : "찾기"}</button>` : ""}</h3>
         ${st.nearNote ? `<p class="muted">${esc(st.nearNote)}</p>` : !st.near ? `<p class="muted">"찾기"를 누르면 지금 있는 곳 근처 정류장이 보여요.</p>` : ""}
         ${st.near && st.near.length ? `<div class="card">${st.near.map((s) => { remember(s); return `<button class="crow" ${act(() => go("stop", s.id, { lat: s.lat, lng: s.lng }))}>

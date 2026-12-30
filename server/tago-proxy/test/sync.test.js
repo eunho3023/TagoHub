@@ -113,3 +113,19 @@ test("「내 계정 것만」: 앞사람 것은 계정에 안 보내고 지우�
   const none = merge(drop, {}, base, { st });
   assert.deepEqual([none.put, none.local.favStops, none.local.home], [{}, [], null]);
 });
+
+test("버스 노선 즐겨찾기: 앱 것을 받고, 웹에서 더하고 지운 것도 계정에 (2026-12-30)", () => {
+  const a = go({}, { bus__favorites: ROUTE }, null);
+  assert.deepEqual(a.local.favRoutes, [{ id: "JJB1", no: "541", type: null, city: "35010", start: "전주", end: "봉동" }]);
+  assert.equal(a.put.bus__favorites, undefined);
+  // 웹에서 더함: 앱이 읽는 줄 그대로
+  const mine = { id: "JJB2", no: "61", type: "일반버스", city: "35010", start: "가", end: "나" };
+  const b = go({ favRoutes: [mine, ...a.local.favRoutes] }, { bus__favorites: ROUTE }, a.base);
+  assert.equal(b.put.bus__favorites, "Route|JJB2|61|가 ↔ 나|35010|||일반버스\n" + ROUTE);
+  // 웹에서 지움
+  assert.equal(go({ favRoutes: [mine] }, { bus__favorites: b.put.bus__favorites }, b.base).put.bus__favorites, "Route|JJB2|61|가 ↔ 나|35010|||일반버스");
+  // 노선을 모르던 예전 판이 맞춘 모습(base)에서는 앱의 노선을 지우지 않음
+  const old = go({}, { bus__favorites: ROUTE }, { favs: [], places: {}, rec: {}, front: {} });
+  assert.equal(old.put.bus__favorites, undefined);
+  assert.equal(old.local.favRoutes.length, 1);
+});
