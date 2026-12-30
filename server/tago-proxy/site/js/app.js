@@ -547,7 +547,7 @@ export function placeCard(ll, known = null) {
   const my = ++pickSeq;
   const place = { name: known?.name || "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: known?.address || null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
-  let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
+  let named = !!known;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소). 검색에서 고른 곳은 처음부터 이름이 있음
   let lot = null, zip = null;   // 지번 주소·우편번호: 카카오·네이버 지도처럼 도로명 아래 "(지번) … · (우) …" (2026-12-20 사용자)
   // 주소(quick)를 먼저 받아 카드에 띄우고, 건물·장소 이름까지 찾은 답이 오면 바꿈 (2026-12-20 "주소가 늦게 뜬다", 2026-12-23 둘을 함께 물음)
   const ask = askWhere(place.lat, place.lng);

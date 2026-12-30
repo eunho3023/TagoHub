@@ -314,7 +314,7 @@ private fun LiveCard(
                     // 가까운 정류장이 모두 쉬는 때면 운행 종료·첫차 시각
                     val ctx = LocalContext.current
                     val ids = state.stops.map { it.stop.nodeId }
-                    val rest by produceState<String?>(null, ids) {
+                    val rest by produceState<String?>(null, ids, state.at) {   // 갱신 때마다 다시 (밤에 띄운 채 두면 아침에도 "운행 종료"로 남음)
                         val m = stopRests(ctx, ids)
                         value = if (ids.isNotEmpty() && m.size == ids.distinct().size) m[ids.first()] else null
                     }

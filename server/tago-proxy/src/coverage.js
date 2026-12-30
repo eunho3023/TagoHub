@@ -7,6 +7,7 @@
 export const ROAD_FRESH_MS = 3 * 3600 * 1000;
 const IDX_KEEP_MS = 3600 * 1000;
 let idxMemo = null;
+let expMemo = null;
 
 async function assetJson(env, path) {
   const r = await env.ASSETS.fetch(new Request("https://assets.local/" + path));
@@ -19,7 +20,15 @@ async function roadIndex(env, now) {
   if (v) idxMemo = { at: now, v };
   return v;
 }
-export function _resetCoverageMemo() { idxMemo = null; }
+/** 도시고속 본선 링크 (express.json): 중계가 같은 칸으로 함께 주지만 평소 링크 수(n)에는 없어, 받은 수에서도 뺌 */
+async function expressIds(env, now) {
+  if (expMemo && now - expMemo.at < IDX_KEEP_MS) return expMemo.v;
+  const j = await assetJson(env, "data/files/road_links/express.json").catch(() => null);
+  const v = new Set((j?.l || []).map((l) => l[0]));
+  if (j) expMemo = { at: now, v };
+  return v;
+}
+export function _resetCoverageMemo() { idxMemo = null; expMemo = null; }
 
 async function ensure(db) {
   await db.prepare("CREATE TABLE IF NOT EXISTS cov_road (tile TEXT PRIMARY KEY, n INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID").run();
@@ -40,7 +49,8 @@ export async function coverageStep(env, getTile, now = Date.now()) {
   const tile = tiles[cur % tiles.length];
   const j = await getTile(tile).catch(() => null);
   if (!j || j.pending || !j.s) return { tile, skipped: true };
-  const n = Object.keys(j.s).length;
+  const skip = await expressIds(env, now);
+  const n = Object.keys(j.s).filter((id) => !skip.has(id)).length;
   await env.DB.prepare("INSERT INTO cov_road (tile, n, at) VALUES (?, ?, ?) ON CONFLICT(tile) DO UPDATE SET n = excluded.n, at = excluded.at").bind(tile, n, now).run();
   await env.DB.prepare("INSERT INTO poll_meta (k, v) VALUES ('cov:cur', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind((cur + 1) % tiles.length).run();
   return { tile, n };

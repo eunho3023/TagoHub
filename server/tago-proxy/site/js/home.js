@@ -466,7 +466,7 @@ export function render(root, _p, ctx) {
           if (!received(got[i])) return;
           (got[i].list || []).slice(0, 2).forEach((a) => rows.push({ stop: s, a, m }));
         });
-        st.live = { state: "ok", rows: rows.slice(0, 4), at: Date.now(), note: null, rest: st.live.rest };
+        st.live = { state: "ok", rows: rows.slice(0, 4), at: Date.now(), note: null, rest: near.length ? st.live.rest : null };
         if (rows.length) st.live.rest = null;
         // 가까운 정류장에 오는 버스가 없으면 운행이 끝났는지·첫차 전인지 (모두 쉬는 때일 때만)
         else if (near.length) Promise.all(near.map(({ s }) => B.restOf(s))).then((ts) => {

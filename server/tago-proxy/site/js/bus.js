@@ -785,6 +785,8 @@ export function routeScreen(root, p, ctx) {
   const legMin = (i, j) => { let m = 0; for (let k = i; k < j; k++) m += B.segMinutes(r.stops, k); return m; };
   /** 실제 GPS 자리가 오는 버스인지: 속도가 함께 오거나, 정류장 자리에서 25m 넘게 떨어져 있음 (앱 GpsTracker.OFF_STOP_M 과 같음) */
   const isGps = (b, i) => b.lat != null && !b.atStop && (Number.isFinite(b.spd) || [r.stops[i], r.stops[i + 1]].every((s) => !s || s.lat == null || meters([s.lat, s.lng], [b.lat, b.lng]) > 25));
+  /** 이 노선에서 GPS 자리를 한 번이라도 봤는지 (한 대가 마침 정류장에 서 있다고 "정류장 기준"으로 바뀌지 않게) */
+  let gpsSeen = false;
   /** GPS 버스가 정류장 i 를 떠나 다음 정류장까지 온 만큼 (분, 정류장 사이 걸리는 시간 중). 모르면 0 → 목록의 "n분"과 지도 자리가 맞음 */
   const gpsGone = (b, i) => {
     if (i < 0 || !isGps(b, i) || !readyLine() || stopM[i] == null) return 0;
@@ -993,7 +995,7 @@ export function routeScreen(root, p, ctx) {
       spacing = parts.join(" · ");
     }
     // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선이면 추정 위치, 아니면 실시간 (받은 때와 함께)
-    const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "est" : liveKind(pos.at)) : null;
+    const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "est" : liveKind(pos.at) === "live" && !(gpsSeen ||= pos.buses.some((b) => isGps(b, stopIdx(b)))) ? "stop" : liveKind(pos.at)) : null;
     root.querySelector("#status").innerHTML = (kind ? dataBadge(kind, pos.at) : "") + `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
       siblings.map((x) => `<button class="link pad" ${act(() => go("route", x.id, { from: p.from, city: x.city, no: x.no, type: x.type || "" }))}>같은 ${esc(x.no)}번 다른 노선${x.first && x.last ? esc(x.first === x.last ? `(${x.first} 출발)` : `(${x.first}~${x.last})`) : ""}에 ${x.n}대 운행 중 ›</button>`).join("") +
       (shapeMissing ? `<small>노선 길 모양을 아직 받지 못해 지도에는 정류장 사이를 곧게 이었어요. 잠시 뒤 다시 받아요</small>` : "");
@@ -1091,7 +1093,8 @@ export function routeScreen(root, p, ctx) {
       const s = bottomSheet({ sheet: sh, host: root, body: under.querySelector(".rlist"), grab: [sh.querySelector(".hgrab"), bar, under.querySelector("#status"), under.querySelector("#rtimes")],
         topOf: () => 0, start: "half", onDismiss: () => { if (!alive) return; if (history.length > 1) history.back(); else go("home"); } });
       // 지도에서 정류장·버스를 누르면 목록이 그 줄로 가도록, 시트가 조금만 보일 때는 절반까지 올림
-      sh.addEventListener("focusin", () => { if (s.state === "peek") s.set("half"); });
+      // (손잡이 자체는 제 눌림으로 크기를 바꾸므로 뺌: 안 빼면 한 번 눌러 전체까지 올라감)
+      sh.addEventListener("focusin", (e) => { if (s.state === "peek" && !e.target.closest?.(".hgrab")) s.set("half"); });
       timers.push(() => { root.classList.remove("routemap"); s.destroy?.(); });
     }
     // 공식 배차시간표가 있는 노선(전주·울산·천안·창원·대구·제주·진주·구미·안동·거제): 오늘 기점 출발 시각 전체
