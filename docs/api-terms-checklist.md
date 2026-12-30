@@ -130,7 +130,7 @@
 | `stop_companions.tsv` | 같은 자리에 겹친 여러 시·군 정류장 묶음 | 타볼까가 bus_stops.db로 계산 | bus_stops.db의 stops 표 | 모름 (bus_stops.db와 같음) |
 | `subway_congestion.tsv` | 서울 지하철 30분 단위 혼잡도 | 서울교통공사 | 서울교통공사_지하철혼잡도정보 CSV (번호 기록 없음) | 모름 |
 | `subway_fast_exit.json` | 역·방면별 빠른 하차 칸과 문 | 서울교통공사 | 공공데이터포털 15143840 (B553766/inout/getFstExit) | 이용허락범위 제한 없음 |
-| `subway_lines.json` (앱에서 뺌, 웹 자료 만들기만) | 수도권 노선의 역 차례와 선로 모양. 앱 코드는 읽지 않고 웹만 씀 | KRIC, OpenStreetMap 기여자 | KRIC trainUseInfo/subwayRouteInfo + OSM 철도 선. 좌표는 subway_stations.tsv | OSM은 ODbL. KRIC은 오픈 API 꼴 재제공과 승낙 없는 영리행위 금지. 역 좌표 자료는 모름 |
+| `subway_lines.json` (앱·웹) | 수도권 노선의 역 차례와 선로 모양. 앱은 길찾기 지하철 실시간(`SubRide.kt`)에 씀 (2026-12-30 다시 넣음) | KRIC, OpenStreetMap 기여자 | KRIC trainUseInfo/subwayRouteInfo + OSM 철도 선. 좌표는 subway_stations.tsv | OSM은 ODbL. KRIC은 오픈 API 꼴 재제공과 승낙 없는 영리행위 금지. 역 좌표 자료는 모름 |
 | `subway_official.tsv` (앱에서 뺌, 웹 자료 만들기만) | 2호선 지선과 9호선 일부 역의 공식 시각표. 앱 코드는 직접 읽지 않음 | 서울교통공사 | 서울교통공사_서울 도시철도 열차운행시각표 15098251 | 이용허락범위 제한 없음 |
 | `subway_schedule.tsv` | 전국 지하철 역 목록과 시간표 | 국토교통부(TAGO), 일부 역은 서울교통공사 | TAGO 지하철정보 15098554 (1613000/SubwayInfo), 서울교통공사 15098251 | 이용허락범위 제한 없음 |
 | `subway_transfer.json` | 지하철 빠른 환승 칸·문, 엘리베이터 환승 길 | 국토교통부(각 도시철도 운영기관 자료) | 공공데이터포털 철도역 빠른 환승 정보 15151816, 환승 이동경로 정보 15130556. 역 차례는 국가교통DB GTFS | 두 자료 모두 이용허락범위 제한 없음. 국가교통DB는 출처 표시 |

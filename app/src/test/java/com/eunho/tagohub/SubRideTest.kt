@@ -43,6 +43,14 @@ class SubRideTest {
         assertTrue(SubRide.track(t, sub) === t)
     }
 
+    /** 설치 파일에서 빼는 자료(build.gradle.kts)를 앱이 읽으면 안 됨: subway_lines.json 이 빠져 지하철만 실시간이 안 나왔음 (2026-12-30) */
+    @Test fun 앱이_읽는_자료는_설치_파일에서_빼지_않음() {
+        val ignored = Regex("\"!([\\w.]+)\"").findAll(File("build.gradle.kts").readLines().first { "ignoreAssetsPatterns += listOf" in it }).map { it.groupValues[1] }.toList()
+        assertTrue(ignored.isNotEmpty())
+        val code = File("src/main/java").walk().filter { it.extension == "kt" }.map { it.readText() }.toList()
+        ignored.forEach { n -> assertTrue("$n 을 앱이 읽음", code.none { "\"$n\"" in it }) }
+    }
+
     @Test fun 방면() {
         fun way(l: TripLeg) = SubRide.wayOf(l, sub.names)
         assertEquals("내선순환" to "시청 방면", way(leg("서울2호선", "1002", "충정로(2호선)", "시청(2호선)")))

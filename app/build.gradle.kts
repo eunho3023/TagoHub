@@ -162,7 +162,7 @@ android {
         buildConfigField("boolean", "NAVI", (!store).toString())
     }
     // 웹 자료를 만들 때만 쓰고 앱은 읽지 않는 파일 (이용 조건을 확인할 자료도 줄어듦, 2026-12-25)
-    androidResources { ignoreAssetsPatterns += listOf("!bus_route_shapes_fix.tsv", "!subway_lines.json", "!subway_official.tsv") }
+    androidResources { ignoreAssetsPatterns += listOf("!bus_route_shapes_fix.tsv", "!subway_official.tsv") }
     if (slim) {
         androidResources { ignoreAssetsPatterns += "!bus_stops.db" }
         packaging { jniLibs { useLegacyPackaging = true } }

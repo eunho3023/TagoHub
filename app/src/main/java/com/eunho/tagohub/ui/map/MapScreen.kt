@@ -2839,18 +2839,18 @@ fun PlannerPage(vm: MapViewModel, onShowMap: () -> Unit, modifier: Modifier = Mo
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Box(Modifier.weight(1f)) {
+        // 지도 위 판과 달리 바탕(Surface)이 없어 어두운 화면에서 글씨가 검게 나왔음 (찾은 장소 이름도, 2026-12-30)
+        Box(Modifier.weight(1f)) { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             when {
                 editing != null -> PlanSearch(
                     t, editing!!,
                     showBox = saving != null,
                     onPickOnMap = if (saving == null && editing != PlanField.Via) ({ vm.keepPlannerForMap(); onShowMap() }) else null,
                 )
-                // 지도 위 판과 달리 바탕(Surface)이 없어 어두운 화면에서 글씨가 검게 나왔음
-                selected != null -> androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface) { PlanDetail(t, selected!!) }
-                else -> androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurface) { PlanList(t, onShowMap) }
+                selected != null -> PlanDetail(t, selected!!)
+                else -> PlanList(t, onShowMap)
             }
-        }
+        } }
     }
 }
 
