@@ -3597,7 +3597,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
                 PlanSpan(p, Modifier.padding(bottom = 4.dp))
                 // 주말·공휴일인데 평일 시간표밖에 없는 역 (웹과 같은 글, TransitRouter 가 출처 글에 적음)
-                if (p.source?.contains("평일 시간표로 맞춘") == true) {
+                if (p.source?.contains(com.eunho.tagohub.data.TransitRouter.WEEKDAY_NOTE) == true) {
                     Text("⚠ 이 지하철역은 평일 시간표밖에 없어 평일 시각으로 맞췄어요. 주말·공휴일에는 다를 수 있으니 막차를 꼭 확인하세요", Modifier.padding(bottom = 4.dp),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }

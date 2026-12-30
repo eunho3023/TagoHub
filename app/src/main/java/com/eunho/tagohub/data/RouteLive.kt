@@ -119,7 +119,7 @@ object RouteLive {
         // 배치도 버스는 4정류장 전인데 머리줄만 "7정류장 전 · 2분 10초"였음 (사용자 신고 2026-12-04, 전주 530)
         if (positionStops != null && !useApiAtFocus(live[0].prevStops, positionStops)) return null
         fun part(a: BusArrival): String {
-            val sec = (a.arrSeconds!! - elapsedSec).coerceAtLeast(0)
+            val sec = a.leftSec(elapsedSec)!!.coerceAtLeast(0)
             if (a.waiting) return a.departInSec?.let { OriginWait.departText(it - elapsedSec) } ?: "출발 대기"
             // 기점에 아직 서 있는 버스를 달리는 버스처럼 "7정류장 전 · 15분"으로 보이지 않게 (전주 385, 사용자 신고 2026-12-23)
             val leaves = a.departInSec?.takeIf { a.departing }
@@ -139,7 +139,7 @@ object RouteLive {
         val a = arrivals.filter { !it.estimated && !it.scheduled && it.arrSeconds != null && !PassedBus.passed(it, elapsedSec) && !ArrivalText.implausible(it) }.minByOrNull { it.arrSeconds!! } ?: return null
         val n = a.prevStops ?: return null
         if (a.waiting || a.departing || n <= 0 || (positionStops != null && !useApiAtFocus(n, positionStops))) return null
-        return Due(n, (a.arrSeconds!! - elapsedSec).coerceAtLeast(0).toDouble())
+        return Due(n, a.leftSec(elapsedSec)!!.coerceAtLeast(0).toDouble())
     }
 
     /**

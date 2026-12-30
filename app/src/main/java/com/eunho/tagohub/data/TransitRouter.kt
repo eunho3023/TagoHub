@@ -324,7 +324,7 @@ object TransitRouter {
                 for (x in 1 until pts.size) m += meters(pts[x - 1].lat, pts[x - 1].lng, pts[x].lat, pts[x].lng)
                 val sub = p.kind == SUBWAY
                 if (rideN++ > 0) t += TRANSFER_EXTRA_S
-                var wait = if (now == null) waitOf(p, rideN > 1) else L.w; var fitted = false
+                var wait = L.w; var fitted = false
                 val hours = p.first + p.cum[L.i] to p.last + p.cum[L.i]
                 var sched: Int? = null; var dest: String? = null
                 if (sub && tt != null && now != null) {
@@ -427,7 +427,9 @@ object TransitRouter {
         return keys.filter { have == null || it in have }
     }
 
-    /** 한국 시각 하루 중 초 */
+    /** 주말·공휴일인데 평일 시간표뿐인 역을 타는 경로의 출처 글에 붙임 (화면 경고도 이것을 봄) */
+    const val WEEKDAY_NOTE = " · 이 지하철역은 평일 시간표로 맞춘 시각이에요. 주말·공휴일에는 다를 수 있어요"
+
     /** 그 시각의 운행 요일 0 평일 · 1 토요일 · 2 일요일과 공휴일 (새벽 2시까지는 전날 운행: 첫차를 3시간까지 기다려 주므로 그 뒤는 그날 첫차, 웹 transitroute.js dayKind 와 같음) */
     fun dayKind(ms: Long = System.currentTimeMillis()): Int =
         when (Holidays.scheduleDay(java.time.Instant.ofEpochMilli(ms - 2 * 3_600_000L).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate())) {
@@ -512,7 +514,7 @@ object TransitRouter {
             }
         }
         val plans = TransitPlan.dedupe(routes.mapNotNull { r ->
-            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { s -> s.type == "SUBWAY" && s.stopIds.firstOrNull()?.let { it in lastTrains?.weekday.orEmpty() } == true }) " · 이 지하철역은 평일 시간표로 맞춘 시각이에요. 주말·공휴일에는 다를 수 있어요" else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
+            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { s -> s.type == "SUBWAY" && s.stopIds.firstOrNull()?.let { it in lastTrains?.weekday.orEmpty() } == true }) WEEKDAY_NOTE else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
         })
         // 지하철 구간은 선로 모양으로
         val sub = if (plans.any { p -> p.legs.any { it.subway } }) withContext(Dispatchers.IO) { SubRide.data() } else null

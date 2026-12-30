@@ -12,7 +12,7 @@ import { tidyRoad, removeKnots } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
-import { liveTracker, lineOf, STOP_GAP_M } from "./klidlive.js";
+import { liveTracker, lineOf, STOP_GAP_M, WIN_PAD_M, GPS_LEAD_S, project as projectOn } from "./klidlive.js";
 export { offsetRight };
 
 // 버스 위치는 15초마다 (사용자 요청 2026-11-25: 5초일 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 그 사이는 늦은 만큼 앞으로 움직여 그리고, 새로고침 단추로 바로
@@ -766,24 +766,46 @@ export function routeScreen(root, p, ctx) {
    * 지금 보일 자리 {xy, dir, via}: 받아들인 마지막 좌표(늦게 온 옛 좌표는 뺌)에서 노선 선(도로 모양)을 따라 앞으로 간 곳.
    * i = 목록에서 이 버스가 있는 정류장 순번 → 지도 버스도 그 정류장과 다음 정류장 사이에 (목록과 지도가 어긋났음, 2026-12-21)
    */
-  const busXY = (b, i = -1) => {
-    const t = track.get(b.vehicleNo);
-    if (!t) return { xy: onLine([b.lat, b.lng]) };
-    if (road && liveLineOf !== road) { liveLineOf = road; liveLine = lineOf(road); }
-    // 정류장 자리 (선 처음부터 m): 노선 순서대로 붙인 자리(snapStopsFull)라 왕복 노선에서도 오는 길·가는 길이 섞이지 않음
-    if (road && snapped && stopMOf !== snapped) {
+  /** 노선 선의 누적 거리와 정류장 자리 (선 처음부터 m): 노선 순서대로 붙인 자리(snapStopsFull)라 왕복 노선에서도 오는 길·가는 길이 섞이지 않음 */
+  const readyLine = () => {
+    if (!road) return false;
+    if (liveLineOf !== road) { liveLineOf = road; liveLine = lineOf(road); }
+    if (snapped?.road !== road) snapped = { road, full: snapStopsFull(r.stops, road), cum: roadCum(road) };
+    if (stopMOf !== snapped) {
       stopMOf = snapped;
       const cum = liveLine.cum;
       stopM = snapped.full.map((x) => (x && x.seg != null ? cum[x.seg] + (cum[x.seg + 1] - cum[x.seg]) * (x.t || 0) : null));
       liveStops = stopM.filter((x) => x != null).sort((a, c) => a - c);
     }
+    return true;
+  };
+  /** 정류장 i 다음으로 선에 붙은 정류장 (없으면 stopM.length) */
+  const nextOnLine = (i) => { let j = i + 1; while (j < stopM.length && (stopM[j] == null || stopM[j] <= stopM[i])) j++; return j; };
+  /** 정류장 i 와 j 사이 걸리는 분 (목록의 "n분"과 같은 값) */
+  const legMin = (i, j) => { let m = 0; for (let k = i; k < j; k++) m += B.segMinutes(r.stops, k); return m; };
+  /** 실제 GPS 자리가 오는 버스인지: 속도가 함께 오거나, 정류장 자리에서 25m 넘게 떨어져 있음 (앱 GpsTracker.OFF_STOP_M 과 같음) */
+  const isGps = (b, i) => b.lat != null && !b.atStop && (Number.isFinite(b.spd) || [r.stops[i], r.stops[i + 1]].every((s) => !s || s.lat == null || meters([s.lat, s.lng], [b.lat, b.lng]) > 25));
+  /** GPS 버스가 정류장 i 를 떠나 다음 정류장까지 온 만큼 (분, 정류장 사이 걸리는 시간 중). 모르면 0 → 목록의 "n분"과 지도 자리가 맞음 */
+  const gpsGone = (b, i) => {
+    if (i < 0 || !isGps(b, i) || !readyLine() || stopM[i] == null) return 0;
+    const j = nextOnLine(i);
+    if (j !== i + 1) return 0;   // 사이 정류장 자리를 모르면 나눌 수 없음
+    const s = projectOn(liveLine, [b.lat, b.lng], b.spd >= 4 && Number.isFinite(b.dir) ? b.dir : null, [stopM[i] - WIN_PAD_M, stopM[j] + WIN_PAD_M]);
+    if (s == null) return 0;
+    const age = b.dataAt && !(b.spd < 4) ? Math.min(GPS_LEAD_S, Math.max(0, (Date.now() - b.dataAt) / 1000)) : 0;
+    return Math.max(0, Math.min(1, (s - stopM[i]) / (stopM[j] - stopM[i]))) * legMin(i, j) + age / 60;
+  };
+  const busXY = (b, i = -1) => {
+    const t = track.get(b.vehicleNo);
+    if (!t) return { xy: onLine([b.lat, b.lng]) };
+    readyLine();
     let win = null;
     if (road && stopM && i >= 0 && stopM[i] != null) {
-      let j = i + 1;
-      while (j < stopM.length && (stopM[j] == null || stopM[j] <= stopM[i])) j++;
+      const j = nextOnLine(i);
       // 정류장 자리만 오는 버스는 다음 정류장에 닿기 전(구간의 30%, 15~80m 앞)에서 기다림: 실제로 닿기 전에 먼저 가 서 있었음 (2026-12-21)
       const gap = j < stopM.length ? (b.atStop ? Math.max(STOP_GAP_M, Math.min(80, (stopM[j] - stopM[i]) * 0.3)) : STOP_GAP_M) : 0;
-      win = { lo: stopM[i], hi: j < stopM.length ? Math.max(stopM[i], stopM[j] - gap) : null, assume: !!b.atStop };
+      win = { lo: stopM[i], hi: j < stopM.length ? Math.max(stopM[i], stopM[j] - gap) : null, assume: !!b.atStop, gps: isGps(b, i),
+        mps: j < stopM.length ? (stopM[j] - stopM[i]) / Math.max(20, legMin(i, j) * 60) : 0 };
       // 기점(첫 정류장)에 있는 정류장 자리만 오는 버스는 출발 대기: 첫차 출발 전인데 움직여 보였음 (사용자 보고 2026-12-21 386번 09:02 첫차)
       if (b.atStop && i === 0) win = { lo: stopM[0], hi: stopM[0], assume: false };
     }
@@ -845,7 +867,7 @@ export function routeScreen(root, p, ctx) {
     ], MapView.metersPerPx());
     const dots = [...others, ...(traffic ? traffic.dots() : []), ...(road ? lineArrows(drawn) : [])];
     // 정류장·버스 점은 도로 선 위에 (선을 받은 뒤)
-    if (road && snapped?.road !== road) { snapped = { road, full: snapStopsFull(r.stops, road), cum: roadCum(road) }; }
+    readyLine();
     // 지도 고치기로 손으로 옮긴 정류장은 고친 자리 그대로 (앱 RoutePin.fixed; 선 위로 붙이면 고친 것이 안 보였음)
     const at = (i) => (r.stops[i].id && (Edits.stopFix(r.stops[i].id) || Edits.stopFix(B.legacyId(r.stops[i].id))) && r.stops[i].lat != null ? [r.stops[i].lat, r.stops[i].lng] : road && snapped ? (snapped.full[i] ? toRight(snapped.full[i].pt, snapped.full[i].seg) : null) : r.stops[i].lat == null ? null : [r.stops[i].lat, r.stops[i].lng]);
     r.stops.forEach((s, i) => {
@@ -900,7 +922,7 @@ export function routeScreen(root, p, ctx) {
   const openStop = async (st) => { const s2 = await stopOf(st); if (!alive) return; remember(s2); go("stop", s2.id, stopParams(s2)); };
   const favOn = (st) => !!st.id && Favorites.stops.items.some((x) => B.legacyId(x.id) === B.legacyId(st.id));
   /** 정류장 자리만 오는 버스(전주)가 그 정류장에 온 뒤 지난 분 */
-  const goneMin = (b) => (b.atStop && b.nodeId && b.vehicleNo ? Math.max(0, Date.now() - arrivedAt(b, Date.now())) / 60000 : 0);
+  const goneMin = (b) => (b.atStop && b.nodeId && b.vehicleNo ? Math.max(0, Date.now() - arrivedAt(b, Date.now())) / 60000 : gpsGone(b, stopIdx(b)));
   /** 들어온 정류장의 순번과, 그 정류장 화면이 받은 이 노선의 도착 예정 (머리줄과 같은 조건) */
   const focusIdx = () => (p.from ? r.stops.findIndex((st) => st.id && B.legacyId(st.id) === B.legacyId(p.from)) : -1);
   const officialMine = () => {

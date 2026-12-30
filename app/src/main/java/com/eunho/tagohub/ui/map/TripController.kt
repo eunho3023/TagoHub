@@ -461,7 +461,8 @@ class TripController(
         fixedMinutes = (a.fixedMinutes ?: a.minutes) + (b.fixedMinutes ?: b.minutes) + 3, totalSec = null,
         fare = a.fare?.let { x -> b.fare?.let { x + it } },   // 한쪽 요금을 모르면 모름
         walkPaths = a.walkPaths.orEmpty() + b.walkPaths.orEmpty(),
-        source = "${a.source ?: "길찾기"} · 경유 ${allVias().joinToString(", ") { it.name }}",
+        // 뒤 구간만 평일 시간표뿐인 역을 타도 경고가 남게
+        source = "${a.source ?: "길찾기"} · 경유 ${allVias().joinToString(", ") { it.name }}" + com.eunho.tagohub.data.TransitRouter.WEEKDAY_NOTE.let { n -> if (b.source?.contains(n) == true && a.source?.contains(n) != true) n else "" },
     )
 
     fun edit(field: PlanField?) {

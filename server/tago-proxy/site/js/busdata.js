@@ -991,19 +991,22 @@ const jeonjuSeen = new Map();
 /**
  * 자료 시각이 없는 곳(TAGO·서울·경기·부산·광주·울산·대전·제주·여수): 버스가 다음 자리에 닿을 때까지 똑같은 남은 시간을 되풀이해 줌.
  * 새로고침할 때마다 줄어든 시간이 그 값으로 되돌아가 늘어났음 (사용자 신고 2026-12-30) → 같은 줄(노선·남은 정류장·남은 초)이 다시 오면 처음 본 때부터 지난 초를 뺌.
- * [REPEAT_KEEP_MS] 넘게 안 물었으면 새로 셈. 두 정류장 넘게 남은 버스는 정류장마다 20초 아래로는 안 줄임 (멈춰 선 버스가 "곧 도착"이 되지 않게). 앱 RepeatClock 과 같음
+ * [REPEAT_KEEP_MS] 넘게 안 물었으면 새로 셈. floorSec = 화면에서도 이 아래로는 안 줄임 ([leftSec]): 두 정류장 넘게 남으면 정류장마다 20초,
+ * 바로 앞이면 0 ("곧 도착"인 채로 두고, 시간만 보고 빼지 않음 → 신호에 걸려 아직 안 온 버스가 사라지지 않게. [REPEAT_LATE_SEC] 넘게 그대로면 옛 자료로 보고 뺌).
+ * 버스가 있는 정류장(atStop)을 주는 곳은 전주처럼 다 줄면 뺌 (carryArrivals). 서울 "곧 도착"은 늘 30초로 바꾼 말이라 이어 세지 않음. 앱 RepeatClock 과 같음
  */
-const repeatSeen = new Map(), REPEAT_KEEP_MS = 90000;
+const repeatSeen = new Map(), REPEAT_KEEP_MS = 90000, REPEAT_LATE_SEC = 120;
 export function holdRepeats(list, stopId, now = Date.now(), seen = repeatSeen) {
   if (seen.size > 2000) for (const [k, x] of seen) if (now - x.last > REPEAT_KEEP_MS) seen.delete(k);
   return list.map((a) => {
-    if (a.arrSeconds == null) return a;
+    if (a.arrSeconds == null || (a.arrSeconds === 30 && String(a.routeId).startsWith("SEB"))) return a;
+    const floor = a.prevStops >= 2 ? Math.min(a.arrSeconds, a.prevStops * 20) : a.atStop ? null : 0;
     const key = [stopId, a.routeId, a.prevStops, a.atStop, a.arrSeconds].join("|"), v = seen.get(key);
-    if (!v || now - v.last > REPEAT_KEEP_MS) { seen.set(key, { at: now, last: now }); return a; }
+    if (!v || now - v.last > REPEAT_KEEP_MS) { seen.set(key, { at: now, last: now }); return { ...a, floorSec: floor }; }
     v.last = now;
-    const floor = a.prevStops >= 2 ? Math.min(a.arrSeconds, a.prevStops * 20) : -Infinity;
-    const sec = Math.max(floor, a.arrSeconds - Math.floor((now - v.at) / 1000));
-    return sec === a.arrSeconds ? a : { ...a, arrSeconds: sec, rideSec: a.rideSec ?? a.arrSeconds };
+    const left = a.arrSeconds - Math.floor((now - v.at) / 1000);
+    if (floor == null || (floor === 0 && left < -REPEAT_LATE_SEC)) return { ...a, arrSeconds: left, rideSec: a.rideSec ?? a.arrSeconds };
+    return { ...a, arrSeconds: Math.max(floor, left), floorSec: floor, rideSec: a.rideSec ?? a.arrSeconds };
   });
 }
 /** 전주시 버스정보 정류장 도착 (줄 이름 <list>, RTime 초, RStop 남은 정류장, bidNo 버스) */
@@ -1969,7 +1972,7 @@ export function officialHeadline(name, list, elapsed, aways = null) {
   // 버스 위치로 센 정류장 수와 1정류장 넘게 다르면(다른 버스이거나 늦게 갱신됨) 쓰지 않음 (앱 RouteLive.useApiAtFocus 와 같음)
   if (aways && !useApiAtFocus(live[0].prevStops, aways)) return null;
   const part = (a) => {
-    const sec = Math.max(0, a.arrSeconds - elapsed);
+    const sec = Math.max(0, leftSec(a, elapsed));
     if (a.waiting) return a.departInSec != null ? departText(a.departInSec - elapsed) : "출발 대기";
     // 기점에 아직 서 있는 버스를 달리는 버스처럼 보이지 않게 (전주 385, 사용자 신고 2026-12-23, 앱 RouteLive 와 같음)
     const leaves = a.departing && a.departInSec != null ? a.departInSec - elapsed : null;
@@ -2002,7 +2005,7 @@ export function useApiAtFocus(apiPrev, aways) {
 }
 export function arrivalParts(a, elapsed = 0) {
   if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
-  const sec = a.arrSeconds == null ? null : Math.max(0, a.arrSeconds - elapsed);
+  const sec = a.arrSeconds == null ? null : Math.max(0, leftSec(a, elapsed));
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
   const due = a.departInSec != null && a.departMin != null ? clockText(a.departMin) + " 예정" : null;   // 언제쯤 떠나는지 시각도 (사용자 요청 2026-12-24)
   if (a.waiting) return [a.departInSec != null ? departText(a.departInSec - elapsed) : "출발 대기", due, low, a.crowd].filter(Boolean);
@@ -2126,7 +2129,7 @@ export function keepMissing(prev, got, keepMs = 120000) {
   if (!got?.partial || got.state !== "ok" || prev?.state !== "ok" || !prev.list?.length) return got;
   const have = new Set(got.list.map((a) => a.routeId)), el = Math.max(0, Math.floor((got.at - prev.at) / 1000));
   const old = prev.list.filter((a) => !have.has(a.routeId) && got.at - (a.keptFrom ?? prev.at) < keepMs)
-    .map((a) => ({ ...a, keptFrom: a.keptFrom ?? prev.at, arrSeconds: a.arrSeconds == null ? null : a.arrSeconds - el }));
+    .map((a) => ({ ...a, keptFrom: a.keptFrom ?? prev.at, arrSeconds: a.arrSeconds == null ? null : leftSec(a, el) }));
   if (!old.length) return got;
   return { ...got, list: [...got.list, ...old].sort((a, b) => (a.arrSeconds ?? 1e9) - (b.arrSeconds ?? 1e9)) };
 }
@@ -2184,7 +2187,10 @@ export function atOrigin(stopName, start, end) {
 export const markWaiting = (stopName, start, end, list) =>
   atOrigin(stopName, start, end) ? list.map((x) => (x.prevStops === 0 && !x.estimated ? { ...x, waiting: true } : x)) : list;
 /** 이미 지나간 버스 (남은 시간이 0 아래로 3초 넘게, 바로 앞이거나 이번 정류장) */
-export const passed = (a, elapsed) => !a.waiting && !a.departing && a.arrSeconds != null && a.arrSeconds - elapsed < -3 && (a.prevStops == null || a.prevStops <= 1);
+export const passed = (a, elapsed) => !a.waiting && !a.departing && a.arrSeconds != null && a.arrSeconds - elapsed < -3 && (a.prevStops == null || a.prevStops <= 1) &&
+  !(a.floorSec === 0 && elapsed <= 30);   // 막 받은 목록에 아직 있으면 안 온 버스 (holdRepeats)
+/** 받은 지 elapsed 초 뒤의 남은 초. 이어 센 줄은 floorSec 아래로 안 내려감 (새로고침 때 다시 늘지 않게, 앱 BusArrival.leftSec 과 같음) */
+export const leftSec = (a, elapsed) => (a.floorSec > 0 ? Math.max(a.floorSec, a.arrSeconds - elapsed) : a.arrSeconds - elapsed);
 
 // ── 실시간 도착이 없는 노선 줄: "정보없음" 대신 첫차·막차·배차(기점 출발)로 (앱 NoLiveText 와 같은 규칙) ──
 // 운행 시간 밖이면 "운행 종료" + 첫차까지 남은 시간, 운행 중이면 다음 출발 어림(배차를 알면)·막차. 첫차·막차를 모르면 null
@@ -2435,7 +2441,7 @@ export function tsbisBuses(j, stops = [], now = Date.now(), id = "") {
       const { stop } = placeOnStops(stops, lat, lng, null, lastOrd.get(ordKey(id, v.plateNo)), now);
       if (stop) { nodeId = stop.id; ord = stop.seq ?? null; }
     }
-    out.push({ nodeId, ord, vehicleNo: str(v.plateNo) || str(v.vehId), lat, lng, dataAt: at, kind: v.lowYn === "Y" ? "저상" : v.lowYn === "N" ? "일반" : null });
+    out.push({ nodeId, ord, vehicleNo: str(v.plateNo) || str(v.vehId), lat, lng, dataAt: at, spd: num(v.vehVelocity), dir: num(v.vehAngle), kind: v.lowYn === "Y" ? "저상" : v.lowYn === "N" ? "일반" : null });
   }
   return out;
 }
@@ -2561,7 +2567,9 @@ export const sureSec = (a) => (a.departing && a.departInSec == null ? 1e9 : a.ar
 export function arriveStage(a, elapsed = 0) {
   if (!a || a.waiting) return 0;
   if (a.departing && a.departInSec == null) return 0;
-  const sec = a.arrSeconds != null ? a.arrSeconds - elapsed : null, n = a.departing ? null : a.prevStops;   // 출발 전이면 정류장 수로는 가깝다고 안 봄
+  // 두 정류장 넘게 남은 버스는 이어 센 값이 아니라 받은 값으로 (멈춰 선 버스에 "곧 도착"을 알리지 않게)
+  const raw = a.floorSec > 0 ? a.rideSec ?? a.arrSeconds : a.arrSeconds;
+  const sec = raw != null ? raw - elapsed : null, n = a.departing ? null : a.prevStops;   // 출발 전이면 정류장 수로는 가깝다고 안 봄
   if ((sec != null && sec <= 90) || (n != null && n <= 1)) return 2;
   if ((sec != null && sec <= 300) || (n != null && n <= 3)) return 1;
   return 0;

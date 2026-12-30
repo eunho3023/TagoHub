@@ -610,7 +610,7 @@ private suspend fun tsbTargets(repo: TagoRepository, s: BusStop, db: StopDb?, on
 
 /** [sec] 초 먼저(음수면 나중에) 받은 도착을 지금 기준으로. 0 아래로도 → 떠난 버스는 목록 규칙이 뺌 */
 internal fun shiftArrivals(list: List<BusArrival>, sec: Int): List<BusArrival> =
-    if (sec == 0) list else list.map { a -> a.copy(arrSeconds = a.arrSeconds?.minus(sec), departInSec = a.departInSec?.minus(sec)) }
+    if (sec == 0) list else list.map { a -> a.copy(arrSeconds = a.leftSec(sec), departInSec = a.departInSec?.minus(sec)) }
 
 /**
  * 정류장 줄: 이 정류장 노선 [main] + 같은 자리 다른 시군 정류장 노선 [others] (같은 번호가 이미 있으면 뺌), 빨리 오는 순

@@ -32,12 +32,14 @@ object ArrivalSmoothing {
 
 /**
  * 자료 시각이 없는 곳(TAGO·서울·경기·부산·광주·울산·대전·제주·여수): 버스가 다음 자리에 닿을 때까지 똑같은 남은 시간을 되풀이해 줌.
- * 새로고침 단추를 누를 때마다줄어든 시간이 그 값으로 되돌아가 늘어났음 (사용자 신고 2026-12-30)
+ * 새로고침 단추를 누를 때마다 줄어든 시간이 그 값으로 되돌아가 늘어났음 (사용자 신고 2026-12-30)
  * → 같은 줄(노선·남은 정류장·남은 초)이 다시 오면 처음 본 때부터 지난 초를 뺌. [KEEP_MS] 넘게 안 물었으면 새로 셈.
- * 두 정류장 넘게 남은 버스는 정류장마다 20초 아래로는 안 줄임 (멈춰 선 버스가 "곧 도착"이 되지 않게). 웹 busdata.js holdRepeats 와 같음
+ * 하한([BusArrival.floorSec])은 화면에서도 지킴: 두 정류장 넘게 남으면 정류장마다 20초, 바로 앞이면 0 ("곧 도착"인 채로 두고 시간만 보고 빼지 않음.
+ * [LATE_SEC] 넘게 그대로면 옛 자료로 보고 뺌). 서울 "곧 도착"은 늘 30초로 바꾼 말이라 이어 세지 않음. 웹 busdata.js holdRepeats 와 같음
  */
 object RepeatClock {
     private const val KEEP_MS = 90_000L
+    private const val LATE_SEC = 120
     private class Seen(val at: Long, val last: Long)
     private val seen = ConcurrentHashMap<List<Any?>, Seen>()
 
@@ -45,11 +47,13 @@ object RepeatClock {
         if (seen.size > 2000) seen.values.removeIf { now - it.last > KEEP_MS }
         return list.map { a ->
             val raw = a.arrSeconds ?: return@map a
+            if (raw == 30 && a.routeId.startsWith("SEB")) return@map a
             val v = seen.compute(listOf(stopId, a.routeId, a.prevStops, a.atStop, raw)) { _, o -> if (o == null || now - o.last > KEEP_MS) Seen(now, now) else Seen(o.at, now) }!!
             val stops = a.prevStops ?: 0
-            val floor = if (stops >= 2) minOf(raw, stops * 20) else Int.MIN_VALUE
-            val sec = maxOf(floor, raw - ((now - v.at) / 1000).toInt())
-            if (sec == raw) a else a.copy(arrSeconds = sec, rideSec = a.rideSec ?: raw)
+            val floor = if (stops >= 2) minOf(raw, stops * 20) else if (a.atStop.isNullOrBlank()) 0 else null
+            val left = raw - ((now - v.at) / 1000).toInt()
+            if (floor == null || (floor == 0 && left < -LATE_SEC)) a.copy(arrSeconds = left, rideSec = a.rideSec ?: raw)
+            else a.copy(arrSeconds = maxOf(floor, left), floorSec = floor, rideSec = a.rideSec ?: raw)
         }
     }
 
