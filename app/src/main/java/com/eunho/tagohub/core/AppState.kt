@@ -10,6 +10,9 @@ import kotlinx.coroutines.flow.first
  * 반복문은 매번 호출하기 전에 [awaitForeground] 또는 [awaitMapVisible] 로 기다린다. 보이게 되면 곧바로 이어서 받는다.
  */
 object AppState {
+    /** 길찾기 화면(지도 위 패널이나 길찾기 탭)이 보일 수 있는 상태 */
+    val tripVisible = MutableStateFlow(false)
+
     /** 앱 화면이 시작된 상태(MainActivity onStart~onStop) */
     val foreground = MutableStateFlow(true)
 
@@ -24,6 +27,11 @@ object AppState {
     /** 앱이 보이고 지도 화면이 맨 앞일 때까지 기다림 */
     suspend fun awaitMapVisible() {
         combine(foreground, mapVisible) { f, m -> f && m }.first { it }
+    }
+
+    /** 앱이 보이고 길찾기 화면이 있을 때까지 기다림 */
+    suspend fun awaitTripVisible() {
+        combine(foreground, tripVisible) { f, m -> f && m }.first { it }
     }
 
     /**

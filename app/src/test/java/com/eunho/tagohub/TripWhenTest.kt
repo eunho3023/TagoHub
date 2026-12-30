@@ -20,7 +20,7 @@ class TripWhenTest {
     // 걷기 5분 → 버스 20분 → 걷기 1분, 어림 기다림 10분
     private val plan = TripPlan(BusStop("", "a", "가", null, null, null), BusStop("", "b", "나", null, null, null), 333.0, 66.0,
         listOf(TripLeg("PLAN:BUS:61", "61", "PLAN:가", "가", "PLAN:나", "나", 0, 0, 5, liveStopId = "S1", liveRouteId = "JJB1", rideSec = 1200, walkBeforeSec = 300, waitSec = 600, headSec = 1200)),
-        fixedMinutes = 36, estWaitSec = 600)
+        fixedMinutes = 36)
     private fun fit(w: TripWhen, times: List<Int>?, day: Int = 31) = w.fit(listOf(TripWhen.Found(plan, at(day, 0, 0), null)), { _, _ -> times }, now)
 
     @Test fun 단추_글() {

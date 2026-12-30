@@ -89,6 +89,15 @@ class SeoulSubwayRepository(private val api: SeoulSubwayApi) {
             .sortedWith(compareBy({ it.lineId }, { it.upDown }, { it.order ?: "" }, { it.seconds ?: Int.MAX_VALUE }))
     }
 
+    /** 길찾기: 역 [name] 의 노선 [line] 하나만 ([SubRide.trainsFor] 가 골라 씀) */
+    suspend fun arrivalsOn(name: String, line: String) = run {
+        for (n in SubRide.askNames(name, line)) {
+            val got = SeoulXml.parse(api.arrivals(key, 0, 60, n)).map(SeoulMappers::arrival).filter { it.lineId == line }
+            if (got.isNotEmpty()) return@run got
+        }
+        emptyList()
+    }
+
     companion object {
         fun create(): SeoulSubwayRepository {
             val client = Http.builder()

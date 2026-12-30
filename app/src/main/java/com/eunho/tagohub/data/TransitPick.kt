@@ -9,20 +9,20 @@ import kotlin.math.max
  */
 object TransitPick {
     enum class Basis(val label: String, val help: String) {
-        Live("실시간 반영", "첫 버스는 지금 오는 버스의 실시간 도착으로 맞췄어요."),
+        Live("실시간 반영", "지금 오는 버스·지하철의 실시간 도착으로 맞췄고, 새 도착 정보가 올 때마다 다시 계산해요."),
         Sched("시간표 기준", "기다리는 시간을 시간표로 맞췄어요. 실제 지연은 들어 있지 않아요."),
         Mix("일부 어림", "실시간이나 시간표를 아는 탈것만 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요."),
         Guess("배차로 어림", "실제 출발 시각을 몰라 기다림을 배차 간격의 절반으로 어림했어요. 출발 시각이 아니에요."),
     }
 
-    private fun known(p: TripPlan, i: Int) = p.legs[i].schedSec != null || (i == 0 && p.firstWaitSec != null)
+    private fun known(p: TripPlan, i: Int) = p.legs[i].let { it.schedSec != null || it.live != null }
 
     fun basisOf(p: TripPlan): Basis {
         val ok = p.legs.indices.count { known(p, it) }
         return when {
             ok == 0 -> Basis.Guess
             ok < p.legs.size -> Basis.Mix
-            p.firstWaitSec != null && !p.firstAtOrigin -> Basis.Live
+            p.legs.any { it.live != null && it.live.depart == null } -> Basis.Live
             else -> Basis.Sched
         }
     }

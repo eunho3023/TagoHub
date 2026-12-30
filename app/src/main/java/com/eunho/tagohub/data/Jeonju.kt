@@ -176,6 +176,21 @@ data class TripLeg(
     val train: Boolean = false,
     val trainOptions: List<RailRouter.Option> = emptyList(),
     val trainDest: String? = null,
+    /** 어느 방면인지: 지나는 정류장·역 ID 차례, 노선 종점 이름, 지하철 종착역 ID, 정류장 번호. [ends] 는 [path] 를 선로 모양으로 바꾸기 전 (타는 역, 다음 역, 내릴 역) */
+    val stopIds: List<String> = emptyList(),
+    val lineEnd: String? = null,
+    val destId: String? = null,
+    val stopNo: String? = null,
+    val ends: List<LatLng>? = null,
+    /** 타러 들어갈 출구, 내려서 나갈 출구 번호 */
+    val exitIn: String? = null,
+    val exitOut: String? = null,
+    /** 실시간: 타는 곳에 오는 차들, 그 가운데 탈 차, 그 차가 이미 떠났는지, 처음 어림한 기다림(초), 지금 오는 버스가 모두 먼저 지나가면 그다음 버스 어림(밀리초) */
+    val lives: LegLives? = null,
+    val live: LegLive? = null,
+    val gone: Boolean = false,
+    val estSec: Int? = null,
+    val afterAt: Long? = null,
 ) {
     /** 역에서 타는 것 (지하철·기차) */
     val station: Boolean get() = subway || train
@@ -191,14 +206,6 @@ data class TripPlan(
     val walkEndM: Double,
     val legs: List<TripLeg>,
     val transferRemark: String? = null,
-    /** 첫 버스가 출발 정류장에 오기까지 (실시간, 초). 모르면 null */
-    val firstWaitSec: Int? = null,
-    /** [firstWaitSec] 를 받은 때 (밀리초). 화면에 오래 두면 지난 만큼 줄여 보여 줌 (TransitLive.firstWaitText) */
-    val firstWaitAt: Long? = null,
-    /** 첫 버스가 아직 기점에 서 있어 [firstWaitSec] 를 출발 시각표로 셈 (실시간 위치로 센 것이 아님) */
-    val firstAtOrigin: Boolean = false,
-    /** [firstAtOrigin] 버스가 기점을 떠날 시각(하루 중 분) */
-    val firstDepartMin: Int? = null,
     /** 환승할 때 내린 정류장에서 탈 정류장까지 걷는 거리 (같은 정류장이면 0) */
     val transferWalkM: Double = 0.0,
     /** 경로검색 API 가 준 소요시간(분). 있으면 이걸 쓴다 (서울시 경로검색) */
@@ -209,8 +216,11 @@ data class TripPlan(
     val fare: Int? = null,
     /** 걷는 구간의 실제 경로 (길찾기 결과). 있으면 직선 대신 이걸 그림 */
     val walkPaths: List<List<LatLng>>? = null,
-    /** fixedMinutes 에 들어 있는 첫 버스 기다림 어림(초, 공공 자료 길찾기의 배차 절반). 실시간으로 고치면 null */
-    val estWaitSec: Int? = null,
+    /** [fixedMinutes] 의 초 (기다림을 여러 번 고쳐도 올림이 쌓이지 않게) */
+    val totalSec: Int? = null,
+    /** 지금 출발 경로를 떠난 것으로 보는 때(밀리초)와 그때의 하루 중 초 ([TransitLive.begin]) */
+    val t0: Long? = null,
+    val now0: Int? = null,
     /** 고른 시각으로 찾은 경로([TripWhen])면 떠날 때(밀리초). 지금 출발이면 null */
     val leaveAt: Long? = null,
 ) {
@@ -219,12 +229,11 @@ data class TripPlan(
     val rideMeters: Double get() = legs.sumOf { it.meters }
     val walkMinutes: Int get() = ceil((walkStartM + walkEndM + transferWalkM) / TripPlanner.WALK_M_PER_MIN).toInt()
 
-    /** 예상 총 시간(분) = 걷기 + 버스(거리 기준, 모르면 정류장 수 기준) + 환승 + 첫 버스 대기 */
+    /** 예상 총 시간(분) = 걷기 + 기다림 + 버스(거리 기준, 모르면 정류장 수 기준) + 환승 */
     val minutes: Int
-        get() = fixedMinutes?.let { it + ((firstWaitSec ?: 0) + 59) / 60 } ?: walkMinutes +
+        get() = fixedMinutes ?: (walkMinutes +
             ceil(legs.sumOf { TripPlanner.rideMinutes(it) }).toInt() +
-            (if (legs.size > 1) TripPlanner.TRANSFER_MIN else 0) +
-            ((firstWaitSec ?: 0) + 59) / 60
+            (if (legs.size > 1) TripPlanner.TRANSFER_MIN else 0))
 }
 
 object TripPlanner {

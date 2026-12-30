@@ -47,6 +47,10 @@ object TransitRouter {
         hypot((aLat - bLat) * KY, (aLng - bLng) * 111320 * cos((aLat + bLat) / 2 * RAD))
     internal fun walkSec(m: Double) = m * DETOUR / WALK_MPS
 
+    /** 서지 않고 지나기만 하는 지점: "한남대교(가상)" · "금산IC(미정차)" · "(가상)양산JC" (웹 passOnly 와 같음) */
+    private val PASS = Regex("^\\((가상|미정차|무정차)\\)|\\((가상|미정차|무정차)\\)$")
+    fun passOnly(name: String) = PASS.containsMatchIn(name)
+
     /** 조각 하나 (서버 JSON 그대로): stops [id, 이름, 위도e5, 경도e5], pats [노선ID, 종류, 이름, 긴이름, 배차, 첫차, 막차, [정류장], [구간초]] */
     class TileData(val stops: List<StopRow>, val pats: List<PatRow>)
     class StopRow(val id: String, val name: String, val lat: Double, val lng: Double)
@@ -55,7 +59,7 @@ object TransitRouter {
     class Pat(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val cum: IntArray, val cate: String = "")
     class Net(
         val id: List<String>, val name: List<String>, val lat: DoubleArray, val lng: DoubleArray,
-        val pats: List<Pat>, val at: Array<IntArray>, private val grid: Map<Long, IntArray>,
+        val pats: List<Pat>, val at: Array<IntArray>, private val grid: Map<Long, IntArray>, val pass: BooleanArray = BooleanArray(name.size) { passOnly(name[it]) },
     ) {
         /** 점에서 r(m) 안 정류장 (정류장, 거리m) 가까운 순 */
         fun near(la: Double, lo: Double, r: Double): List<Pair<Int, Double>> {
@@ -182,6 +186,7 @@ object TransitRouter {
                 var base = Double.POSITIVE_INFINITY; var board = -1
                 for (pos in start until p.stops.size) {
                     val s = p.stops[pos]
+                    if (net.pass[s]) continue   // 서지 않는 지점에서는 타지도 내리지도 않음
                     if (board >= 0) {
                         val t = base + p.cum[pos]
                         if (t < cur[s] && t < best[s] && t < bestTotal) { cur[s] = t; best[s] = t; par[s] = Par.Ride(pi, board, pos); improved += s }
@@ -263,17 +268,17 @@ object TransitRouter {
     }
 
     /** 지하철 구간 a → z 를 지금(at, 하루 중 초) 뒤 처음 떠나는, z 에 서는 열차 출발 초. 3시간 안에 없으면 null. 시간표에 없는 역이면 -1 */
-    fun nextTrain(tt: Timetable?, a: String, z: String, at: Int): Int? {
+    fun nextTrain(tt: Timetable?, a: String, z: String, at: Int, end: (String) -> Unit = {}): Int? {
         val deps = tt?.deps?.get(a) ?: return -1
-        var best = Int.MAX_VALUE; var any = false
+        var best = Int.MAX_VALUE; var any = false; var last = ""
         for ((d, seq) in deps) {
             val i = seq.indexOf(a)
             if (i < 0 || seq.subList(i + 1, seq.size).indexOf(z) < 0) continue
             any = true
-            for (v in intArrayOf(d, d - 86400, d + 86400)) if (v in at until best) best = v
+            for (v in intArrayOf(d, d - 86400, d + 86400)) if (v in at until best) { best = v; last = seq.last() }
         }
         if (!any) return -1
-        return if (best != Int.MAX_VALUE && best - at <= 3 * 3600) best else null
+        return if (best != Int.MAX_VALUE && best - at <= 3 * 3600) best.also { end(last) } else null
     }
 
     /**
@@ -297,10 +302,10 @@ object TransitRouter {
                 val sub = p.kind == SUBWAY
                 if (rideN++ > 0) t += TRANSFER_EXTRA_S
                 var wait = waitOf(p, rideN > 1)
-                var sched: Int? = null
+                var sched: Int? = null; var dest: String? = null
                 if (sub && tt != null && now != null) {
                     val atSec = now + t.roundToInt()
-                    when (val dep = nextTrain(tt, net.id[ss.first()], net.id[ss.last()], atSec)) {
+                    when (val dep = nextTrain(tt, net.id[ss.first()], net.id[ss.last()], atSec) { dest = it }) {
                         null -> return null
                         -1 -> {}
                         else -> { total += (dep - atSec) - wait; wait = (dep - atSec).toDouble(); sched = Math.floorMod(dep, 86400) }
@@ -311,7 +316,8 @@ object TransitRouter {
                 t += wait + ride
                 steps += TransitPlan.Step(if (sub) "SUBWAY" else "BUS", null, (m * 1.15).roundToInt(), ride,
                     ss.map { net.name[it] }, listOf(TransitPlan.Vehicle(label(p), if (sub) null else p.kind.toString())), pts,
-                    stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt(), headSec = p.head, sched = sched)
+                    stopIds = ss.map { net.id[it] }, routeId = p.live, waitSec = wait.roundToInt(), headSec = p.head, sched = sched,
+                    lineEnd = net.name[p.stops.last()], destId = dest)
             }
         }
         if (r.egress > 20) steps += walkStep("${net.name[r.last]}에서 내려 걷기", r.egress, at(r.last), to)
@@ -461,8 +467,10 @@ object TransitRouter {
             }
         }
         val plans = TransitPlan.dedupe(routes.mapNotNull { r ->
-            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철은 역 시간표" else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
+            TransitPlan.toPlan(r, SOURCE + (if (r.steps.any { it.type == "SUBWAY" } && subTexts.isNotEmpty()) " · 지하철 시간표는 평일 기준" else "") + if (r.steps.any { it.type == "TRAIN" }) RailRouter.SOURCE else "")
         })
-        return (if (plans.isEmpty()) "NO_RESULTS" else "OK") to plans
+        // 지하철 구간은 선로 모양으로
+        val sub = if (plans.any { p -> p.legs.any { it.subway } }) withContext(Dispatchers.IO) { SubRide.data() } else null
+        return (if (plans.isEmpty()) "NO_RESULTS" else "OK") to plans.map { p -> p.copy(legs = p.legs.map { SubRide.track(it, sub) }) }
     }
 }

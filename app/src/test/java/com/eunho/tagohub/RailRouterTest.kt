@@ -59,7 +59,8 @@ class RailRouterTest {
         assertEquals("10:00 출발 → 11:00 도착 (열차 시간표)", TransitLive.legWaitText(p.legs[1]))
         assertNull(p.fare)
         // 버스가 25분 뒤에 옴 → 첫 기차를 놓침
-        val late = TransitLive.apply(p, listOf(BusArrival("R1", "1", null, null, 9, 1500)))!!
+        val begun = TransitLive.begin(p, 1_000_000L)
+        val late = begun.copy(now0 = now, legs = begun.legs.mapIndexed { i, l -> if (i > 0) l else TransitLive.withLives(l, com.eunho.tagohub.data.LegLives(1_000_000L, TransitLive.busLives(listOf(BusArrival("R1", "1", null, null, 9, 1500)), l))) })
         val q = TransitLive.retime(late, now, { null }, null)!!
         assertEquals("KTX 103", q.legs[1].routeNo)
         assertEquals(130.0, q.minutes.toDouble(), 1.0)   // 분 올림

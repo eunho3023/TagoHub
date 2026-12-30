@@ -90,7 +90,8 @@ fun MainScreen() {
     var mapStarted by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(dest, guiding) { if (dest == Dest.Home || dest == Dest.Road || guiding) mapStarted = true }
     // 지도가 맨 앞에 보일 때만 도착정보·버스 위치를 주기적으로 받음 (다른 화면이 덮고 있거나 앱을 내려놓으면 멈춤)
-    LaunchedEffect(dest) { com.eunho.tagohub.core.AppState.mapVisible.value = dest == Dest.Home || dest == Dest.Bus }
+    LaunchedEffect(dest) { com.eunho.tagohub.core.AppState.mapVisible.value = dest == Dest.Home || dest == Dest.Bus
+        com.eunho.tagohub.core.AppState.tripVisible.value = dest == Dest.Home || dest == Dest.Navi }
     val activity = androidx.activity.compose.LocalActivity.current
 
     /** 다른 화면을 열 때 어디로 돌아올지 기억 (지도에서 열었으면 지도) */

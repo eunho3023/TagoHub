@@ -109,6 +109,8 @@ data class SubwayArrival(
     val received: LocalDateTime?,
     /** 열차번호 (실시간 위치의 trainNo 와 매칭) */
     val trainNo: String? = null,
+    /** 열차 종류 그대로 (일반·급행·특급·ITX) */
+    val kind: String? = null,
 )
 
 // ───────────────────────── 이름·노선 매핑 ─────────────────────────
@@ -508,6 +510,7 @@ object SeoulMappers {
         order = r.str("ordkey"),
         received = TagoTime.dateTime(r.str("recptnDt")),
         trainNo = r.str("btrainNo"),
+        kind = r.str("btrainSttus"),
     )
 
     fun statusText(status: Int): String = when (status) {
