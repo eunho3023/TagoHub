@@ -108,6 +108,14 @@ export const HomeWork = {
   save(kind, p) { storeSet(kind, p ? encPlace(p) : ""); },
 };
 
+/** 이 브라우저에 남긴 즐겨찾기·집·회사·학교·최근 기록·자주 연 시간을 모두 지움 (내 데이터 삭제, 2026-12-30). 화면 모드·글자 크기는 둠 */
+export function forgetAll() {
+  [Favorites.stops, Favorites.stations, Recent.stops, Recent.stations, Recent.places].forEach((l) => l.clear());
+  ["home", "work", "school"].forEach((k) => HomeWork.save(k, null));
+  FavOrder.set(false); storeSet("usage", "");
+  try { Object.keys(localStorage).filter((k) => k.startsWith("tagohub.recent.")).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 개인 창 등 */ }
+}
+
 /** 화면 모드: auto(기기 설정) · light · dark */
 export const Theme = {
   get mode() { const m = storeGet("theme"); return ["auto", "light", "dark"].includes(m) ? m : "auto"; },

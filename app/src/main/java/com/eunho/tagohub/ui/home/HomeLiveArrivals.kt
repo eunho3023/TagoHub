@@ -124,6 +124,11 @@ private object LiveMemory {
         }
     }
 
+    fun clear(ctx: Context) {
+        last = null
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     private fun load(ctx: Context): Pair<Long, LiveState.Ready>? = runCatching {
         val js = org.json.JSONObject(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("last", null) ?: return null)
         fun org.json.JSONObject.str(k: String) = if (isNull(k)) null else optString(k)
@@ -145,6 +150,18 @@ private object LiveMemory {
         }
         js.getLong("t") to LiveState.Ready(stops, js.getString("at"))
     }.getOrNull()
+}
+
+/** 휴대폰에 저장한 마지막 카드를 지움 (내 데이터 삭제) */
+internal fun forgetLiveCard(ctx: Context) = LiveMemory.clear(ctx)
+
+/** 정류장 id → 운행 종료·첫차 전 글 (다닐 때이거나 모르면 없음) */
+internal suspend fun stopRests(ctx: Context, ids: List<String>): Map<String, String> {
+    val db = StopDb.get(ctx) ?: return emptyMap()
+    val now = com.eunho.tagohub.data.TransitRouter.kstDaySec() / 60
+    return withContext(Dispatchers.IO) {
+        ids.mapNotNull { id -> com.eunho.tagohub.data.NoLiveText.stopRest(db.stopTimes(id), now)?.let { id to it } }.toMap()
+    }
 }
 
 private fun clockNow(): String =
@@ -294,8 +311,15 @@ private fun LiveCard(
 
             is LiveState.Ready -> {
                 if (rows.isEmpty()) {
+                    // 가까운 정류장이 모두 쉬는 때면 운행 종료·첫차 시각
+                    val ctx = LocalContext.current
+                    val ids = state.stops.map { it.stop.nodeId }
+                    val rest by produceState<String?>(null, ids) {
+                        val m = stopRests(ctx, ids)
+                        value = if (ids.isNotEmpty() && m.size == ids.distinct().size) m[ids.first()] else null
+                    }
                     LiveMessage(
-                        text = "가까운 정류장의 도착 정보가 아직 없어요.",
+                        text = rest?.let { "가까운 정류장: $it" } ?: "가까운 정류장의 도착 정보가 아직 없어요.",
                         primary = "지도에서 보기" to onShowMap,
                     )
                 } else {

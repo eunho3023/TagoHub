@@ -194,6 +194,8 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .mdot-label.up { top: auto; left: 0; transform: translateX(-50%); font-size: calc(12px * var(--fs)); padding: 3px 8px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
 .side-card { position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 500; display: none; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-card); padding: 12px 16px; box-shadow: var(--shadow); max-width: 520px; }
 .side-card div { flex: 1; }
+.side-card .cardgo { display: flex; gap: 8px; margin-top: 10px; }
+.side-card .cardgo .btn { flex: 1; min-height: 44px; justify-content: center; text-align: center; }
 /* 건물 가게 층별 목록 (stores.js shopsHtml) */
 .shops { margin-top: 6px; font-size: calc(13px * var(--fs)); }
 /* 장소 카드의 "(지번) … · (우) …" 줄 */

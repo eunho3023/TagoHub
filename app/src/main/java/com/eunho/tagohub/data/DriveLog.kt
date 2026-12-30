@@ -76,6 +76,14 @@ object DriveLog {
         Thread { File(d, "${s.startMs}.tsv").delete() }.start()
     }
 
+    /** 지난 주행을 모두 지움 (내 데이터 삭제) */
+    fun clear() {
+        last.value = null
+        history.value = emptyList()
+        val d = dir ?: return
+        Thread { d.listFiles().orEmpty().forEach { it.delete() } }.start()
+    }
+
     private fun save(s: Summary) {
         val all = (listOf(s) + history.value.filterNot { it.startMs == s.startMs }).sortedByDescending { it.startMs }
         history.value = all.take(KEEP)

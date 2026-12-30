@@ -331,7 +331,7 @@ export function render(root, _p, ctx) {
           remember(s);
           const got = st.first.get(s.id), a = got?.a;
           // 못 받은 것·실시간이 없는 곳을 "오는 버스 없음"과 다르게
-          const right = !got ? "..." : got.no === "failed" ? "받지 못했어요" : got.no === "unsupported" ? "실시간 없음" : !a ? "오는 버스 없음" : B.homeEta(a, Math.floor((Date.now() - got.at) / 1000));
+          const right = !got ? "..." : got.no === "failed" ? "받지 못했어요" : got.no === "unsupported" ? "실시간 없음" : !a ? got.rest || "오는 버스 없음" : B.homeEta(a, Math.floor((Date.now() - got.at) / 1000));
           return `<button class="crow" ${act(() => go("stop", s.id, { lat: s.lat, lng: s.lng }))}>
             <span class="badge" style="background:${a ? busColor(a.routeType) : "#2563EB"}">${a ? esc(a.routeNo) : icon("bus", 16)}</span>
             <b class="grow">${esc(s.name)}${s.often ? ` <small class="muted">이 시간 자주</small>` : ""}</b><span class="eta-s ${a && (a.arrSeconds ?? 999) <= 180 ? "soon" : ""}">${esc(right)}</span></button>`;
@@ -383,7 +383,7 @@ export function render(root, _p, ctx) {
         ${L.state === "noperm" ? `<button class="live-more" ${act(searchByName)}>정류장 이름으로 찾기</button>` : ""}
         <button class="live-more" ${act(paintLive)}>다시 시도</button>`;
     } else if (!L.rows || !L.rows.length) {
-      rows = `<p class="live-note">700m 안에 도착 정보가 있는 정류장이 없어요.</p>
+      rows = `<p class="live-note">${esc(L.rest ? `가까운 정류장: ${L.rest}` : "700m 안에 도착 정보가 있는 정류장이 없어요.")}</p>
         <button class="live-more" ${act(findNear)}>내 주변 정류장 보기</button>`;
     } else {
       rows = L.rows.map(({ stop, a, m }, i) => {
@@ -458,7 +458,13 @@ export function render(root, _p, ctx) {
           if (!received(got[i])) return;
           (got[i].list || []).slice(0, 2).forEach((a) => rows.push({ stop: s, a, m }));
         });
-        st.live = { state: "ok", rows: rows.slice(0, 4), at: Date.now(), note: null };
+        st.live = { state: "ok", rows: rows.slice(0, 4), at: Date.now(), note: null, rest: st.live.rest };
+        if (rows.length) st.live.rest = null;
+        // 가까운 정류장에 오는 버스가 없으면 운행이 끝났는지·첫차 전인지 (모두 쉬는 때일 때만)
+        else if (near.length) Promise.all(near.map(({ s }) => B.restOf(s))).then((ts) => {
+          const t = ts.every(Boolean) ? ts[0] : null;
+          if (alive && st.live.state === "ok" && !st.live.rows.length && st.live.rest !== t) { st.live.rest = t; if (!st.q.trim()) draw(); }
+        }).catch(() => {});
       };
       if (lists.some((x) => x.later)) {
         Promise.all(lists.map((x) => (x.later ? x.later.catch(() => x) : x))).then((full) => {
@@ -543,14 +549,23 @@ export function render(root, _p, ctx) {
 
   // 즐겨찾기 정류장(모두)의 가장 먼저 오는 버스 (정류장 화면과 같은 15초마다, 다른 앱에서 돌아오면 바로). 못 받은 정류장은 전에 받은 것을 그대로 두고 몇 초 뒤 다시.
   // 예전엔 한도를 아끼려고 4곳·30초마다
+  /** 오는 버스가 없으면 운행이 끝났는지·첫차 전인지 (정류장마다 5분에 한 번 셈) */
+  const restAt = new Map();
+  const noteRest = (s) => {
+    const x = st.first.get(s.id);
+    if (!x || x.a) { if (x) x.rest = null; return; }
+    if (Date.now() - (restAt.get(s.id) || 0) < 300000) return;
+    restAt.set(s.id, Date.now());
+    B.restOf(s).then((t) => { const y = st.first.get(s.id); if (y && !y.a) { y.rest = t; if (alive && t && !st.q.trim()) draw(); } }).catch(() => restAt.delete(s.id));
+  };
   const refresh = async () => {
     const got = await Promise.all(homeStops().map(async (s) => {
       const a = await B.cardArrivals(s, { quickMs: QUICK_LOCAL_MS });
-      if (received(a)) st.first.set(s.id, { a: a.list[0] || null, at: a.at });
+      if (received(a)) { st.first.set(s.id, { a: a.list[0] || null, at: a.at, rest: st.first.get(s.id)?.rest }); noteRest(s); }
       else if (a.state === "unsupported") st.first.set(s.id, { a: null, at: a.at, no: "unsupported" });
       // 처음부터 못 받았거나 받은 지 2분이 넘었으면 못 받았다고 (그 안이면 전에 받은 것을 그대로)
       else if (!st.first.has(s.id) || Date.now() - st.first.get(s.id).at > 120000) st.first.set(s.id, { a: null, at: 0, no: "failed" });
-      a.later?.then((b) => { if (alive && received(b)) { st.first.set(s.id, { a: b.list[0] || null, at: b.at }); if (!st.q.trim()) draw(); } });
+      a.later?.then((b) => { if (alive && received(b)) { st.first.set(s.id, { a: b.list[0] || null, at: b.at, rest: st.first.get(s.id)?.rest }); noteRest(s); if (!st.q.trim()) draw(); } });
       if (alive && !st.q.trim()) draw();
       return received(a) || a.state === "unsupported";
     }));

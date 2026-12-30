@@ -70,7 +70,7 @@ object CloudAccount {
 
     /**
      * 내 데이터 삭제: 클라우드에 올린 설정 문서(users/{내 ID})와 로그인 계정을 지우고, 이 기기에 저장된 동기화 항목
-     * (즐겨찾기·집/회사·안내 설정 등)도 비운 뒤 새 익명 계정으로 다시 시작함. 성공하면 null, 아니면 사용자에게 보여 줄 안내.
+     * (즐겨찾기·집/회사·안내 설정 등)와 이 기기에만 남는 기록([LocalTraces])도 비운 뒤 새 익명 계정으로 다시 시작함. 성공하면 null, 아니면 사용자에게 보여 줄 안내.
      * 앱 제보(reports)는 읽기·삭제를 막아 두었으므로 앱에서는 지울 수 없음 — 이메일로 삭제를 요청.
      */
     suspend fun deleteMyData(activity: Activity): String? {
@@ -91,6 +91,7 @@ object CloudAccount {
         }
         CloudSync.stop(app)
         for ((file, key) in CloudSyncSpec.items) app.getSharedPreferences(file, android.content.Context.MODE_PRIVATE).edit().remove(key).apply()
+        LocalTraces.clear(app)
         CloudSync.applied.value++   // 화면에 남은 즐겨찾기·설정도 바로 비움 (예전엔 앱을 다시 켜야 사라졌음, 2026-12-24)
         var note: String? = null
         try {

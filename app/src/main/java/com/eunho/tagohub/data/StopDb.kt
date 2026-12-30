@@ -261,6 +261,13 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         ) { it.toRoute() }
     }
 
+    /** 이 정류장에 서는 노선 모두의 (첫차, 막차). 모르는 노선은 null 로 (운행 종료인지 정할 때 하나라도 모르면 정하지 않게) */
+    fun stopTimes(stopId: String): List<Pair<String?, String?>> = runCatching {
+        query("SELECT DISTINCT r.route_id, i.first, i.last FROM route_stops r LEFT JOIN route_info i ON i.id = r.route_id WHERE r.stop_id = ?", arrayOf(TagoIds.legacy(stopId))) { c ->
+            (if (c.isNull(1)) null else c.getString(1)) to (if (c.isNull(2)) null else c.getString(2))
+        }
+    }.getOrDefault(emptyList())
+
     /** 앱 안 경기 노선 번호 (경기도_BMS노선인가정보 5,260개 + 노선 정류장 순서의 첫·끝 정류장) */
     fun gyeonggiFileRoutes(): List<BusRoute> = query("SELECT id, no, start_name, end_name FROM gbis_routes", emptyArray()) {
         BusRoute(

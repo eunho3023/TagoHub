@@ -51,6 +51,13 @@ export function buildingStores(key) {
   }
   return bldgMemo.get(key);
 }
+/** 출발·경유·도착 단추를 붙이는 점: 가게(st)·주차장·편의시설·주유소·휴게소·공영자전거·전기차 충전소 */
+export const GO_CARDS = /^(st|park|pl|gas|rest|bike):/;
+/** 카드 글(html) 맨 앞 굵은 이름. 없으면 "지도에서 고른 곳" */
+export function cardName(html) {
+  const t = (/<b>([^<]*)<\/b>/.exec(html || "")?.[1] || "").trim();
+  return t.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&") || "지도에서 고른 곳";
+}
 /** 가게 카드. fill(html) 을 주면 같은 건물 가게를 받아 층별로 아래에 붙여 다시 그림 */
 export function storeCard(x, fill = null) {
   const sub = [x.category || STORE_KINDS[x.kind].name, x.address].filter(Boolean).join(" · ");

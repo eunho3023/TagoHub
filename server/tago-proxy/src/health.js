@@ -100,6 +100,24 @@ export const CHECKS = [
     ok: (b) => /"resultCode"\s*:\s*"K0"/.test(b),
   },
   {
+    // 부산시청 정류장 도착 (2026-12-30: 부산·광주·교통안전공단은 고장 나도 어느 서버 문제인지 알려 주지 못했음)
+    name: "busan_bus", label: "부산 버스",
+    url: (e) => e.DATA_GO_KR_KEY && `${DG}6260000/BusanBIMS/stopArrByBstopid?serviceKey=${encodeKey(e.DATA_GO_KR_KEY)}&bstopid=505780000`,
+    ok: (b) => /<resultCode>00<\/resultCode>/.test(b),
+  },
+  {
+    name: "gwangju_bus", label: "광주 버스",
+    url: (e) => e.DATA_GO_KR_KEY && `${DG}6290000/gj_bis/arriveInfo?serviceKey=${encodeKey(e.DATA_GO_KR_KEY)}&BUSSTOP_ID=116`,
+    ok: (b) => /RESULT_CODE\W+SUCCESS/.test(b),
+  },
+  {
+    // 구례공영버스터미널 도착 (시·군 52곳이 쓰는 곳, index.js tsbisWeb 과 같은 주소)
+    name: "tsbis", label: "시·군 버스 (한국교통안전공단)",
+    url: () => "https://www.tsbis.kr/api/stations/331000054/arrivals",
+    init: { headers: { "User-Agent": "TagoHub/1.0 (bus info app; tabolkka.pages.dev)", Referer: "https://www.tsbis.kr/search" } },
+    ok: (b) => /"success"\s*:\s*true/.test(b),
+  },
+  {
     name: "ulsan_bus", label: "울산 버스",
     url: (e) => e.DATA_GO_KR_KEY && `${DG}6310000/bis/getBusArrivalInfo?serviceKey=${encodeKey(e.DATA_GO_KR_KEY)}&stopid=193012313&pageNo=1&numOfRows=1&_type=xml`,
     ok: (b) => /<resultCode>200<\/resultCode>/.test(b),

@@ -52,6 +52,18 @@ class NoLiveTextTest {
         assertEquals(false, NoLiveText.onceADay("06:00", "22:20"))
     }
     @Test
+    fun stopRestSaysEndedOrBeforeFirst() {
+        val two = listOf("06:10" to "19:30", "05:40" to "22:00")
+        assertEquals("운행 종료 · 첫차 05:40", NoLiveText.stopRest(two, at(1, 0)))
+        assertEquals("첫차 전 · 첫차 05:40", NoLiveText.stopRest(two, at(4, 0)))
+        assertEquals("운행 종료 · 내일 첫차 05:40", NoLiveText.stopRest(two, at(23, 40)))
+        assertNull(NoLiveText.stopRest(two, at(21, 30)))
+        assertNull(NoLiveText.stopRest(two + (null to null), at(1, 0)))
+        assertNull(NoLiveText.stopRest(listOf("05:30" to "00:30"), at(0, 50)))
+        assertNull(NoLiveText.stopRest(emptyList(), at(1, 0)))
+    }
+
+    @Test
     fun tripTagMarksFirstAndLastBus() {
         // 06:00~22:00, 배차 15분
         assertEquals("첫차", NoLiveText.tripTag("06:00", "22:00", 15, at(5, 50), 0, 2))   // 첫차 출발 전, 맨 앞 차

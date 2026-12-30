@@ -1,6 +1,6 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
-import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay } from "./core.js";
+import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay, seoulNow } from "./core.js";
 import { edgesOf, fitOffset, FIT_DAYS } from "./routerows.js";
 import * as Edits from "./edits.js";
 import { seoulTime } from "./busahead.js";
@@ -1702,6 +1702,9 @@ export async function downFor(stop) {
   else if (id.startsWith("JEB")) names.push("jeju_bus");
   else if (id.startsWith("USB")) names.push("ulsan_bus");
   else if (id.startsWith("DJB")) names.push("daejeon_bus");
+  else if (id.startsWith("BSB")) names.push("busan_bus");
+  else if (id.startsWith("KJB") && String(stop.city) === "24") names.push("gwangju_bus");
+  else if (id.startsWith("TSB")) names.push("tsbis");
   else if (ggId(id) && ggCity(stop.city || "")) names.push("gyeonggi_bus");
   return h.checks.filter((c) => names.includes(c.name) && !c.ok).map((c) => ({ label: c.label, since: c.failSince || c.at }));
 }
@@ -2231,6 +2234,29 @@ export function noLive(first, last, interval, nowMin) {
     if (t <= l) return { main: `다음 출발 약 ${clockOf(t)}`, sub: `${afterText(t - n)} · 기점`, ended: false };
   }
   return { main: `막차 ${clockOf(l)}`, sub: `${afterText(l - n)} · 기점`, ended: false };
+}
+/**
+ * 정류장에 서는 노선 모두의 첫차·막차로 지금 다닐 때가 아닌지: "운행 종료 · 내일 첫차 05:40" / "첫차 전 · 첫차 05:40".
+ * 한 노선이라도 다닐 때이거나 첫차·막차를 모르면 null (그때는 "오는 버스 없음"). 앱 NoLiveText.stopRest 와 같은 규칙 (2026-12-30)
+ */
+export function stopRest(times, nowMin) {
+  let best = null;
+  for (const [first, last] of times || []) {
+    const f = toMin(first), l0 = toMin(last);
+    if (f == null || l0 == null) return null;
+    const l = l0 < f ? l0 + 1440 : l0;
+    // 어제 떠난 막차가 자정 넘어 아직 다님
+    if (nowMin >= f - 30 && nowMin <= l + 90 || nowMin + 1440 <= l + 90) return null;
+    const wait = nowMin < f ? f - nowMin : f + 1440 - nowMin;
+    if (!best || wait < best.wait) best = { wait, at: f, before: nowMin < f };
+  }
+  if (!best) return null;
+  return best.before && nowMin >= 180 ? `첫차 전 · 첫차 ${clockOf(best.at)}` : `운행 종료 · ${best.before ? "" : "내일 "}첫차 ${clockOf(best.at)}`;
+}
+/** 이 정류장이 지금 운행 시간 밖이면 그 글, 아니면 null (노선 목록은 자료 파일·저장본) */
+export async function restOf(stop, now = seoulNow()) {
+  const full = stop.routes?.length ? stop : await stopAt(stop.id, stop.lat, stop.lng).catch(() => null) || stop;
+  return stopRest((await stopRoutes(full)).map((r) => [r.first, r.last]), now.h * 60 + now.mi);
 }
 /**
  * 오는 버스가 첫차·막차인지 (앱 NoLiveText.tripTag 와 같은 규칙). index: 오는 차 중 몇 번째(0부터), count: 오는 차 수.

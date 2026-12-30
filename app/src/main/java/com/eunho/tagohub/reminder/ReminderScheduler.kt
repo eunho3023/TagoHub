@@ -77,6 +77,14 @@ object ReminderScheduler {
 
     fun cancelCommute(context: Context) = cancel(context, COMMUTE_CODE, intent(context, ACTION_COMMUTE))
 
+    /** 막차·첫차·출근 알림을 모두 끄고 지움 (내 데이터 삭제) */
+    fun clearAll(context: Context) {
+        val s = store(context)
+        s.lastBus().forEach { cancelLastBus(context, it.routeId, it.first) }
+        cancelCommute(context)
+        context.applicationContext.getSharedPreferences("reminders", Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     /** 재부팅·앱 업데이트 뒤 저장된 알림을 모두 다시 예약 */
     fun rescheduleAll(context: Context) {
         val s = store(context)

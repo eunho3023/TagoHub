@@ -5,6 +5,7 @@ import { act, header } from "./ui.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
 import * as Sync from "./sync.js";
+import { forgetAll } from "./store.js";
 import { MIN_PASSWORD, NET, post, phoneOk, emailOk, current, logout, removeAccount, login, signUp, onChange, EMAIL_DOMAINS, joinEmail, usernameFree, normUsername, setRemember } from "./account.js";
 
 // ── 화면 ──
@@ -22,6 +23,7 @@ export function loginScreen(root, p) {
   const adminLink = () => adminOn() ? `<button class="link authlink" ${act(() => go("login", "admin"))}>관리자 모드 켜짐</button>` : "";
   let taps = [];
   const tapTitle = () => { const now = Date.now(); taps = taps.filter((t) => now - t < 3000).concat(now); if (taps.length >= 5) { taps = []; go("login", "admin"); } };
+  let wiped = false;
   let busy = false, error = "", info = "", found = null, mailSent = false;
   /** 아이디 중복확인 결과 { u: 확인한 아이디, free: true|false|null } */
   let idCheck = null;
@@ -90,10 +92,10 @@ export function loginScreen(root, p) {
         }));
     }
     if (page === "leave") {
-      if (!current()) return info ? `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>`
+      if (!current()) return info ? (wiped ? "" : `<p class="authhint">이 브라우저에 저장된 즐겨찾기, 집·회사·학교, 최근 기록은 아직 남아 있어요.</p><button class="btn authbtn" ${act(() => { forgetAll(); wiped = true; info = "이 브라우저의 기록도 지웠어요"; draw(); })}>이 브라우저의 기록도 지우기</button>`) + `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>`
         : `<p class="authhint">로그인한 뒤에 할 수 있어요.</p><button class="btn authbtn" ${act(() => go("login"))}>로그인하러 가기</button>`;
       return `<p class="authhint"><b>${esc(current().username)}</b> 계정과 계정에 저장한 즐겨찾기·집·회사·학교·최근 기록을 지워요. 폰 앱에서도 이 아이디를 못 쓰게 되고, 되돌릴 수 없어요.</p>` +
-        `<p class="authhint">이 브라우저와 폰에 저장된 즐겨찾기는 남아요. 폰 앱에도 로그인해 있다면 먼저 폰 앱에서 로그아웃해 주세요. 보낸 제보는 메일로 요청하면 지워요.</p>` +
+        `<p class="authhint">이 브라우저에 저장된 즐겨찾기는 삭제한 뒤 따로 지울 수 있어요. 폰에 저장된 것은 폰 앱에 남아요. 폰 앱에도 로그인해 있다면 먼저 폰 앱에서 로그아웃해 주세요. 보낸 제보는 메일로 요청하면 지워요.</p>` +
         input("password", "비밀번호 확인", "password", 'autocomplete="current-password"') +
         submit("계정과 데이터 삭제", () => doing(async () => {
           const m = await removeAccount(form.password);
