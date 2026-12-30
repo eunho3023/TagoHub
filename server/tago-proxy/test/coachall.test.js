@@ -26,6 +26,7 @@ test("카드: 이름·시각·어림이라는 말, 쉬는 날 안내", () => {
   assert.equal(c.lines[0], "고속버스 · 10:00 출발 → 12:10 도착");
   assert.equal(c.lines[1], "다음 정안휴게소 약 30분 뒤");
   assert.match(c.lines[2], /실시간 위치가 아니라/);
+  assert.match(c.lines[2], /예상 위치.*2025년 3월 평일/);
   assert.doesNotMatch(c.lines[2], /쉬는 날/);
   assert.match(coachInfo(net, 0, 630, true).lines[2], /쉬는 날/);
   assert.match(coachInfo(net, 0, 665).lines[1], /정안휴게소 정차 중 · 약 5분 뒤 출발/);

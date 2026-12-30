@@ -5,6 +5,7 @@
 // 쉬는 날에도 이 표로 그림: 2026-12-27(일) 공식 시간표와 견주니 고속은 82%(월요일 85%), 시외는 약 64%가 그날도 다녔음 → 카드에 알림.
 import { decodePath } from "./trainpos.js";
 import { measure, pointAt } from "./coachpos.js";
+import { WEEKDAY_SOURCE } from "./coachweekday.js";
 
 const DAY = 1440;
 /** "서울경부[서울]"·"전주<고속>[전주]" → "서울경부"·"전주" */
@@ -98,7 +99,7 @@ export function coachInfo(net, i, min, off = false) {
   return { title: `${name(t.s[0])} → ${name(t.s[last])}`, ends,
     lines: [`${kind} · ${hm(t.d[0])} 출발 → ${hm(t.a[last])} 도착`,
       !w ? "도착했어요" : w.stopped ? `${name(t.s[w.k])} 정차 중 · 약 ${inMin(left)} 뒤 출발` : `다음 ${name(t.s[next])} 약 ${inMin(left)} 뒤`,
-      "실시간 위치가 아니라 평일 시간표로 어림한 자리예요" + (off ? ". 오늘은 쉬는 날이라 다니지 않는 편일 수 있어요" : "")] };
+      "실시간 위치가 아니라 예상 위치예요. " + `${WEEKDAY_SOURCE} 시간표로 계산해서, 그 뒤 바뀐 편은 다를 수 있어요` + (off ? ". 오늘은 쉬는 날이라 다니지 않는 편일 수 있어요" : "")] };
 }
 /** 멀리 볼 때 겹치는 점은 하나만 (화면 [px] 칸마다 하나). mpp: 1px 이 몇 m 인지 */
 export function thin(list, mpp, px = 5) {

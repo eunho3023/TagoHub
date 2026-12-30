@@ -916,6 +916,7 @@ export function routeScreen(root, p, ctx) {
     if (!o || o.elapsed > B.OFFICIAL_MAX_AGE_SEC) return null;
     return { at, list: o.mine.filter((a) => !a.estimated && !a.scheduled && !a.waiting && !a.departing && a.arrSeconds != null && a.prevStops > 0 && !B.passed(a, o.elapsed) && !B.implausibleTime(a)).map((a) => ({ n: a.prevStops, m: Math.max(0, a.arrSeconds - o.elapsed) / 60 })) };
   };
+  let siblings = [];   // 같은 번호의 다른 갈래 중 버스가 다니는 것 (B.siblingBuses)
   const drawList = () => {
     if (!r || !alive) return;
     const color = busColor(r.type);
@@ -972,6 +973,7 @@ export function routeScreen(root, p, ctx) {
     // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선이면 추정 위치, 아니면 실시간 (받은 때와 함께)
     const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "est" : liveKind(pos.at)) : null;
     root.querySelector("#status").innerHTML = (kind ? dataBadge(kind, pos.at) : "") + `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
+      siblings.map((x) => `<button class="link pad" ${act(() => go("route", x.id, { from: p.from, city: x.city, no: x.no, type: x.type || "" }))}>같은 ${esc(x.no)}번 다른 노선${x.first && x.last ? esc(x.first === x.last ? `(${x.first} 출발)` : `(${x.first}~${x.last})`) : ""}에 ${x.n}대 운행 중 ›</button>`).join("") +
       (shapeMissing ? `<small>노선 길 모양을 아직 받지 못해 지도에는 정류장 사이를 곧게 이었어요. 잠시 뒤 다시 받아요</small>` : "");
     list.innerHTML = r.stops.map((st, i) => {
       const turn = i > 0 && st.upDown && r.stops[i - 1].upDown && st.upDown !== r.stops[i - 1].upDown ? `<div class="turn">회차</div>` : "";
@@ -1132,6 +1134,14 @@ export function routeScreen(root, p, ctx) {
       road = tidyRoad(s2, stopPts()); snapped = null; linesOf = null; drawList(); drawMap();
     });
     timers.push(() => offEdit());
+    // 이 노선엔 버스가 없는데 같은 번호의 다른 갈래로 다니고 있으면 알림 (구례 7-4 등, 1분마다)
+    let sibAt = 0;
+    const askSiblings = () => {
+      if (!pos || pos.state !== "ok" || pos.buses.length) { siblings = []; return; }
+      if (Date.now() - sibAt < 60000) return;
+      sibAt = Date.now();
+      B.siblingBuses(r).then((l) => { if (alive && !pos?.buses?.length) { siblings = l; drawList(); } }).catch(() => {});
+    };
     // 버스 위치는 10초마다 받고(livePoll: 다른 앱에서 돌아오면 바로, 못 받으면 2·4·6초 뒤 다시), 새 좌표로 옮기는 동안 1초마다 다시 그림.
     // 다시 묻는 동안은 받은 지 2분이 안 된 위치를 그대로 둠 (예전엔 한 번 실패하면 버스가 다 사라지고 "받지 못했어요")
     async function tick({ lastTry = true } = {}) {
@@ -1144,6 +1154,7 @@ export function routeScreen(root, p, ctx) {
       // 끝내 못 받아도 10분 안에 받은 위치가 있으면 비우지 않고 그대로 두고 "n분 전 위치"로 알림 (2026-12-20)
       if (got.state === "failed" && pos && pos.state === "ok" && pos.at && Date.now() - pos.at < 600000) { pos = { ...pos, stale: true }; drawList(); return false; }
       pos = got.state === "ok" ? { ...got, at: Date.now() } : got;
+      askSiblings();
       learn(); drawList(); drawMap();
       return got.state !== "failed";
     }

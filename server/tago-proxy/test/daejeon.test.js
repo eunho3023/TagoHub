@@ -162,7 +162,8 @@ test("경기 노선 정보 → 요약: 기점 평일 첫차·막차, 평일·토
 });
 
 test("교통안전공단 버스정보시스템 노선 버스 주소: 9자리 노선만 (2026-12-08)", () => {
-  assert.deepEqual(tsbisWebRequest("/w/tsbis/vehicles/371000011"), { id: "371000011", url: "https://www.tsbis.kr/api/routes/371000011/vehicles", ttl: 4 });
+  assert.deepEqual(tsbisWebRequest("/w/tsbis/vehicles/371000011"), { id: "371000011", kind: "vehicles", url: "https://www.tsbis.kr/api/routes/371000011/vehicles", ttl: 4 });
+  assert.deepEqual(tsbisWebRequest("/w/tsbis/arrivals/331000054"), { id: "331000054", kind: "arrivals", url: "https://www.tsbis.kr/api/stations/331000054/arrivals", ttl: 5 });
   assert.equal(tsbisWebRequest("/w/tsbis/vehicles/37100001"), null);
   assert.equal(tsbisWebRequest("/w/tsbis/vehicles/371000011/../x"), null);
   assert.equal(tsbisWebRequest("/w/tsbis/stations/371000011"), null);

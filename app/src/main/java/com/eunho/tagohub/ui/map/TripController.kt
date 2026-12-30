@@ -817,7 +817,7 @@ class TripController(
      */
     private suspend fun askBuses(l: TripLeg, wide: Boolean): Got? {
         val db = StopDb.peek() ?: return null
-        suspend fun ask(s: BusStop) = (com.eunho.tagohub.ui.bus.cardArrivalsFor(repo, s, timesMs = 8_000) as? TagoResult.Success)?.data
+        suspend fun ask(s: BusStop) = (com.eunho.tagohub.ui.bus.cardArrivalsFor(repo, s, timesMs = 8_000, farMs = 6_000) as? TagoResult.Success)?.data
         val stop = l.liveStopId?.let { id -> withContext(Dispatchers.IO) { db.byId(id) } }
         val own = stop?.let { ask(it) }
         if (!wide || own?.any { com.eunho.tagohub.data.TransitLive.matches(it, l) } == true) return if (stop == null) null else Got(System.currentTimeMillis(), stop.nodeNo, own, null)

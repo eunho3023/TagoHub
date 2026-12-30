@@ -10,7 +10,7 @@ object HomeText {
 
     /** 정류장에 도착 정보가 있는 노선을 하나씩, 가장 빨리 오는 순으로 (도착 시각을 모르는 노선은 뒤에) */
     fun routeEtas(arrivals: List<BusArrival>): List<RouteEta> =
-        arrivals.groupBy { it.routeNo to it.routeType }.map { (k, list) ->
+        arrivals.groupBy { Triple(it.routeNo, it.routeType, com.eunho.tagohub.data.Tsbis.cityOf(it.routeId)) }.map { (k, list) ->
             val sec = list.mapNotNull { it.arrSeconds }.minOrNull()
             RouteEta(k.first, k.second, sec?.let(::shortEta), sec)
         }.sortedWith(compareBy({ it.seconds ?: Int.MAX_VALUE }, { it.routeNo }))

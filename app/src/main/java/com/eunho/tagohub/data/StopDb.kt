@@ -318,6 +318,24 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
         arrayOf(TagoIds.legacy(stopId)),
     ) { it.getString(0) }
 
+    private val tsbOnlyCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+    /**
+     * 교통안전공단 노선만 서는 정류장인지. 강릉 등 다른 지역 노선도 서는 정류장은 공단 도착에 그 노선이 없어 TAGO 를 그대로 씀.
+     * 서는 노선을 모르면 false (웹 tsbOnly 와 같음)
+     */
+    fun tsbOnly(stopId: String): Boolean = tsbOnlyCache.getOrPut(stopId) {
+        val n = query(
+            "SELECT COUNT(*), COALESCE(SUM(route_id LIKE 'TSB%'), 0) FROM route_stops WHERE stop_id = ?", arrayOf(TagoIds.legacy(stopId)),
+        ) { it.getInt(0) to it.getInt(1) }.firstOrNull() ?: return false
+        n.first > 0 && n.first == n.second
+    }
+
+    /** 같은 시군의 같은 번호 다른 갈래 노선 id (교통안전공단 노선만) */
+    fun tsbSiblings(city: String, no: String, except: String, limit: Int = 8): List<String> = query(
+        "SELECT id FROM routes WHERE no = ? AND city = ? AND id LIKE 'TSB%' AND id <> ? ORDER BY id LIMIT $limit", arrayOf(no, city, except),
+    ) { it.getString(0) }
+
     /** 별도 코드(TS…) 정류장 → TAGO 도시코드 (이름으로 맞춘 대응표, 없으면 null) */
     fun tagoCity(code: String): String? =
         query("SELECT tago FROM city_alias WHERE code = ?", arrayOf(code)) { it.getString(0) }.firstOrNull()

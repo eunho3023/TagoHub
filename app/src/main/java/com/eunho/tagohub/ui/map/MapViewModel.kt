@@ -2231,7 +2231,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             routes.forEach { r ->
                 launch {
                     val c = r.cityCode.ifBlank { city }
-                    val got = viewBusGate.withPermit { repo.busLocations(c, r.routeId) }
+                    val got = viewBusGate.withPermit { com.eunho.tagohub.ui.bus.routeBuses(repo, c, r.routeId, emptyList()) }
                     // 못 받으면 직전 위치 유지
                     if (got is TagoResult.Success) viewBuses[r.routeId] = ViewBuses(BusDest.Route(c, r.routeId, r.routeNo, r.routeType, null), got.data.filter { it.lat != null && it.lng != null })
                 }
@@ -2285,7 +2285,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun stopRouteBuses(d: BusDest.Stop, r: StopRouteRow, dests: HashMap<String, BusDest.Route>): List<StopBus> {
-        val rd = dests.getOrPut(r.routeId) { BusDest.Route(r.cityCode ?: d.stop.cityCode, r.routeId, r.routeNo, r.routeType, d.stop.nodeId) }
+        val rd = dests.getOrPut(r.routeId) { BusDest.Route(r.cityCode ?: d.stop.cityCode, r.routeId, r.routeNo, r.routeType, d.stop.nodeId).also { it.background = true } }
         if (rd.stops.value is Load.Loading) {
             try { loadRouteData(repo, rd) } finally { rd.stopsReady.complete(Unit) }
         }
@@ -2837,6 +2837,12 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             else -> 17
         }
         canvas?.follow(lat, lng, zoom, bearingDeg, 250.0 * Math.pow(2.0, (15 - zoom).toDouble()))
+    }
+
+    /** 같은 번호의 다른 갈래 노선으로 바꿔 엶 (정류장에서 연 노선이면 그 정류장은 그대로) */
+    fun showSibling(from: BusDest.Route, r: com.eunho.tagohub.data.BusRoute) {
+        route.value = BusDest.Route(r.cityCode.ifBlank { from.cityCode }, r.routeId, r.routeNo, r.routeType ?: from.routeType, from.focusNodeId)
+        panel.value = MapPanel.Route
     }
 
     fun showRoute(row: StopRouteRow) {

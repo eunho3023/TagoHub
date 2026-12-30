@@ -19,7 +19,9 @@ object TransitLive {
     /** 도착 한 줄이 이 구간 노선인지: 노선 ID 가 같거나 번호가 같음 */
     fun matches(a: BusArrival, leg: TripLeg): Boolean =
         (leg.liveRouteId != null && a.routeId.isNotEmpty() && bare(a.routeId) == bare(leg.liveRouteId)) ||
-            TransitPlan.sameRouteNo(a.routeNo, leg.routeNo)
+            // 한 정류장에 두 시군의 같은 번호가 섬 (701번 등 254곳): 시군을 둘 다 알면 같아야 함
+            (TransitPlan.sameRouteNo(a.routeNo, leg.routeNo) &&
+                Tsbis.cityOf(a.routeId).let { c -> val l = leg.liveRouteId?.let(Tsbis::cityOf); c == null || l == null || c == l })
 
     /** 도착 목록에서 이 구간의 노선만 (이른 순). 언제 떠날지 모르는 기점 버스는 뺌 */
     fun busLives(arrivals: List<BusArrival>, leg: TripLeg): List<LegLive> =

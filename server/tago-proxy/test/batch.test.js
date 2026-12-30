@@ -11,7 +11,7 @@ const core = await import("../site/js/core.js");
 
 test("묶어 묻기: 버스·공공데이터포털 GET 길만, 서버·화면 규칙이 같음", () => {
   for (const [p, ok] of [["/w/bus/daejeon/pos/30300039", true], ["/w/dg/1613000/X/y?cityCode=25&routeId=DJB1", true],
-    ["/w/batch?p=x", false], ["/w/edits", false], ["/w/bus/../edits", false], ["/w/utic/risk", false], ["https://x/w/bus/a", false]]) {
+    ["/w/tsbis/vehicles/331000061", true], ["/w/batch?p=x", false], ["/w/edits", false], ["/w/bus/../edits", false], ["/w/utic/risk", false], ["https://x/w/bus/a", false]]) {
     assert.equal(serverBatchable(p), ok, p);
     assert.equal(core.batchable(p), ok, p);
   }

@@ -444,10 +444,13 @@ export function klidWebRequest(pathname) {
 /**
  * 교통안전공단 버스정보시스템(tsbis.kr) 노선 버스 위치: /w/tsbis/vehicles/<노선 9자리> (우리 TSB 노선 id 에서 TSB 뺀 것).
  * TAGO 에 안 오는 시골 노선 버스가 여기에는 있음 (홍천·봉화·합천, 2026-12-08). 4초 저장
+ * 정류장 도착: /w/tsbis/arrivals/<정류장 9자리> (TAGO 는 구례에서 4~9초, 여기는 0.1초, 2026-12-30). 5초 저장
  */
 export function tsbisWebRequest(pathname) {
-  const m = /^\/w\/tsbis\/vehicles\/(\d{9})$/.exec(pathname);
-  return m ? { id: m[1], url: `https://www.tsbis.kr/api/routes/${m[1]}/vehicles`, ttl: 4 } : null;
+  const m = /^\/w\/tsbis\/(vehicles|arrivals)\/(\d{9})$/.exec(pathname);
+  if (!m) return null;
+  return m[1] === "vehicles" ? { id: m[2], kind: m[1], url: `https://www.tsbis.kr/api/routes/${m[2]}/vehicles`, ttl: 4 }
+    : { id: m[2], kind: m[1], url: `https://www.tsbis.kr/api/stations/${m[2]}/arrivals`, ttl: 5 };
 }
 
 export function signalWebRequest(pathname) {
