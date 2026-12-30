@@ -73,7 +73,7 @@ export function capitalExtra(km, free = 10) {
  */
 export function fareOf(r) {
   const rides = r.steps.filter((s) => s.type === "BUS" || s.type === "SUBWAY");
-  if (!rides.length || r.steps.some((s) => s.type === "TRAIN")) return null;   // 기차 운임은 자료가 없음
+  if (!rides.length || r.steps.some((s) => s.type === "TRAIN")) return null;   // 기차가 있으면 trainfare.js 가 앞뒤를 나눠 셈
   let area = null, base = 0, wide = false, km = 0, extra = 0;
   for (const s of rides) {
     let a, f;

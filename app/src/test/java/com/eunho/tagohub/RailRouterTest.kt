@@ -44,6 +44,36 @@ class RailRouterTest {
         assertEquals(listOf("1201", "1301"), got.getValue("마").hops.map { it.train.run.no })
     }
 
+    @Test fun 기차_요금() {
+        fun t(no: String, kind: String, won: Int) = com.eunho.tagohub.data.Trip(kind, no, "가", "라", null, null, listOf("어른" to won))
+        val table = com.eunho.tagohub.data.TrainFare.table(listOf(t("101", "KTX", 59800), t("201", "KTX-산천", 53000), t("1201", "무궁화호", 28600)))
+        val fare = com.eunho.tagohub.data.TrainFare
+        assertEquals(listOf(59800, 53000, 53000, null), listOf("KTX 101", "KTX 103", "KTX-산천 999", "ITX-마음 1").map { fare.fareIn(table, it) })
+        val p = RailRouter.routes(rail, trains, a, z, 580 * 60) { _, _, _ -> null }.map { TransitPlan.toPlan(it, TransitRouter.SOURCE)!! }
+        assertEquals(listOf(59800, 53000, 28600), p.map { fare.cost(it, mapOf("가>라" to table)).all })
+        assertNull(fare.cost(p[0], emptyMap()).all)
+        val far = p[0].copy(groundFare = null)
+        assertEquals(com.eunho.tagohub.data.TrainFare.Cost(null, 59800, 0), fare.cost(far, mapOf("가>라" to table)))
+    }
+
+    /** 고속·시외버스 표 값과 가까운 터미널 짝, 이름이 같은 두 판교역 (웹 railroute.test.js 와 같음) */
+    @Test fun 고속_시외버스_요금() {
+        val fare = com.eunho.tagohub.data.TrainFare
+        val step = TransitPlan.Step("BUS", null, 90000, 3600, listOf("가", "나"), listOf(TransitPlan.Vehicle("시외·고속 가-나", "시외·고속")), listOf(LatLng(37.0, 127.0), LatLng(36.0, 127.0)), listOf("G1", "G2"), waitSec = 600)
+        val p = TransitPlan.toPlan(TransitPlan.Route("BUS", 90000, 4200, 0, null, listOf(step), groundFare = 0), TransitRouter.SOURCE)!!
+        assertEquals(com.eunho.tagohub.data.TrainFare.Cost(13300, 0, 13300), fare.cost(p, mapOf("G1>G2" to com.eunho.tagohub.data.TrainFare.Table(emptyMap(), emptyMap(), 13300))))
+        assertNull(fare.cost(p, emptyMap()).ticket)
+        val rows = mapOf("NAEK1" to (37.0 to 127.0), "NAI11" to (37.0 to 127.0), "NAG1" to (37.0 to 127.0), "NAEK9" to (37.01 to 127.0), "NAEK2" to (36.002 to 127.0), "NAI22" to (36.0 to 127.0))
+        assertEquals(listOf("NAI11" to "NAI22", "NAEK1" to "NAEK2"), fare.terminalPairs(rows, LatLng(37.0, 127.0), LatLng(36.0, 127.0)))
+        val st = com.eunho.tagohub.data.TrainStationGeo.parse("g\t판교(경기)\t경기도\t37.39\t127.11\t1\nc\t판교(충남)\t충청남도\t36.16\t126.68\t1")
+        assertEquals("c", fare.stationAt(st, "판교", 36.15, 126.68)?.id)
+        assertEquals("g", fare.stationAt(st, "판교(경기)", 37.4, 127.1)?.id)
+        fun ride(name: String, kind: Int, cate: String) = com.eunho.tagohub.data.TransitFare.Ride(false, name, cate, kind, 3000, "", "")
+        val F = com.eunho.tagohub.data.TransitFare
+        assertEquals(0, F.groundOf(listOf(ride("가-나", TransitRouter.EXPRESS, ""))))
+        assertNull(F.groundOf(listOf(ride("1", 0, "없는곳"), ride("가-나", TransitRouter.EXPRESS, ""))))
+    }
+
     @Test fun 앞_버스가_늦으면_다음_열차로() {
         val from = LatLng(37.6, 127.0)
         val now = 570 * 60
@@ -58,6 +88,7 @@ class RailRouterTest {
         assertTrue(p.legs[1].train && !p.legs[1].intercity)
         assertEquals("10:00 출발 → 11:00 도착 (열차 시간표)", TransitLive.legWaitText(p.legs[1]))
         assertNull(p.fare)
+        assertNull(p.groundFare)   // 버스 요금을 모름
         // 버스가 25분 뒤에 옴 → 첫 기차를 놓침
         val begun = TransitLive.begin(p, 1_000_000L)
         val late = begun.copy(now0 = now, legs = begun.legs.mapIndexed { i, l -> if (i > 0) l else TransitLive.withLives(l, com.eunho.tagohub.data.LegLives(1_000_000L, TransitLive.busLives(listOf(BusArrival("R1", "1", null, null, 9, 1500)), l))) })

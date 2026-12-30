@@ -310,7 +310,9 @@ export function slidePath(net, no, from, clock, n = 24) {
  */
 const shareDay = (a, b) => a === b || [1, 2, 3, 4, 5, 6, 7].some((d) => runsOn(a, d) && runsOn(b, d));
 /** 20량 KTX 끼리는 붙일 수 없음 (번호 56·58 은 한 구간 시각만 우연히 같음). 한쪽이라도 산천·청룡 등이면 됨 */
-const canJoin = (a, b) => a !== "KTX" || b !== "KTX";
+// 종류가 다른 열차끼리도 안 붙음 (ITX-마음 1018 과 무궁화호 1286 은 천안~평택 시각만 같음)
+const joinKind = (k) => (/^(KTX|SRT)/.test(k) ? "KTX" : k);
+const canJoin = (a, b) => joinKind(a) === joinKind(b) && (a !== "KTX" || b !== "KTX");
 function coupleIndex(net) {
   if (net.coupleDone) return;
   const seg = new Map();

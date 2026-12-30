@@ -5,6 +5,7 @@ import { retime, pickRoutes, packTransit, unpackTransit } from "../site/js/trans
 import { waitText, firstRide } from "../site/js/transitlive.js";
 import { inStation } from "../site/js/transitwalk.js";
 import { fareOf } from "../site/js/transitfare.js";
+import { fareTable, fareIn, applyFares, fareText, terminalPairs, stationAt } from "../site/js/trainfare.js";
 
 // 가 ─ 나 ─ 다 ─ 라 (남쪽으로 약 50km 씩), 나 에서 갈라지는 마
 const ST = [["가", 37.5, 127], ["나(시청)", 37.05, 127], ["다", 36.6, 127], ["라", 36.15, 127], ["마", 37.05, 127.6]]
@@ -41,6 +42,42 @@ test("기차 길찾기: 가장 빠른 열차, 다음 열차, KTX 아닌 열차",
   assert.equal(r[0].steps[0].wait, 20 * 60);
   assert.deepEqual(r[2].steps[0].stops, ["가", "나", "다", "라"]);
   assert.equal(r[0].fare, null);
+});
+
+test("기차 요금: 그 열차, 없으면 같은 종류의 싼 요금, 역까지 버스 요금과 더함", () => {
+  const t = fareTable([{ no: "101", kind: "KTX", fare: 59800 }, { no: "201", kind: "KTX-산천", fare: 53000 }, { no: "1201", kind: "무궁화호", fare: 28600 }, { no: "103", kind: "KTX", fare: null }]);
+  assert.equal(fareIn(t, "KTX 101"), 59800);
+  assert.equal(fareIn(t, "KTX 103"), 53000);   // KTX 끼리는 가장 싼 것
+  assert.equal(fareIn(t, "KTX-산천 999"), 53000);
+  assert.equal(fareIn(t, "ITX-마음 1001"), null);
+  assert.equal(fareIn(undefined, "KTX 101"), null);
+  const r = go(580 * 60), only = (k) => (k === "가>라" ? t : undefined);
+  applyFares(r, only);   // 역까지 걸음
+  assert.deepEqual(r.map((x) => x.fare), [59800, 53000, 28600]);
+  assert.equal(fareText(r[0], true), "요금 약 59,800원 (기차 어른 일반실 59,800원)");
+  // 앞뒤로 버스를 타면 따로 냄, 모르는 버스가 있으면 표 값만
+  const bus = (cate) => ({ type: "BUS", kind: 0, cate, vehicles: ["1"], stops: ["a", "b"], stopIds: ["1", "2"], distance: 3000 });
+  const one = fareOf({ steps: [bus("서울_간선")] });
+  const both = { steps: [bus("서울_간선"), ...r[0].steps, bus("서울_간선")] }, unknown = { steps: [bus("없는곳"), ...r[0].steps] };
+  if (one != null) { applyFares([both], only); assert.equal(both.fare, 59800 + 2 * one); assert.match(fareText(both, true), /\+ 교통카드\)$/); }
+  applyFares([unknown], only);
+  assert.deepEqual([unknown.fare, unknown.ticket, fareText(unknown)], [null, 59800, "표만 약 59,800원"]);
+  applyFares(r, () => undefined);
+  assert.deepEqual([r[1].fare, fareText(r[1])], [null, "요금 모름"]);
+});
+
+test("고속·시외버스 요금: 가까운 터미널 짝, 같은 이름의 역은 가까운 곳", () => {
+  const coach = { type: "BUS", kind: 1, cate: "", vehicles: ["시외·고속 가-나"], stops: ["가", "나"], stopIds: ["G1", "G2"], points: [[37, 127], [36, 127]] };
+  const r = { steps: [coach] };
+  applyFares([r], (k) => (k === "G1>G2" ? { coach: 13300 } : undefined));
+  assert.deepEqual([r.fare, r.coachFare, fareText(r, true)], [13300, 13300, "요금 약 13,300원 (고속·시외버스 13,300원부터)"]);
+  const rows = [["NAEK1", 37, 127], ["NAI11", 37, 127], ["NAG1", 37, 127], ["NAEK9", 37.01, 127], ["NAEK2", 36.002, 127], ["NAI22", 36, 127]].map(([id, ...at]) => ({ id, at }));
+  assert.deepEqual(terminalPairs(rows, [37, 127], [36, 127]), [["NAI11", "NAI22"], ["NAEK1", "NAEK2"]]);
+  const four = [..."1234"].map((n) => ({ id: "NAEK03" + n, at: [37, 127] })).concat([..."12"].map((n) => ({ id: "NAEK70" + n, at: [36, 127] })), { id: "NAI1", at: [37, 127] }, { id: "NAI2", at: [36, 127] });
+  assert.equal(terminalPairs(four, [37, 127], [36, 127]).length, 9);   // 번호가 여러 개인 터미널도 끝까지
+  const st = [{ id: "g", name: "판교(경기)", at: [37.39, 127.11] }, { id: "c", name: "판교(충남)", at: [36.16, 126.68] }];
+  assert.equal(stationAt(st, "판교", [36.15, 126.68]).id, "c");
+  assert.equal(stationAt(st, "판교", [37.4, 127.1]).id, "g");
 });
 
 test("기차 길찾기: 일꾼에서 건너온 경로도 늦으면 똑같이 다음 열차로", () => {

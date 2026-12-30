@@ -49,14 +49,14 @@ object TransitPick {
         Fast("최단시간", "가장 빨리 도착하는 순서"),
         LessWalk("최소도보", "걷는 시간이 짧은 순서"),
         LessTransfer("최소환승", "갈아타는 횟수가 적은 순서"),
-        Cheap("최저요금", "요금이 싼 순서 (교통카드 성인, 어림)"),
+        Cheap("최저요금", "요금이 싼 순서 (어른 교통카드·기차 일반실, 어림)"),
     }
 
     private fun by(sort: Sort): (TripPlan) -> Int = when (sort) {
         Sort.Fast -> { _ -> 0 }
         Sort.LessWalk -> { p -> p.walkMinutes }
         Sort.LessTransfer -> { p -> p.legs.size }
-        Sort.Cheap -> { p -> p.fare ?: Int.MAX_VALUE }   // 요금을 모르면 맨 뒤
+        Sort.Cheap -> { p -> TrainFare.cost(p).all ?: Int.MAX_VALUE }   // 요금을 모르면 맨 뒤
     }
 
     /** 줄 세우기. 같으면 빠른 것 먼저 */

@@ -89,10 +89,23 @@ class RailTrains(
         val out = HashMap<Run, ArrayList<Triple<Int, Run, Int>>>()
         for (list in seg.values) if (list.size > 1) for ((r, i) in list) for ((q, j) in list) {
             val shareDay = r.remark == q.remark || (1..7).any { TrainTable.runsOn(r.remark, it) && TrainTable.runsOn(q.remark, it) }
-            // 20량 KTX 끼리는 붙일 수 없음
-            if (q.no != r.no && shareDay && (r.kind != "KTX" || q.kind != "KTX")) out.getOrPut(r) { ArrayList() } += Triple(i, q, j)
+            // 20량 KTX 끼리는 붙일 수 없고, 종류가 다른 열차끼리도 안 붙음 (ITX-마음 1018 과 무궁화호 1286 은 천안~평택 시각만 같음, 웹 canJoin)
+            fun fam(k: String) = if (k.startsWith("KTX") || k.startsWith("SRT")) "KTX" else k
+            if (q.no != r.no && shareDay && fam(r.kind) == fam(q.kind) && (r.kind != "KTX" || q.kind != "KTX")) out.getOrPut(r) { ArrayList() } += Triple(i, q, j)
         }
         out
+    }
+
+    /** 중련 짝이 혼자 달리는 구간 (붙기 전·갈라진 뒤). [first] 는 처음 역, 마지막 역까지 [stops] */
+    class Solo(val title: String, val stops: List<StopLate>)
+
+    /** 요일 [iso] 에 [r] 와 붙어 가는 열차들이 따로 달리는 구간 (웹 railtrains.js coupledGroups 처럼: "390 · 진주 출발 → 동대구에서 연결"). 처음부터 끝까지 같이 가면 빈 목록 */
+    fun solosOf(r: Run, iso: Int): List<Solo> = pairs[r].orEmpty().filter { TrainTable.runsOn(it.second.remark, iso) }.groupBy { it.second }.flatMap { (q, seg) ->
+        val all = stopsOf(q)
+        val s = q.stopIndex.indexOf(seg.minOf { it.third }); val e = q.stopIndex.indexOf(seg.maxOf { it.third } + 1)
+        if (s < 0 || e < 0) emptyList() else listOfNotNull(
+            if (s > 0) Solo("${q.no} · ${all.first().name} 출발 → ${all[s].name}에서 연결", all.subList(0, s + 1)) else null,
+            if (e < all.lastIndex) Solo("${q.no} · ${all[e].name}에서 갈라져 ${all.last().name}행", all.subList(e, all.size)) else null)
     }
 
     /** 열차 [no] 가 역 [name](없으면 어디든)을 지날 때 붙어 가는 열차 번호들 */

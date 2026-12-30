@@ -136,7 +136,7 @@ object RailRouter {
     /** 다시 맞춘 뒤 같은 기차를 타게 된 경로는 앞의 것만 */
     fun dropSame(list: List<TripPlan>, key: (TripPlan) -> String? = ::trainKey): List<TripPlan> { val seen = HashSet<String>(); return list.filter { p -> key(p)?.let { seen.add(it) } ?: true } }
 
-    private class Way(val sec: Int, val steps: List<TransitPlan.Step>, val meters: Double)
+    private class Way(val sec: Int, val steps: List<TransitPlan.Step>, val meters: Double, val fare: Int? = 0)
 
     /**
      * 기차를 타는 경로들. [now] 하루 중 초.
@@ -149,7 +149,7 @@ object RailRouter {
             val walk = if (m <= WALK_FAR_M) TransitRouter.walkStep(guidance, m, a, b).let { Way(it.time, if (m > 20) listOf(it) else emptyList(), m) } else null
             if (walk != null && m < 500) return walk
             val r = reach(a, b, sec) ?: return walk
-            return if (walk == null || r.totalTime < walk.sec * if (m > WALK_M) 1.5 else 1.0) Way(r.totalTime, r.steps, m) else walk
+            return if (walk == null || r.totalTime < walk.sec * if (m > WALK_M) 1.5 else 1.0) Way(r.totalTime, r.steps, m, r.groundFare) else walk
         }
         fun rides(w: Way) = w.steps.count { it.type != "WALKING" }
         val access = LinkedHashMap<String, Way>(); val ready = HashMap<String, Int>()
@@ -184,7 +184,7 @@ object RailRouter {
                 steps += eg.steps
                 val k = rides(eg)
                 val total = t + eg.sec + if (k > 0) EXTRA_S else 0
-                val r = TransitPlan.Route("TRAIN", steps.sumOf { it.distance }, max(1, total), n + k - 1, null, steps)
+                val r = TransitPlan.Route("TRAIN", steps.sumOf { it.distance }, max(1, total), n + k - 1, null, steps, groundFare = acc.fare?.let { x -> eg.fare?.plus(x) })
                 if (best == null || r.totalTime + 300 * r.transfers < best.totalTime + 300 * best.transfers) best = r
             }
             return best

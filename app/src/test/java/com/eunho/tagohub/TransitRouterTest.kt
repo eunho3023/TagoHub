@@ -63,6 +63,17 @@ class TransitRouterTest {
         assertEquals(TransitRouter.SOURCE, plan.source)
     }
 
+    /** 공식 환승 시간 (웹 transitroute.test.js 와 같음): 좌표가 300m 넘게 떨어진 잠실 2↔8호선도 표의 시간으로 갈아탐 */
+    @Test fun 지하철_공식_환승_시간() {
+        val p = "RS_ACC1_S-1-"
+        val far = TransitRouter.parseTile("""{"stops":[["X","가",3750000,12700000],["${p}0216","잠실",3750000,12705000],["${p}2815","잠실",3750500,12705000],["Y","나",3755000,12705000]],
+            "pats":[["",3,"서울2호선","",300,18000,86400,[0,1],[300],""],["",3,"서울8호선","",300,18000,86400,[2,3],[300],""]]}""")!!
+        val r = TransitRouter.plan(TransitRouter.buildNet(listOf(far)), LatLng(37.5, 127.0), LatLng(37.55, 127.05), 12 * 3600).first()
+        assertEquals(listOf("서울2호선", "서울8호선"), r.steps.filter { it.type == "SUBWAY" }.map { it.vehicles[0].name })
+        val sec = com.eunho.tagohub.data.TransferWalk.of(p + "0216").first { it.first == p + "2815" }.second
+        assertEquals(sec.toDouble(), r.steps.single { it.type == "WALKING" && it.guidance!!.contains("갈아타기") }.time.toDouble(), 2.0)
+    }
+
     @Test fun 걸어서_갈아타기() {
         val r = TransitRouter.plan(net, LatLng(la, lo), LatLng(la + 5 * dLa, lo + 2 * dLo), 12 * 3600)[0]
         assertEquals(listOf("BUS", "WALKING", "SUBWAY"), r.steps.map { it.type })
