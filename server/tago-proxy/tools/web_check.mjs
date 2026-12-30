@@ -18,6 +18,10 @@ export const METROS = { BS: "부산", DG: "대구", DJ: "대전", GJ: "광주" }
 export const PLACES = [["서울역", 37.5547, 126.9707], ["해운대해수욕장", 35.1587, 129.1604], ["동대구역", 35.8793, 128.6286], ["부평역", 37.4895, 126.7245], ["광주송정역", 35.1379, 126.793],
   ["대전역", 36.3324, 127.4342], ["태화강역", 35.5385, 129.354], ["수원역", 37.2657, 127], ["춘천역", 37.8847, 127.7167], ["전주역", 35.85, 127.1617], ["포항역", 36.0716, 129.3416], ["제주국제공항", 33.507, 126.4929]];
 
+/** 다리로 강을 건너는 도보 구간 [이름, 출발, 도착, 길이는 이 m 안]: 다리가 끊기면 몇 km 를 돌거나 못 찾음 (2026-12-31) */
+export const RIVERS = [["옥수→압구정 (한강)", [37.5405, 127.0177], [37.527, 127.0284], 5000], ["건대→삼성 (한강)", [37.5404, 127.0692], [37.5118, 127.0592], 5500], ["합정→당산 (한강)", [37.5495, 126.9139], [37.5344, 126.9026], 3500],
+  ["서빙고→고속터미널 (한강)", [37.5196, 126.9884], [37.5049, 127.0049], 4000], ["시청→강남 (한강)", [37.5667, 126.9784], [37.4979, 127.0276], 12500]];
+
 /** 길 하나 {sec, m} 이 말이 되는지 → 문제 글 (괜찮으면 null) */
 export function judgeWay(mode, straight, r, L = LIMITS[mode]) {
   if (!r || !(r.m > 0) || !(r.sec > 0)) return "길을 찾지 못함";
@@ -85,6 +89,10 @@ async function main() {
     if (mode !== "car" && m > MAX_M[mode]) continue;
     await tried(label, async () => { const x = judgeWay(mode, m, mode === "car" ? await findDrive(a, b, "recommend", base) : await findRide(a, b, mode, base)); return x && `${name} ${x}`; });
   } }));
+  await Promise.all(RIVERS.map(([name, a, b, max]) => tried("다리 건너는 도보", async () => {
+    const r = await findRide(a, b, "walk", base), x = judgeWay("walk", meters(...a, ...b), r);
+    return x ? `${name} ${x}` : r.m > max ? `${name} 크게 돌아감 (길 ${(r.m / 1000).toFixed(1)}km, 다리가 끊겼을 수 있음)` : null;
+  })));
   const text = ["## 자동차·도보·자전거·검색·자료 점검", "", ...Object.entries(count).map(([k, n]) => `- ${k} ${n}건`), "", bad.length ? `문제 ${bad.length}건` : "문제 없음", ...bad.map((x) => "- ❌ " + x)].join("\n");
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) (await import("node:fs")).appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + "\n");
