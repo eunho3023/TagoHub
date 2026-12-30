@@ -16,8 +16,8 @@ import pathlib
 import re
 import sys
 
-# from "./x.js" · import "./x.js" · import("./x.js")
-IMPORT = re.compile(r"""((?:\bfrom|\bimport)\s*\(?\s*)(["'])\./([\w.-]+\.js)\2""")
+# from "./x.js" · import "./x.js" · import("./x.js") · new URL("./x.js", …) (웹 워커)
+IMPORT = re.compile(r"""((?:\bfrom|\bimport|\bnew URL)\s*\(?\s*)(["'])\./([\w.-]+\.js)\2""")
 
 
 def deps_of(text: str) -> list:

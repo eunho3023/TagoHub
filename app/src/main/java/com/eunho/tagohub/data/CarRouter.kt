@@ -278,17 +278,17 @@ object CarRouter {
      * a → b 가장 빠른 길 (링크 단위 A*: 들어온 링크에 따라 회전 제한이 다름). 못 찾으면 null.
      * [heading] 달리는 중인 방향(도): 주면 반대 방향으로 출발하는 링크는 1분 더 침 (재탐색 때 유턴 안내를 줄임)
      */
-    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false): DriveRoute? =
-        route(g, a, b, option, heading, restA, restB, a in restAreas, b in restAreas)
+    fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, heading: Double? = null, restA: Boolean = false, restB: Boolean = false, known: Map<Long, Double>? = null): DriveRoute? =
+        route(g, a, b, option, heading, restA, restB, a in restAreas, b in restAreas, known)
 
     /** [restA]·[restB]: 시외버스 휴게소 정류장(고속도로에 바로 붙임), [areaA]·[areaB]: 휴게소·졸음쉼터 */
-    internal fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean, restB: Boolean, areaA: Boolean, areaB: Boolean): DriveRoute? {
+    internal fun route(g: Graph, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean, restB: Boolean, areaA: Boolean, areaB: Boolean, known: Map<Long, Double>? = null): DriveRoute? {
         val ka = if (restA) null else highwayOnly(g, a, areaA); val kb = if (restB) null else highwayOnly(g, b, areaB)
         // 달리는 중이면 방향을 아니까 양쪽 차로를 모두 후보로 (반대쪽은 search 가 더 침)
         fun at(p: LatLng, k: HwKind?, rest: Boolean, twin: Double) = if (k != null) snap(g, p, true, twin = twin, ramps = k != HwKind.Area) else snap(g, p, rest)
         // 고속도로로 못 가면(고속도로 제외) 출발·도착을 차례로 일반도로에 붙임
         for ((x, y) in listOf(ka to kb, null to kb, ka to null, null to null).distinct()) {
-            val r = search(g, a, b, option, heading, at(a, x, restA, if (heading != null) TWIN_M else HW_TWIN_M), at(b, y, restB, HW_TWIN_M)) ?: continue
+            val r = search(g, a, b, option, heading, at(a, x, restA, if (heading != null) TWIN_M else HW_TWIN_M), at(b, y, restB, HW_TWIN_M), known = known) ?: continue
             return r.copy(hwFrom = ka?.let { HwEnd(it != HwKind.On, x != null) }, hwTo = kb?.let { HwEnd(it != HwKind.On, y != null) })
         }
         return null
@@ -360,7 +360,7 @@ object CarRouter {
     }
 
     /** 붙인 자리 [sa] → [sb] 찾기. 못 찾으면 null 이고 가 본 링크를 [seen] 에 담음 */
-    private fun search(g: Graph, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, sa: List<Snap>, sb: List<Snap>, seen: MutableList<Int>? = null): DriveRoute? {
+    private fun search(g: Graph, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, sa: List<Snap>, sb: List<Snap>, seen: MutableList<Int>? = null, known: Map<Long, Double>? = null): DriveRoute? {
         if (sa.isEmpty() || sb.isEmpty()) return null
         val shortest = option == DriveOption.Shortest
         val noToll = option == DriveOption.NoToll
@@ -369,6 +369,11 @@ object CarRouter {
         val noMotorway = option == DriveOption.NoMotorway || (noToll && L.any { it.toll == null })
         fun extra(l: Link) = if (noToll && l.toll == true) TOLL_ADD else 0.0
         val cost = DoubleArray(n) { linkCost(L[it], L[it].len, shortest) + extra(L[it]) }
+        // 지금 속도를 아는 링크는 제한속도 어림 대신 그 속도로 (CarLive.avoidJam)
+        if (known != null && !shortest) for ((k, v) in known) {
+            val to = k and 0xffffffffL
+            for (i in g.outs(k ushr 32)) if (L[i].b == to && !L[i].ramp) cost[i] = L[i].len / minOf(TOP_MPS, v / 3.6) + extra(L[i])
+        }
         fun usable(l: Link) = !(noMotorway && l.rank == 1)
         val goalAt = sb.associateBy { it.li }
         val gs = DoubleArray(n + 1) { Double.POSITIVE_INFINITY }; val prev = IntArray(n + 1) { -1 }; val done = BooleanArray(n + 1)
@@ -616,9 +621,10 @@ object CarRouter {
     }
 
     /** 한 구간 찾기 (웹 findDrive 와 같은 차례): 도로망 → 없으면 3km 안 이어진 길에 붙이거나 도로중심선 길 */
-    private suspend fun leg(base: String, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean = false, restB: Boolean = false): DriveRoute? {
+    private suspend fun leg(base: String, a: LatLng, b: LatLng, option: DriveOption, heading: Double?, restA: Boolean = false, restB: Boolean = false, known: Map<Long, Double>? = null): DriveRoute? {
         val before = lost.get()
-        withGraph(base, a, b) { route(it, a, b, option, heading, restA, restB) }?.let { return it }
+        withGraph(base, a, b) { route(it, a, b, option, heading, restA, restB, known) }?.let { return it }
+        if (known != null) return null   // 막힘을 피해 다시 고르는 것은 큰 도로망에서만
         // 가까운 곳은 큰 도로망까지 나갔다 오는 것보다 마을길로 바로 가는 편이 빠를 수 있어 둘 다 보고 고름
         val near = if (dist(a, b) <= NEAR_PLAIN_M) plain(a, b) else null
         val far = joined(withGraph(base, a, b) { routeFar(it, a, b, option, heading, restA, restB) }, a, b)
@@ -632,13 +638,13 @@ object CarRouter {
         return plain(a, b)
     }
 
-    /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null */
-    suspend fun find(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), heading: Double? = null): DriveRoute? {
+    /** 공공 표준노드링크로 a → (경유지) → b. 한 구간이라도 못 찾으면 null. [known] 지금 속도를 아는 링크 ([CarLive.avoidJam]) */
+    suspend fun find(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), heading: Double? = null, known: Map<Long, Double>? = null): DriveRoute? {
         val stops = listOf(a) + vias + b
         val base = DataProxy.current?.url?.trimEnd('/') ?: return null
         val legs = stops.zipWithNext().mapIndexed { i, (p, q) ->
             if (dist(p, q) > MAX_M) return null
-            leg(base, p, q, option, if (i == 0) heading else null) ?: return null
+            leg(base, p, q, option, if (i == 0) heading else null, known = known) ?: return null
         }
         // 통행료는 이 기기에서 표를 찾아 셈. 운전 중 다시 찾은 길은 들어온 요금소를 모르므로 안 셈
         val fare = if (heading == null) CarToll.of(legs) else null
@@ -667,9 +673,17 @@ object CarRouter {
 
 /** 자동차 길찾기 한 곳: 공공 표준노드링크(CarRouter)만 */
 object Drive {
-    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null, live: (Int) -> Boolean = { true }): Pair<String, DriveRoute?> {
+    /** [avoid] 막히면 다른 길도 찾아 견줌. 길을 벗어나 다시 찾을 때는 안내가 늦지 않게 안 함 */
+    suspend fun route(a: LatLng, b: LatLng, option: DriveOption = DriveOption.Recommend, vias: List<LatLng> = emptyList(), bearing: Double? = null, live: (Int) -> Boolean = { true }, avoid: Boolean = bearing == null): Pair<String, DriveRoute?> {
         try {
-            CarRouter.find(a, b, option, vias, bearing)?.let { if (!live(it.durationSeconds)) return "OK" to it; return "OK" to CarLive.refresh(it, if (bearing == null) CarLive.TIMEOUT_MS else CarLive.TIMEOUT_DRIVING_MS) }
+            CarRouter.find(a, b, option, vias, bearing)?.let {
+                if (!live(it.durationSeconds)) return "OK" to it
+                val ms = if (bearing == null) CarLive.TIMEOUT_MS else CarLive.TIMEOUT_DRIVING_MS
+                val now = CarLive.refresh(it, ms)
+                val best = if (!avoid || option == DriveOption.Shortest) now
+                    else CarLive.avoidJam(now, { known -> CarRouter.find(a, b, option, vias, bearing, known) }, { x -> CarLive.refresh(x, ms) })
+                return "OK" to if (bearing == null) OnWay.attach(best) else best
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -709,6 +709,10 @@ internal fun DriveRoutePanel(
                     }
                     RideSpan(plan, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), clock = false)
                     plan.drive?.toll?.let { Text(com.eunho.tagohub.data.CarToll.note(it), Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    plan.drive?.savedSeconds?.takeIf { it > 0 }?.let {
+                        Text("지금 막히는 길을 피해 약 ${GuidanceText.duration(it)} 빠른 길로 골랐어요", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                    OnWayList(plan.drive?.events.orEmpty())
                     com.eunho.tagohub.data.CarRouter.highwayNote(plan.drive)?.let {
                         Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                     }
@@ -870,6 +874,30 @@ private fun AheadSignalCard(info: DriveGuidance.Info?, bearing: Double?) {
                 }
             }
             Text("참고용이에요. 실제 신호등을 꼭 보세요.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** 가는 길의 사고·공사·통제 (눌러서 펼침, 웹 places.js eventsHtml 과 같음) */
+@Composable
+private fun OnWayList(l: List<com.eunho.tagohub.data.OnWay.Hit>) {
+    if (l.isEmpty()) return
+    var open by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        if (l.any { it.event.mayBlock }) Text("가는 길에 전면 통제 안내가 있어요. 아래에서 내용을 확인하고 출발하세요",
+            Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+        androidx.compose.material3.TextButton(onClick = { open = !open }, modifier = Modifier.padding(horizontal = 4.dp)) {
+            Text("가는 길에 ${com.eunho.tagohub.data.OnWay.count(l)} " + if (open) "접기" else "보기", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+        if (open) {
+            l.forEach { h ->
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Text(listOf(h.event.label, h.event.detail).filter { it.isNotBlank() }.joinToString(" · "), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    Text(h.event.text(h.at), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            Text("국가교통정보센터·경찰청 자료예요. 방향이 적혀 있지 않아 반대쪽 차로의 일이 섞일 수 있어요",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

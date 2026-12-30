@@ -56,6 +56,13 @@ data class DriveRoute(
     val parts: List<DrivePart> = emptyList(),
     /** 길의 몇 % 에 지금 도로 속도를 넣었는지 */
     val livePercent: Int = 0,
+    /** 지금 속도를 넣기 전 어림 시간(초, 0 이면 아직 안 넣음)과, 넣은 링크의 시속 ([CarLive.avoidJam]) */
+    val estSeconds: Int = 0,
+    val speeds: Map<Long, Double> = emptyMap(),
+    /** 막히는 길을 피해 빨라진 초 */
+    val savedSeconds: Int = 0,
+    /** 가는 길의 사고·공사·통제 */
+    val events: List<OnWay.Hit> = emptyList(),
     /** 출발·도착이 고속도로에서만 닿는 곳(고속도로 위·휴게소)이면 어떻게 붙였는지 ([CarRouter.highwayNote]) */
     val hwFrom: CarRouter.HwEnd? = null,
     val hwTo: CarRouter.HwEnd? = null,

@@ -83,6 +83,16 @@ class CarRouterTest {
         assertTrue(Math.abs(r.guides.sumOf { it.distanceFromPrev } - r.distanceMeters) < 5)
     }
 
+    /** 지금 느린 것을 아는 링크는 피해 감 (CarLive.avoidJam) */
+    @Test fun avoidsLinksKnownToBeSlow() {
+        val a = LatLng(ys[0], 127.3005); val b = LatLng(ys[2], 127.3035)
+        val r = CarRouter.route(graph(), a, b)!!
+        val mid = r.parts.drop(1).dropLast(1)
+        assertTrue(mid.isNotEmpty())
+        val x = CarRouter.route(graph(), a, b, known = mid.associate { ((it.a shl 32) or it.b) to 3.0 })!!
+        assertTrue(x.parts.none { p -> mid.any { it.a == p.a && it.b == p.b } })
+    }
+
     /** 최단거리가 추천보다 빠르게 나오면 안 됨 (갈림길 대기도 시간에 넣음) */
     @Test fun shortestIsNotFasterThanRecommend() {
         val a = LatLng(ys[0], 127.3005); val b = LatLng(ys[2], 127.3035)

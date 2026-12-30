@@ -869,6 +869,10 @@ a.mini { display: inline-flex; align-items: center; }
 .lift { font-size: calc(13px * var(--fs)); color: var(--muted); }
 .lift summary { padding: 8px 0; min-height: 40px; box-sizing: border-box; cursor: pointer; color: var(--primary); }
 .lift p { margin: 0 0 6px; line-height: 1.6; }
+/* 자동차 조건 단추: 이름 아래 시간·통행료 / 가는 길의 사고·공사 (2026-12-30) */
+.chip.two { text-align: left; line-height: 1.35; }
+.chip.two small { display: block; font-size: calc(12px * var(--fs)); font-weight: 400; opacity: .8; }
+.onway summary { padding: 10px 16px; min-height: 44px; box-sizing: border-box; cursor: pointer; font-weight: 700; color: var(--primary); }
 .metroalert { margin: 8px 16px; padding: 10px 12px; border: 1px solid var(--soon); border-radius: 12px; }
 .metroalert b, .metroalert small { display: block; line-height: 1.45; }
 .metroalert small { color: var(--muted); }

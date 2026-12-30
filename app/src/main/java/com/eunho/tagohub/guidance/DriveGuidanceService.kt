@@ -290,7 +290,7 @@ class DriveGuidanceService : Service() {
         if (st.remainingMeters < RouteCompare.MIN_REMAINING_M) return
         if (lastSuggestAt != 0L && now - lastSuggestAt < SUGGEST_COOLDOWN_MS) return
         val dest = DriveGuidance.destination ?: return
-        val (_, fresh) = com.eunho.tagohub.data.Drive.route(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing)
+        val (_, fresh) = com.eunho.tagohub.data.Drive.route(LatLng(lastLat, lastLng), dest, DriveGuidance.option, DriveGuidance.vias, DriveGuidance.info.value?.bearing, avoid = true)
         fresh ?: return
         val div = withContext(Dispatchers.Default) { RouteCompare.divergence(nav, fresh.points) }
         // 지금 길도 지금 속도로 다시 셈 (출발할 때 시간과 견주면 그사이 막힌 것을 모르고, 한쪽만 지금 속도면 엉뚱한 길을 권함)

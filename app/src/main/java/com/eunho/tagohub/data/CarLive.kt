@@ -23,7 +23,7 @@ class DrivePart(
 /**
  * 자동차 길찾기 시간에 지금 도로 속도를 넣음 (2026-12-22, 웹 site/js/carlive.js 와 같은 방법).
  * 찾은 길의 링크를 시작·끝 노드로 소통 자료 링크와 맞추고, 국가교통정보센터 시속(고속도로는 한국도로공사도)으로 시간을 다시 셈.
- * 자료가 없는 구간은 어림 그대로, 길 자체를 다시 고르지는 않음. 서버에는 0.5도(약 50km) 칸 번호만 보냄.
+ * 자료가 없는 구간은 어림 그대로. 막혀서 늦어지면 [avoidJam] 이 막힌 구간을 지금 속도로 쳐서 길을 다시 골라 봄. 서버에는 0.5도(약 50km) 칸 번호만 보냄.
  */
 object CarLive {
     private const val FILL_HIGHWAY_M = 5000.0
@@ -36,7 +36,7 @@ object CarLive {
     /** 안내 중 다시 찾을 때는 더 짧게 (새 길 안내가 늦지 않게) */
     const val TIMEOUT_DRIVING_MS = 2500L
 
-    private fun key(a: Long, b: Long) = (a shl 32) or b   // 노드 번호는 32비트 안
+    internal fun key(a: Long, b: Long) = (a shl 32) or b   // 노드 번호는 32비트 안
 
     /** 링크 모양 파일 하나의 (시작, 끝 노드) → 링크·검지기. 좌표는 버리고 번호만 (메모리) */
     class Pairs(private val keys: LongArray, private val ids: LongArray, private val vds: Array<String?>) {
@@ -121,7 +121,9 @@ object CarLive {
             road.m += p.m; road.sec += t
             road.pts += if (road.pts.isEmpty()) p.pts else p.pts.drop(1)
         }
-        return r.copy(durationSeconds = sec.roundToInt(), livePercent = (have / max(1.0, all) * 100).roundToInt(),
+        val known = HashMap<Long, Double>()
+        ps.forEachIndexed { i, p -> if (v[i] > 0) known[key(p.a, p.b)] = v[i] }
+        return r.copy(estSeconds = if (r.estSeconds > 0) r.estSeconds else r.durationSeconds, speeds = known, durationSeconds = sec.roundToInt(), livePercent = (have / max(1.0, all) * 100).roundToInt(),
             roads = roads.map { DriveRoad(it.name, it.m.roundToInt(), it.sec.roundToInt(), it.state, it.pts) })
     }
 
@@ -178,6 +180,30 @@ object CarLive {
             android.util.Log.w("TagoMap", "지금 도로 속도를 넣지 못함: ${e.message}")
         }
         return withContext(Dispatchers.Default) { apply(r, DoubleArray(r.parts.size) { i -> speed[key(r.parts[i].a, r.parts[i].b)] ?: 0.0 }) }
+    }
+
+    /** 막힘 피하기: 이만큼(초, 비율) 늦어졌을 때만 다시 찾고, 이만큼 빨라야 바꿈 (웹 carlive.js avoidJam 과 같음) */
+    private const val JAM_S = 120.0
+    private const val JAM_PART = 0.05
+    private const val ROUNDS = 3
+    /** 지금 속도를 모르는 구간은 그만큼 더 걸릴 수 있다고 보고 견줌 (자료 없는 길이 빨라 보이기만 하는 것을 막음) */
+    private fun cautious(r: DriveRoute) = r.durationSeconds * (1 + 0.2 * (1 - r.livePercent / 100.0))
+
+    /** 지금 속도를 넣은 길 [r] 이 막혀 늦어졌으면 아는 속도로 쳐서 다시 찾아([find]) 지금 속도를 넣어([live]) 더 빠른 쪽 */
+    suspend fun avoidJam(r: DriveRoute, find: suspend (Map<Long, Double>) -> DriveRoute?, live: suspend (DriveRoute) -> DriveRoute): DriveRoute {
+        fun need(sec: Int) = max(JAM_S, sec * JAM_PART)
+        if (r.speeds.isEmpty() || r.durationSeconds - r.estSeconds < need(r.estSeconds)) return r
+        fun way(x: DriveRoute) = x.parts.map { key(it.a, it.b) }
+        val known = HashMap(r.speeds); val seen = hashSetOf(way(r))
+        var best = r
+        for (i in 0 until ROUNDS) {
+            val found = find(known)?.takeIf { it.parts.isNotEmpty() } ?: break
+            if (!seen.add(way(found))) break
+            val x = live(found)
+            known.putAll(x.speeds)
+            if (cautious(x) < cautious(best)) best = x
+        }
+        return if (best !== r && cautious(r) - cautious(best) >= need(best.durationSeconds) && best.durationSeconds < r.durationSeconds) best.copy(savedSeconds = r.durationSeconds - best.durationSeconds) else r
     }
 
     /** 화면 안내 글 (웹 liveNote 와 같음) */
