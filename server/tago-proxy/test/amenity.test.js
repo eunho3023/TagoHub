@@ -76,6 +76,10 @@ test("카드 종류(전동휠체어 충전기·정비소): 60m 안, 종류마다
   const at = (kind, name, dm) => ({ kind, name, lat: 37.5 + dm / 110540, lng: 127, lines: ["1층 현관", "02-000-0000"] });
   const list = [at("wheel", "먼 곳", 80), at("wheel", "가", 10), at("repair", "정비", 30), at("wheel", "나", 20), at("wheel", "다", 40), at("wheel", "라", 50)];
   assert.deepEqual(nearOf(list, 37.5, 127).map((x) => [x.kind, x.name, x.m]), [["wheel", "가", 10], ["wheel", "나", 20], ["repair", "정비", 30], ["wheel", "다", 40]]);
+  assert.deepEqual(placeRow("sight", { FCLTY_NM: "당림미술관", LATITUDE: "36.742747", LONGITUDE: "127.018673", WEEKDAY_OPER_OPEN_HHMM: "10:00", WEEKDAY_OPER_COLSE_HHMM: "18:00", RSTDE_INFO: "월+1월1일", ADULT_CHRGE: "4000", OPER_PHONE_NUMBER: "041" }),
+    ["당림미술관", 36.742747, 127.018673, "미술관 · 평일 10:00~18:00 · 쉬는 날 월요일, 1월1일", "어른 4,000원 · 041"]);
+  assert.equal(placeRow("sight", { FCLTY_NM: "문학관", LATITUDE: "36.7", LONGITUDE: "127", ADULT_CHRGE: "0", ETC_CHRGE_INFO: "예약제" })[4], "");
+  assert.deepEqual(placeRow("sight", { TRRSRT_NM: "산방산", TRRSRT_SE: "관광지", LATITUDE: "33.24", LONGITUDE: "126.31", PRKPLCE_CO: "30", TRRSRT_INTRCN: "종 모양 산" }), ["산방산", 33.24, 126.31, "관광지 · 주차 30면", "종 모양 산"]);
   assert.deepEqual(CARD_KINDS, ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk"]);
   // 터가 넓은 졸음쉼터·환승센터는 더 멀리까지
   assert.deepEqual(nearOf([at("drowsy", "쉼터", 200), at("transfer", "환승", 190), at("mobility", "센터", 150)], 37.5, 127).map((x) => x.name), ["환승", "쉼터"]);

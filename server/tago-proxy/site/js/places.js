@@ -39,6 +39,15 @@ const addWalks = now("addWalks"), kindText = now("kindText"), liveNote = now("li
 export { MY_PLACE };
 /** 자동차 길 위에 지금 느린 구간만 색으로 (서행 주황 · 정체 빨강, 지도 소통 색과 같음) */
 const slowLines = (o) => (o.live?.m && Date.now() - o.at < FLOW_OLD_MS ? o.roads : []).filter((x) => (x.state === 1 || x.state === 3) && x.pts.length > 1).map((x) => ({ pts: x.pts, color: EXFLOW_COLORS[x.state === 1 ? 3 : 2], width: 5 }));
+/** 도보·자전거 길 색: 자전거도로 초록, 차도 주황, 인도 표시 없는 터널·지하차도 빨강 (앱 RIDE_COLORS 와 같음). 도보는 터널만 */
+const SPAN_COLOR = { good: "#2E9E5B", road: "#E08A00", tunnel: "#D7262E" };
+const spanLines = (o, mode) => (o.spans || []).filter((x) => (x.kind === "tunnel" ? x.m >= 5 : mode === "bicycle")).map((x) => ({ pts: x.pts, color: SPAN_COLOR[x.kind], width: 5 }));
+/** 지도 색 설명과 조심할 곳 */
+const spanNote = (o, mode) => {
+  const sum = (k) => (o.spans || []).filter((x) => x.kind === k && x.m >= 5).reduce((s, x) => s + x.m, 0), tunnel = sum("tunnel"), key = (k, t) => `<span><i style="background:${SPAN_COLOR[k]}"></i>${t}</span>`;
+  return (mode === "bicycle" && o.spans?.length ? `<p class="spankey">${key("good", "자전거도로")}${key("road", "차도")}${tunnel ? key("tunnel", "터널·지하차도") : ""}</p>` : "") +
+    (tunnel ? note(`인도 표시가 없는 터널·지하차도를 ${distText(Math.max(10, Math.round(tunnel)))} 지나요 (지도에 빨간 구간). 차가 가까이 지나가니 조심하고, 밤에는 다른 길을 알아보세요`) : "");
+};
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
 export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, locating: null, mode: "transit", other: {}, carOpt: "recommend", sort: "best", when: NOW, whenOpen: false };
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
@@ -284,7 +293,7 @@ const RIDE_MAX_M = { walk: 20000, bicycle: 50000 };   // walkroute.js MAX_M 과 
 async function ride(kind) {
   const legs = await Promise.all(legsOf().map(([a, b]) => rideLeg(kind, a, b)));
   if (legs.some((x) => !x)) return { none: true, far: legsOf().some(([a, b]) => meters(a.lat, a.lng, b.lat, b.lng) > RIDE_MAX_M[kind]) };
-  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []),
+  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []), spans: legs.flatMap((x) => x.spans || []),
     ...Object.fromEntries(["side", "bike", "over", "tunnel"].map((k) => [k, legs.reduce((a, x) => a + (x[k] || 0), 0)])) };
 }
 /** 자동차 시간에 넣을 지금 도로 속도 (carlive.js). 20분 넘은 것은 쓰지 않음 */
@@ -701,10 +710,10 @@ export function directionsScreen(root, p, ctx) {
     const sp = spanOf(dir.when, o.sec);
     const span = sp ? `<div class="span">${esc(spanText(sp.leave, sp.arrive, true))}</div>${sp.late ? note("지금 나가도 고른 시각보다 늦어요") : ""}${dir.mode === "car" && !o.near ? note("그때 길이 얼마나 막힐지는 알 수 없어요. 출퇴근 시간이면 더 일찍 나서세요") : ""}` : "";
     const turns = (o.guides || []).map((g) => `<div class="step"><span class="grow">${esc(g.type === 101 ? "도착" : g.guidance)}<small>${g.dist ? distText(g.dist) + " 가서" : ""}</small></span></div>`).join("");
-    root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${span}${o.fare ? note("통행료는 한국도로공사 요금표의 승용차(1종) 정상 요금이에요. 경차·전기차·출퇴근·주말 할인과 할증은 넣지 않아 실제와 다를 수 있어요." + (o.fare.more ? " 터널·다리처럼 요금표에 없는 유료도로 요금은 따로 내요." : "")) : ""}${o.hwNote ? note(o.hwNote) : ""}${forced}${o.saved ? note(`지금 막히는 길을 피해 약 ${duration(Math.max(1, Math.round(o.saved / 60)))} 빠른 길로 골랐어요`) : ""}${eventsHtml(o.events)}${turns}` +
-      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live, o.at)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길" : "자전거도로"}을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. ${dir.mode === "walk" ? "자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, 보행자 통행 금지 표지가 있으면 들어가지 마세요" : "자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, 자전거 통행 금지 표지를 꼭 확인하세요"}`) + `</div>`;
+    root.innerHTML = html + `<div class="map-slot"></div><div class="list"><div class="sum">${duration(Math.max(1, Math.ceil(o.sec / 60)))} · ${distText(o.m)}${extra ? " · " + extra : ""}</div>${span}${o.fare ? note("통행료는 한국도로공사 요금표의 승용차(1종) 정상 요금이에요. 경차·전기차·출퇴근·주말 할인과 할증은 넣지 않아 실제와 다를 수 있어요." + (o.fare.more ? " 터널·다리처럼 요금표에 없는 유료도로 요금은 따로 내요." : "")) : ""}${o.hwNote ? note(o.hwNote) : ""}${forced}${o.saved ? note(`지금 막히는 길을 피해 약 ${duration(Math.max(1, Math.round(o.saved / 60)))} 빠른 길로 골랐어요`) : ""}${eventsHtml(o.events)}${dir.mode === "car" ? "" : spanNote(o, dir.mode)}${turns}` +
+      note(dir.mode === "car" ? (o.plain ? "국토지리정보원 도로중심선(공공 자료)으로 찾은 길이에요. 이 구간은 일방통행·회전 금지 자료가 없으니 표지판을 꼭 확인하세요" : "국토교통부 표준노드링크(공공 자료)로 찾은 자동차 길이에요. 일방통행·회전 금지는 지켜요. " + liveNote(o.live, o.at)) : `국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료)로 찾은 ${name} 길이에요. ${dir.mode === "walk" ? "인도 있는 길을" : "자전거도로를"} 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. ${dir.mode === "walk" ? "자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, 보행자 통행 금지 표지가 있으면 들어가지 마세요" : "자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, 자전거 통행 금지 표지를 꼭 확인하세요"}`) + `</div>`;
     ctx.useMap(root.querySelector(".map-slot"));
-    MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);
+    MapView.lines([{ pts: o.pts, color: MODE_COLOR[dir.mode], width: 5, dash: dir.mode === "walk" }, ...(dir.mode === "car" ? [] : spanLines(o, dir.mode)), ...slowLines(o), ...(o.gaps || []).map((g) => GAP_LINE(g))]);
     MapView.dots([...(o.events || []).map((x, i) => ({ id: "ev" + i, lat: x.lat, lng: x.lng, color: mayBlock(x) || x.kind !== "공사" ? "#D7262E" : "#E08A00", ring: "#fff", r: 5 })), ...endDots()]);
     if (!keepView) MapView.fit([...o.pts, ...[dir.from, ...dir.vias, dir.to].map((x) => [x.lat, x.lng])]);
   }

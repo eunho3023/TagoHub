@@ -7,7 +7,7 @@
 import { scheduleIso } from "./holidays.js";
 import { fareOf } from "./transitfare.js";
 import { clockKST } from "./railtrains.js";
-import { RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
+import { packTrains, unpackTrains, RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
 
 export const TILE = 0.5;
 export const KIND = { BUS: 0, EXPRESS: 1, AIRPORT: 2, SUBWAY: 3 };
@@ -505,3 +505,11 @@ export async function findTransit(from, to, base = "", nowMs = Date.now(), text 
   }
   return { status: routes.length ? "OK" : "NO_RESULTS", routes, lookup };
 }
+/** findTransit 결과를 일꾼에서 화면으로 보낼 모양으로: 기차 단계는 packTrains, 역 시간표는 이 경로들이 타는 역만 */
+export function packTransit(got) {
+  if (!got.routes.length) return { status: got.status, routes: [] };
+  const routes = got.routes.map((r) => ({ ...r, steps: r.steps.map(packTrains) })), ids = new Set(routes.flatMap((r) => r.steps.filter((s) => s.type === "SUBWAY").map((s) => s.stopIds?.[0])));
+  // 배열에 붙인 weekday 는 건너가며 그대로 남음
+  return { status: got.status, routes, lookup: new Map([...(got.lookup || [])].filter(([k]) => ids.has(k))) };
+}
+export const unpackTransit = (got) => ({ ...got, routes: got.routes.map((r) => ({ ...r, steps: r.steps.map(unpackTrains) })) });

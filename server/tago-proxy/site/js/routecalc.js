@@ -2,6 +2,7 @@
 // 일꾼을 못 쓰는 브라우저면 전처럼 화면에서 계산. 출발·도착은 이 기기 안에서만 오감
 import { findRide as rideHere } from "./walkroute.js";
 import { findDrive as driveHere } from "./carroute.js";
+import { findTransit as transitHere, unpackTransit } from "./transitroute.js";
 
 /** 일꾼 하나에 일을 맡기는 함수 → (name, args, here) => Promise. make: 일꾼 만들기(시험용으로 바꿀 수 있음) */
 export function lane(make) {
@@ -28,7 +29,12 @@ export function lane(make) {
   };
 }
 const make = () => new Worker(new URL("./routeworker.js", import.meta.url), { type: "module" });
-// 자동차와 도보·자전거는 따로: 먼 자동차 길을 찾는 동안 도보가 기다리지 않게 (쓰는 자료도 다름)
-const car = lane(make), ride = lane(make);
+// 셋을 따로: 먼 자동차 길을 찾는 동안 대중교통·도보가 기다리지 않게 (쓰는 자료도 다름)
+const car = lane(make), ride = lane(make), bus = lane(make);
 export const findDrive = (...a) => car("findDrive", a, driveHere);
 export const findRide = (...a) => ride("findRide", a, rideHere);
+/** text(화면 쪽 자료 읽기)는 일꾼에 못 보내므로 화면에서 계산할 때만 씀 */
+export const findTransit = async (from, to, base, at, text) => {
+  const got = await bus("findTransit", [from, to, base, at], (...a) => transitHere(...a, text));
+  return got.routes.some((r) => r.steps.some((s) => s.options)) ? unpackTransit(got) : got;
+};

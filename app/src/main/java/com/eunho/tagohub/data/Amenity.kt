@@ -26,6 +26,8 @@ object Amenity {
         "amenity_wheel" to Kind("wheel", "휠", 0xFF6A1B9A.toInt()),
         "amenity_drowsy" to Kind("drowsy", "졸", 0xFFEF6C00.toInt()),
         "amenity_mobility" to Kind("mobility", "약", 0xFFAD1457.toInt()),
+        // 관광지 + 박물관·미술관 (표준데이터, 2026-12-30): 지도 위 「관광지」 단추로만
+        "amenity_sight" to Kind("sight", "관", 0xFFAD1457.toInt()),
         "amenity_transfer" to Kind("transfer", "환", 0xFF1565C0.toInt()),
         "amenity_repair" to Kind("repair", "정", 0xFF5D4037.toInt()),
         "amenity_buslane" to Kind("buslane", "전", 0xFF0277BD.toInt()),
@@ -48,7 +50,7 @@ object Amenity {
     val CARD_FAR = mapOf(Parking.LAYER to 80, "amenity_toilet" to 100, "amenity_drowsy" to 250, "amenity_mobility" to 100, "amenity_transfer" to 200)
     const val CARD_NEAR_M = 60
     const val CARD_PER_KIND = 3
-    val LAYERS: Set<String> get() = KINDS.keys - CARD_ONLY
+    val LAYERS: Set<String> get() = KINDS.keys - CARD_ONLY - "amenity_sight"
 
     /** 카드에 보이는 둘레 한 곳: 종류(층 id)·이름·설명(충전기는 자리, 정비소는 전화)·거리 m */
     data class Near(val layer: String, val name: String, val desc: String, val m: Int)
@@ -125,13 +127,19 @@ object Amenity {
     }
 
     /** 둘레 1.5km 공중화장실 (지도 위 「화장실」 단추, 웹 chips.js pl:toilet), 가까운 순 */
-    suspend fun toilets(lat: Double, lng: Double): List<Place2> {
-        val d = 1500 / 110540.0
+    suspend fun toilets(lat: Double, lng: Double): List<Place2> = around("amenity_toilet", lat, lng, 1500)
+
+    /** 둘레 10km 관광지·박물관·미술관 (지도 위 「관광지」 단추, 웹 chips.js pl:sight), 가까운 순 */
+    suspend fun sights(lat: Double, lng: Double): List<Place2> = around("amenity_sight", lat, lng, SIGHT_M).take(45)
+    const val SIGHT_M = 10_000
+
+    private suspend fun around(layer: String, lat: Double, lng: Double, maxM: Int): List<Place2> {
+        val d = maxM / 110540.0
         val cos = kotlin.math.cos(Math.toRadians(lat))
-        return places("amenity_toilet", lat - d, lng - d / cos, lat + d, lng + d / cos).map { p ->
+        return places(layer, lat - d, lng - d / cos, lat + d, lng + d / cos).map { p ->
             Place2(p.name, null, p.lat, p.lng, category = p.lines.joinToString(" · ").ifBlank { null },
                 distance = hypot((p.lat - lat) * 110540, (p.lng - lng) * 111320 * cos).toInt())
-        }.filter { (it.distance ?: 0) <= 1500 }.sortedBy { it.distance }
+        }.filter { (it.distance ?: 0) <= maxM }.sortedBy { it.distance }
     }
 
     /** 화면 범위의 한 종류 점 */

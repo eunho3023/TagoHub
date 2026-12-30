@@ -72,6 +72,17 @@ class WalkRouterTest {
         assertTrue(r!!.meters.toString(), r.meters in 340..420)
     }
 
+    /** 지도에 색을 나눠 그릴 구간: 이어진 같은 종류는 하나로, 자전거와 도보는 좋은 길이 다름 */
+    @Test fun route_splitsSpansByKind() {
+        val g = net(tile(8 to listOf(y0 to x[0], y0 to x[1]), 64 to listOf(y0 to x[1], y0 to x[2])))
+        val bike = WalkRouter.route(g, LatLng(y0, x[0]), LatLng(y0, x[2]), WalkRouter.Mode.Bicycle)!!
+        assertEquals(listOf(WalkRouter.SpanKind.Good, WalkRouter.SpanKind.Tunnel), bike.spans.map { it.kind })
+        assertEquals(bike.spans[0].points.last(), bike.spans[1].points.first())
+        assertEquals(bike.meters.toDouble(), bike.spans.sumOf { it.meters }, 2.0)
+        val walk = WalkRouter.route(g, LatLng(y0, x[0]), LatLng(y0, x[2]), WalkRouter.Mode.Walk)!!
+        assertEquals(WalkRouter.SpanKind.Road, walk.spans[0].kind)
+    }
+
     /** 300m 안에 이어진 길이 없으면 1km 까지 찾음 (섬 선착장) */
     @Test fun route_snapsFartherWhenNothingIsClose() {
         val g = net(tile(0 to listOf(y0 to x[0], y0 to x[2])))

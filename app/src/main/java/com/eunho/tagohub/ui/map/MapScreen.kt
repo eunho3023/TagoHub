@@ -15,6 +15,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.DirectionsSubway
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -673,6 +675,14 @@ private data class MapLayerOption(
     val icon: androidx.compose.ui.graphics.vector.ImageVector,
 )
 
+/** 레이어 묶음 [이름, 항목의 첫 id…] (웹 topis.js LAYER_GROUPS 와 같은 차례). 빠진 것은 "그 밖"으로 */
+private val LAYER_GROUPS = listOf(
+    "도로" to listOf("ex_flow", "utic_incidents", "seoul_acc", "ex_burst", "ex_congest", "ex_safe", "its_cctv", "traffic_lights", "amenity_buslane", "amenity_oneway", "amenity_crosswalk"),
+    "대중교통" to listOf(com.eunho.tagohub.data.CoachAll.LAYER, "seoul_bike", "ferry"),
+    "날씨·물" to listOf("warn", "river", "dam"),
+    "시설" to listOf("ex_rest", "ex_toll", "ev"),
+)
+
 /** "지도설정" 시트: 지도 종류 카드 + 둥근 아이콘 격자 (켜면 파란 원, 끄면 회색 원) */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -692,7 +702,7 @@ private fun MapLayerSheet(
     onDismiss: () -> Unit,
 ) {
     // 켜 두었는데 지금 배율에서는 안 그려지는 레이어 (VWorldCanvas.drawMarks 의 최소 배율과 같음, 웹 topis.js farHint 처럼, 2026-12-20)
-    fun far(ids: List<String>) = ids.any { it in overlays && zoom < layerMinZoom(it) }
+    fun far(ids: List<String>) = ids.filter { it in overlays }.let { on -> on.isNotEmpty() && on.all { zoom < layerMinZoom(it) } }
     val layers = listOf(
         // 전국에서 지금 달리는 고속·시외버스 (평일 시간표로 어림한 자리, data/CoachAll.kt)
         MapLayerOption(listOf(com.eunho.tagohub.data.CoachAll.LAYER), "고속·시외버스 (예상 위치)", Icons.Filled.DirectionsBus),
@@ -701,7 +711,6 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("traffic_lights"), "신호등", Icons.Filled.Traffic),
         MapLayerOption(listOf("utic_incidents", "its_events"), "돌발·사고", Icons.Filled.Warning),
         // 서울시 교통정보(TOPIS): 도로 소통 색, 돌발(사고·공사) (서울만)
-        MapLayerOption(listOf("seoul_flow"), "서울 도로 소통", Icons.Filled.Traffic),
         MapLayerOption(listOf("seoul_acc"), "서울 돌발", Icons.Filled.Warning),
         // 공영자전거 대여소(서울 따릉이·대전 타슈·세종 어울링·창원 누비자 등): 빌릴 수 있는 대수
         MapLayerOption(listOf("seoul_bike"), "공영자전거", Icons.AutoMirrored.Filled.DirectionsBike),
@@ -716,9 +725,8 @@ private fun MapLayerSheet(
         // 일방통행(시작점·가는 방향), 횡단보도(신호등·음향신호기 등) — 표준데이터
         MapLayerOption(listOf("amenity_oneway"), "일방통행", Icons.Filled.Warning),
         MapLayerOption(listOf("amenity_crosswalk"), "횡단보도", Icons.AutoMirrored.Filled.DirectionsWalk),
-        MapLayerOption(listOf("ex_flow"), "고속도로 소통", Icons.Filled.Traffic),
-        // 국도·지방도 소통 (국가교통정보센터, data/RoadFlow.kt, 2026-12-21 사용자 "앱에도 넣어줘")
-        MapLayerOption(listOf("road_flow"), "일반도로 소통", Icons.Filled.Traffic),   // 국도·지방도 + 광역시 큰길 (서울 시내는 서울 도로 소통)
+        // 고속도로 + 국도·지방도·광역시 큰길(data/RoadFlow.kt) + 서울 시내(TOPIS)를 한 스위치로 (2026-12-30)
+        MapLayerOption(listOf("ex_flow", "road_flow", "seoul_flow"), "도로 소통", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_congest"), "정체구간", Icons.Filled.Traffic),
         MapLayerOption(listOf("ex_burst"), "고속도로 돌발", Icons.Filled.Warning),
         MapLayerOption(listOf("ex_safe"), "안전주행 안내", Icons.Filled.Warning),
@@ -730,6 +738,8 @@ private fun MapLayerSheet(
         MapLayerOption(listOf("ex_rest"), "휴게소", Icons.Filled.Place),
         MapLayerOption(listOf("ex_toll", "ex_ic"), "영업소·IC", Icons.Filled.Directions),
     )
+    val groups = LAYER_GROUPS.map { (name, ids) -> name to ids.mapNotNull { id -> layers.find { it.ids.first() == id } } }
+        .plus("그 밖" to layers.filter { o -> LAYER_GROUPS.none { o.ids.first() in it.second } }).filter { it.second.isNotEmpty() }
     val anyLoading = uticLoading || uticRiskLoading || uticSafetyLoading || itsCctvLoading || loadingLayers.isNotEmpty()
     val blue = Color(0xFF3B8CFF)
 
@@ -788,13 +798,18 @@ private fun MapLayerSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            // 레이어 격자: 한 줄 4개
+            // 레이어 격자: 묶음마다 제목, 한 줄 4개
+            groups.forEach { (group, options) ->
+            Text(
+                group, Modifier.padding(start = 20.dp, top = 16.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+            )
             FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 maxItemsInEachRow = 4,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                layers.forEach { option ->
+                options.forEach { option ->
                     val on = option.ids.any { it in overlays }
                     Column(
                         Modifier.weight(1f).toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch) {
@@ -838,7 +853,8 @@ private fun MapLayerSheet(
                     }
                 }
                 // 마지막 줄 빈칸을 채워 정렬 유지
-                repeat((4 - layers.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
+                repeat((4 - options.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
+            }
             }
         }
     }
@@ -3137,9 +3153,25 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 result.kinds, Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold,
                             )
+                            if (result.mode == PlanMode.Bicycle) FlowRow(
+                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                listOfNotNull(SPAN_GOOD to "자전거도로", SPAN_ROAD to "차도", (SPAN_TUNNEL to "터널·지하차도").takeIf { result.tunnelMeters > 0 }).forEach { (color, name) ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(Modifier.size(width = 18.dp, height = 4.dp).background(Color(color), RoundedCornerShape(2.dp)))
+                                        Text(name, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            if (result.tunnelMeters > 0) Text(
+                                "인도 표시가 없는 터널·지하차도를 ${com.eunho.tagohub.data.NavText.short(result.tunnelMeters.coerceAtLeast(10).toDouble())} 지나요 (지도에 빨간 구간). 차가 가까이 지나가니 조심하고, 밤에는 다른 길을 알아보세요",
+                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                            )
                             Text(
-                                "국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로 · 인도 있는 길" else "자전거 경로 · 자전거도로") +
-                                    "을 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. 자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, " +
+                                "국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로 · 인도 있는 길을" else "자전거 경로 · 자전거도로를") +
+                                    " 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. 자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, " +
                                     if (result.mode == PlanMode.Walk) "보행자 통행 금지 표지가 있으면 들어가지 마세요" else "자전거 통행 금지 표지를 꼭 확인하세요",
                                 Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                                 style = MaterialTheme.typography.bodySmall,

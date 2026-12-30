@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { railData, dayTrains, stationsFor, railReach, railRoutes, mergeRail, takeTrain, dropSameTrains, trainKey, cloneStep, BOARD_S } from "../site/js/railroute.js";
-import { retime, pickRoutes } from "../site/js/transitroute.js";
+import { retime, pickRoutes, packTransit, unpackTransit } from "../site/js/transitroute.js";
 import { waitText, firstRide } from "../site/js/transitlive.js";
 import { inStation } from "../site/js/transitwalk.js";
 import { fareOf } from "../site/js/transitfare.js";
@@ -41,6 +41,22 @@ test("기차 길찾기: 가장 빠른 열차, 다음 열차, KTX 아닌 열차",
   assert.equal(r[0].steps[0].wait, 20 * 60);
   assert.deepEqual(r[2].steps[0].stops, ["가", "나", "다", "라"]);
   assert.equal(r[0].fare, null);
+});
+
+test("기차 길찾기: 일꾼에서 건너온 경로도 늦으면 똑같이 다음 열차로", () => {
+  const now = 580 * 60, deps = Object.assign([[now, ["S1", "S2"]]], { weekday: true });
+  const got = { status: "OK", routes: go(now), lookup: new Map([["S1", deps], ["S9", deps]]) };
+  got.routes.push({ totalTime: 60, access: 0, steps: [{ type: "SUBWAY", stopIds: ["S1", "S2"], stops: ["가", "나"], vehicles: ["1호선"], time: 60, wait: 0 }] });
+  const there = unpackTransit(structuredClone(packTransit(got)));
+  assert.deepEqual([...there.lookup.keys()], ["S1"]);   // 타는 역만
+  assert.equal(there.lookup.get("S1").weekday, true);
+  assert.ok(!Object.keys(there.routes[0].steps[0]).includes("trains"));
+  const look = (r) => r.steps.map((s) => [s.type, s.vehicles, s.stops, s.wait, s.sched, s.time, s.arrive, s.points, s.weekday]);
+  for (const late of [0, 25 * 60, 200 * 60]) got.routes.forEach((r, i) => {
+    retime(r, now + late, got.lookup); retime(there.routes[i], now + late, there.lookup);
+    assert.deepEqual(look(there.routes[i]), look(r)); assert.equal(there.routes[i].missed, r.missed); assert.equal(there.routes[i].totalTime, r.totalTime);
+  });
+  assert.deepEqual(packTransit({ status: "FAR", routes: [] }), { status: "FAR", routes: [] });
 });
 
 test("기차 길찾기: 타는 여유가 모자라면 다음 열차, 3시간 넘게 기다리면 없음", () => {
