@@ -433,7 +433,7 @@ const planMinute = (s) => { const d = (s || "").replace(/\D/g, ""); return d.len
  * 조합이 모두 실패해야 실패 (하나라도 받으면 그것으로)
  */
 async function coachTrips(dep, arr, day) {
-  const path = express(dep) && express(arr) ? "w/dg/1613000/ExpBusInfo/GetStrtpntAlocFndExpbusInfo" : !express(dep) && !express(arr) ? "w/dg/1613000/SuburbsBusInfo/GetStrtpntAlocFndSuberbsBusInfo" : null;
+  const path = express(dep) && express(arr) ? EXP_PATH : !express(dep) && !express(arr) ? SUB_PATH : null;
   if (!path) return [];
   const groups = await terminals().catch(() => []);
   const pairs = codePairs(idsOf(dep, groups).filter(inTago), idsOf(arr, groups).filter(inTago));
@@ -443,7 +443,8 @@ async function coachTrips(dep, arr, day) {
   if (!ok.length) throw (got[0] && got[0].reason) || new Error("no trips");
   return mergeTrips(ok);
 }
-async function coachPair(path, depId, arrId, day) {
+export const EXP_PATH = "w/dg/1613000/ExpBusInfo/GetStrtpntAlocFndExpbusInfo", SUB_PATH = "w/dg/1613000/SuburbsBusInfo/GetStrtpntAlocFndSuberbsBusInfo";
+export async function coachPair(path, depId, arrId, day) {
   const rows = xmlRows(await getText(path, { depTerminalId: depId, arrTerminalId: arrId, depPlandTime: day }));
   const seen = new Set();
   return rows.map((r) => {

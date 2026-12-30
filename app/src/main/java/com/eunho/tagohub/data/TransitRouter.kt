@@ -367,7 +367,7 @@ object TransitRouter {
             rides.all { it.type == "BUS" } -> "BUS"
             else -> "BUS_AND_SUBWAY"
         }
-        return TransitPlan.Route(type, steps.sumOf { it.distance }, max(1.0, total).roundToInt(), max(0, rides.size - 1), TransitFare.fareOf(fareRides), steps)
+        return TransitPlan.Route(type, steps.sumOf { it.distance }, max(1.0, total).roundToInt(), max(0, rides.size - 1), TransitFare.fareOf(fareRides), steps, TransitFare.groundOf(fareRides))
     }
 
     private fun key(net: Net, r: Found) = r.legs.filterIsInstance<Leg.Ride>().joinToString(">") { net.pats[it.p].name + "@" + net.pats[it.p].stops[it.i] }

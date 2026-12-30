@@ -149,7 +149,7 @@ object RailRouter {
             val walk = if (m <= WALK_FAR_M) TransitRouter.walkStep(guidance, m, a, b).let { Way(it.time, if (m > 20) listOf(it) else emptyList(), m) } else null
             if (walk != null && m < 500) return walk
             val r = reach(a, b, sec) ?: return walk
-            return if (walk == null || r.totalTime < walk.sec * if (m > WALK_M) 1.5 else 1.0) Way(r.totalTime, r.steps, m, r.fare) else walk
+            return if (walk == null || r.totalTime < walk.sec * if (m > WALK_M) 1.5 else 1.0) Way(r.totalTime, r.steps, m, r.groundFare) else walk
         }
         fun rides(w: Way) = w.steps.count { it.type != "WALKING" }
         val access = LinkedHashMap<String, Way>(); val ready = HashMap<String, Int>()

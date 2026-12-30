@@ -3613,18 +3613,17 @@ private fun PlanSpan(p: TripPlan, modifier: Modifier = Modifier) {
 private fun isPublicFare(p: TripPlan) = p.source?.startsWith("공공") == true
 private fun fareText(p: TripPlan, won: Int) = (if (isPublicFare(p)) "약 " else "") + "%,d".format(won) + "원"
 
-/** 요금 글. 기차가 있으면 기차 어른 일반실 요금을 더하고, 버스·지하철 요금만 모르면 기차 요금만 (웹 places.js sumHtml 과 같음) */
+/** 요금 글. 기차 어른 일반실·고속·시외버스(가장 싼 등급) 표 값을 더하고, 버스·지하철 요금만 모르면 표 값만 (웹 trainfare.js fareText 와 같음) */
 @Composable
 private fun costText(p: TripPlan, long: Boolean = false): String {
     val fares by com.eunho.tagohub.data.TrainFare.known.collectAsStateWithLifecycle()
     val c = com.eunho.tagohub.data.TrainFare.cost(p, fares)
-    val all = c.all; val rail = c.rail
-    val head = if (long) "요금 " else ""
-    return when {
-        all != null -> head + fareText(p, all) + if (!long || !isPublicFare(p)) "" else if (rail == null) " (교통카드 성인)" else " (기차 어른 일반실 ${"%,d".format(rail)}원${if (all > rail) " + 교통카드" else ""})"
-        rail != null -> if (long) "기차 요금 ${fareText(p, rail)} (버스·지하철 요금은 모름)" else "기차만 ${fareText(p, rail)}"
-        else -> "요금 모름"
-    }
+    val all = c.all; val ticket = c.ticket
+    fun won(n: Int) = "%,d원".format(n)
+    if (ticket == null) return if (all == null) "요금 모름" else if (long) "요금 ${fareText(p, all)}" + (if (isPublicFare(p)) " (교통카드 성인)" else "") else fareText(p, all)
+    val parts = listOfNotNull(c.rail?.takeIf { it > 0 }?.let { "기차 어른 일반실 ${won(it)}" }, c.coach?.takeIf { it > 0 }?.let { "고속·시외버스 ${won(it)}부터" }).joinToString(" + ")
+    if (all == null) return if (long) "$parts (버스·지하철 요금은 모름)" else "표만 ${fareText(p, ticket)}"
+    return if (long) "요금 ${fareText(p, all)} ($parts${if (all > ticket) " + 교통카드" else ""})" else fareText(p, all)
 }
 
 /** 무엇으로 맞춘 시간인지 (실시간·시간표·어림) + 어림이면 시간 범위 (웹 길찾기의 basisrow 와 같음) */

@@ -163,7 +163,7 @@ export function railRoutes(data, trains, from, to, now, { reach, walkSec, retime
   const nameOf = (s) => (data.names.get(s) || s) + "역";
   // 역까지(역에서) 가는 길: 걷기와 버스·지하철 가운데 빠른 것
   const go = (a, b, sec) => {
-    const m = far(a, b), walk = m <= WALK_FAR_M ? { totalTime: walkSec(m), steps: [], access: Math.round(walkSec(m)), m, fare: 0 } : null;
+    const m = far(a, b), walk = m <= WALK_FAR_M ? { totalTime: walkSec(m), steps: [], access: Math.round(walkSec(m)), m } : null;
     if (walk && m < 500) return walk;
     const r = reach(a, b, sec);
     return r && (!walk || r.totalTime < walk.totalTime * (m > WALK_M ? 1.5 : 1)) ? r : walk;
@@ -200,8 +200,7 @@ export function railRoutes(data, trains, from, to, now, { reach, walkSec, retime
       const tail = walkSec(far(le ? le.points[le.points.length - 1] : at(z), to));
       const access = acc.access || 0;
       const r = { totalTime: Math.round(access + steps.reduce((n, s) => n + (s.time || 0) + (s.wait || 0), 0) + EXTRA_S * (rides - 1) + tail),
-        totalDistance: 0, transfers: rides - 1, fare: null, steps, pub: true, access,
-        ground: acc.fare != null && eg.fare != null ? acc.fare + eg.fare : null };   // 역까지·역에서 버스·지하철 요금 (기차 요금은 trainfare.js)
+        totalDistance: 0, transfers: rides - 1, fare: null, steps, pub: true, access };
       retime(r);
       if (r.missed) continue;
       r.totalDistance = steps.reduce((n, s) => n + (s.distance || 0), 0);

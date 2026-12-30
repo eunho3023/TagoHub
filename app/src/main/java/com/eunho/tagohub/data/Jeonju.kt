@@ -214,7 +214,7 @@ data class TripPlan(
     val fixedMinutes: Int? = null,
     /** 경로를 찾아준 곳 (예: "서울시 경로검색"). 앱이 계산했으면 null */
     val source: String? = null,
-    /** 요금(원). 기차가 있으면 null 이고 [TrainFare.cost] 로 셈, [groundFare] 는 기차 말고 버스·지하철 요금 */
+    /** 요금(원). 기차·고속·시외버스가 있으면 null 이고 [TrainFare.cost] 로 셈, [groundFare] 는 그것 말고 버스·지하철 요금 */
     val fare: Int? = null,
     val groundFare: Int? = fare,
     /** 걷는 구간의 실제 경로 (길찾기 결과). 있으면 직선 대신 이걸 그림 */

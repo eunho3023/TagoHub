@@ -53,7 +53,25 @@ class RailRouterTest {
         assertEquals(listOf(59800, 53000, 28600), p.map { fare.cost(it, mapOf("가>라" to table)).all })
         assertNull(fare.cost(p[0], emptyMap()).all)
         val far = p[0].copy(groundFare = null)
-        assertEquals(com.eunho.tagohub.data.TrainFare.Cost(null, 59800), fare.cost(far, mapOf("가>라" to table)))
+        assertEquals(com.eunho.tagohub.data.TrainFare.Cost(null, 59800, 0), fare.cost(far, mapOf("가>라" to table)))
+    }
+
+    /** 고속·시외버스 표 값과 가까운 터미널 짝, 이름이 같은 두 판교역 (웹 railroute.test.js 와 같음) */
+    @Test fun 고속_시외버스_요금() {
+        val fare = com.eunho.tagohub.data.TrainFare
+        val step = TransitPlan.Step("BUS", null, 90000, 3600, listOf("가", "나"), listOf(TransitPlan.Vehicle("시외·고속 가-나", "시외·고속")), listOf(LatLng(37.0, 127.0), LatLng(36.0, 127.0)), listOf("G1", "G2"), waitSec = 600)
+        val p = TransitPlan.toPlan(TransitPlan.Route("BUS", 90000, 4200, 0, null, listOf(step), groundFare = 0), TransitRouter.SOURCE)!!
+        assertEquals(com.eunho.tagohub.data.TrainFare.Cost(13300, 0, 13300), fare.cost(p, mapOf("G1>G2" to com.eunho.tagohub.data.TrainFare.Table(emptyMap(), emptyMap(), 13300))))
+        assertNull(fare.cost(p, emptyMap()).ticket)
+        val rows = mapOf("NAEK1" to (37.0 to 127.0), "NAI11" to (37.0 to 127.0), "NAG1" to (37.0 to 127.0), "NAEK9" to (37.01 to 127.0), "NAEK2" to (36.002 to 127.0), "NAI22" to (36.0 to 127.0))
+        assertEquals(listOf("NAI11" to "NAI22", "NAEK1" to "NAEK2"), fare.terminalPairs(rows, LatLng(37.0, 127.0), LatLng(36.0, 127.0)))
+        val st = com.eunho.tagohub.data.TrainStationGeo.parse("g\t판교(경기)\t경기도\t37.39\t127.11\t1\nc\t판교(충남)\t충청남도\t36.16\t126.68\t1")
+        assertEquals("c", fare.stationAt(st, "판교", 36.15, 126.68)?.id)
+        assertEquals("g", fare.stationAt(st, "판교(경기)", 37.4, 127.1)?.id)
+        fun ride(name: String, kind: Int, cate: String) = com.eunho.tagohub.data.TransitFare.Ride(false, name, cate, kind, 3000, "", "")
+        val F = com.eunho.tagohub.data.TransitFare
+        assertEquals(0, F.groundOf(listOf(ride("가-나", TransitRouter.EXPRESS, ""))))
+        assertNull(F.groundOf(listOf(ride("1", 0, "없는곳"), ride("가-나", TransitRouter.EXPRESS, ""))))
     }
 
     @Test fun 앞_버스가_늦으면_다음_열차로() {

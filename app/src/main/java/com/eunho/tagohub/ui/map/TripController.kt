@@ -691,9 +691,9 @@ class TripController(
         }
     }
 
-    /** 기차를 타는 경로가 있으면 기차 요금을 받음 (화면은 [com.eunho.tagohub.data.TrainFare.known] 을 봄) */
+    /** 기차·고속·시외버스를 타는 경로가 있으면 표 요금을 받음 (화면은 [com.eunho.tagohub.data.TrainFare.known] 을 봄) */
     private fun askFares(l: List<TripPlan>, day: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))) {
-        if (l.any { p -> p.legs.any { it.train } }) scope.launch { com.eunho.tagohub.data.TrainFare.load(repo, l, day) }
+        if (l.any { p -> p.legs.any { it.train || it.intercity } }) scope.launch { com.eunho.tagohub.data.TrainFare.load(repo, l, day) }
     }
 
     /** 실시간으로 다시 맞춘 목록으로 바꿈. 그사이 하나를 열어 보고 있으면 목록만 (연 경로는 스스로 새로 맞춤) */

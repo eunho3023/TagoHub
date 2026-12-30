@@ -32,6 +32,12 @@ class RailTrainsTest {
         assertEquals("390", r.positions(LocalDateTime.of(2026, 12, 23, 9, 40)).single().nos)     // 붙기 전
     }
 
+    /** 시각이 우연히 같아도 종류가 다른 열차는 중련이 아님 (ITX-마음 1018 · 무궁화호 1286) */
+    @Test fun differentKindsAreNotCoupled() {
+        val r = RailTrains(TrainTimetable.parse("1018\tITX-마음\t실적평일\t가@600;나@620\n1286\t무궁화호\t실적평일\t가@600;나@620"), coords)
+        assertTrue(r.matesAt("1018").isEmpty())
+    }
+
     /** 중련 짝이 혼자 달리는 구간 (붙기 전, 갈라진 뒤) */
     @Test fun coupledTrainsShowTheirOwnParts() {
         val ts = TrainTimetable.parse("366\tKTX-산천\t실적월화수목금토일\t가@600;나@620\n390\tKTX-산천\t실적평일\t다@570;가@600;나@620;다@640")

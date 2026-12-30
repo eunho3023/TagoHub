@@ -322,6 +322,17 @@ class TagoRepository(private val api: TagoApi) {
         return list.map { it.copy(depId = dep, arrId = arr) }
     }
 
+    /** 길찾기 요금용: 국토교통부 답 그대로 (요금이 없는 앱 안 시간표로 채우지 않음) */
+    suspend fun trainFares(dep: String, arr: String, date: LocalDate) = run {
+        cached("trainFares:$dep:$arr:$date") { all(listOf(300, 100), 5) { p, n -> api.trainTrips(dep, arr, TagoTime.ymd(date), null, p, n) }.map(Mappers::trainTrip) }
+    }
+    /** 고속(NAEK…)·시외(NAI…) 터미널 두 곳 사이 그날 편과 요금 */
+    suspend fun coachFares(dep: String, arr: String, date: LocalDate) = run {
+        cached("coachFares:$dep:$arr:$date") {
+            all(listOf(300, 100), 5) { p, n -> if (dep.startsWith("NAEK")) api.expTrips(dep, arr, TagoTime.ymd(date), null, p, n) else api.suburbTrips(dep, arr, TagoTime.ymd(date), null, p, n) }.map(Mappers::coachTrip)
+        }
+    }
+
     /** 마지막으로 받아 둔 같은 조회의 결과 (없으면 null) */
     fun cachedTrainTrips(dep: String, arr: String, date: LocalDate, grade: String?): List<Trip>? =
         TripCache.get(TripCache.key(dep, arr, date, grade))

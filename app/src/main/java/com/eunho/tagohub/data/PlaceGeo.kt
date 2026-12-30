@@ -60,6 +60,8 @@ object CoachTerminalGeo : PlaceGeo {
 
     override fun pointOf(p: Place) = table()[p.id]?.point
     override fun regionOf(p: Place) = table()[p.id]?.region
+    /** 자리를 아는 터미널 모두 (번호 → 위도, 경도) */
+    fun points(): Map<String, Pair<Double, Double>> = table().mapNotNull { (k, v) -> v.point?.let { k to it } }.toMap()
 
     /** 파일 내용에서 고속([express]) 또는 시외 터미널 목록 */
     fun listOf(text: String, express: Boolean): List<Place> =

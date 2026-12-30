@@ -89,8 +89,9 @@ class RailTrains(
         val out = HashMap<Run, ArrayList<Triple<Int, Run, Int>>>()
         for (list in seg.values) if (list.size > 1) for ((r, i) in list) for ((q, j) in list) {
             val shareDay = r.remark == q.remark || (1..7).any { TrainTable.runsOn(r.remark, it) && TrainTable.runsOn(q.remark, it) }
-            // 20량 KTX 끼리는 붙일 수 없음
-            if (q.no != r.no && shareDay && (r.kind != "KTX" || q.kind != "KTX")) out.getOrPut(r) { ArrayList() } += Triple(i, q, j)
+            // 20량 KTX 끼리는 붙일 수 없고, 종류가 다른 열차끼리도 안 붙음 (ITX-마음 1018 과 무궁화호 1286 은 천안~평택 시각만 같음, 웹 canJoin)
+            fun fam(k: String) = if (k.startsWith("KTX") || k.startsWith("SRT")) "KTX" else k
+            if (q.no != r.no && shareDay && fam(r.kind) == fam(q.kind) && (r.kind != "KTX" || q.kind != "KTX")) out.getOrPut(r) { ArrayList() } += Triple(i, q, j)
         }
         out
     }

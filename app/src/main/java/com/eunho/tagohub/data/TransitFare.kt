@@ -60,6 +60,17 @@ object TransitFare {
         return ceil(mid / 5).toInt() * 100 + ceil(far / 8).toInt() * 100
     }
 
+    /** 표를 사지 않는 버스·지하철 요금: 고속·시외버스([TransitRouter.EXPRESS])에서 나눠 따로 셈 (그 앞뒤로는 환승 할인이 없음). 하나라도 모르면 null */
+    fun groundOf(rides: List<Ride>): Int? {
+        var sum = 0; var part = ArrayList<Ride>()
+        for (s in rides + null) {
+            if (s != null && (s.subway || s.kind != TransitRouter.EXPRESS)) { part += s; continue }
+            if (part.isNotEmpty()) sum += fareOf(part) ?: return null
+            part = ArrayList()
+        }
+        return sum
+    }
+
     fun fareOf(rides: List<Ride>): Int? {
         if (rides.isEmpty()) return null
         var area: String? = null; var base = 0; var wide = false; var km = 0.0; var extra = 0
