@@ -693,6 +693,13 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
             com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(fails, 15_000L))   // 정류장 화면과 같은 15초 (예전엔 45초)
         }
     }
+    // 오는 버스가 없는 정류장: 운행이 끝났는지·첫차 전인지 (5분마다 다시 셈)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val none = shown.filter { it.kind == Favorite.Kind.Stop && etas[it.id]?.isEmpty() == true }.map { it.id }
+    val rests by produceState(emptyMap<String, String>(), none) {
+        while (none.isNotEmpty()) { value = stopRests(ctx, none); kotlinx.coroutines.delay(300_000L) }
+        value = emptyMap()
+    }
     // 하나의 흰 카드 안에 줄로 나눠서, 도착 시간은 빨간 글씨
     val red = if (LocalDarkTheme.current) Color(0xFFFF8A80) else Color(0xFFD92D20)
     Surface(
@@ -755,7 +762,7 @@ internal fun Favorites(vm: MapViewModel, onFavorite: (Favorite) -> Unit) {
                                 }
                             }
                         }
-                        if (f.kind == Favorite.Kind.Stop) HomeText.favoriteNote(etas[f.id]?.size, f.id in missed)?.let { (note, bad) ->
+                        if (f.kind == Favorite.Kind.Stop) HomeText.favoriteNote(etas[f.id]?.size, f.id in missed, rests[f.id])?.let { (note, bad) ->
                             Text(note, fontSize = 13.sp, color = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (f.kind == Favorite.Kind.Station && !f.sub.isNullOrBlank()) {

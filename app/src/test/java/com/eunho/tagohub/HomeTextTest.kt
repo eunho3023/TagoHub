@@ -43,6 +43,8 @@ class HomeTextTest {
     @Test
     fun 안_오는_것과_못_받은_것은_다르게() {
         assertEquals("지금 오는 버스 없음" to false, HomeText.favoriteNote(0, false))
+        assertEquals("운행 종료 · 첫차 05:40" to false, HomeText.favoriteNote(0, false, "운행 종료 · 첫차 05:40"))
+        assertEquals("도착 정보를 받지 못했어요" to true, HomeText.favoriteNote(0, true, "운행 종료 · 첫차 05:40"))
         assertEquals("도착 정보를 받지 못했어요" to true, HomeText.favoriteNote(null, true))
         assertEquals("새로 받지 못해 조금 전 정보예요" to true, HomeText.favoriteNote(3, true))
         assertEquals("확인하는 중" to false, HomeText.favoriteNote(null, false))

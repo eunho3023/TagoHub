@@ -53,6 +53,25 @@ object NoLiveText {
     }
 
     /**
+     * 정류장에 서는 노선 모두의 (첫차, 막차)로 지금 다닐 때가 아닌지: "운행 종료 · 내일 첫차 05:40" / "첫차 전 · 첫차 05:40".
+     * 한 노선이라도 다닐 때이거나 첫차·막차를 모르면 null (그때는 "오는 버스 없음"). 웹 busdata.js stopRest 와 같은 규칙 (2026-12-30)
+     */
+    fun stopRest(times: List<Pair<String?, String?>>, nowMin: Int): String? {
+        var wait = Int.MAX_VALUE; var at = 0; var before = false
+        for ((first, last) in times) {
+            val f = min(first) ?: return null
+            val l0 = min(last) ?: return null
+            val l = if (l0 < f) l0 + 1440 else l0
+            // 어제 떠난 막차가 자정 넘어 아직 다님
+            if (nowMin in (f - 30)..(l + 90) || nowMin + 1440 <= l + 90) return null
+            val w = if (nowMin < f) f - nowMin else f + 1440 - nowMin
+            if (w < wait) { wait = w; at = f; before = nowMin < f }
+        }
+        if (wait == Int.MAX_VALUE) return null
+        return if (before && nowMin >= 180) "첫차 전 · 첫차 ${clock(at)}" else "운행 종료 · ${if (before) "" else "내일 "}첫차 ${clock(at)}"
+    }
+
+    /**
      * 이 정류장 시간표([times] 분)로 다음 시각: "시간표 12:08" / "2분 후 · 예상" (웹 busdata.js nextPlanned 와 같은 규칙).
      * 전주 26번(하루 6번)이 12시에 "막차 18:35"로만 나와 하루 두 번뿐인 것처럼 보였음 (사용자 신고 2026-12-23).
      * 공식 출발 시각이 아니면([official] false) 세 번 넘게 계산될 때만. 오늘 남은 것이 없으면 null → [describe].

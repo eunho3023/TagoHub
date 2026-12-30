@@ -139,6 +139,18 @@ export function matchAllWords(places, query) {
   });
 }
 
+/**
+ * "홍대 다이소"처럼 앞말이 가게 이름·주소에 없는 별칭 동네일 때: [자리, 가게] 로 나눠 봄. 자리를 먼저 찾고 그 둘레에서 가게를 찾음 (2026-12-30).
+ * 자리가 앞에 오는 말을 먼저, 그다음 뒤에 오는 말 ("다이소 홍대"). 낱말이 하나뿐이면 빈 목록
+ */
+export function anchorSplits(query) {
+  const w = String(query || "").trim().split(/\s+/).filter(Boolean);
+  if (w.length < 2) return [];
+  return [[w.slice(0, -1).join(" "), w[w.length - 1]], [w.slice(1).join(" "), w[0]]];
+}
+/** 자리 둘레에서 찾는 거리(km) */
+const ANCHOR_KM = 1.5;
+
 /** 브이월드 주소 검색 → [{name 도로명(없으면 지번), address 지번·건물 이름, lat, lng}] */
 export function vworldAddresses(body) {
   const out = [];
@@ -470,6 +482,13 @@ export function pubRequest(pathname, search) {
           if (places.length) break;
           const found = vworldPlaces(await ask(again), again, at);
           places = (again.includes(" ") || again === q.replace(/\s+/g, "") ? found : matchAllWords(found, q)).slice(0, 15);
+        }
+        // 그래도 없으면 한 낱말을 자리로 보고 그 둘레에서 나머지 말을 (가까운 순)
+        for (const [spot, shop] of places.length ? [] : anchorSplits(q)) {
+          const a = vworldPlaces(await ask(spot), spot, null)[0];
+          if (!a) continue;
+          places = vworldPlaces(await ask(shop, boxAround(a.lat, a.lng, ANCHOR_KM)), shop, [a.lat, a.lng]).slice(0, 15);
+          if (places.length) break;
         }
         return { src: "vworld", places: movePlaces(places) };
       },

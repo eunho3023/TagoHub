@@ -35,6 +35,7 @@ export function bottomSheet({ sheet, host, body, grab = [], topOf = () => 0, sta
     // 지도 위 카드(장소·정류장)가 시트 위에 뜨도록 보이는 높이를 알려 줌 (가려서 시트를 내려야 주소가 보였음, 사용자 보고 2026-12-21)
     host.style.setProperty("--sheetvis", Math.round(px) + "px");
     sheet.dataset.state = state;
+    grab[0]?.setAttribute("aria-expanded", String(state !== "peek"));
     body.style.overflowY = state === "full" ? "auto" : "hidden";
   };
   const set = (next, animate = true) => {
@@ -82,6 +83,19 @@ export function bottomSheet({ sheet, host, body, grab = [], topOf = () => 0, sta
     g.addEventListener("pointercancel", up);
     // 끈 뒤 손을 떼면 click 이 생김: 그건 무시
     g.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); e.preventDefault(); moved = false; } }, true);
+  }
+  // 손잡이는 단추: 화면 읽기·키보드로도 (Enter·위아래 화살표)
+  if (grab[0]) {
+    grab[0].setAttribute("role", "button");
+    grab[0].tabIndex = 0;
+    grab[0].addEventListener("keydown", (e) => {
+      const order = ["peek", "half", "full"], i = order.indexOf(state);
+      if (e.key === "Enter" || e.key === " ") set(state === "half" ? "full" : "half");
+      else if (e.key === "ArrowUp") set(order[Math.min(2, i + 1)]);
+      else if (e.key === "ArrowDown") set(order[Math.max(0, i - 1)]);
+      else return;
+      e.preventDefault();
+    });
   }
   // 손잡이를 누르기만 하면: 조금 ↔ 절반
   grab[0]?.addEventListener("click", () => set(state === "peek" ? "half" : state === "half" ? "full" : "half"));

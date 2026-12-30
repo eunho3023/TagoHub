@@ -5,7 +5,7 @@ import { thinDots } from "./mapdiff.js";
 import { go, isWide, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
-import { hereStores, shopsHtml } from "./stores.js";
+import { hereStores, shopsHtml, GO_CARDS, cardName } from "./stores.js";
 import { addrLine, roadOnly } from "./addrline.js";
 import { stationsAt } from "./placestations.js";
 import { trainStations, trainFrom } from "./trips.js";
@@ -345,6 +345,8 @@ export function stopsMap(host, focus) {
   let info = null, cardSeq = 0;
   /** 관리자: 정류장 카드에 붙는 "묶기·노선 고치기" (지도 고치기 중, fixstops.js) */
   let infoFix = "";
+  /** 시설 카드의 출발·경유·도착 단추 { name, lat, lng } (앱 카드와 같게, 2026-12-30: 전에는 같은 자리를 꾹 눌러야 했음) */
+  let infoGo = null;
   // 지도 고치기 중: 정류장·역·자전거·주차장·편의시설 점을 누르고 → 지도에서 새 자리를 누르면 옮김. 옮긴 것은 모았다가 "저장하기"로 한 번에.
   // (예전엔 점마다 "위치 고치기" 화면으로 가서 하나씩 저장하거나, "정류장 한꺼번에" 화면으로 따로 가야 했음)
   /** 옮겼지만 아직 저장 안 한 점: 키 → {kind, ids, orig, to, name} */
@@ -422,7 +424,7 @@ export function stopsMap(host, focus) {
           if (d.go.id) open(d.go.id); else routeIdByNo(d.go.city, d.go.no).then(open);
           return;
         }
-        cardSeq++;
+        cardSeq++; infoGo = null;
         // 돌발·공영자전거·주차장·편의시설·주유소·휴게소·CCTV 점은 카드 (topis.js card)
         if (d.id.startsWith("sub:")) {
           const g = stations[+d.id.slice(4)];
@@ -446,6 +448,7 @@ export function stopsMap(host, focus) {
           const asked = cardSeq;
           info = traffic && traffic.card(d.id, (h) => { if (info != null && asked === cardSeq) { info = h; draw(); } });
           infoFix = "";
+          if (info && !Edits.editing() && GO_CARDS.test(d.id)) infoGo = { name: cardName(info), lat: d.lat, lng: d.lng };
           if (/^(bike|park|pl):/.test(d.id)) pickMove("place:" + d.id, "place", [d.id], d.lat, d.lng, (info && /<b>([^<]*)<\/b>/.exec(info)?.[1]) || "");
           else moving = null;
           drawBanner(); draw();
@@ -467,7 +470,9 @@ export function stopsMap(host, focus) {
     const undo = moving && moves.has(moving.key) ? `<button class="link" ${act(() => { moves.delete(moving.key); moving = null; drawBanner(); draw(); })}>옮긴 것 되돌리기</button>` : "";
     if (info) {
       card.style.display = "flex";
-      card.innerHTML = info + infoFix + undo;
+      const goHtml = infoGo ? `<div class="cardgo">${[["from", "출발"], ["via", "경유"], ["to", "도착"]].map(([k, t]) =>
+        `<button class="btn" aria-label="${esc(infoGo.name)} ${t}${t === "경유" ? "지로" : "으로"}" ${act(() => { const g = infoGo; card.style.display = "none"; if (g) pickPlace(k, { ...g, address: null }); })}>${t}</button>`).join("")}</div>` : "";
+      card.innerHTML = (goHtml && /<\/div>\s*$/.test(info) ? info.replace(/<\/div>\s*$/, goHtml + "</div>") : info + goHtml) + infoFix + undo;
     } else {
       // 고른 정류장 카드(이름 + "버스 새로고침")는 넓은 화면에서 옆 정류장 화면과 겹쳐 지움 (사용자 요청 2026-11-30). 새로고침은 정류장 화면에
       card.style.display = "none";
@@ -537,11 +542,12 @@ function askWhere(lat, lng) {
   asked.quick.catch(() => {}); asked.full.catch(() => {});
   return asked;
 }
-MapView.onContext((ll) => {
+/** [known]: 검색 결과에서 고른 곳 {name, address} — 이름은 그대로 두고 주소·입주 시설·가까운 역만 채움 */
+export function placeCard(ll, known = null) {
   const my = ++pickSeq;
-  const place = { name: "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: null };
+  const place = { name: known?.name || "지도에서 고른 곳", lat: +ll[0].toFixed(6), lng: +ll[1].toFixed(6), address: known?.address || null };
   // 이름·주소 (브이월드, 서버 /w/pub/where): 받는 대로 카드에 채움. 고르기 전에 못 받으면 "지도에서 고른 곳"
-  let named = false;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소)
+  let named = !!known;   // 브이월드가 장소 이름을 줬는지 (아니면 이름 자리에 주소). 검색에서 고른 곳은 처음부터 이름이 있음
   let lot = null, zip = null;   // 지번 주소·우편번호: 카카오·네이버 지도처럼 도로명 아래 "(지번) … · (우) …" (2026-12-20 사용자)
   // 주소(quick)를 먼저 받아 카드에 띄우고, 건물·장소 이름까지 찾은 답이 오면 바꿈 (2026-12-20 "주소가 늦게 뜬다", 2026-12-23 둘을 함께 물음)
   const ask = askWhere(place.lat, place.lng);
@@ -551,6 +557,7 @@ MapView.onContext((ll) => {
     if (full) return;
     if (last) full = true;
     lot = w.parcel || null; zip = w.zip || null; lots = Array.isArray(w.lots) && w.lots.length > 1 ? w.lots : null;
+    if (known) { place.address = place.address || w.road || w.parcel || null; named = true; return; }
     // 이름이 "둔산로 100 (둔산동)"처럼 주소뿐이면 이름으로 치지 않음
     if (w.name) { place.name = w.name; named = !(w.road && w.name.startsWith(w.road)); } else if (w.road || w.parcel) place.name = w.road || w.parcel;
     place.address = w.road || w.parcel || null;
@@ -594,7 +601,7 @@ MapView.onContext((ll) => {
     // 상가정보 가게 + 상가정보에 없는 그 주소의 기관·시설 (교육청·어린이집·은행 지점, 2026-12-17)
     const list = here && !here.none ? [...(here.at || []).map((x) => ({ ...x, at: true })), ...(here.places || [])] : [];
     // 건물 안을 눌렀으면 건물 도로명주소로: 한 건물이 지번 여러 개에 걸쳐 있어도(대형 건물·단지) 어디를 누르든 같은 주소·같은 목록 (2026-12-17 사용자)
-    if (here && !here.none && here.address) {
+    if (!known && here && !here.none && here.address) {
       place.address = here.address;
       if (here.building) place.name = here.building; else if (!named) place.name = here.address;
     }
@@ -646,7 +653,8 @@ MapView.onContext((ll) => {
   nearby.then(fill);
   resting.then(fill);
   stationing.then(fill);
-}, (ll) => askWhere(+ll[0].toFixed(6), +ll[1].toFixed(6)));
+}
+MapView.onContext((ll) => placeCard(ll), (ll) => askWhere(+ll[0].toFixed(6), +ll[1].toFixed(6)));
 // 다른 화면으로 가면 고르기 카드는 닫음
 window.addEventListener("hashchange", () => { pickSeq++; pickCard.style.display = "none"; });
 

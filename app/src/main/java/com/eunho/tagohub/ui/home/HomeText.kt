@@ -29,13 +29,14 @@ object HomeText {
 
     /**
      * 즐겨찾기 정류장 줄 아래 한마디 (글, 오류인지). [count]: 받은 노선 수(아직 못 받았으면 null), [missed]: 이번에 못 받음.
+     * [rest]: 운행이 끝났거나 첫차 전이면 그 글 ([com.eunho.tagohub.data.NoLiveText.stopRest]).
      * 버스가 안 오는 것과 정보를 못 받은 것을 다르게 알림 (웹 home.js 와 같음, 2026-12-22)
      */
-    fun favoriteNote(count: Int?, missed: Boolean): Pair<String, Boolean>? = when {
+    fun favoriteNote(count: Int?, missed: Boolean, rest: String? = null): Pair<String, Boolean>? = when {
         missed && (count ?: 0) > 0 -> "새로 받지 못해 조금 전 정보예요" to true
         missed -> "도착 정보를 받지 못했어요" to true
         count == null -> "확인하는 중" to false
-        count == 0 -> "지금 오는 버스 없음" to false
+        count == 0 -> (rest ?: "지금 오는 버스 없음") to false
         else -> null
     }
 

@@ -1,12 +1,13 @@
 // 정보 종류 배지: 지금 보는 숫자·위치가 어떤 자료인지 한 줄로 (2026-12-20, Gemini·ChatGPT 제안 "실시간/추정/시간표/연결 지연 통일")
 //  실시간   = 기관이 방금 보내 준 도착·위치 (받은 때를 함께)
 //  추정     = 받은 위치에서 계산해 옮겨 그린 자리 (정류장 순번만 오는 지역 등)
+//  정류장 기준 = GPS 가 아니라 버스가 지난 정류장만 받은 것 (전주·대전·광주…). 받은 때를 함께
 //  시간표   = 계획 시각으로 계산한 값 (지연 반영 안 됨)
 //  연결 지연 = 새로 받지 못해 전에 받은 값을 보여 주는 중
 // (core.js 는 브라우저 전용이라 불러오지 않음: 시험에서도 쓰게)
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-export const KINDS = { live: "실시간", est: "추정 위치", sched: "시간표", late: "연결 지연" };
+export const KINDS = { live: "실시간", est: "추정 위치", sched: "시간표", late: "연결 지연", stop: "정류장 기준" };
 
 /** 받은 지 얼마나 됐는지: 방금 / 20초 전 / 3분 전 / 2시간 전 (모르면 "") */
 export function agoText(at, now = Date.now()) {
@@ -26,14 +27,14 @@ export const liveKind = (at, now = Date.now()) => (Number.isFinite(at) && (now -
 
 /** 배지 글자: "실시간 · 20초 전" (sched·est 는 시각을 안 붙임) */
 function badgeText(kind, at, now) {
-  const ago = kind === "live" || kind === "late" ? agoText(at, now) : "";
+  const ago = kind === "live" || kind === "late" || kind === "stop" ? agoText(at, now) : "";
   return `${KINDS[kind]}${ago ? ` · ${ago}` : ""}`;
 }
 
 /** 배지 한 개 HTML. at 를 주면 "· 20초 전" 이 붙고, 화면을 다시 그리지 않아도 시간이 흘러 바뀜 (data-at, installBadges) */
 export function dataBadge(kind, at = null, now = Date.now()) {
   if (!KINDS[kind]) return "";
-  const live = (kind === "live" || kind === "late") && Number.isFinite(at) && at > 0;
+  const live = (kind === "live" || kind === "late" || kind === "stop") && Number.isFinite(at) && at > 0;
   return `<span class="dbadge ${kind}"${live ? ` data-at="${Math.round(at)}"` : ""}>${esc(badgeText(kind, at, now))}</span>`;
 }
 
@@ -53,6 +54,7 @@ export const DROP_MS = 30 * 60000;
 export const HELP = {
   live: "기관이 방금 보내 준 실제 값이에요.",
   est: "받은 위치에서 계산해 옮겨 그린 자리예요. 실제와 조금 다를 수 있어요.",
+  stop: "이 지역은 버스가 지난 정류장만 알려 줘요. 정류장 사이 자리는 걸리는 시간으로 어림해서 실제와 조금 다를 수 있어요.",
   sched: "정해진 시간표 기준이에요. 실제 운행 지연은 반영되지 않아요.",
   late: "새로 받지 못해서 전에 받은 값을 보여 주고 있어요. 지금과 다를 수 있어요.",
 };
@@ -61,7 +63,7 @@ export const HELP = {
 export function refreshBadge(el, now = Date.now()) {
   const at = Number(el?.dataset?.at);
   if (!Number.isFinite(at) || at <= 0) return false;
-  const kind = liveKind(at, now), text = badgeText(kind, at, now), cls = `dbadge ${kind}`;
+  const now1 = liveKind(at, now), kind = now1 === "live" && /\bstop\b/.test(el.className || "") ? "stop" : now1, text = badgeText(kind, at, now), cls = `dbadge ${kind}`;
   if (el.textContent === text && el.className === cls) return false;
   el.className = cls;
   el.textContent = text;

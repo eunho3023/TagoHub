@@ -81,6 +81,9 @@ export async function withLive(r, io, ms = LIVE_TIMEOUT_MS) {
   const roads = main.filter((p) => p.rank >= 3 && p.rank <= 6), city = main.filter((p) => p.rank === 7);
   const asFn = (s) => s && ((id) => s[id] || 0);
   for (const t of topTiles(roads, 2, ROAD_TILES, 300)) jobs.push(take(io.text(`data/files/road_links/${t}.json`), io.road(t, false).then(asFn), new Set(roads.filter((p) => tileOf(p, 2) === t).map(key))));
+  // 도시고속도로(강변북로·올림픽대로·신천대로…): 링크 목록은 한 파일, 속도는 국도와 같은 칸 (2026-12-30. 전에는 막혀도 제한속도로 셌음)
+  const express = main.filter((p) => p.rank === 2);
+  for (const t of topTiles(express, 2, ROAD_TILES, 100)) jobs.push(take(io.text("data/files/road_links/express.json"), io.road(t, false).then(asFn), new Set(express.filter((p) => tileOf(p, 2) === t).map(key))));
   for (const t of topTiles(city, 10, CITY_TILES, 200)) jobs.push(take(io.text(`data/files/road_links_city/${t}.json`), io.road(t.split("_").map((x) => Math.floor(x / 5)).join("_"), true).then(asFn), new Set(city.filter((p) => tileOf(p, 10) === t).map(key))));
   if (!jobs.length) return r;
   let timer;

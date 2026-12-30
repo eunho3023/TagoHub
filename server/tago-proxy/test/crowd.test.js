@@ -56,6 +56,15 @@ test("도착 없음 → 운행 종료·첫차까지·다음 출발 (앱 NoLiveTe
   const { noLive, waitText } = await import("../site/js/busdata.js");
   assert.deepEqual(noLive("06:10", "19:30", 290, 101), { main: "운행 종료", sub: "첫차 06:10 · 4시간 29분 후", ended: true });
   assert.equal(noLive("06:10", "19:30", null, 21 * 60 + 30).sub, "내일 첫차 06:10 · 8시간 40분 후");
+  const { stopRest } = await import("../site/js/busdata.js");
+  const two = [["06:10", "19:30"], ["05:40", "22:00"]];
+  assert.equal(stopRest(two, 60), "운행 종료 · 첫차 05:40");
+  assert.equal(stopRest(two, 4 * 60), "첫차 전 · 첫차 05:40");
+  assert.equal(stopRest(two, 23 * 60 + 40), "운행 종료 · 내일 첫차 05:40");
+  assert.equal(stopRest(two, 21 * 60 + 30), null);               // 아직 다니는 노선이 있음
+  assert.equal(stopRest([...two, [null, null]], 60), null);       // 모르는 노선이 있으면 단정하지 않음
+  assert.equal(stopRest([["05:30", "00:30"]], 50), null);         // 자정 넘은 막차가 아직 다님
+  assert.equal(stopRest([], 60), null);
   assert.equal(noLive("06:00", "22:00", 20, 14 * 60 + 25).main, "다음 출발 약 14:40");
   assert.equal(noLive("05:30", "00:30", null, 23 * 60 + 50).main, "막차 00:30");
   assert.equal(noLive(null, "22:00", 10, 600), null);

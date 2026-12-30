@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, storesMatching, pagesInTurn, storesByName, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
+import { toKatec, fromKatec, vworldPlaces, vworldAddresses, vworldWhere, opinetStations, retryQueries, matchAllWords, pubRequest, handlePub, sdscStores, anchorSplits, storesMatching, pagesInTurn, storesByName, STORE_CATS, sdscZone, sdscBuilding, sdscBuildings, spbdBuilding, nearestBuilding, vworldBuilding, landmarkQueries, whereLandmark, parcelKey, tidyName, parcelBuilding, addressPlaces, roadKey } from "../src/pubgeo.js";
 
 const near = (a, b, m) => Math.hypot((a[0] - b[0]) * 111000, (a[1] - b[1]) * 88000) < m;
 
@@ -56,6 +56,8 @@ test("오피넷 주유소: 위도·경도로 바꾸고 가까운 순, 상표 이
 test("띄어 쓴 검색어: 붙인 말·가장 긴 낱말로 다시, 나머지 낱말이 든 곳만", () => {
   assert.deepEqual(retryQueries("스타벅스 강남"), ["스타벅스강남", "스타벅스"]);
   assert.deepEqual(retryQueries("서울역"), []);
+  assert.deepEqual(anchorSplits("홍대 다이소"), [["홍대", "다이소"], ["다이소", "홍대"]]);
+  assert.deepEqual(anchorSplits("서울역"), []);
   const ps = [{ name: "스타벅스 강남R점", address: "서울 강남구 강남대로 390" }, { name: "스타벅스 종로점", address: "서울 종로구 종로 1" }];
   assert.deepEqual(matchAllWords(ps, "스타벅스 강남").map((p) => p.name), ["스타벅스 강남R점"]);
 });

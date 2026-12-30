@@ -52,3 +52,14 @@ test("레이어 받은 때 한 줄 (앱 LayerGot.note 와 같음)", async () => 
   assert.equal(layerNote({ at: 1000, failed: true, late: true }, 20000), "기관 자료가 늦어지고 있어요");   // 도로공사가 옛 정체만 줌 (2026-12-26)
   assert.equal(layerNote(null), "");
 });
+
+test("정류장 기준: 받은 때를 붙이고, 오래되면 연결 지연으로", async () => {
+  const { dataBadge, refreshBadge } = await import("../site/js/databadge.js");
+  const now = 1e12;
+  assert.match(dataBadge("stop", now - 20000, now), /dbadge stop.*정류장 기준 · 20초 전/);
+  const el = { dataset: { at: String(now - 20000) }, className: "dbadge stop", textContent: "" };
+  refreshBadge(el, now);
+  assert.equal(el.className, "dbadge stop");
+  refreshBadge(el, now + 5 * 60000);
+  assert.equal(el.className, "dbadge late");
+});

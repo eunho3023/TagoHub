@@ -77,6 +77,50 @@ new MutationObserver((ms) => {
   }
 }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 
+// ── 노선 색 바탕의 글자: 흰 글자가 안 읽히는 밝은 색(9호선·수인분당선·경의중앙선…)은 검은 글자로 (2026-12-30) ──
+const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+/** 바탕색 [r,g,b] 에 흰 글자의 대비가 3:1 이 안 되면 true */
+export const darkInk = (c) => 1.05 / (lum(c) + 0.05) < 3;
+const inkBadge = (b) => { const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(b.style.backgroundColor); if (m && darkInk(m.slice(1).map(Number))) b.style.color = "#111827"; };
+
+// ── 화면을 다시 그려도 고르던 단추에 그대로 (키보드·화면 읽기가 처음으로 돌아가지 않게), 안내문은 소리로 (2026-12-30) ──
+const nameOf = (el) => el.tagName + "|" + (el.id || el.getAttribute("aria-label") || el.textContent.replace(/[\d\s]+/g, "")).slice(0, 80);
+const sameAs = (el) => [...document.querySelectorAll(el.tagName)].filter((x) => nameOf(x) === nameOf(el));
+let last = null, said = "", sayT = null;
+document.addEventListener("focusin", (e) => {
+  const el = e.target;
+  last = el.matches?.("button, a, summary, [role=button]") ? { key: nameOf(el), tag: el.tagName, i: Math.max(0, sameAs(el).indexOf(el)), el, hash: location.hash } : null;
+});
+const refocus = () => {
+  if (!last || last.el.isConnected || (document.activeElement && document.activeElement !== document.body)) return;
+  const l = last;
+  last = null;
+  if (l.hash !== location.hash) return;
+  const same = [...document.querySelectorAll(l.tag)].filter((x) => nameOf(x) === l.key);
+  (same[l.i] || same[0])?.focus({ preventScroll: true });
+};
+const sayBox = document.createElement("div");
+sayBox.className = "sr-say";
+sayBox.setAttribute("role", "status");
+export const say = (t) => {
+  clearTimeout(sayT);
+  sayT = setTimeout(() => { if (t === said) return; said = t; if (!sayBox.isConnected) document.body.append(sayBox); sayBox.textContent = t; }, 500);
+};
+new MutationObserver((ms) => {
+  let gone = false, noteEl = null;
+  for (const m of ms) {
+    if (m.removedNodes.length) gone = true;
+    for (const n of m.addedNodes) {
+      if (n.nodeType !== 1 || n === sayBox) continue;
+      if (n.matches(".badge")) inkBadge(n);
+      n.querySelectorAll(".badge").forEach(inkBadge);
+      noteEl = n.matches(".note") ? n : n.querySelector(".note") || noteEl;
+    }
+  }
+  if (gone) refocus();
+  if (noteEl) say(noteEl.textContent.trim());
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 export { esc };
 
 const ICONS = {
@@ -112,7 +156,7 @@ export function header(title, sub, { back = false, action = null, star = null } 
   if (star) starPop = false;
   return `<header class="bar">
     ${back ? `<button class="bar-back" ${act(() => history.back())} aria-label="뒤로">${icon("back", 24)}</button>` : ""}
-    <div class="bar-title"><b>${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>
+    <div class="bar-title"><b role="heading" aria-level="1">${esc(title)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</div>
     ${star ? `<button class="bar-star${star.on ? " on" : ""}${pop ? " pop" : ""}" ${act(() => { starPop = !star.on; star.toggle(); })} aria-label="즐겨찾기" aria-pressed="${star.on}">${STAR}</button>` : ""}
     ${action ? `<button class="bar-act" ${act(action.run)}>${esc(action.label)}</button>` : ""}
   </header>`;
@@ -150,7 +194,7 @@ export function staggerIn(list) {
   list.classList.add("enter");
   setTimeout(() => list.classList.remove("enter"), 1200);
 }
-export const sectionHead = (t, clear) => `<div class="shead"><span>${esc(t)}</span>${clear ? `<button ${act(clear)}>지우기</button>` : ""}</div>`;
+export const sectionHead = (t, clear) => `<div class="shead"><span role="heading" aria-level="2">${esc(t)}</span>${clear ? `<button ${act(clear)}>지우기</button>` : ""}</div>`;
 
 /** 입력칸 (글자가 바뀔 때마다 onInput, 잠깐 멈춘 뒤) */
 export function bindInput(root, sel, onInput, wait = 250) {

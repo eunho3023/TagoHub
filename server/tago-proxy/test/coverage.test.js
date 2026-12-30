@@ -38,11 +38,12 @@ test("예약 작업이 한 칸씩 돌고, /w/coverage 가 버스 자료와 도�
     DB: d1(),
     ASSETS: assets({
       "data/files/road_links/index.json": { T: 0.5, tiles: ["254_71", "254_72"], n: { "254_71": { 전북: 100 }, "254_72": { 대전: 80, 충남: 20 } } },
+      "data/files/road_links/express.json": { l: [["e1", "p", "q", "", 0]] },
       "data/manifest.json": { built: 1000, dbVersion: "v1", sido: { 전북: { stops: 5, routes: 4, seq: 4, times: 1, shape: 4, realtime: 4, gbis: 0 } } },
     }),
   };
   const asked = [];
-  const getTile = async (t) => { asked.push(t); return t === "254_71" ? { s: { a: 1, b: 2 } } : { s: Object.fromEntries([...Array(100)].map((_, i) => ["x" + i, 30])) }; };
+  const getTile = async (t) => { asked.push(t); return t === "254_71" ? { s: { a: 1, b: 2, e1: 80 } } : { s: Object.fromEntries([...Array(100)].map((_, i) => ["x" + i, 30])) }; };
   const now = 2000 * 1000;
   assert.deepEqual(await coverageStep(env, getTile, now), { tile: "254_71", n: 2 });
   assert.deepEqual(await coverageStep(env, getTile, now), { tile: "254_72", n: 100 });

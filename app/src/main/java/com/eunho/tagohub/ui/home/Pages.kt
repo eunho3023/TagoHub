@@ -403,7 +403,7 @@ private fun AccountRow() {
         if (confirmDelete) androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("내 데이터를 삭제할까요?") },
-            text = { Text("클라우드에 저장된 즐겨찾기·집/회사·안내 설정과 계정(아이디·이메일·전화번호)을 지우고, 이 기기의 즐겨찾기·집/회사·안내 설정도 비워요. 되돌릴 수 없어요. 앱 제보는 앱에서 지울 수 없으니 문의로 요청해 주세요.") },
+            text = { Text("클라우드에 저장된 즐겨찾기·집/회사·안내 설정과 계정(아이디·이메일·전화번호)을 지우고, 이 기기의 즐겨찾기·집/회사·안내 설정, 최근 기록, 방문 장소, 지난 주행, 막차·출근 알림도 비워요. 되돌릴 수 없어요. 앱 제보는 앱에서 지울 수 없으니 문의로 요청해 주세요.") },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     confirmDelete = false
