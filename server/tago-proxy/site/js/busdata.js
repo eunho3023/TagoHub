@@ -1826,7 +1826,8 @@ async function gwangjuPositions(r) {
  * 좌표가 없어 버스가 있는 정류장 자리: 노선 화면은 받은 노선 정류장(r.stops), 지도 화면은 정류장 이름 자료(data/names)에서.
  * 못 받으면 null (→ TAGO)
  */
-async function jeonjuPositions(r) {
+async function jeonjuPositions(r, gps = false) {
+  const held = gps ? jeonjuGpsAsk(r) : null;
   const rows = jeonjuBusRows(await getText("w/bus/jeonju/pos/" + r.id.slice(3)).catch(() => ""));
   if (!rows) return null;
   const at = new Map();
@@ -1837,12 +1838,37 @@ async function jeonjuPositions(r) {
     if (ch && !files.has(ch)) files.set(ch, cached(`data/names/${ch}.json`).then(parseStops).catch(() => []));
   }
   for (const f of files.values()) for (const s of await f) if (!at.has(s.id)) at.set(s.id, s);
-  // atStop: 좌표가 아니라 버스가 있는 정류장 자리 (전주 자료엔 GPS 가 없음). 노선 화면은 그 정류장을 지난 때부터 움직임을 어림
-  return rows.map((b) => { const s = at.get(b.nodeId); return { nodeId: b.nodeId, ord: b.ord, vehicleNo: b.vehicleNo, lat: s ? s.lat : null, lng: s ? s.lng : null, kind: b.kind, atStop: !!s }; });
+  // atStop: 좌표가 아니라 버스가 있는 정류장 자리 (전주시 자료엔 GPS 가 없음). 노선 화면은 그 정류장을 지난 때부터 움직임을 어림
+  const buses = rows.map((b) => { const s = at.get(b.nodeId); return { nodeId: b.nodeId, ord: b.ord, vehicleNo: b.vehicleNo, lat: s ? s.lat : null, lng: s ? s.lng : null, kind: b.kind, atStop: !!s }; });
+  if (held) await held;
+  return gps ? withGps(buses, JEONJU_GPS, Date.now()) : buses;
+}
+/** 전주 버스 GPS (차량 번호 끝 4자리 → {nodeId, lat, lng, at}): TAGO 가 가끔 빈 답을 줘서 GPS_HOLD_MS 동안 이어 씀 */
+const JEONJU_GPS = new Map(), GPS_HOLD_MS = 40000, GPS_WAIT_MS = 1200;
+const plateTail = (v) => { const d = String(v || "").replace(/\D/g, ""); return d.length >= 4 ? d.slice(-4) : null; };
+/** TAGO 의 전주 버스 GPS 를 물음. 전주시 자료를 오래 붙잡지 않게 GPS_WAIT_MS 까지만 기다리고, 늦게 온 것은 다음 갱신에 씀 */
+function jeonjuGpsAsk(r) {
+  const ask = tagoPositions(r.city || "35010", r.id, true).then((t) => {
+    const at = Date.now();
+    for (const x of xmlItems(t)) { const k = plateTail(x.vehicleno), lat = num(x.gpslati), lng = num(x.gpslong); if (k && lat && lng) JEONJU_GPS.set(k, { nodeId: str(x.nodeid), lat, lng, at }); }
+    for (const [k, v] of JEONJU_GPS) if (at - v.at > GPS_HOLD_MS) JEONJU_GPS.delete(k);
+  }).catch(() => {});
+  return Promise.race([ask, new Promise((ok) => setTimeout(ok, GPS_WAIT_MS))]);
+}
+/**
+ * 전주시 위치(정류장만, TAGO 보다 빠름)에 TAGO GPS 를 붙임: 두 자료가 같은 정류장이라고 할 때만.
+ * 뒤처진 GPS 를 붙이면 버스가 이전 정류장에 그려짐 (앱 jeonjuWithGps 와 같음, 2026-12-31)
+ */
+export function withGps(buses, gps, now, holdMs = GPS_HOLD_MS) {
+  return buses.map((b) => {
+    const g = gps.get(plateTail(b.vehicleNo));
+    return g && g.nodeId === b.nodeId && now - g.at <= holdMs ? { ...b, lat: g.lat, lng: g.lng, atStop: false } : b;
+  });
 }
 /**
  * 노선 버스 위치: {state, buses:[{nodeId, ord, vehicleNo, lat, lng, dataAt, kind}]} (dataAt = 자료 시각 ms, 서울만)
  * kind: 차 종류("저상"·"일반"·"굴절"·"2층"…), 위치 자료가 알려 주는 서울·경기·전주·부산·광주만 (대전 BIS·TAGO 위치 자료에는 없어 null)
+ * gps: 보고 있는 노선 화면. 전주는 이때만 TAGO GPS 도 물음 (TAGO 위치 하루 한도를 아끼려고)
  * background: 지도 화면 노선들처럼 급하지 않은 것 (TAGO 요청 줄에서 노선 화면·고른 정류장 뒤로)
  */
 export async function positions(r, opts = {}) {
@@ -1862,7 +1888,7 @@ export function recentPositions(id) {
   const m = lastPos.get(id);
   return m && Date.now() - m.at < LAST_POS_MS ? m : null;
 }
-async function positionsRaw(r, { background = false } = {}) {
+async function positionsRaw(r, { background = false, gps = false } = {}) {
   try {
     const sid = seoulId(r.id), gid = ggId(r.id);
     if (sid) {
@@ -1897,7 +1923,7 @@ async function positionsRaw(r, { background = false } = {}) {
       // 운행 시간 밖의 갈래 노선에는 다른 갈래 버스가 붙어 옴 (mayRun): 다니는 버스 없음으로
       const raw = r.sum && r.stops ? r : await routeRaw(r.id, r.city).catch(() => null);
       if (raw && raw.sum && !mayRun(raw.sum.first, raw.sum.last, (raw.stops || []).length, kstMinute())) return { state: "ok", buses: [] };
-      const jj = await jeonjuPositions(r);
+      const jj = await jeonjuPositions(r, gps);
       if (jj) return { state: "ok", buses: jj };
     }
     // 교통안전공단 노선(TSB…): 교통안전공단 버스정보시스템을 먼저. 같은 순간 비교하니 0.07초(TAGO 는 보통 2.7초, 길면 12초)이고

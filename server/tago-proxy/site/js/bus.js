@@ -1177,7 +1177,7 @@ export function routeScreen(root, p, ctx) {
       // 정류장에서 연 노선: 그 정류장 도착 예정도 같이 새로 (머리줄을 정류장 화면과 같은 시간으로)
       const from = p.from && STOP_LIVE.get(B.legacyId(p.from));
       if (from) B.cardArrivals(from.stop).then((g) => { if (g.state === "ok") { STOP_LIVE.set(B.legacyId(p.from), { stop: from.stop, list: g.list, at: Date.now() }); if (alive) drawList(); } }).catch(() => {});
-      const got = await B.positions(r);
+      const got = await B.positions(r, { gps: true });
       if (!alive) return;
       if (got.state === "failed" && !lastTry && fresh(pos)) return false;
       // 끝내 못 받아도 10분 안에 받은 위치가 있으면 비우지 않고 그대로 두고 "n분 전 위치"로 알림 (2026-12-20)
