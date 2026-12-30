@@ -143,8 +143,27 @@ def line(sid, day, ud, deps):
     return "\t".join(["T", sid, day, ud, "|".join(f"{clean(i)}~{clean(n)}" for i, n in ends), " ".join(ent)])
 
 
+def keep_lost(new, old):
+    """새로 받은 줄(new)에서 요일·방향이 통째로 사라진 역은 지난 파일(old)의 그 역 시간표를 그대로 씀 → (줄들, 지킨 역 id).
+    TAGO 가 잠깐 비워 주거나(석대) 한 방향에 두 방향을 몰아 주는(신분당선) 때가 있음 (2026-12-28 매주 자료에서 확인).
+    역 목록(S 줄)에서 없어진 역은 폐역일 수 있어 되살리지 않음"""
+    def slots(lines):
+        d = {}
+        for l in lines:
+            f = l.split("\t")
+            if f[0] == "T" and len(f) >= 4:
+                d.setdefault(f[1], set()).add((f[2], f[3]))
+        return d
+    a, b = slots(old), slots(new)
+    alive = {l.split("\t")[1] for l in new if l.startswith("S\t")}
+    lost = {s for s, v in a.items() if s in alive and v - b.get(s, set())}
+    of = lambda l: l.split("\t")[1] if l.startswith("T\t") else None
+    return [l for l in new if of(l) not in lost] + [l for l in old if of(l) in lost], sorted(lost)
+
+
 def main():
     global OUT
+    asset = OUT
     refresh = "--refresh" in sys.argv
     if "--out" in sys.argv:
         d = sys.argv[sys.argv.index("--out") + 1]
@@ -212,6 +231,11 @@ def main():
     # 막 연 역은 TAGO 에 들어올 때까지 우리가 넣음 (켠 것만, openings.json)
     import openings
     lines = openings.schedule(lines, openings.flags())
+    if os.path.exists(asset):
+        with open(asset, encoding="utf-8") as r:
+            lines, kept = keep_lost(lines, r.read().splitlines())
+        if kept:
+            print(f"시간표가 사라진 역 {len(kept)}곳은 지난 것 그대로: {' '.join(kept[:20])}", flush=True)
     with open(OUT, "w", encoding="utf-8", newline="\n") as w:
         w.write("\n".join(lines) + "\n")
     print(f"subway_schedule.tsv: 역 {len(stations)}곳, 시간표 {have}/{len(jobs)}개, {os.path.getsize(OUT) // 1024}KB", flush=True)

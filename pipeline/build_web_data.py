@@ -416,6 +416,7 @@ def fresh_files(db, tables, out: pathlib.Path, assets: pathlib.Path, version, wh
     앱은 DB 의 것을 쓰는데 웹만 저장소의 옛 파일을 쓰고 있었음 (2026-12-30). 개통일에 맞춰 고친 파일(openings.py)은 켜져 있는 동안 저장소 것 그대로"""
     if "files" not in tables or not version:
         return []
+    import build_data
     import openings
     held = set(openings.FILES) if any(openings.flags().values()) else set()
     parts = defaultdict(list)
@@ -425,9 +426,16 @@ def fresh_files(db, tables, out: pathlib.Path, assets: pathlib.Path, version, wh
     for name, body in parts.items():
         f = assets / name
         t = when(f) if f.exists() else None
-        if name in held or not t or t >= str(version):
+        if name in held or name in build_data.REPO_FILES or not t or t >= str(version):
             continue
-        (out / "files" / name).write_text("".join(body), encoding="utf-8", newline="")
+        text = "".join(body)
+        if name == "subway_schedule.tsv":
+            from build_subway_schedule import keep_lost
+            lines, kept = keep_lost(text.splitlines(), f.read_text(encoding="utf-8").splitlines())
+            text = "\n".join(lines) + "\n"
+            if kept:
+                print(f"새 지하철 시간표에서 사라진 역 {len(kept)}곳은 저장소 것 그대로")
+        (out / "files" / name).write_text(text, encoding="utf-8", newline="")
         done.append(name)
     return done
 

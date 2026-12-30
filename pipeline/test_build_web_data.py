@@ -134,7 +134,7 @@ def test_fresh_files():
     try:
         openings.flags = lambda: {"yangsan": False}
         reset(); assert bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612281000") == [] and read(names[0]) == "옛것"
-        reset(); assert sorted(bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612240000")) == sorted(names) and read(names[1]) == "새것"
+        reset(); assert sorted(bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612240000")) == sorted(names) and read(names[1]) == "새것\n"
         openings.flags = lambda: {"yangsan": True}
         reset(); assert bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612240000") == ["ferry_lines.json"] and read(names[1]) == "옛것"
         assert bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: None) == []

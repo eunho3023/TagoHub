@@ -32,7 +32,9 @@ SEOUL_STOPS = "http://ws.bus.go.kr/api/rest/busRouteInfo/getStaionByRoute"
 SEOUL_TYPES = {"1": "공항", "2": "마을", "3": "간선", "4": "지선", "5": "순환", "6": "광역", "10": "관광", "14": "한강", "15": "심야"}
 # 노선 DB 에 같이 넣는 앱 파일 (pipeline/build_api_files.py·build_subway_schedule.py --out 이 만듦). 앱은 앱 안 파일보다 이것을 먼저 씀
 FILES_DIR = OUT / "files"
-FILES = ("subway_schedule.tsv", "ex_places.json", "air_routes.json", "ulsan_crossroads.json", "ferry_ports.json", "ferry_lines.json", "parking_live.json", "subway_fast_exit.json")
+FILES = ("subway_schedule.tsv", "ex_places.json", "air_routes.json", "ulsan_crossroads.json", "ferry_ports.json", "ferry_lines.json", "parking_live.json", "subway_fast_exit.json", "metro_trains.tsv")
+# 저장소에서 자동 PR 로 고치는 기차·항공 시간표: 앱을 새로 설치하지 않아도 바뀌게 DB 에 함께 (웹은 저장소 것을 바로 쓰므로 build_web_data.fresh_files 는 건너뜀)
+REPO_FILES = ("train_timetable.tsv", "train_stations.tsv", "air_schedule.tsv", "air_airports.tsv")
 FILE_PART = 300_000   # 한글이 많아도 한 칸 1MB 안쪽
 # 제주 버스정보 (키 없음)
 JEJU = "https://bus.jeju.go.kr/api"
@@ -1137,7 +1139,7 @@ def write_gbis_stops(db, stops, known):
         print(f"경기 노선 {len(stops)}개의 정류장 순서를 DB 에 넣음", flush=True)
 
 
-def write_files(db, folder):
+def write_files(db, folder, assets=None):
     """
     앱 파일을 DB 의 files 표로 (없는 파일은 넣지 않음 → 앱은 앱 안 파일).
     안드로이드는 한 칸이 2MB 를 넘으면 못 읽어서(CursorWindow) 30만 글자씩 나눠 넣고 앱이 part 순서로 이어 붙임
@@ -1145,8 +1147,8 @@ def write_files(db, folder):
     db.execute("DROP TABLE IF EXISTS files")
     db.execute("CREATE TABLE files(name TEXT NOT NULL, part INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(name, part)) WITHOUT ROWID")
     n = 0
-    for name in FILES:
-        f = pathlib.Path(folder) / name
+    for f in [pathlib.Path(folder) / n for n in FILES] + ([pathlib.Path(assets) / n for n in REPO_FILES] if assets else []):
+        name = f.name
         if f.exists() and f.stat().st_size > 1000:
             text = f.read_text(encoding="utf-8")
             db.executemany("INSERT INTO files VALUES(?,?,?)", [(name, i // FILE_PART, text[i:i + FILE_PART]) for i in range(0, len(text), FILE_PART)])
@@ -1960,7 +1962,7 @@ def write_db(base_db, out_db, tago, gbis_routes, version, kotsa=(), tsb_stops=No
         db.execute("CREATE TABLE IF NOT EXISTS tago_cities(code TEXT PRIMARY KEY, name TEXT NOT NULL) WITHOUT ROWID")
         db.execute("DELETE FROM tago_cities")
         db.executemany("INSERT OR REPLACE INTO tago_cities VALUES(?,?)", list(tago_cities))
-    write_files(db, FILES_DIR)
+    write_files(db, FILES_DIR, ROOT / "app/src/main/assets")
     for rid, no, s, e in gbis_routes:
         db.execute("INSERT OR REPLACE INTO gbis_routes(id,no,start_name,end_name) VALUES(?,?,?,?)", ("GGB" + rid, no, s, e))
     drop_dead_gbis(db, gbis_routes, gbis_complete)

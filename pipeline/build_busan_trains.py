@@ -7,8 +7,10 @@ SubwayInfo)를 이어 붙인다. 역별 시간표에는 열차 번호가 없지�
 중간 역에서 시작하는 열차는 앞 역에 짝이 없는 출발이다. 종점은 도착 시각이 따로 있고, 없으면 그 구간 평균 시간으로 만든다.
 시각이 분 단위라 위치는 1분쯤 어긋날 수 있다.
 
+    py pipeline/build_busan_trains.py --schedule <새 역별 시간표> --out <새 파일>   (매주 자료 작업: 앱 안 파일과 달라졌을 때만 씀)
     py pipeline/build_busan_trains.py          (metro_trains.tsv 의 BS 줄만 새로 씀. build_metro_trains.mjs 를 돌렸으면 다시 실행)
 """
+import argparse
 import collections
 import pathlib
 import re
@@ -171,13 +173,25 @@ def build(schedule, stations):
     return p, t, notes
 
 
-def main():
-    read = lambda f: (ASSETS / f).read_text(encoding="utf-8").splitlines()
-    p, t, notes = build(read("subway_schedule.tsv"), read("subway_stations.tsv"))
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--schedule", type=pathlib.Path, default=ASSETS / "subway_schedule.tsv")
+    ap.add_argument("--out", type=pathlib.Path, default=ASSETS / "metro_trains.tsv")
+    a = ap.parse_args(argv)
+    read = lambda f: f.read_text(encoding="utf-8").splitlines()
+    p, t, notes = build(read(a.schedule), read(ASSETS / "subway_stations.tsv"))
     print("\n".join(notes))
-    out = ASSETS / "metro_trains.tsv"
-    rows = [l for l in out.read_text(encoding="utf-8").splitlines() if l and l.split("\t")[1] != "BS"]
+    now = read(ASSETS / "metro_trains.tsv")
+    old = sum(1 for l in now if l.startswith("T\tBS\t"))
+    if len(t) < old * 0.8:   # 역별 시간표를 덜 받았거나 모양이 바뀜: 지난 것 그대로
+        print(f"부산 열차가 {old}편에서 {len(t)}편으로 크게 줄어 쓰지 않음")
+        return 1
+    rows = [l for l in now if l and l.split("\t")[1] != "BS"]
     rows = [l for l in rows if l[0] == "P"] + p + [l for l in rows if l[0] == "T"] + t
+    if a.out != ASSETS / "metro_trains.tsv" and rows == [l for l in now if l]:
+        print("부산 열차 시각표가 앱 안 파일과 같음")
+        return 0
+    out = a.out
     out.write_bytes(("\n".join(rows) + "\n").encode("utf-8"))
     print(f"부산 역 {len(p)}개, 열차 {len(t)}편 → {out.name} ({out.stat().st_size // 1024}KB)")
 
