@@ -100,3 +100,12 @@ test("대중교통: 지하철 시간표로 기다림 (내릴 역에 서는 열�
   assert.equal(T.subwayTimes(x, T.subLookup([{ v: 2, ids: ["C", "D"], seqs: [[0, 1]], d: { C: [400, 0] } }]), 13 * 3600), false);
   assert.equal(x.missed, true);
 });
+
+test("서지 않는 지점(가상·미정차)에서는 타거나 내리지 않음", () => {
+  for (const [n, v] of [["한남대교(가상)", true], ["금산IC(미정차)", true], ["(가상)양산JC", true], ["달전(무정차)", true], ["제주버스터미널(가상정류소)", false], ["가상리창고", false], ["안현JC(경유)", false]]) assert.equal(T.passOnly(n), v, n);
+  const mk = (n) => T.buildNet([{ stops: [["A", "가", 3750000, 12700000], ["B", n, 3750000, 12702000], ["C", "다", 3750000, 12705000]], pats: [["R", 0, "1", "", 600, 0, 86400, [0, 1, 2], [300, 300], ""]] }]);
+  const near = { lat: 37.5, lng: 127.0201 }, far = { lat: 37.5, lng: 127.05 };
+  const from = (net) => T.raptor(net, near, far, 36000)[0]?.legs.find((l) => l.p != null)?.i;
+  assert.equal(from(mk("나")), 1);
+  assert.notEqual(from(mk("나(가상)")), 1);
+});

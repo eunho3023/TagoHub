@@ -2,6 +2,7 @@
 // 출발→첫 정류장, 갈아타기, 내린 정류장→도착 걷기를 끼워 넣고, 경로를 고르면 공공 도로중심선 길(walkroute.js)로 바꿈.
 import { findRide, dist as meters, SPEED } from "./walkroute.js";
 import { findDrive } from "./carroute.js";
+import { loadSub, exitsNear, trackSteps } from "./subride.js";
 
 /** 걷기 단계 (처음엔 직선으로 어림, 경로를 고르면 walkSteps 가 공공 도로중심선 길로 바꿈) */
 export function walkStep(a, b, guidance) {
@@ -142,6 +143,31 @@ export async function coachRoads(r, base, drive = findDrive) {
   return changed;
 }
 
+/**
+ * 지하철역으로 드나드는 걷기는 출구까지의 길로 (가까운 출구 둘 가운데 덜 걷는 쪽). 몇 번 출구인지 s.exitIn·s.exitOut 에.
+ * 출구와 승강장 사이는 자료가 없어 직선거리로 더함. 출구를 모르는 역이거나 길을 못 찾으면 false (예전처럼 역 한가운데까지)
+ */
+async function byExit(r, i, find) {
+  const s = r.steps[i], a = r.steps[i - 1], b = r.steps[i + 1];
+  const outs = a?.type === "SUBWAY" ? exitsNear(a.stopIds?.[a.stopIds.length - 1], s.from, s.to) : [], ins = b?.type === "SUBWAY" ? exitsNear(b.stopIds?.[0], s.to, s.from) : [];
+  if (!outs.length && !ins.length) return false;
+  const free = (at) => [{ no: null, at, inside: 0 }];
+  let best = null;
+  for (const x of outs.length ? outs : free(s.from)) for (const y of ins.length ? ins : free(s.to)) {
+    const far = meters(x.at, y.at), inside = x.inside + y.inside;
+    // 출구 바로 앞이면 길을 찾을 것도 없음
+    const w = far < 30 ? { pts: [x.at, y.at], gaps: [], m: Math.round(far) } : await find(x.at, y.at);
+    if (!w || isDetour(w.m, far)) continue;
+    if (!best || w.m + inside < best.m) best = { x, y, w, m: w.m + inside };
+  }
+  if (!best) return false;
+  const { x, y, w } = best, m = Math.round(best.m), time = Math.round(m / SPEED.walk);
+  r.totalTime = Math.max(1, r.totalTime + time - s.time);
+  if (r.totalDistance != null) r.totalDistance += m - s.distance;
+  Object.assign(s, { points: w.pts, gaps: [...(x.no ? [[s.from, x.at]] : []), ...(w.gaps || []), ...(y.no ? [[y.at, s.to]] : [])], distance: m, time, rough: false, exitOut: x.no, exitIn: y.no });
+  return true;
+}
+
 /** 지하철끼리 갈아타는 걷기는 역 안 통로라 바깥 길로 바꾸지 않음. 기차역과 지하철역은 아주 가까울 때만 (서대전 ↔ 오룡처럼 떨어진 역은 길로 걸음) */
 export const STATION_HALL_M = 300;
 const railway = (s) => s?.type === "SUBWAY" || s?.type === "TRAIN";
@@ -162,9 +188,12 @@ export const PASSAGE_M = 500;
 export async function walkSteps(r, base, find = findRide) {
   if (r.walked) return false;
   r.walked = true;
-  let changed = false;
+  // 지하철 선로 모양과 출구 자리
+  if (r.steps.some((s) => s.type === "SUBWAY")) await loadSub();
+  let changed = trackSteps(r);
   await Promise.all(r.steps.map(async (s, i) => {
     if (!s.rough || inStation(r.steps, i)) return;
+    if (await byExit(r, i, (a, b) => find(a, b, "walk", base).catch(() => null))) { changed = true; return; }
     const w = await find(s.from, s.to, "walk", base).catch(() => null);
     changed = true;
     if (!w) { s.straight = true; return; }
