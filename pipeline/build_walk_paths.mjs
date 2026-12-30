@@ -119,7 +119,7 @@ function* samples(pts) {
   }
 }
 
-/** 도로망 조각들을 찾기 쉽게: near(점, 거리, 방향?) → 가장 가까운 길 { key, li, i, t, d, at, along } */
+/** 도로망 조각들을 찾기 쉽게: near(점, 거리, 방향?, 뺄 길?, all?) → 가장 가까운 길 { key, li, i, t, d, at }. all(Map)을 주면 거리 안의 길을 모두 담음 */
 export class Roads {
   constructor(read) { this.read = read; this.cache = new Map(); }
   tile(key) {
@@ -138,7 +138,7 @@ export class Roads {
     if (this.cache.size > 420) this.cache.delete(this.cache.keys().next().value);
     return t;
   }
-  near(p, maxM, dx = null, dy = null, skip = null) {
+  near(p, maxM, dx = null, dy = null, skip = null, all = null) {
     const ty = Math.floor(p[0] / T), tx = Math.floor(p[1] / T), k = mx(p[0]);
     let best = null, bd = maxM;
     for (let yy = ty - 1; yy <= ty + 1; yy++) for (let xx = tx - 1; xx <= tx + 1; xx++) {
@@ -154,6 +154,7 @@ export class Roads {
           if (dx != null && Math.abs(ux * dx + uy * dy) < COS_ANGLE * Math.sqrt(L2)) continue;
           const u = Math.max(0, Math.min(1, (px * ux + py * uy) / L2)), d = Math.hypot(px - u * ux, py - u * uy);
           if (d >= bd || (skip && skip(t.links[li]))) continue;
+          if (all) { const id = yy + "_" + xx + ":" + li, z = all.get(id); if (!z || d < z.d) all.set(id, { key: yy + "_" + xx, li, i, t: u, d, at: [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u] }); continue; }
           bd = d; best = { key: yy + "_" + xx, li, i, t: u, d, at: [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u] };
         }
       }
@@ -351,16 +352,15 @@ export function restrict(l, kinds, tunnels) {
 }
 
 // ── 끊긴 다리 (표준노드링크 도로유형 003 교량, 2026-12-31) ──
-const SNAP_BRIDGE = 25, EXTRA_M = 800, RATIO = 2, CHAIN = 12;
+const SNAP_BRIDGE = 25, EXTRA_M = 800, RATIO = 2, CHAIN = 12, LOCAL_M = 80, TAIL_M = 40, END_M = 12;
 /**
  * 도로중심선이 다리 가운데나 끝에서 끊겨 강을 못 건너거나 몇 km 를 돌아가던 곳을 잇는다 (한강 성수대교·영동대교·양화대교 …).
- * links [{ id, f, t, pts }] 걸을 수 있는 교량 링크와 그 앞뒤 링크 (f·t 는 노드 번호, 양방향이면 둘). 양 끝을 나란한 길에 붙여 보고,
- * 그 사이를 도로망으로 (링크 길이의 2배 + 800m) 안에 갈 수 없으면 그 링크를 넣음 (기준이 낮으면 왕복이 나뉜 국도마다 겹치는 길이 들어감). 붙을 길이 없는 노드는 다음 링크로 이어 감.
+ * links [{ id, f, t, pts }] 걸을 수 있는 교량 링크와 그 앞뒤 링크 (f·t 는 노드 번호, 양방향이면 둘). 링크를 따라가며 옆에 나란한 길을 짚다가,
+ * 짚던 길이 끝나고 다음 길까지 도로망으로 (빈 곳 길이의 2배 + 800m) 안에 갈 수 없을 때만 그 빈 곳만큼 넣음 (이미 길이 있는 곳에 겹쳐 넣지 않음). 빈 곳은 다음 링크로 이어 감.
  * → { cuts, add, m } (build 의 결과와 같은 꼴. 이미 이어져 있으면 아무것도 안 넣으므로 여러 번 돌려도 같음)
  */
 export function joinBridges(read, links) {
   const roads = new Roads(read), cuts = new Map(), add = [], onLink = new Map(), more = new Map(), nodeIdx = new Map(), key = (p) => p[0] * 2e7 + p[1];
-  const cum = (pts) => { const c = [0]; for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + gap(pts[i - 1], pts[i])); return c; };
   const index = (k) => {
     let t = nodeIdx.get(k);
     if (t) return t;
@@ -379,16 +379,22 @@ export function joinBridges(read, links) {
     }
     return out;
   };
-  /** 노드를 붙일 곳: 나란한 길 위의 점 */
-  const snap = (p, dx, dy) => {
-    const r = roads.near(p, SNAP_BRIDGE, dx, dy, (l) => l.flag & (PATH | OVERPASS));
-    if (!r) return null;
-    const pts = roads.tile(r.key).links[r.li].pts, c = cum(pts);
-    return { r, id: r.key + ":" + r.li, at: c[r.i] + (c[r.i + 1] - c[r.i]) * r.t, m: c[c.length - 1], ends: [pts[0], pts[pts.length - 1]] };
+  /** 옆의 나란한 길들 id → 그 위의 점 */
+  const beside = (p, dx, dy) => {
+    const all = new Map(), out = new Map();
+    roads.near(p, SNAP_BRIDGE, dx, dy, (l) => l.flag & (PATH | OVERPASS), all);
+    for (const [id, r] of all) {
+      const pts = roads.tile(r.key).links[r.li].pts;
+      let at = 0, m = 0;
+      for (let i = 1; i < pts.length; i++) { const g = gap(pts[i - 1], pts[i]); if (i <= r.i) at += g; else if (i === r.i + 1) at += g * r.t; m += g; }
+      out.set(id, { r, id, at, m, ends: [pts[0], pts[pts.length - 1]] });
+    }
+    return out;
   };
   const reach = (a, b, limit) => {
     if (a.id === b.id && Math.abs(a.at - b.at) <= limit) return true;
-    const d = new Map(), q = [], goal = new Map([[key(b.ends[0]), b.at], [key(b.ends[1]), b.m - b.at]]);
+    const d = new Map(), q = [], goal = new Map([[key(b.ends[0]), b.at]]);
+    goal.set(key(b.ends[1]), Math.min(goal.get(key(b.ends[1])) ?? Infinity, b.m - b.at));
     const put = (n, m) => { if (m <= limit && !(d.get(n) <= m)) { d.set(n, m); q.push([m, n]); let i = q.length - 1; while (i) { const h = (i - 1) >> 1; if (q[h][0] <= q[i][0]) break; [q[h], q[i]] = [q[i], q[h]]; i = h; } } };
     const pop = () => { const top = q[0], z = q.pop(); if (q.length) { q[0] = z; for (let i = 0; ; ) { let c = 2 * i + 1; if (c >= q.length) break; if (c + 1 < q.length && q[c + 1][0] < q[c][0]) c++; if (q[i][0] <= q[c][0]) break; [q[i], q[c]] = [q[c], q[i]]; i = c; } } return top; };
     for (const s of onLink.get(b.id) || []) goal.set(s.n, Math.min(goal.get(s.n) ?? Infinity, Math.abs(s.at - b.at)));
@@ -405,7 +411,7 @@ export function joinBridges(read, links) {
   const edge = (a, b, m) => { for (const [x, y] of [[a, b], [b, a]]) (more.get(x) || more.set(x, []).get(x)).push([y, m]); };
   /** 붙인 점을 교차점으로 (끝점에 가까우면 그 끝점, 아니면 길을 자름) */
   const attach = (s) => {
-    for (const e of s.ends) if (gap(e, s.r.at) < 4) return e;
+    if (Math.min(s.at, s.m - s.at) < END_M) return s.ends[s.at < s.m - s.at ? 0 : 1];
     const p = roundPts([s.r.at])[0], n = key(p), list = onLink.get(s.id) || onLink.set(s.id, []).get(s.id);
     if (list.some((x) => x.n === n)) return p;
     edge(n, key(s.ends[0]), s.at); edge(n, key(s.ends[1]), s.m - s.at);
@@ -424,48 +430,50 @@ export function joinBridges(read, links) {
     for (const n of [l.f, l.t]) (at.get(n) || at.set(n, []).get(n)).push(l);
   }
   use.sort((a, b) => Math.floor(a.pts[0][0] / T) - Math.floor(b.pts[0][0] / T) || a.pts[0][1] - b.pts[0][1]);
-  const memo = new Map();
-  /** 링크의 한쪽 끝을 붙일 곳 (링크의 끝 방향과 나란한 길) */
-  const endSnap = (l, n) => {
-    const id = l.id + ":" + n;
-    if (memo.has(id)) return memo.get(id);
-    const pts = n === l.f ? l.pts : [...l.pts].reverse(), p = pts[0];
-    let q = pts[1];
-    for (let i = 1; i < pts.length && gap(p, q) < 15; i++) q = pts[i];
-    const dy = (q[0] - p[0]) * MY, dx = (q[1] - p[1]) * mx(p[0]), L = Math.hypot(dx, dy), s = L ? snap(p, dx / L, dy / L) : null;
-    memo.set(id, s);
-    return s;
-  };
   let m = 0;
-  const done = new Set();
+  const best = (c) => [...c.values()].reduce((a, b) => (b.r.d < a.r.d ? b : a));
+  /** 짚던 길 from 들에서 갈 수 있는 길만 */
+  const linked = (from, c, limit) => new Map([...c].filter(([id, b]) => (limit === LOCAL_M && from.has(id)) || [...from.values()].some((a) => reach(a, b, limit))));
   for (const l of use) for (const start of [l.f, l.t]) {
-    const a = endSnap(l, start);
-    if (!a) continue;
-    // 붙을 길이 없는 노드를 지나 다음에 붙는 노드까지
-    const stack = [[l, start, [], 0]], been = new Set([start]);
+    // on 지금 짚은 길들, hole 빈 곳의 점들 (null 이면 짚고 있음), past 첫 링크를 지나 더 간 거리
+    const stack = [[l, start, null, null, 0, 0, 0]], been = new Set([start]);
     while (stack.length) {
-      const [x, from, before, len] = stack.pop(), to = from === x.f ? x.t : x.f, pts = [...before, ...(from === x.f ? x.pts : [...x.pts].reverse())], total = len + lineLen(x.pts), b = endSnap(x, to);
+      let [x, from, on, hole, len, past, depth] = stack.pop(), stop = false;
+      const to = from === x.f ? x.t : x.f;
       if (been.has(to)) continue;
       been.add(to);
-      if (b) {
-        const id = [l.id + start, x.id + to].sort().join();
-        if (done.has(id)) continue;
-        done.add(id);
-        if (total < 5 || reach(a, b, total * RATIO + EXTRA_M)) continue;
-        const u = attach(a), v = attach(b), line = roundPts([u, ...pts.slice(1, -1), v]);
-        if (line.length < 2) continue;
-        add.push({ flag: FILLED, pts: line }); edge(key(u), key(v), lineLen(line)); m += lineLen(line);
-      } else if (been.size <= CHAIN) for (const y of at.get(to)) if (y !== x) stack.push([y, to, pts, total]);
+      for (const [p, dx, dy] of samples(from === x.f ? x.pts : [...x.pts].reverse())) {
+        if (depth) past += STEP;
+        const c = beside(p, dx, dy);
+        if (!on) { if (c.size) on = c; continue; }
+        if (!hole) {
+          const go = linked(on, c, LOCAL_M);
+          if (go.size) { on = go; if (past >= TAIL_M) { stop = true; break; } continue; }
+          hole = []; len = 0;
+        }
+        len += STEP;
+        if (!c.size) { hole.push([p, dx, dy]); continue; }
+        const go = linked(on, c, len * RATIO + EXTRA_M);
+        if (go.size) on = go;
+        else {
+          const u = attach(best(on)), v = attach(best(c)), mid = hole.filter((h, i) => !i || i === hole.length - 1 || h[1] !== hole[i - 1][1] || h[2] !== hole[i - 1][2]).map((h) => h[0]);
+          const line = roundPts([u, ...mid, v]), n = lineLen(line);
+          if (line.length > 1) { add.push({ flag: FILLED, pts: line }); edge(key(u), key(v), n); m += n; }
+          on = new Map([[best(c).id, best(c)]]);
+        }
+        hole = null;
+      }
+      if (!stop && on && depth < CHAIN) for (const y of at.get(to)) if (y !== x) stack.push([y, to, on, hole && [...hole], len, past, depth + 1]);
     }
   }
   return { cuts, add, m };
 }
 
-/** 표준노드링크에서 걸을 수 있는 교량(도로유형 003)과 그 앞뒤 두 링크까지 (고속국도·도시고속도로·자동차 전용은 뺌) */
+/** 표준노드링크에서 걸을 수 있는 교량(도로유형 003)과 그 앞뒤 두 링크까지 (고속국도·도시고속도로·자동차 전용과 터널·지하차도는 뺌) */
 function bridgeLinks(nodelink) {
   const all = [], byNode = new Map();
   for (const [v, parts] of shapes(nodelink, "MOCT_LINK", midTm)) {
-    if (v("REST_VEH") === "5" || ["101", "102"].includes(v("ROAD_RANK"))) continue;
+    if (v("REST_VEH") === "5" || ["101", "102"].includes(v("ROAD_RANK")) || ["002", "004"].includes(v("ROAD_TYPE"))) continue;
     all.push({ id: v("LINK_ID"), f: v("F_NODE"), t: v("T_NODE"), bridge: v("ROAD_TYPE") === "003", flat: Float64Array.from(parts[0].flat()) });
   }
   for (const l of all) for (const n of [l.f, l.t]) (byNode.get(n) || byNode.set(n, []).get(n)).push(l);

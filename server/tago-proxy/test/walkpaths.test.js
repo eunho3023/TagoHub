@@ -46,10 +46,13 @@ test("끊긴 다리: 표준노드링크 교량으로 잇고, 이미 이어졌거
   const r = joinBridges(read(links), nl);
   assert.equal(r.add.length, 2);
   assert.ok(r.add.every((l) => l.flag === 2));
-  assert.deepEqual([...r.cuts.get(key).keys()].sort(), [0, 1, 2]);
-  const out = apply(links, null, r.cuts.get(key), r.add), ends = new Map();
-  for (const l of out) for (const p of [l.pts[0], l.pts.at(-1)]) ends.set(p.join(), (ends.get(p.join()) || 0) + 1);
-  for (const l of r.add) for (const p of [l.pts[0], l.pts.at(-1)]) assert.ok(ends.get(p.join()) >= 3, "길과 같은 점에서 만남 " + p);
+  // 이미 길이 있는 곳에는 겹쳐 넣지 않고 빈 곳만 (Y~Y+200, Y+400~Y+600)
+  assert.deepEqual(r.add.map((l) => [l.pts[0], l.pts.at(-1)].map((p) => p.join()).sort()).sort(), [[[Y, X], [Y + 200, X]], [[Y + 400, X], [Y + 600, X]]].map((l) => l.map(String)));
+  const out = apply(links, null, r.cuts.get(key), r.add);
+  // 끝이 다른 길 가운데에 닿기만 하고 안 이어진 곳은 그 길을 잘라 이음
+  const touch = [{ flag: 0, pts: [[Y - 600, X], [Y, X]] }, { flag: 0, pts: [[Y - 200, X + 6], [Y + 800, X + 6]] }], t = joinBridges(read(touch), [{ id: "1", f: "a", t: "b", pts: line(-500, 700, 3) }]);
+  assert.equal(t.add.length, 1);
+  assert.ok(t.m < 40 && t.cuts.get(key).has(1), "짧게 이음 " + t.m);
   assert.equal(joinBridges(read(out), nl).add.length, 0);
   // 옆에 멀쩡한 길이 있으면 넣지 않음
   const side = { flag: 0, pts: [[Y, X], [Y, X + 60], [Y + 600, X + 60], [Y + 600, X]] };
