@@ -60,7 +60,10 @@ export function tripSpot(base, mode, editing, from, to) {
 /** 흔한 말: 이름이 꼭 "약국"인 210km 밖 가게가 가까운 약국보다 먼저 나오지 않게 (2026-12-23) */
 const COMMON = /^(약국|병원|의원|치과|한의원|내과|카페|편의점|은행|마트|식당|음식점|주유소|주차장|미용실|빵집|학교|도서관|공원|화장실|호텔|모텔)$/;
 const TRANSIT = /철도|지하철|승강장|정류장|터미널|공항|여객선|항만|역사/;
-/** 장소 검색 결과를 정확한 자리에서 다시 줄 세움. 차례 규칙은 서버 vworldPlaces 와 같음: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순 */
+/** 찾는 곳에 딸린 자리: 검색어에 없으면 그곳 자체보다 뒤로 */
+const PART = /(번 ?출구|정문|후문|주차장|ATM|365코너|금연구역|흡연구역|충전소)$/;
+/** 장소 검색 결과를 정확한 자리에서 다시 줄 세움. 차례 규칙은 서버 vworldPlaces 와 같음: 이름이 꼭 맞음 → 20km 안 → 검색어로 시작 → 나머지, 그 안에서 가까운 순.
+ * 20km 안에서는 검색어로 시작하지 않는 이름은 1km, 딸린 자리(주차장·출구)는 3km 더 먼 것으로 침 (2026-12-30) */
 export function sortPlaces(list, query, at) {
   // 초성 검색(ㄱㄴㅇ)은 역 먼저·꼭 맞는 이름 먼저로 이미 줄을 세웠음 (placefallback.js)
   if (!at || /[ㄱ-ㅎ]/.test(query || "")) return list;
@@ -68,6 +71,6 @@ export function sortPlaces(list, query, at) {
   return list.map((p, i) => {
     const d = meters(at.lat, at.lng, p.lat, p.lng), n = String(p.name).replace(/\s+/g, "");
     // 주소로 찾은 곳(addr)은 늘 맨 앞
-    return { p, i, d, r: p.addr ? -1 : (n === q && (d <= 20000 || !COMMON.test(q)) ? 0 : d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (TRANSIT.test(p.category || "") ? 0 : 1) };
-  }).sort((x, y) => x.r - y.r || x.d - y.d || x.i - y.i).map((x) => x.p);
+    return { p, i, d, r: p.addr ? -1 : (n === q && (d <= 20000 || !COMMON.test(q)) ? 0 : d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (TRANSIT.test(p.category || "") ? 0 : 1), e: d + (n.startsWith(q) ? 0 : 1000) + (PART.test(n) && !PART.test(q) ? 3000 : 0) };
+  }).sort((x, y) => x.r - y.r || x.e - y.e || x.i - y.i).map((x) => x.p);
 }

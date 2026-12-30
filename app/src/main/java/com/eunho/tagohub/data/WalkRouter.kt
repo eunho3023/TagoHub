@@ -45,10 +45,11 @@ object WalkRouter {
     /** 인도 표시 없는 터널·지하차도: 3배 멀게 쳐서 다른 길이 있으면 피함 */
     private const val TUNNEL = 64
     /** 길마다 거리에 곱하는 값 (웹 walkroute.js costOf 와 같음). 못 가는 길은 무한대 */
-    fun costOf(flag: Int, mode: Mode): Double = when (mode) {
+    fun costOf(flag: Int, mode: Mode, easy: Boolean = EasyWalk.on.value): Double = when (mode) {
         Mode.Car -> if (flag and (PATH or OVERPASS) != 0) Double.POSITIVE_INFINITY else if (flag and NARROW != 0) 1.3 else 1.0
         Mode.Bicycle -> if (flag and TUNNEL != 0) 3.0 else if (flag and OVERPASS != 0) 3.0 else if (flag and (BIKE or PATH) != 0) 1.0 else if (flag and NARROW != 0) 1.6 else 1.25
-        Mode.Walk -> if (flag and TUNNEL != 0) 3.0 else if (flag and (SIDEWALK or PATH or OVERPASS or NARROW) != 0) 1.0 else 1.1
+        // easy: 「육교 적게」 (EasyWalk.kt)
+        Mode.Walk -> if (flag and TUNNEL != 0) 3.0 else if (easy && flag and OVERPASS != 0) 4.0 else if (flag and (SIDEWALK or PATH or OVERPASS or NARROW) != 0) 1.0 else 1.1
     }
 
     /** 터널: 인도 표시 없는 터널·지하차도, 좋은 길: 인도(자전거는 자전거도로) 있는 길, 그 밖 (웹 walkroute.js spans 와 같음) */

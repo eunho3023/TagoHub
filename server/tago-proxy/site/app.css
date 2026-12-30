@@ -301,7 +301,8 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .via { display: inline-flex; align-items: center; gap: 4px; background: var(--sv); border-radius: 6px; padding: 2px 2px 2px 10px; font-size: calc(13px * var(--fs)); max-width: 100%; }
 .via small { color: var(--muted); }
 /* 길찾기 출발·도착 시각 (tripwhen.js) */
-.whenbar { padding: 0 16px 8px; background: var(--surface); }
+.whenbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 16px 8px; background: var(--surface); }
+.easynote { display: block; padding: 0 16px 8px; background: var(--surface); color: var(--muted); }
 .whenbar .pillbtn { display: inline-flex; align-items: center; gap: 6px; color: var(--text); }
 .whenbar .pillbtn.on { color: var(--surface); }
 .whenbar i { font-style: normal; }

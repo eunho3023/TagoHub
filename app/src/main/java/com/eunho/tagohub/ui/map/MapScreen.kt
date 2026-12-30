@@ -683,6 +683,30 @@ private val LAYER_GROUPS = listOf(
     "시설" to listOf("ex_rest", "ex_toll", "ev"),
 )
 
+/** 켜 둔 레이어가 무엇을 보여 주는지 한 줄 (첫 id 기준, 웹 topis.js LAYER_LIST 의 설명과 같은 뜻) */
+private val LAYER_HELP = mapOf(
+    "ex_flow" to "구간 속도 · 초록 원활, 주황 서행, 빨강 정체",
+    "utic_incidents" to "전국 도로의 공사·사고·통제",
+    "seoul_acc" to "서울 시내 사고·공사",
+    "ex_burst" to "한국도로공사 사고·작업·통제 문자 정보",
+    "ex_congest" to "고속도로에서 지금 막히는 구간과 속도",
+    "ex_safe" to "고속도로에서 조심할 구간",
+    "its_cctv" to "고속도로·국도 실시간 영상",
+    "traffic_lights" to "서울·울산은 지금 신호, 인천·대구는 오늘 신호 계획(실시간 아님)",
+    "amenity_buslane" to "시작점과 운영 시간",
+    "amenity_oneway" to "시작점과 가는 방향",
+    "amenity_crosswalk" to "보행자 신호등·음향신호기가 있는지",
+    com.eunho.tagohub.data.CoachAll.LAYER to "평일 시간표로 어림한 자리 (실시간 아님)",
+    "seoul_bike" to "지금 빌릴 수 있는 대수",
+    "ferry" to "오늘 출항편이 있는 항구 · 빨강이 통제",
+    "warn" to "빨강 경보, 주황 주의보, 회색 예비특보",
+    "river" to "홍수 기준 수위와 견줌 · 빨강 경보, 보라 심각",
+    "dam" to "진한 파랑일수록 많이 방류, 회색은 멈춤",
+    "ex_rest" to "주유 가격·편의시설·메뉴",
+    "ex_toll" to "고속도로 요금소와 나들목",
+    "ev" to "지금 충전할 수 있는 대수 (한국전력 충전소)",
+)
+
 /** "지도설정" 시트: 지도 종류 카드 + 둥근 아이콘 격자 (켜면 파란 원, 끄면 회색 원) */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -854,6 +878,12 @@ private fun MapLayerSheet(
                 }
                 // 마지막 줄 빈칸을 채워 정렬 유지
                 repeat((4 - options.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
+            }
+            // 켠 것만 설명 (다 적으면 창이 너무 길어짐)
+            options.filter { o -> o.ids.any { it in overlays } }.forEach { o ->
+                LAYER_HELP[o.ids.first()]?.let {
+                    Text("${o.title}: $it", Modifier.padding(horizontal = 20.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             }
         }
@@ -3136,6 +3166,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
             }
             // 경유지 (5곳까지, 대중교통·자동차·도보·자전거 모두 같은 목록)
             CarViaBar(t)
+            if (mode == PlanMode.Transit || mode == PlanMode.Walk) EasyWalkRow(t)
             if (mode != PlanMode.Transit) {
                 when (val route = ridePlan) {
                     is Load.Loading -> com.eunho.tagohub.ui.common.SkeletonRows(3)
@@ -3146,7 +3177,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                             val driveOption by t.driveOption.collectAsStateWithLifecycle()
                             val driveAlts by t.driveAlts.collectAsStateWithLifecycle()
                             DriveRoutePanel(result, driveOption, t::selectDriveOption, driveAlts, t::fitDriveRoute, Modifier.weight(1f))
-                        } else {
+                        } else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                             val distance = if (result.distanceMeters >= 1000) {
                                 "%.1fkm".format(result.distanceMeters / 1000.0)
                             } else "${result.distanceMeters}m"
@@ -3191,6 +3222,9 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            // 꺾는 길 (웹 places.js 와 같음)
+                            val ways = remember(result.path) { com.eunho.tagohub.data.SubRide.walkGuide(result.path).map(com.eunho.tagohub.data.SubRide::guideText) }
+                            if (ways.size > 1) StepMore("가는 길 ${ways.size}단계", ways, "ride" + result.mode)
                             ElevationChart(result.path)
                         }
                     }
@@ -3317,6 +3351,16 @@ private fun ElevationChart(path: List<com.eunho.tagohub.data.LatLng>) {
             Text("최고 ${p.max.toInt()}m", style = MaterialTheme.typography.labelSmall, color = variant)
         }
         Text("대략적인 지형 높이예요 (다리·고가·지하도는 실제와 다를 수 있어요)", style = MaterialTheme.typography.labelSmall, color = variant)
+    }
+}
+
+/** 「육교 적게」 단추 (대중교통·도보). 켜면 무엇이 되고 안 되는지 한 줄 */
+@Composable
+private fun EasyWalkRow(t: TripController) {
+    val on by com.eunho.tagohub.data.EasyWalk.on.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        com.eunho.tagohub.ui.common.PillChip(com.eunho.tagohub.data.EasyWalk.NAME, on, { t.setEasyWalk(!on) })
+        if (on) Text(com.eunho.tagohub.data.EasyWalk.NOTE, Modifier.padding(vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -3688,7 +3732,8 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         listOfNotNull(com.eunho.tagohub.data.TransitLive.coachNote(p, com.eunho.tagohub.data.Holidays.scheduleDay(java.time.Instant.ofEpochMilli(p.leaveAt ?: now).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate()).value > 5),
-            com.eunho.tagohub.data.TransitLive.longWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
+            com.eunho.tagohub.data.TransitLive.longWait(p), com.eunho.tagohub.data.TransitLive.tightWait(p), straight).forEach { item { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
+        item { BrokenLifts(p.legs) }
         item {
             val first = p.legs.first()
             WalkStep("${origin?.name ?: "출발지"}에서 걷기", "${p.origin.name}${if (first.train) "역" else if (first.subway) "역" else " 정류장"}까지", p.walkStartM, first.walkBeforeSec, null, first.exitIn, walks[0])
@@ -3798,6 +3843,14 @@ private fun StepRow(icon: androidx.compose.ui.graphics.vector.ImageVector, color
     }
 }
 
+/** 「육교 적게」를 켰으면 타고 내리는 역의 고장 난 엘리베이터 (서울교통공사) */
+@Composable
+private fun BrokenLifts(legs: List<com.eunho.tagohub.data.TripLeg>) {
+    val on by com.eunho.tagohub.data.EasyWalk.on.collectAsStateWithLifecycle()
+    val bad by produceState(emptyList<String>(), on, legs.map { it.boardName + it.alightName }) { value = if (on) com.eunho.tagohub.data.EasyWalk.brokenOn(legs) else emptyList() }
+    bad.forEach { WarnLine(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+}
+
 /** 지하철 → 지하철 갈아타기 안내: 빨리 갈아타는 칸·문, 엘리베이터 길(눌러서 펼침). 자료가 없으면 아무것도 안 그림 */
 @Composable
 private fun SubwayChange(leg: com.eunho.tagohub.data.TripLeg, next: com.eunho.tagohub.data.TripLeg?, color: Color) {
@@ -3810,7 +3863,7 @@ private fun SubwayChange(leg: com.eunho.tagohub.data.TripLeg, next: com.eunho.ta
         if (guide.doors.isNotEmpty()) Text("${com.eunho.tagohub.data.SubwayTransfer.doorText(guide.doors)}에서 내리면 $to 갈아타기가 빨라요",
             style = MaterialTheme.typography.bodySmall.merge(Tnum), color = color, fontWeight = FontWeight.Bold)
         if (guide.lift.isNotEmpty()) {
-            var open by remember(leg.routeId, leg.alightName) { mutableStateOf(false) }
+            var open by remember(leg.routeId, leg.alightName) { mutableStateOf(com.eunho.tagohub.data.EasyWalk.on.value) }
             TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) { Text("엘리베이터로 $to 갈아타기 ${if (open) "접기" else "보기"}") }
             if (open) guide.lift.forEachIndexed { n, t ->
                 Text("${n + 1}. $t", Modifier.padding(vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -36,14 +36,14 @@ export const status = { busy: false, at: 0, error: "" };
 export const lastAt = () => status.at || (enabled() && read()?.at) || 0;
 
 const snapshot = () => ({
-  favStops: Favorites.stops.items, favStations: Favorites.stations.items, home: HomeWork.home, work: HomeWork.work, school: HomeWork.school,
+  favStops: Favorites.stops.items, favStations: Favorites.stations.items, favRoutes: Favorites.routes.items, home: HomeWork.home, work: HomeWork.work, school: HomeWork.school,
   recStops: Recent.stops.items, recStations: Recent.stations.items, recPlaces: Recent.places.items,
 });
 let applying = false;
 function apply(v) {
   applying = true;
   try {
-    Favorites.stops.replace(v.favStops); Favorites.stations.replace(v.favStations);
+    Favorites.stops.replace(v.favStops); Favorites.stations.replace(v.favStations); Favorites.routes.replace(v.favRoutes);
     HomeWork.save("home", v.home); HomeWork.save("work", v.work); HomeWork.save("school", v.school);
     Recent.stops.replace(v.recStops); Recent.stations.replace(v.recStations); Recent.places.replace(v.recPlaces);
   } finally { applying = false; }
@@ -84,11 +84,11 @@ export async function importText(text) {
   const st = await keyer();
   await findStations(fields, st, local);
   const now = snapshot(), m = merge({ ...now, ...noRecent }, fields, null, { st, webStation: (x) => found.get(st.key(x)) || null }).local;
-  const count = (v) => v.favStops.length + v.favStations.length;
-  const stopsHave = new Set(now.favStops.map((s) => s.id)), stHave = new Set(now.favStations.map(st.key));
-  const want = decodeFavs(fields[FAV]).filter((f) => f.kind === "Stop" ? !stopsHave.has(f.id) : f.kind === "Station" ? !stHave.has(st.key({ ...f, line: f.sub })) : true).length;
+  const count = (v) => v.favStops.length + v.favStations.length + v.favRoutes.length;
+  const stopsHave = new Set(now.favStops.map((s) => s.id)), stHave = new Set(now.favStations.map(st.key)), routesHave = new Set(now.favRoutes.map((r) => r.id));
+  const want = decodeFavs(fields[FAV]).filter((f) => f.kind === "Stop" ? !stopsHave.has(f.id) : f.kind === "Station" ? !stHave.has(st.key({ ...f, line: f.sub })) : f.kind === "Route" ? !routesHave.has(f.id) : true).length;
   const favAdded = count(m) - count(now), homes = ["home", "work", "school"].filter((k) => !now[k] && m[k]);
-  if (favAdded) { Favorites.stops.replace(m.favStops); Favorites.stations.replace(m.favStations); }
+  if (favAdded) { Favorites.stops.replace(m.favStops); Favorites.stations.replace(m.favStations); Favorites.routes.replace(m.favRoutes); }
   homes.forEach((k) => HomeWork.save(k, m[k]));
   return { added: favAdded + homes.length, skipped: Math.max(0, want - favAdded) };
 }

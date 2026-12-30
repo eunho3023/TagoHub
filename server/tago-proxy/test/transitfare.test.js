@@ -81,3 +81,37 @@ test("신분당선: 수도권 기본 + 거리 + 구간 별도운임 (신분당�
   assert.equal(fareOf(R(sub("서울2호선", 6), sbd("강남", "정자역", 21))), 2950);
   assert.equal(fareOf(R(sbd("어디", "광교", 10))), null);
 });
+
+test("시·군 버스: 하나로 확인된 요금만, 시계 밖·다른 요금 노선·확인 안 된 환승은 모름", () => {
+  const at = (cate, name, a, b) => ({ ...bus(cate, 3, 0, name), points: [a, b] });
+  assert.equal(fareOf(R(bus("3501_02", 8, 0, "61"))), 1650);
+  assert.equal(fareOf(R(bus("3501_02", 8), bus("3501_02", 3))), null);          // 전주 환승 조건은 확인하지 못함
+  assert.equal(fareOf(R(bus("3401_01", 8), bus("3401_01", 3))), 1500);
+  assert.equal(fareOf(R(bus("3401_01", 8), bus("3401_01", 3), bus("3401_01", 3), bus("3401_01", 3))), null);
+  assert.equal(fareOf(R(bus("3710_02", 8), sub("대구2호선", 9))), 1500);        // 대구권 무료환승
+  assert.equal(fareOf(R(bus("3758_01", 8, 0, "250"))), 2000);
+  const city = [35.15, 126.85];
+  assert.equal(fareOf(R(at("2400_04", "18", city, [35.16, 126.9]))), 1250);
+  assert.equal(fareOf(R(at("2400_04", "18", city, [35.02, 126.8]))), null);
+  assert.equal(fareOf(R(at("2400_04", "나주160", city, city))), null);
+  assert.equal(fareOf(R(bus("2400_04", 3, 0, "18"))), null);                     // 자리를 모르면 모름
+  assert.equal(fareOf(R(bus("3304_03", 3, 0, "1005"))), null);
+  assert.equal(fareOf(R(bus("3304_03", 3, 0, "105"))), 1650);
+});
+
+test("앱 TransitFare.kt 와 같은 표", async () => {
+  const { readFileSync } = await import("node:fs");
+  const kt = readFileSync(new URL("../../../app/src/main/java/com/eunho/tagohub/data/TransitFare.kt", import.meta.url), "utf8");
+  const js = readFileSync(new URL("../site/js/transitfare.js", import.meta.url), "utf8");
+  const part = (t, a, b) => { const i = t.indexOf(a); assert.ok(i >= 0, a); return t.slice(i, t.indexOf(b, i)); };
+  const pairs = (t, re) => Object.fromEntries([...t.matchAll(re)].map((m) => [m[1], m[2]]));
+  const same = (n, end, ktRe, jsRe, fix = (x) => x) => {
+    const a = pairs(part(kt, `val ${n} = `, `\n    ${end}`), ktRe), b = pairs(part(js, `const ${n} = `, "\n" + (n === "BUS" || n === "SKIP" ? "}" : "/")), jsRe);
+    assert.ok(Object.keys(b).length > 2, n);
+    assert.deepEqual(Object.fromEntries(Object.entries(a).map(([k, v]) => [k, fix(v)])), b, n);
+  };
+  same("BUS", ")", /"(\d+_\d+)" to (\d+)/g, /"(\d+_\d+)": (\d+)/g);
+  same("SKIP", ")", /"(\d+_\d+)" to Regex\("(.*)"\)/g, /"(\d+_\d+)": \/(.*)\//g, (v) => v.replaceAll("\\\\", "\\").replaceAll("\\$", "$"));
+  same("BOX", "/", /"(\d+)" to doubleArrayOf\(([^)]*)\)/g, /(\d+): \[([^\]]*)\]/g);
+  same("FREE", "private", /"(\d+)" to (\d+)/g, /(\d+): (\d+)/g);
+});

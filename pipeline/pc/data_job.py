@@ -155,6 +155,8 @@ def weekly(py, env, up, nodelink=None, centerlines=None, collect=False):
         run([py, f"pipeline/test_{t}.py"], env, 600, quiet=True)
     # 앱 파일: 실패해도 노선 자료는 만듦 (앱은 앱 안 파일 그대로)
     run([py, "pipeline/build_subway_schedule.py", "--refresh", "--out", "pipeline/out/files"], env, 7200, check=False)
+    if (out / "files" / "subway_schedule.tsv").exists():   # 부산 1~4호선 열차별 시각표도 새 시간표로 (달라졌을 때만 파일이 생김)
+        run([py, "pipeline/build_busan_trains.py", "--schedule", "pipeline/out/files/subway_schedule.tsv", "--out", "pipeline/out/files/metro_trains.tsv"], env, 600, check=False)
     run([py, "pipeline/build_api_files.py", "--out", "pipeline/out/files"], env, 3600, check=False)
     run([py, "pipeline/build_data.py"], env, 5 * 3600)
     complete = json.loads((out / "manifest.json").read_text(encoding="utf-8"))["complete"]

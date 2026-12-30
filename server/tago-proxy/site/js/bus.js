@@ -1073,7 +1073,11 @@ export function routeScreen(root, p, ctx) {
       offRetry = onReturn(() => { offRetry(); offRetry = null; start(); });
       return;
     }
-    root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true }) +
+    root.innerHTML = header(r.no, [[r.start, r.end].filter(Boolean).join(" → "), r.region].filter(Boolean).join(" · "), { back: true,
+      star: { on: Favorites.hasRoute(p.id), toggle: () => { Favorites.toggleRoute({ id: p.id, no: r.no, type: r.type || p.type || null, city: p.city || r.city || "", start: r.start, end: r.end });
+        // 화면을 통째로 다시 그리면 지도가 되돌아가므로 별만 바꿈
+        const b = root.querySelector(".bar-star"), on = Favorites.hasRoute(p.id);
+        b?.classList.toggle("on", on); b?.setAttribute("aria-pressed", String(on)); } } }) +
       `<div class="map-slot"></div><div class="under-map rfix"><div id="status" class="status"></div><div class="racts"><button class="link pad" id="rrefresh">↻ 새로고침</button>${Edits.editing() ? `<button class="link pad" ${act(() => go("fix", r.id, { kind: "bus", city: p.city || r.city, no: r.no !== "노선" ? r.no : p.no, name: r.no }))}>✏️ 노선 모양 고치기</button>` : ""}</div><div id="rtimes"></div><div class="rlist" style="--c:${busColor(r.type)}"><div id="stops" class="list"></div><div class="rbuses" aria-hidden="true"></div></div></div>`;
     // 폰: 지도 앱처럼 지도가 화면 가득, 노선 이름·운행 줄·정류장 목록은 아래에서 끌어올리는 시트 (사용자 요청 2026-12-21 "웹은 이런식으로",
     // 네이버·카카오 노선 화면). 예전엔 지도 아래 칸이 좁아 정류장 목록이 안 보였음. 넓은 화면은 그대로 (지도는 오른쪽)

@@ -208,6 +208,14 @@ object TransitLive {
             ?.let { "${it.routeNo} 배차가 약 ${Math.round(it.headSec / 60.0)}분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요" }
     }
 
+    /** 여유가 이보다 짧고(초) 배차가 이보다 길면(초) 빠듯한 환승으로 알림 */
+    private const val TIGHT_S = 120
+    private const val TIGHT_HEAD_S = 600
+    /** 시각을 아는 갈아타는 차인데 여유가 2분도 안 되고, 놓치면 10분 넘게 기다리는 것. 없으면 null (웹 transitlive.js tightWait 와 같음) */
+    fun tightWait(p: TripPlan): String? =
+        p.legs.drop(1).filter { !it.train && (it.schedSec != null || it.live != null) && (it.waitSec ?: Int.MAX_VALUE) < TIGHT_S && it.headSec >= TIGHT_HEAD_S }.maxByOrNull { it.headSec }
+            ?.let { "${it.routeNo} 갈아탈 시간이 빠듯해요. 놓치면 다음 차까지 약 ${Math.round(it.headSec / 60.0)}분이에요" }
+
     /** 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (웹 transitlive.js STALE_SEC 과 같음) */
     const val STALE_S = 120
 

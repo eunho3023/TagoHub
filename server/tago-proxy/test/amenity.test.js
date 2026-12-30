@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PLACE_KINDS, placeTilesIn, placeList, placeDots, nearOf, CARD_KINDS } from "../site/js/amenity.js";
+import { PLACE_KINDS, placeTilesIn, placeList, placeDots, nearOf, CARD_KINDS, cardDesc, telLinks } from "../site/js/amenity.js";
 import { KINDS, placeRow, placeTile, span } from "../../../pipeline/build_amenities.mjs";
 
 test("편의시설 칸: 0.2도, 가운데 칸부터", () => {
@@ -80,7 +80,12 @@ test("카드 종류(전동휠체어 충전기·정비소): 60m 안, 종류마다
     ["당림미술관", 36.742747, 127.018673, "미술관 · 평일 10:00~18:00 · 쉬는 날 월요일, 1월1일", "어른 4,000원 · 041"]);
   assert.equal(placeRow("sight", { FCLTY_NM: "문학관", LATITUDE: "36.7", LONGITUDE: "127", ADULT_CHRGE: "0", ETC_CHRGE_INFO: "예약제" })[4], "");
   assert.deepEqual(placeRow("sight", { TRRSRT_NM: "산방산", TRRSRT_SE: "관광지", LATITUDE: "33.24", LONGITUDE: "126.31", PRKPLCE_CO: "30", TRRSRT_INTRCN: "종 모양 산" }), ["산방산", 33.24, 126.31, "관광지 · 주차 30면", "종 모양 산"]);
-  assert.deepEqual(CARD_KINDS, ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk"]);
+  assert.deepEqual(CARD_KINDS, ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk", "sight"]);
+  assert.equal(cardDesc({ kind: "sight", name: "문학관", lines: ["박물관 · 평일 10:30~17:00", "02-379-3182"] }), "박물관 · 평일 10:30~17:00 · 02-379-3182");
+  assert.equal(cardDesc({ kind: "repair", name: "정비", lines: ["서울 어딘가 1", "02-111-1111"] }), "02-111-1111");
+  assert.equal(cardDesc({ kind: "wheel", name: "대전광역시청", lines: ["대전광역시청 · 동시 2대"] }), "동시 2대");
+  assert.equal(telLinks("평일 · 02-379-3182"), '평일 · <a href="tel:02-379-3182">02-379-3182</a>');
+  assert.equal(telLinks("2020-06-08 기준"), "2020-06-08 기준");
   // 터가 넓은 졸음쉼터·환승센터는 더 멀리까지
   assert.deepEqual(nearOf([at("drowsy", "쉼터", 200), at("transfer", "환승", 190), at("mobility", "센터", 150)], 37.5, 127).map((x) => x.name), ["환승", "쉼터"]);
 });

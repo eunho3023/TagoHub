@@ -3,8 +3,8 @@
 // 고속국도·도시고속도로와 자동차 전용도로는 조각에 없음. 좁은 길(폭 3m 안)은 자전거만 조금 멀게 침.
 
 const TILE_E5 = 5000;
-export const SPEED = { walk: 4000 / 3600, bicycle: 15000 / 3600, car: 15000 / 3600 };   // m/초 (걷기 시속 4km, 자전거 15km)
-export const MAX_M = { walk: 20000, bicycle: 50000, car: 50000 };                  // 직선거리가 이보다 멀면 찾지 않음
+export const SPEED = { walk: 4000 / 3600, easy: 4000 / 3600, bicycle: 15000 / 3600, car: 15000 / 3600 };   // m/초 (걷기 시속 4km, 자전거 15km)
+export const MAX_M = { walk: 20000, easy: 20000, bicycle: 50000, car: 50000 };                  // 직선거리가 이보다 멀면 찾지 않음
 /** 길 표시 (pipeline/build_walk_paths.mjs): 1 좁은 길, 4 인도 있음, 8 자전거도로 있음, 16 자전거·보행자 길, 32 육교, 64 인도 표시 없는 터널·지하차도 */
 export const FLAG = { NARROW: 1, SIDEWALK: 4, BIKE: 8, PATH: 16, OVERPASS: 32, TUNNEL: 64 };
 /**
@@ -17,6 +17,7 @@ export function costOf(flag, mode) {
   if (mode === "car") return flag & (FLAG.PATH | FLAG.OVERPASS) ? Infinity : flag & FLAG.NARROW ? 1.3 : 1;
   if (flag & FLAG.TUNNEL) return 3;
   if (mode === "bicycle") return flag & FLAG.OVERPASS ? 3 : flag & (FLAG.BIKE | FLAG.PATH) ? 1 : flag & FLAG.NARROW ? 1.6 : 1.25;
+  if (mode === "easy" && flag & FLAG.OVERPASS) return 4;   // 「육교 적게」 걷기 (easywalk.js): 다른 길이 네 배보다 짧으면 그 길로
   return flag & (FLAG.SIDEWALK | FLAG.PATH | FLAG.OVERPASS | FLAG.NARROW) ? 1 : 1.1;
 }
 const SNAP_M = 300;                                                    // 출발·도착에서 이만큼 안의 길에 붙임

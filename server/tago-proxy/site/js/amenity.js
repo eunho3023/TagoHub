@@ -24,14 +24,19 @@ export const PLACE_NAMES = { toilet: "공중화장실", wheel: "전동휠체어 
  * 카드에는 누른 자리에서 [CARD_NEAR_M] 안의 것을 가까운 순으로 종류마다 [CARD_PER_KIND] 곳까지
  */
 // 화장실·기업은행도 (2026-12-24 사용자 "화장실 주차장 이런거 지워주고 눌렀을 때 나오게"). 주차장은 parking.js 자료로 함께
-export const CARD_KINDS = ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk"];
+// 관광지·박물관은 여는 시간·전화를 카드에 (지도 위 「관광지」 단추에서도 그대로 보임, 2026-12-30)
+export const CARD_KINDS = ["drowsy", "toilet", "wheel", "repair", "mobility", "transfer", "ibk", "sight"];
 export const CARD_NEAR_M = 60, CARD_PER_KIND = 3;
 /** 카드에 쓰는 짧은 이름 */
-export const CARD_NAMES = { park: "주차장", toilet: "화장실", ibk: "은행", wheel: "전동휠체어 충전", repair: "자동차 정비", drowsy: "졸음쉼터", mobility: "교통약자 이동지원센터", transfer: "환승센터" };
+export const CARD_NAMES = { park: "주차장", toilet: "화장실", ibk: "은행", wheel: "전동휠체어 충전", repair: "자동차 정비", drowsy: "졸음쉼터", mobility: "교통약자 이동지원센터", transfer: "환승센터", sight: "관광·문화" };
 /** 터가 넓은 곳은 조금 더 멀리까지 (m, 2026-12-23 사용자 "졸음쉼터, 교통약자 이동지원센터, 환승센터도 주소에") */
-export const CARD_FAR = { park: 80, toilet: 100, drowsy: 250, mobility: 100, transfer: 200 };
+export const CARD_FAR = { park: 80, toilet: 100, drowsy: 250, mobility: 100, transfer: 200, sight: 120 };
 /** 지도 층에서 뺀 종류 (주소 카드에만 보임) */
-export const CARD_ONLY = CARD_KINDS;
+export const CARD_ONLY = CARD_KINDS.filter((k) => k !== "sight");
+/** 카드 설명: 두 줄을 이어서 (정비소 첫 줄은 주소라 뺌), 이름이 또 들어 있으면 뺌 ("대전광역시청 · 동시 2대" → "동시 2대"). 앱 Amenity.nearOf 와 같음 */
+export const cardDesc = (x) => (x.kind === "repair" ? x.lines.slice(1) : x.lines).join(" · ").split(" · ").filter((s) => s && s !== x.name).join(" · ");
+/** 글(HTML 로 바꾼 뒤) 속 전화번호를 누르면 걸리게 */
+export const telLinks = (html) => html.replace(/(^|[^\d-])(0\d{1,3}-\d{3,4}-\d{4}|1\d{3}-\d{4})(?![\d-])/g, '$1<a href="tel:$2">$2</a>');
 /** 한 종류에서 한 번에 보여 줄 수 (화면 가운데에서 가까운 것부터) */
 export const PLACE_MAX = 120;
 const MAX_TILES = 12;

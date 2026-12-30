@@ -471,6 +471,8 @@ def test_files_written():
         bd.FILE_PART = part
         assert "".join(r[0] for r in db.execute("SELECT body FROM files ORDER BY part")) == (pathlib.Path(d) / "subway_schedule.tsv").read_text(encoding="utf-8")
         assert db.execute("SELECT COUNT(*) FROM files").fetchone()[0] > 1
+        (pathlib.Path(d) / "train_timetable.tsv").write_text("T\tKTX\n" * 300, encoding="utf-8")
+        assert bd.write_files(db, d) == 1 and bd.write_files(db, d, d) == 2    # 저장소의 기차·항공 시간표도
 
 
 def test_tsb_info_written():

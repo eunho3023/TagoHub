@@ -1,6 +1,7 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.TransitFare
+import com.eunho.tagohub.data.LatLng
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -10,6 +11,22 @@ class TransitFareTest {
     private fun bus(cate: String, km: Double, kind: Int = 0, name: String = "x") = TransitFare.Ride(false, name, cate, kind, (km * 1000).toInt())
     private fun sbd(from: String, to: String, km: Double) = TransitFare.Ride(true, "신분당선", "", 3, (km * 1000).toInt(), from, to)
     private fun sub(name: String, km: Double) = TransitFare.Ride(true, name, "", 3, (km * 1000).toInt())
+
+    /** 웹 test/transitfare.test.js 「시·군 버스」와 같은 값 */
+    @Test fun towns() {
+        fun at(name: String, a: LatLng, b: LatLng) = TransitFare.Ride(false, name, "2400_04", 0, 3000, "", "", a, b)
+        val city = LatLng(35.15, 126.85)
+        assertEquals(1650, TransitFare.fareOf(listOf(bus("3501_02", 8.0, name = "61"))))
+        assertNull(TransitFare.fareOf(listOf(bus("3501_02", 8.0), bus("3501_02", 3.0))))
+        assertEquals(1500, TransitFare.fareOf(listOf(bus("3401_01", 8.0), bus("3401_01", 3.0))))
+        assertEquals(1500, TransitFare.fareOf(listOf(bus("3710_02", 8.0), sub("대구2호선", 9.0))))
+        assertEquals(2000, TransitFare.fareOf(listOf(bus("3758_01", 8.0, name = "250"))))
+        assertEquals(1250, TransitFare.fareOf(listOf(at("18", city, LatLng(35.16, 126.9)))))
+        assertNull(TransitFare.fareOf(listOf(at("18", city, LatLng(35.02, 126.8)))))
+        assertNull(TransitFare.fareOf(listOf(at("나주160", city, city))))
+        assertNull(TransitFare.fareOf(listOf(bus("2400_04", 3.0, name = "18"))))
+        assertNull(TransitFare.fareOf(listOf(bus("3304_03", 3.0, name = "1005"))))
+    }
 
     @Test fun capitalExtra() {
         assertEquals(0, TransitFare.capitalExtra(10.0))

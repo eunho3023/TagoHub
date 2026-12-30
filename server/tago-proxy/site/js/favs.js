@@ -18,16 +18,17 @@ export function syncState(now = Date.now()) {
   return { on: true, title: "연동 켜짐", text: when + (s.auto ? " · 새 처리방침에 따라 저절로 켰어요. 설정에서 끌 수 있어요" : "") };
 }
 
-const TABS = [["all", "전체"], ["stop", "정류장"], ["station", "지하철·기차역"]];
+const TABS = [["all", "전체"], ["stop", "정류장"], ["station", "지하철·기차역"], ["route", "버스 노선"]];
 
 export function favsScreen(root) {
   let alive = true, tab = "all", msg = "", asking = false, busy = false;
   const picked = new Set();
   const rows = () => [
-    ...(tab !== "station" ? Favorites.stops.items.map((s, i) => ({ k: "stop:" + s.id, kind: "stop", i, s })) : []),
-    ...(tab !== "stop" ? Favorites.stations.items.map((s, i) => ({ k: "station:" + s.id, kind: "station", i, s })) : []),
+    ...(tab === "all" || tab === "stop" ? Favorites.stops.items.map((s, i) => ({ k: "stop:" + s.id, kind: "stop", i, s })) : []),
+    ...(tab === "all" || tab === "station" ? Favorites.stations.items.map((s, i) => ({ k: "station:" + s.id, kind: "station", i, s })) : []),
+    ...(tab === "all" || tab === "route" ? Favorites.routes.items.map((r, i) => ({ k: "route:" + r.id, kind: "route", i, s: { ...r, name: r.no + "번" } })) : []),
   ];
-  const listOf = (kind) => (kind === "stop" ? Favorites.stops : Favorites.stations);
+  const listOf = (kind) => (kind === "stop" ? Favorites.stops : kind === "route" ? Favorites.routes : Favorites.stations);
   const move = (x, by) => {
     if (!listOf(x.kind).move(x.i, x.i + by)) return;
     if (x.kind === "stop") FavOrder.set(true);
@@ -41,6 +42,7 @@ export function favsScreen(root) {
     const n = picked.size;
     Favorites.stops.remove((s) => picked.has("stop:" + s.id));
     Favorites.stations.remove((s) => picked.has("station:" + s.id));
+    Favorites.routes.remove((r) => picked.has("route:" + r.id));
     picked.clear(); asking = false; msg = `${n}개를 지웠어요`;
     draw();
   };
@@ -69,7 +71,7 @@ export function favsScreen(root) {
     if (!alive) return;
     const list = rows(), sy = syncState();
     for (const k of [...picked]) if (!list.some((x) => x.k === k)) picked.delete(k);
-    root.innerHTML = header("즐겨찾기 관리", `정류장 ${Favorites.stops.items.length}개 · 역 ${Favorites.stations.items.length}개`, { back: true }) +
+    root.innerHTML = header("즐겨찾기 관리", `정류장 ${Favorites.stops.items.length}개 · 역 ${Favorites.stations.items.length}개 · 노선 ${Favorites.routes.items.length}개`, { back: true }) +
       `<div class="list"><button class="row" ${act(() => go(Account.current() ? "settings" : "login"))}><span class="grow"><b class="${sy.bad ? "warnline" : ""}">${esc(sy.title)}</b><small>${esc(sy.text)}</small></span></button></div>` +
       `<div class="segs">${TABS.map(([k, l]) => `<button class="${tab === k ? "on" : ""}" ${act(() => { tab = k; asking = false; draw(); })}>${l}</button>`).join("")}</div>` +
       (msg ? `<p class="note" role="status">${esc(msg)}</p>` : "") +
@@ -78,16 +80,16 @@ export function favsScreen(root) {
           : `<button class="mini on" ${picked.size ? act(() => { asking = true; draw(); }) : "disabled"}>고른 것 지우기${picked.size ? ` (${picked.size})` : ""}</button>`}</div>` +
         `<div class="list">${list.map((x) => { const n = listOf(x.kind).items.length, st = x.kind === "station";
           return `<div class="row favrow" data-fk="${esc(x.k)}"><input type="checkbox" data-pick="${esc(x.k)}" aria-label="${esc(x.s.name)} 고르기" ${picked.has(x.k) ? "checked" : ""}>
-          <span class="badge" style="background:${st ? subwayColor(x.s.line) : busColor(null)}">${icon(st ? "subway" : "bus", 16)}</span>
-          <button class="grow plain" ${act(() => (st ? go("subway", x.s.id, { name: x.s.name, line: x.s.line }) : go("stop", x.s.id, { lat: x.s.lat, lng: x.s.lng })))}><b>${esc(x.s.name)}</b><small>${esc(st ? x.s.line : x.s.no ? "정류장 번호 " + x.s.no : "정류장")}</small></button>
+          <span class="badge" style="background:${st ? subwayColor(x.s.line) : busColor(x.s.type)}">${icon(st ? "subway" : "bus", 16)}</span>
+          <button class="grow plain" ${act(() => (st ? go("subway", x.s.id, { name: x.s.name, line: x.s.line }) : x.kind === "route" ? go("route", x.s.id, { city: x.s.city, no: x.s.no, type: x.s.type || "" }) : go("stop", x.s.id, { lat: x.s.lat, lng: x.s.lng })))}><b>${esc(x.s.name)}</b><small>${esc(st ? x.s.line : x.kind === "route" ? [x.s.start, x.s.end].filter(Boolean).join(" ↔ ") : x.s.no ? "정류장 번호 " + x.s.no : "정류장")}</small></button>
           <button class="mini up" aria-label="${esc(x.s.name)} 위로" ${x.i ? act(() => move(x, -1)) : "disabled"}>▲</button><button class="mini down" aria-label="${esc(x.s.name)} 아래로" ${x.i < n - 1 ? act(() => move(x, 1)) : "disabled"}>▼</button></div>`; }).join("")}</div>`
-        : note("정류장이나 역 화면의 ☆ 를 누르면 여기에 모여요.")) +
-      (tab !== "station" && Favorites.stops.items.length > 1 ? sectionHead("홈에서 보이는 차례") + `<div class="segs">${[[true, "내가 정한 순서"], [false, "이 시간에 자주 보는 순서"]].map(([v, l]) =>
+        : note("정류장·역·노선 화면의 ☆ 를 누르면 여기에 모여요.")) +
+      ((tab === "all" || tab === "stop") && Favorites.stops.items.length > 1 ? sectionHead("홈에서 보이는 차례") + `<div class="segs">${[[true, "내가 정한 순서"], [false, "이 시간에 자주 보는 순서"]].map(([v, l]) =>
         `<button class="${FavOrder.on === v ? "on" : ""}" ${act(() => { FavOrder.set(v); draw(); })}>${l}</button>`).join("")}</div>` : "") +
       sectionHead("파일로 옮기기") + `<div class="list"><button class="row" ${act(save)}><span class="grow"><b>내보내기</b><small>즐겨찾기와 집·회사·학교를 파일로 저장해요</small></span></button>
         <button class="row" ${act(() => root.querySelector("#ffile")?.click())}><span class="grow"><b>가져오기</b><small>폰 앱이나 다른 브라우저에서 내보낸 파일을 더해요. 지금 있는 것은 그대로예요</small></span></button></div>
         <input type="file" id="ffile" accept=".json,application/json" hidden>` +
-      note("순서는 기기마다 따로 정해요. 버스 노선 즐겨찾기는 폰 앱에서만 볼 수 있어요.");
+      note("순서는 기기마다 따로 정해요.");
     root.querySelectorAll("[data-pick]").forEach((c) => c.addEventListener("change", () => { if (c.checked) picked.add(c.dataset.pick); else picked.delete(c.dataset.pick); asking = false; draw(); root.querySelector(`[data-pick="${CSS.escape(c.dataset.pick)}"]`)?.focus({ preventScroll: true }); }));
     root.querySelector("#fall")?.addEventListener("change", (e) => { picked.clear(); if (e.target.checked) list.forEach((x) => picked.add(x.k)); asking = false; draw(); });
     root.querySelector("#ffile").addEventListener("change", (e) => load(e.target.files?.[0]));

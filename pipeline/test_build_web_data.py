@@ -118,11 +118,36 @@ def test_release_db_retries_and_never_falls_back():
             bw.fetch_release_db = orig
 
 
+def test_fresh_files():
+    """매주 만든 파일은 저장소 것보다 새것일 때만, 개통일에 맞춰 고친 파일은 켜져 있는 동안 그대로"""
+    import openings
+    tmp = pathlib.Path(tempfile.mkdtemp()); out, assets = tmp / "out", tmp / "assets"
+    (out / "files").mkdir(parents=True); assets.mkdir()
+    names = ("ferry_lines.json", "subway_schedule.tsv")
+    def reset():
+        for n in names:
+            (assets / n).write_text("옛것", encoding="utf-8"); (out / "files" / n).write_text("옛것", encoding="utf-8")
+    db = sqlite3.connect(":memory:"); db.execute("CREATE TABLE files(name TEXT, part INTEGER, body TEXT)")
+    db.executemany("INSERT INTO files VALUES(?,?,?)", [(n, i, b) for n in names for i, b in ((1, "것"), (0, "새"))] + [("없는파일.json", 0, "x")])
+    orig = openings.flags
+    read = lambda n: (out / "files" / n).read_text(encoding="utf-8")
+    try:
+        openings.flags = lambda: {"yangsan": False}
+        reset(); assert bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612281000") == [] and read(names[0]) == "옛것"
+        reset(); assert sorted(bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612240000")) == sorted(names) and read(names[1]) == "새것\n"
+        openings.flags = lambda: {"yangsan": True}
+        reset(); assert bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: "202612240000") == ["ferry_lines.json"] and read(names[1]) == "옛것"
+        assert bw.fresh_files(db, {"files"}, out, assets, "202612272139", lambda f: None) == []
+    finally:
+        openings.flags = orig
+        db.close()
+
+
 def test_clean_no():
     assert [bw.clean_no(x) for x in ["206(기본)", "206(기본-자명경유)", "5", None]] == ["206", "206(자명경유)", "5", ""]
 
 
 if __name__ == "__main__":
-    for t in (test_bucket_and_tile_match_app, test_encode_polyline, test_build_small_db, test_release_db_retries_and_never_falls_back, test_clean_no):
+    for t in (test_bucket_and_tile_match_app, test_encode_polyline, test_build_small_db, test_release_db_retries_and_never_falls_back, test_fresh_files, test_clean_no):
         t(); print("PASS", t.__name__)
     print("ALL PASSED")

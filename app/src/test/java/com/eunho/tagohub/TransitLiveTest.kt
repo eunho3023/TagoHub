@@ -66,6 +66,8 @@ class TransitLiveTest {
         fun two(l: TripLeg) = plan().copy(legs = listOf(leg().copy(headSec = 7200), l))
         assertNull(TransitLive.longWait(plan(leg().copy(headSec = 7200))))   // 첫 버스는 시간을 맞춰 나갈 수 있음
         assertNull(TransitLive.longWait(two(leg("10").copy(waitSec = 600, schedSec = 30000, headSec = 7200))))
+        assertEquals("10 갈아탈 시간이 빠듯해요. 놓치면 다음 차까지 약 30분이에요", TransitLive.tightWait(two(leg("10").copy(waitSec = 60, schedSec = 30000, headSec = 1800))))
+        assertNull(TransitLive.tightWait(two(leg("10").copy(waitSec = 60, schedSec = 30000, headSec = 300))))
         assertEquals("10 갈아탈 때 약 25분 기다려요", TransitLive.longWait(two(leg("10").copy(waitSec = 1500, schedSec = 30000))))
         assertEquals("10 배차가 약 60분이라, 갈아탈 때 놓치면 오래 기다릴 수 있어요", TransitLive.longWait(two(leg("10").copy(waitSec = 1800, headSec = 3600))))
     }

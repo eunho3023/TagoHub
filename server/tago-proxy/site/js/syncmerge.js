@@ -66,8 +66,8 @@ export function merge(local, cloud, base, { st, webStation = () => null, now = D
   const stopKey = (s) => currentId(String(s.id));
 
   // 즐겨찾기
-  const favs = decodeFavs(cloud[FAV]).map((f) => ({ ...f, key: f.kind === "Stop" ? "Stop:" + stopKey(f) : f.kind === "Station" ? "Station:" + st.key({ ...f, line: f.sub }) : null }));
-  const mine = [...local.favStops.map((s) => ({ key: "Stop:" + stopKey(s), v: s })), ...local.favStations.map((s) => ({ key: "Station:" + st.key(s), v: s }))];
+  const favs = decodeFavs(cloud[FAV]).map((f) => ({ ...f, key: f.kind === "Stop" ? "Stop:" + stopKey(f) : f.kind === "Station" ? "Station:" + st.key({ ...f, line: f.sub }) : f.kind === "Route" ? "Route:" + f.id : null }));
+  const mine = [...local.favStops.map((s) => ({ key: "Stop:" + stopKey(s), v: s })), ...local.favStations.map((s) => ({ key: "Station:" + st.key(s), v: s })), ...(local.favRoutes || []).map((r) => ({ key: "Route:" + r.id, v: r }))];
   const mineKeys = new Set(mine.map((m) => m.key)), was = new Set(base?.favs || []);
   const gone = new Set([...was].filter((k) => !mineKeys.has(k)));
   const have = new Set(favs.map((f) => f.key)), fresh = [];
@@ -75,7 +75,7 @@ export function merge(local, cloud, base, { st, webStation = () => null, now = D
     if (was.has(m.key) || have.has(m.key)) continue;
     have.add(m.key);
     const s = m.v, g = m.key.startsWith("Station:") ? st.group(s) : null;
-    fresh.push({ key: m.key, raw: m.key.startsWith("Stop:") ? favLine({ kind: "Stop", id: s.id, name: s.name, sub: s.no, city: s.city, lat: s.lat, lng: s.lng, extra: s.no })
+    fresh.push({ key: m.key, raw: m.key.startsWith("Route:") ? favLine({ kind: "Route", id: s.id, name: s.no, sub: s.start && s.end ? `${s.start} ↔ ${s.end}` : "", city: s.city, extra: s.type }) : m.key.startsWith("Stop:") ? favLine({ kind: "Stop", id: s.id, name: s.name, sub: s.no, city: s.city, lat: s.lat, lng: s.lng, extra: s.no })
       : favLine({ kind: "Station", id: s.id, name: s.name, sub: s.line, city: "", lat: g?.lat, lng: g?.lng, extra: "" }) });
   }
   const favNow = [...fresh, ...favs.filter((f) => !f.key || !gone.has(f.key))];
@@ -92,7 +92,8 @@ export function merge(local, cloud, base, { st, webStation = () => null, now = D
   };
   out.favStops = favList("Stop", mine, (f) => (f.lat == null || f.lng == null ? null : { id: f.id, name: f.name, lat: f.lat, lng: f.lng, no: f.extra || f.sub || null, city: f.city, routes: [] }));
   out.favStations = favList("Station", mine, (f) => webStation({ ...f, line: f.sub }));
-  nb.favs = [...new Set([...out.favStops.map((s) => "Stop:" + stopKey(s)), ...out.favStations.map((s) => "Station:" + st.key(s))])];
+  out.favRoutes = favList("Route", mine, (f) => { const [start, end] = f.sub.split(" ↔ "); return { id: f.id, no: f.name, type: f.extra || null, city: f.city, start: start || null, end: end || null }; });
+  nb.favs = [...new Set([...out.favRoutes.map((r) => "Route:" + r.id), ...out.favStops.map((s) => "Stop:" + stopKey(s)), ...out.favStations.map((s) => "Station:" + st.key(s))])];
 
   // 집·회사·학교
   for (const [k, field] of Object.entries(PLACES)) {
