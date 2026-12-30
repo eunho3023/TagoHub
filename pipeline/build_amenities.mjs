@@ -113,6 +113,19 @@ export const KINDS = {
         yes(r.HIGHLAND_YN) ? "고원식" : "", yes(r.BCYCL_CRSLK_CMBNAT_YN) ? "자전거 겸용" : "", yes(r.BRLL_BLCK_YN) ? "점자블록" : ""),
       line(num(r.CARTRK_CO) > 0 ? `${num(r.CARTRK_CO)}차로` : "", num(r.ET) > 0 ? `길이 ${num(r.ET)}m` : "", num(r.GREEN_SGNGNR_TIME) > 0 ? `녹색 ${num(r.GREEN_SGNGNR_TIME)}초` : "")],
   },
+  // 관광지(지정 관광지·관광단지) + 박물관·미술관 (약 1,900곳, 2026-12-30). 쉬는 날·관람 시간·요금은 박물관 자료에만 있음
+  sight: {
+    pk: ["15021141", "15017323"], tile: false,
+    row: (r) => {
+      if (r.TRRSRT_NM != null) return [t(r.TRRSRT_NM) || "관광지",
+        line(dash(r.TRRSRT_SE) || "관광지", num(r.PRKPLCE_CO) > 0 ? `주차 ${num(r.PRKPLCE_CO)}면` : "", r.PHONE_NUMBER), dash(r.TRRSRT_INTRCN).slice(0, 60)];
+      const wk = span(r.WEEKDAY_OPER_OPEN_HHMM, r.WEEKDAY_OPER_COLSE_HHMM), hol = span(r.HOLIDAY_OPER_OPEN_HHMM, r.HOLIDAY_CLOSE_OPEN_HHMM);
+      const off = dash(r.RSTDE_INFO).replace(/\+/g, ", ").replace(/(^|, )([월화수목금토일])(?=,|$)/g, "$1$2요일").slice(0, 40), fee = t(r.ADULT_CHRGE);
+      return [t(r.FCLTY_NM) || "박물관",
+        line(/미술관|갤러리/.test(t(r.FCLTY_NM)) ? "미술관" : "박물관", wk && `평일 ${wk}`, hol && hol !== wk ? `공휴일 ${hol}` : "", off && (/무휴/.test(off) ? off : `쉬는 날 ${off}`)),
+        line(+fee > 0 ? `어른 ${(+fee).toLocaleString("ko-KR")}원` : fee === "0" && !dash(r.ETC_CHRGE_INFO) ? "무료" : "", r.OPER_PHONE_NUMBER || r.PHONE_NUMBER)];
+    },
+  },
   // 대중교통 환승센터 (40곳)
   transfer: {
     pk: "15034541", tile: false,
@@ -189,7 +202,7 @@ export const MOBILITY_EXTRA = [["서울시설공단 장애인콜택시", 37.5716
 if (process.argv[1]?.replace(/\\/g, "/").endsWith("build_amenities.mjs")) {
   const pick = process.argv.slice(2);
   for (const kind of Object.keys(KINDS).filter((k) => !pick.length || pick.includes(k))) {
-    const rows = await download(KINDS[kind].pk);
+    const rows = (await Promise.all([KINDS[kind].pk].flat().map(download))).flat();
     let ref = "";
     const tiles = new Map(), seen = new Set();
     for (const r of rows) {

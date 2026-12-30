@@ -294,6 +294,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     private fun readOverlays() = prefs.getString("overlays", null).orEmpty().split(',').filter { it.isNotBlank() }.toSet().let(com.eunho.tagohub.data.CoachAll::layersIn).let { s ->
         // 예전의 「실시간 신호」·「신호 계획」 레이어는 「신호등」 하나로 합쳐짐: 켜 두었으면 신호등을 켬
         if (s.any { it in LEGACY_SIGNAL_OVERLAYS }) s + TRAFFIC_LIGHT_OVERLAY else s
+    }.let { s ->
+        // 고속도로·일반도로·서울 도로 소통도 「도로 소통」 하나로 (2026-12-30): 하나라도 켜 두었으면 모두
+        if (s.any { it in FLOW_LAYERS }) s + FLOW_LAYERS else s
     }
     /**
      * 레이어 버튼에서 없앤 항목(교통안전·위험재난·결빙구간·전광판·VSL)은 이제 지도에 그리지 않고
@@ -762,14 +765,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val latMargin = (box[2] - box[0]).coerceAtLeast(0.0) * 0.1
                 val lngMargin = (box[3] - box[1]).coerceAtLeast(0.0) * 0.1
                 // 서울 도로 소통을 켰으면 같은 도로(경부·경인고속도로 서울 구간)의 고속도로 소통 선은 빼서 겹치지 않게
-                val hideUnderSeoul = id == "ex_flow" && com.eunho.tagohub.data.SeoulTopis.FLOW in overlays.value
+                // (서울 선을 실제로 받아 그리는 자리만: 화면 가운데에서 가까운 것만 받으므로, 안 받은 곳까지 빼면 색이 통째로 빠짐, 2026-12-30)
+                val seoul = if (id == "ex_flow" && com.eunho.tagohub.data.SeoulTopis.FLOW in overlays.value) itsRoadItems[com.eunho.tagohub.data.SeoulTopis.FLOW].orEmpty()
+                    .filter { it.path != null && !(it.at != null && com.eunho.tagohub.data.FlowAge.isOld(it.at, now)) }.map { it.id.substringAfterLast(':') }.toSet()
+                    .let { ids -> if (ids.isEmpty()) emptyList() else com.eunho.tagohub.data.SeoulTopis.links(getApplication<android.app.Application>()).filter { l -> l.id in ids } } else emptyList()
                 // 하천 수위: 멀리 볼 때는 관심 단계 이상만 (평소 수위 관측소 1,000곳은 확대했을 때, 웹과 같음)
                 val calm = id == com.eunho.tagohub.data.AlertLayers.RIVER && box[2] - box[0] > 1.0
                 val features = itsRoadItems[id].orEmpty().filter { !calm || !it.id.startsWith("river:0:") }.filter {
                     // 소통 선은 화면에 걸치기만 해도 (선 가운데가 화면 밖이면 긴 선이 통째로 안 보였음, 2026-12-22)
                     (it.path?.let { p -> com.eunho.tagohub.data.PathMath.touches(p, box[0] - latMargin, box[1] - lngMargin, box[2] + latMargin, box[3] + lngMargin) }
                         ?: (it.lat in (box[0] - latMargin)..(box[2] + latMargin) && it.lng in (box[1] - lngMargin)..(box[3] + lngMargin))) &&
-                        !(hideUnderSeoul && com.eunho.tagohub.data.SeoulTopis.covers(getApplication<android.app.Application>(), it.lat, it.lng))
+                        !(seoul.isNotEmpty() && com.eunho.tagohub.data.SeoulTopis.covers(seoul, it.lat, it.lng))
                 }.filter {
                     // 오래된 소통은 그리지 않음 (2026-12-22)
                     val old = it.at != null && com.eunho.tagohub.data.FlowAge.isOld(it.at, now)
@@ -2435,7 +2441,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val dest = names.lastOrNull { it != null } ?: return null
         val lineName = mt.displayLine(dest)
         return TrainView(
-            lineId = lineKey, lineName = lineName, dest = dest.name, trainId = id, trainNo = no, status = null, path = emptyList(),
+            lineId = lineKey, lineName = lineName, dest = dest.name, trainId = id, trainNo = no.takeUnless { lineKey.startsWith("BS:") }, status = null, path = emptyList(),   // 부산은 번호가 자료에 없어 우리가 붙인 차례
             focusNorm = null, trainAtNorm = null,
             timed = TimedTrain(lineName, subwayLineColor(lineName).toArgb(), t.stops.mapIndexedNotNull { k, s -> names[k]?.let { TimedStop(it.name, s.arr, s.dep) } }) {
                 mt.serviceClock(LocalDateTime.now()).second

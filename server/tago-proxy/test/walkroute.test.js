@@ -135,5 +135,9 @@ test("인도 표시 없는 터널·지하차도는 돌아갈 길이 3배보다 �
   assert.equal(near.tunnel, 0);
   const far = route([tunnel(0), tunnel(1), around(0.02)], a, b);
   assert.equal(far.tunnel, 1);   // 잘린 두 토막이라도 한 곳
+  assert.deepEqual(far.spans.map((x) => x.kind), ["tunnel"]);   // 이어진 같은 종류는 한 구간
+  const bike = route([{ flag: 8, pts: [[37, 127], [37, 127.005]] }, { flag: 0, pts: [[37, 127.005], [37, 127.01]] }], a, b, "bicycle");
+  assert.deepEqual(bike.spans.map((x) => [x.kind, Math.round(x.m)]), [["good", 440], ["road", 440]]);
+  assert.deepEqual(bike.spans[0].pts[bike.spans[0].pts.length - 1], bike.spans[1].pts[0]);
   assert.match(kindText(far, "walk"), /인도 표시 없는 터널·지하차도 1곳$/);
 });

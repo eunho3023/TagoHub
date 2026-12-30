@@ -41,7 +41,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["river", "하천 수위", "홍수 기준 수위 대비 (한강홍수통제소, 10분마다) · 노랑 관심 · 주황 주의 · 빨강 경보 · 보라 심각"],
   // 국도·지방도도 같은 레이어로 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"). 열쇠는 저장된 켜짐을 살리려고 그대로 exflow
   ["exflow", "도로 소통", "고속도로·국도·지방도·광역시 큰길 구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체 · 국도·지방도는 더 확대하면"],
-  ["train", "열차", "KTX·일반열차·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
+  ["train", "열차", "KTX·일반열차·부산·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
   ["coach", "고속·시외버스", "지금 달릴 것으로 보이는 버스 · 예상 위치 (실시간 아님, 2025년 3월 평일 시간표)"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
@@ -51,6 +51,14 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   // 전동휠체어 충전기·정비소·졸음쉼터·이동지원센터·환승센터는 레이어에서 빼고 지도에서 고른 곳 카드에 (amenity.js CARD_ONLY, 2026-12-20 사용자)
   ...Object.keys(PLACE_KINDS).filter((k) => !CARD_ONLY.includes(k)).map((k) => ["pl:" + k, PLACE_NAMES[k] || k, ""])];
 const CARD_LAYERS = new Set(CARD_ONLY.map((k) => "pl:" + k));
+/** 고르기 창의 묶음 (2026-12-30, 앱 MapScreen LAYER_GROUPS 와 같음). 어디에도 없는 것은 맨 끝 "그 밖" */
+export const LAYER_GROUPS = [["도로", ["traffic", "exflow", "event", "burst", "jam", "risk", "cctv", "signal", "pl:buslane", "pl:oneway", "pl:crosswalk"]],
+  ["대중교통", ["train", "coach", "bike", "ferry"]], ["날씨·물", ["warn", "river", "dam"]], ["시설", ["rest", "gas", "park"]]];
+/** [list] 를 묶음 차례로 → [[이름, 줄들]…] (빈 묶음은 뺌) */
+export function groupLayers(list) {
+  const known = new Set(LAYER_GROUPS.flatMap((g) => g[1]));
+  return [...LAYER_GROUPS.map(([n, keys]) => [n, keys.map((k) => list.find((x) => x[0] === k)).filter(Boolean)]), ["그 밖", list.filter((x) => !known.has(x[0]))]].filter((g) => g[1].length);
+}
 /** 저장해 둔 레이어 켜짐 (예전 "모두 켜기"였으면 모두 켬) */
 export function loadLayers() {
   let o = null;
@@ -278,7 +286,7 @@ export function trafficLayer(onChange) {
     const type = MapView.mapType();
     menu.innerHTML = `<b>지도 종류</b><div class="seg">${[["normal", "일반"], ["sky", "위성"]].map(([t, l]) =>
       `<button type="button" data-type="${t}" class="${type === t ? "on" : ""}">${l}</button>`).join("")}</div>` +
-      `<b>레이어</b>` + list.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}<small class="zhint" data-far="${k}">${farHint(k)}</small><small class="lgot" data-got="${k}"></small></span></label>`).join("");
+      groupLayers(list).map(([g, rows]) => `<b>${g}</b>` + rows.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}<small class="zhint" data-far="${k}">${farHint(k)}</small><small class="lgot" data-got="${k}"></small></span></label>`).join("")).join("");
   };
   for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "wheel"]) { btn.addEventListener(ev, (e) => e.stopPropagation()); menu.addEventListener(ev, (e) => e.stopPropagation()); }
   btn.addEventListener("click", (e) => {

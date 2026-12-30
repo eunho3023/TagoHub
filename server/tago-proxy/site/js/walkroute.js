@@ -197,9 +197,13 @@ function routeFrom(links, a, b, mode, road) {
   // 길 위만 pts. 출발·도착 점과 가장 가까운 길 사이(학교 운동장·건물 안 등 길이 없는 곳)는 gaps 로 따로 (지도에 옅은 점선)
   const pts = [sa.at];
   let m = dist(a, sa.at), side = 0, bike = 0, over = 0, tunnel = 0, inside = false;
+  // 지도에 색을 나눠 그릴 구간: tunnel 인도 표시 없는 터널·지하차도, good 인도(자전거는 자전거도로) 있는 길, road 그 밖 (앱 WalkRouter.Span 과 같음)
+  const spans = [], good = mode === "bicycle" ? FLAG.BIKE | FLAG.PATH : FLAG.SIDEWALK | FLAG.PATH;
   for (const e of chain) {
     const geom = e.back ? e.pts.slice().reverse() : e.pts;
     m += e.len;
+    const kind = e.flag & FLAG.TUNNEL ? "tunnel" : e.flag & good ? "good" : "road", had = spans[spans.length - 1];
+    if (had?.kind === kind) { had.pts.push(...geom.slice(1)); had.m += e.len; } else if (geom.length > 1 && e.len > 0) spans.push({ kind, m: e.len, pts: geom.slice() });
     if (e.flag & (FLAG.SIDEWALK | FLAG.PATH)) side += e.len;
     if (e.flag & (FLAG.BIKE | FLAG.PATH)) bike += e.len;
     if (e.flag & FLAG.OVERPASS) over++;
@@ -211,7 +215,7 @@ function routeFrom(links, a, b, mode, road) {
   const q = pts[pts.length - 1];
   if (q[0] !== sb.at[0] || q[1] !== sb.at[1]) pts.push(sb.at);
   const gaps = [[a, sa.at], [sb.at, b]].filter(([p, r]) => dist(p, r) >= 1);
-  return { pts, gaps, m: Math.round(m), sec: Math.round(m / SPEED[mode]), side: Math.round(side), bike: Math.round(bike), over, tunnel,
+  return { pts, gaps, spans, m: Math.round(m), sec: Math.round(m / SPEED[mode]), side: Math.round(side), bike: Math.round(bike), over, tunnel,
     cost: g[T] + 2 * (sa.d + sb.d), onPath: !!((la.flag | lb.flag) & (FLAG.PATH | FLAG.OVERPASS)) };
 }
 

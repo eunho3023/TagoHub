@@ -117,8 +117,9 @@
 | `its_mainline_sections.tsv` | 고속도로 등 본선 예측 구간 목록 (노선, 시작·끝 IC, 지나는 곳) | 국토교통부 국가교통정보센터로 보이나 증거 없음 | 모름 | 모름 |
 | `its_vds_facilities.tsv` | 전국 도로 검지기 약 5,936개의 관리기관, 노선, 좌표 | 국토교통부 국가교통정보센터로 보이나 증거 없음 | 모름 | 모름 |
 | `kric_subway_station_codes.tsv` | 도시철도 운영기관, 노선, 역 코드 표 | KRIC(철도산업정보센터) 코드로 쓰이나 받은 곳 기록 없음 | 모름 (파일 이름과 쓰는 코드가 KRIC 역 코드임을 보임) | 모름. KRIC 자료라면 오픈 API 꼴 재제공과 승낙 없는 영리행위 금지 |
-| `metro_paths.tsv` | 대구·대전·광주·부산김해 도시철도 역 사이 선로 모양 | OpenStreetMap 기여자 | Overpass, railway=subway·light_rail·monorail | ODbL (출처 표시, 파생 데이터베이스도 같은 조건) |
+| `metro_paths.tsv` | 부산·대구·대전·광주·부산김해 도시철도 역 사이 선로 모양 | OpenStreetMap 기여자 | Overpass, railway=subway·light_rail·monorail | ODbL (출처 표시, 파생 데이터베이스도 같은 조건) |
 | `metro_trains.tsv` | 대구·대전·광주·부산김해 도시철도의 열차별 시각표 | KRIC(철도산업정보센터) | openapi.kric.go.kr trainUseInfo/subwayTimetable | KRIC 약관: 오픈 API 꼴로 제3자 재제공 금지, 사전 승낙 없는 영리행위 금지 |
+| `metro_trains.tsv` 의 BS 줄 | 부산 1~4호선의 열차별 시각표 (역별 시간표를 이어 계산) | 국토교통부 | 공공데이터포털 SubwayInfo → `pipeline/build_busan_trains.py` | 공공데이터포털 이용 조건 |
 | `parking_live.json` | 실시간 빈자리를 주는 주차장의 이름, 위치, 면 수 | 한국교통안전공단 | 공공데이터포털 B553881/Parking_v1 (docs에 15099883으로 기록) | 이용허락범위 제한 없음 |
 | `rail_facilities.tsv` | 기차역 엘리베이터, 에스컬레이터, 휠체어리프트, 경사로 | 한국철도공사 | 한국철도공사 승강설비 현황 2019-12-20 (번호 기록 없음) | 모름 |
 | `rail_paths.tsv` | 기차 정차역 사이 선로 모양 | OpenStreetMap 기여자, 국토지리정보원, 브이월드(터널 구간) | OSM railway=rail, 연속수치지도 철도 N3L_A0171119, 브이월드 지도 그림에서 읽은 터널 선 | OSM은 ODbL. 국토지리정보원과 브이월드 그림에서 뽑은 값은 모름 |

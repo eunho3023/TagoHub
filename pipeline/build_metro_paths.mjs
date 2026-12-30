@@ -1,4 +1,4 @@
-// 도시철도(대구·대전·광주 지하철, 부산김해경전철) 역 사이 선로 모양 → app/src/main/assets/metro_paths.tsv
+// 도시철도(부산·대구·대전·광주 지하철, 부산김해경전철) 역 사이 선로 모양 → app/src/main/assets/metro_paths.tsv
 // 지도 레이어의 시간표 열차(metro_trains.tsv)가 역을 직선으로 잇지 않고, 지도에 노선 색으로 그려진 선로를 따라가게.
 // OpenStreetMap railway=subway·light_rail·monorail 선으로 망을 만들어 이어 서는 두 역 사이를 선로 위로만 잇는다.
 //  - 차량기지·곁가지 선은 4배로 쳐서 본선으로만 다니게
@@ -14,21 +14,25 @@ import { unspike } from "./unspike.mjs";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..");
 const A = path.join(ROOT, "app/src/main/assets");
-const OSM = path.join(ROOT, "pipeline/cache/osm_metro.json");
+const OSM = path.join(ROOT, "pipeline/cache/osm_metro.json"), OSM_BS = path.join(ROOT, "pipeline/cache/osm_metro_busan.json");
 const SNAP_M = 400, MAX_DETOUR = 2.5, SIMPLIFY_M = 4;
 
-if (!fs.existsSync(OSM)) {
+for (const [file, boxes] of [
+  // 광주, 대구, 대전, 부산김해
+  [OSM, ["35.05,126.7,35.25,127.0", "35.7,128.35,36.0,128.8", "36.25,127.25,36.45,127.5", "35.13,128.8,35.3,129.0"]],
+  [OSM_BS, ["35.0,128.9,35.42,129.25"]],   // 부산 1~4호선 (2026-12-30)
+]) {
+  if (fs.existsSync(file)) continue;
   console.log("OpenStreetMap 도시철도 선 받는 중...");
   const sel = 'way["railway"~"^(subway|light_rail|monorail)$"]';
-  // 광주, 대구, 대전, 부산김해
-  const q = `[out:json][timeout:250];(${sel}(35.05,126.7,35.25,127.0);${sel}(35.7,128.35,36.0,128.8);${sel}(36.25,127.25,36.45,127.5);${sel}(35.13,128.8,35.3,129.0););out geom;`;
+  const q = `[out:json][timeout:250];(${boxes.map((b) => `${sel}(${b});`).join("")});out geom;`;
   const r = await fetch("https://overpass-api.de/api/interpreter", { method: "POST", body: "data=" + encodeURIComponent(q), headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": "tagohub-pipeline/1.0" } });
   if (!r.ok) throw new Error("Overpass " + r.status);
-  fs.mkdirSync(path.dirname(OSM), { recursive: true });
-  fs.writeFileSync(OSM, Buffer.from(await r.arrayBuffer()));
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
 }
 
-const osm = JSON.parse(fs.readFileSync(OSM, "utf8"));
+const seen = new Set(), osm = { elements: [OSM, OSM_BS].flatMap((f) => JSON.parse(fs.readFileSync(f, "utf8")).elements).filter((e) => !seen.has(e.id) && seen.add(e.id)) };
 const coord = new Map(), adj = new Map();
 const link = (a, b, d) => { if (!adj.has(a)) adj.set(a, []); adj.get(a).push([b, d]); };
 for (const w of osm.elements) {
@@ -104,7 +108,7 @@ for (const [key, x, y] of pairs.values()) {
   if (!s || !e) continue;
   const r = railPath([s.lat, s.lng], [e.lat, e.lng]);
   // 역을 지나쳤다 되돌아오는 곳은 잘라 냄 (pipeline/unspike.mjs)
-  if (r.ok) out.push([key, x, y, unspike(r.pts).map(([la, ln]) => la.toFixed(5) + "," + ln.toFixed(5)).join(";")].join("\t"));
+  if (r.ok) out.push([key, x, y, unspike(unspike(r.pts).map(([la, ln]) => [+la.toFixed(5), +ln.toFixed(5)])).map(([la, ln]) => la.toFixed(5) + "," + ln.toFixed(5)).join(";")].join("\t"));
   else bad.push(`${key} ${s.name}–${e.name} ${r.why}${r.detour ? " " + r.detour.toFixed(2) : ""}`);
 }
 out.sort();

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocalParking
 import androidx.compose.material.icons.filled.LocalPharmacy
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Wc
@@ -68,6 +69,7 @@ private val MAP_CHIPS = listOf(
     MapChip("병원", "HP8", Icons.Filled.LocalHospital, "병"),
     // 레이어에서 옮김 (웹 chips.js 처럼, 2026-12-24 사용자)
     MapChip("화장실", "TOILET", Icons.Filled.Wc, "화"),
+    MapChip("관광지", "SIGHT", Icons.Filled.PhotoCamera, "관"),
 ).filter { com.eunho.tagohub.data.AdTerms.categoryShown(it.code) }
 
 private fun chipOf(code: String?) = MAP_CHIPS.firstOrNull { it.code == code }
@@ -137,7 +139,7 @@ fun MapChipSheet(vm: MapViewModel, maxHeight: Dp) {
             val l = list
             when {
                 l == null -> Text("찾는 중…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                l.isEmpty() -> Text("이 둘레 1.5km 안에 ${chip.label}이(가) 없어요. 지도를 옮기고 「현 지도에서 다시 찾기」를 눌러 보세요.",
+                l.isEmpty() -> Text("이 둘레 ${if (chip.code == "SIGHT") "10km" else "1.5km"} 안에 ${chip.label}이(가) 없어요. 지도를 옮기고 「현 지도에서 다시 찾기」를 눌러 보세요.",
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> LazyColumn {
                     itemsIndexed(l, key = { i, p -> "$i:${p.name}" }) { i, p ->

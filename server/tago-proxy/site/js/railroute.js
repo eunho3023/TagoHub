@@ -95,14 +95,36 @@ function trainStep(data, options) {
   if (options[0]) fill(step, options[0]);
   return step;
 }
-function fill(step, o) {
+/** 열차 o 를 탔을 때의 단계 내용 (구간 길이·정차역·선) */
+function filled(step, o) {
   const { net, names } = step.rail, st = o.t.st.slice(o.i, o.j + 1);
   const pts = [net.coords.get(st[0])];
   for (let k = 1; k < st.length; k++) pts.push(...hopPath(net, st[k - 1], st[k], o.t.kind));
   pts.push(net.coords.get(st[st.length - 1]));
   let m = 0;
   for (let k = 1; k < pts.length; k++) m += far(pts[k - 1], pts[k]);
-  Object.assign(step, { train: o, time: o.arr - o.dep, distance: Math.round(m), stops: st.map((s) => names.get(s) || s), vehicles: [`${o.t.kind} ${o.t.no}`], dest: o.t.dest, points: pts, arrive: o.arr });
+  return { train: o, time: o.arr - o.dep, distance: Math.round(m), stops: st.map((s) => names.get(s) || s), vehicles: [`${o.t.kind} ${o.t.no}`], dest: o.t.dest, points: pts, arrive: o.arr };
+}
+const fill = (step, o) => Object.assign(step, o.done ? { ...o.done, train: o } : filled(step, o));
+/**
+ * 일꾼(웹 워커)에서 찾은 기차 단계를 화면으로 보낼 수 있게 (2026-12-30): 숨긴 열차 목록·철도 자료는 건너가지 못하므로,
+ * 바꿔 탈 수 있는 열차마다 단계 내용을 미리 채움. 서는 역이 같은 열차는 선을 함께 씀
+ */
+export function packTrains(step) {
+  if (step.type !== "TRAIN" || !step.rail) return step;
+  const lines = new Map();
+  const opts = step.trains.map((o) => {
+    const { train, ...done } = filled(step, o), key = done.stops.join() + "|" + o.t.kind, had = lines.get(key);
+    if (had) { done.points = had.points; done.stops = had.stops; } else lines.set(key, done);
+    return { dep: o.dep, arr: o.arr, done };
+  });
+  return { ...step, train: opts[step.trains.indexOf(step.train)] || null, options: opts };
+}
+/** 화면에서 받은 뒤: 열차 목록을 다시 숨김 (기록에 저장하거나 훑을 때 딸려 가지 않게) */
+export function unpackTrains(step) {
+  if (!step.options) return step;
+  const { options, ...s } = step;
+  return Object.defineProperty(s, "trains", { value: options, enumerable: false });
 }
 /**
  * 역에 at(초)에 닿았을 때 탈 열차로 단계를 맞춤: 여유(기차끼리면 더 길게) 뒤에 떠나는 것 중 가장 먼저 도착하는 것.

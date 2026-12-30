@@ -51,6 +51,10 @@ object WalkRouter {
         Mode.Walk -> if (flag and TUNNEL != 0) 3.0 else if (flag and (SIDEWALK or PATH or OVERPASS or NARROW) != 0) 1.0 else 1.1
     }
 
+    /** 터널: 인도 표시 없는 터널·지하차도, 좋은 길: 인도(자전거는 자전거도로) 있는 길, 그 밖 (웹 walkroute.js spans 와 같음) */
+    enum class SpanKind { Good, Road, Tunnel }
+    class Span(val kind: SpanKind, val points: List<LatLng>, val meters: Double)
+
     /** 길 종류 한 줄: "인도 있는 길 1.2km (78%) · 육교 1곳", 자전거는 "자전거도로 3.1km (45%)" (웹 kindText 와 같음) */
     fun kindText(meters: Int, side: Int, bike: Int, over: Int, bicycle: Boolean, tunnel: Int = 0): String {
         if (meters <= 0) return ""
@@ -127,7 +131,9 @@ object WalkRouter {
      */
     data class Ride(val points: List<LatLng>, val meters: Int, val seconds: Int, val offStart: LatLng? = null, val offEnd: LatLng? = null,
         /** 인도(또는 보행자 길)·자전거도로로 가는 거리 m, 지나는 육교 수 */
-        val side: Int = 0, val bike: Int = 0, val over: Int = 0, val tunnel: Int = 0) {
+        val side: Int = 0, val bike: Int = 0, val over: Int = 0, val tunnel: Int = 0,
+        /** 지도에 색을 나눠 그릴 구간 */
+        val spans: List<Span> = emptyList()) {
         val gaps: List<List<LatLng>> get() = listOfNotNull(offStart?.let { listOf(it, points.first()) }, offEnd?.let { listOf(points.last(), it) })
         /** 연결까지 한 줄로 (대중교통 걷기처럼 따로 그리지 않을 때) */
         val full: List<LatLng> get() = listOfNotNull(offStart) + points + listOfNotNull(offEnd)
@@ -289,8 +295,16 @@ object WalkRouter {
         chain.reverse()
         val pts = arrayListOf(sa.at)
         var m = dist(a, sa.at); var side = 0.0; var bike = 0.0; var over = 0; var tunnel = 0; var inside = false
+        val good = if (mode == Mode.Bicycle) BIKE or PATH else SIDEWALK or PATH
+        val spans = ArrayList<Triple<SpanKind, ArrayList<LatLng>, Double>>()
         for (e in chain) {
             m += e.len
+            if (e.len > 0 && e.pts.size > 1) {
+                val kind = if (e.flag and TUNNEL != 0) SpanKind.Tunnel else if (e.flag and good != 0) SpanKind.Good else SpanKind.Road
+                val last = spans.lastOrNull()
+                if (last?.first == kind) { last.second.addAll(e.pts.drop(1)); spans[spans.lastIndex] = last.copy(third = last.third + e.len) }
+                else spans += Triple(kind, ArrayList(e.pts), e.len)
+            }
             if (e.flag and (SIDEWALK or PATH) != 0) side += e.len
             if (e.flag and (BIKE or PATH) != 0) bike += e.len
             if (e.flag and OVERPASS != 0) over++
@@ -302,7 +316,7 @@ object WalkRouter {
         if (pts.last() != sb.at) pts.add(sb.at)
         val ride = Ride(pts, m.roundToInt(), (m / (if (mode == Mode.Walk) WALK_MPS else BIKE_MPS)).roundToInt(),
             offStart = a.takeIf { dist(it, sa.at) >= 1.0 }, offEnd = b.takeIf { dist(sb.at, it) >= 1.0 },
-            side = side.roundToInt(), bike = bike.roundToInt(), over = over, tunnel = tunnel)
+            side = side.roundToInt(), bike = bike.roundToInt(), over = over, tunnel = tunnel, spans = spans.map { (k, p, l) -> Span(k, p, l) })
         return Found(ride, g[t] + 2 * (dist(a, sa.at) + dist(sb.at, b)), (net.flag(la) or net.flag(lb)) and (PATH or OVERPASS) != 0)
     }
 

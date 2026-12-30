@@ -7,7 +7,7 @@ import org.junit.Test
 import java.io.File
 import java.time.LocalDateTime
 
-/** 시간표로 그리는 도시철도 열차 위치 (대구·대전·광주·부산김해경전철) */
+/** 시간표로 그리는 도시철도 열차 위치 (부산·대구·대전·광주·부산김해경전철) */
 class MetroTrainsTest {
     private fun b(n: Int) = n.toString(36)
 
@@ -57,11 +57,11 @@ class MetroTrainsTest {
         assertTrue(MetroTrains.linesIn(sample, 36.0, 127.0, 36.1, 127.1).isEmpty())
     }
 
-    /** 앱 파일: 네 운영기관 노선마다 평일 낮에 달리는 열차가 있고, 모든 열차의 역에 좌표가 있음 */
+    /** 앱 파일: 다섯 운영기관 노선마다 평일 낮에 달리는 열차가 있고, 모든 열차의 역에 좌표가 있음 */
     @Test fun assetHasTrainsOnEveryLineAtWeekdayNoon() {
         val f = listOf("src/main/assets/metro_trains.tsv", "app/src/main/assets/metro_trains.tsv").map(::File).first { it.exists() }
         val data = MetroTrains.parse(f.readText())
-        assertEquals(setOf("BG:B1", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), data.lines.keys)
+        assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), data.lines.keys)
         val running = MetroTrains.positions(data, "8", noon).groupBy { it.lineKey }
         data.lines.keys.forEach { assertTrue("$it 낮에 열차 없음", (running[it]?.size ?: 0) >= 3) }
         data.trains.values.flatten().forEach { t ->
@@ -89,6 +89,6 @@ class MetroTrainsTest {
         val f = listOf("src/main/assets/metro_paths.tsv", "app/src/main/assets/metro_paths.tsv").map(::File).first { it.exists() }
         val t = MetroTrains.parseTracks(f.readText())
         assertTrue("선로 모양 ${t.size}곳", t.size >= 140)
-        assertEquals(setOf("BG:B1", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), t.keys.map { it.substringBeforeLast(':') }.toSet())
+        assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), t.keys.map { it.substringBeforeLast(':') }.toSet())
     }
 }

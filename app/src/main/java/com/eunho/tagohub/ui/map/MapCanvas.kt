@@ -47,7 +47,9 @@ data class VehiclePin(
 class ManyDot(val id: String, val at: LatLng, val color: Int)
 
 /** 길찾기 경로 한 구간 (걷기는 점선) */
-data class TripSegment(val points: List<LatLng>, val color: Int, val dashed: Boolean)
+data class TripSegment(val points: List<LatLng>, val color: Int, val dashed: Boolean,
+    /** 이미 그린 선 위에 색만 덧칠하는 구간 (자전거도로·차도·터널): 차례로 그리지 않고 바로 */
+    val over: Boolean = false)
 
 /** 길찾기 표시점 (출발·환승·도착) */
 /** 길찾기 표시점. [tag] 면 점 대신 노선 이름표(알약: 예 "146", "2호선")를 선 위에 그림 */

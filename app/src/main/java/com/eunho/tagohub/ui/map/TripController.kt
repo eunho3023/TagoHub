@@ -54,9 +54,16 @@ data class RidePlan(
     val path: List<LatLng> = emptyList(),
     /** 도보·자전거: 인도·자전거도로·육교 한 줄 (WalkRouter.kindText) */
     val kinds: String = "",
+    /** 도보·자전거: 인도 표시 없는 터널·지하차도로 가는 거리 (지도에 빨강) */
+    val tunnelMeters: Int = 0,
     /** 고른 출발·도착 시각 (지금 출발이면 null) */
     val trip: com.eunho.tagohub.data.TripWhen? = null,
 )
+
+/** 도보·자전거 길 색 (웹 places.js SPAN_COLOR 와 같음) */
+internal const val SPAN_GOOD = 0xFF2E9E5B
+internal const val SPAN_ROAD = 0xFFE08A00
+internal const val SPAN_TUNNEL = 0xFFD7262E
 
 /** 소통 상태 색: 1 정체(빨강) 2 지체(주황) 3 서행(노랑) 4 원활(초록), 사고(6)는 진한 빨강, 모르면 기본 파랑 */
 internal fun trafficColor(state: Int): Int = when (state) {
@@ -280,18 +287,29 @@ class TripController(
      * 도보·자전거: 경유지가 있으면 구간마다 찾아 이어 붙임 (경로, 거리 m, 시간 초).
      * 공공 도로중심선(WalkRouter, 2026-12-18)으로 찾고, 한 구간이라도 못 찾으면 null
      */
-    private class RideChain(val first: List<LatLng>, val second: Int, val third: Int, val gaps: List<List<LatLng>> = emptyList(), val kinds: String = "")
+    private class RideChain(val first: List<LatLng>, val second: Int, val third: Int, val gaps: List<List<LatLng>> = emptyList(), val kinds: String = "",
+        val spans: List<com.eunho.tagohub.data.WalkRouter.Span> = emptyList())
+
+    /** 도보·자전거 길 색: 자전거도로 초록, 차도 주황, 인도 표시 없는 터널·지하차도 빨강 (웹 SPAN_COLOR 와 같음). 도보는 터널만 */
+    private fun spanSegments(spans: List<com.eunho.tagohub.data.WalkRouter.Span>, bicycle: Boolean) = spans.mapNotNull {
+        when (it.kind) {
+            com.eunho.tagohub.data.WalkRouter.SpanKind.Tunnel -> if (it.meters >= 5) TripSegment(it.points, SPAN_TUNNEL.toInt(), false, over = true) else null
+            com.eunho.tagohub.data.WalkRouter.SpanKind.Road -> if (bicycle) TripSegment(it.points, SPAN_ROAD.toInt(), false, over = true) else null
+            com.eunho.tagohub.data.WalkRouter.SpanKind.Good -> if (bicycle) TripSegment(it.points, SPAN_GOOD.toInt(), false, over = true) else null
+        }
+    }
 
     private suspend fun rideChain(o: LatLng, d: LatLng, vias: List<LatLng>, bicycle: Boolean): RideChain? {
         val pts = listOf(o) + vias + d
         val gaps = ArrayList<List<LatLng>>()
+        val spans = ArrayList<com.eunho.tagohub.data.WalkRouter.Span>()
         var side = 0; var bike = 0; var over = 0; var tunnel = 0
         val legs = pts.zipWithNext().map { (a, b) ->
-            com.eunho.tagohub.data.WalkRouter.find(a, b, if (bicycle) com.eunho.tagohub.data.WalkRouter.Mode.Bicycle else com.eunho.tagohub.data.WalkRouter.Mode.Walk)?.let { gaps += it.gaps; side += it.side; bike += it.bike; over += it.over; tunnel += it.tunnel; Triple(it.points, it.meters, it.seconds) }
+            com.eunho.tagohub.data.WalkRouter.find(a, b, if (bicycle) com.eunho.tagohub.data.WalkRouter.Mode.Bicycle else com.eunho.tagohub.data.WalkRouter.Mode.Walk)?.let { gaps += it.gaps; spans += it.spans; side += it.side; bike += it.bike; over += it.over; tunnel += it.tunnel; Triple(it.points, it.meters, it.seconds) }
                 ?: return null
         }
         return RideChain(legs.flatMap { it.first }, legs.sumOf { it.second }, legs.sumOf { it.third }, gaps,
-            com.eunho.tagohub.data.WalkRouter.kindText(legs.sumOf { it.second }, side, bike, over, bicycle, tunnel))
+            com.eunho.tagohub.data.WalkRouter.kindText(legs.sumOf { it.second }, side, bike, over, bicycle, tunnel), spans)
     }
 
     /** 경로 전체가 보이게 지도를 맞춤 (아래 「전체경로」 버튼) */
@@ -453,10 +471,11 @@ class TripController(
             resetTimesIfRouteChanged(o, d)
             modeMinutes.value = modeMinutes.value + ((if (bicycle) PlanMode.Bicycle else PlanMode.Walk) to (sec + 59) / 60)
             // 출발·도착 점과 가장 가까운 길 사이(운동장·건물 안 등 길이 없는 곳)는 옅은 회색 점선으로 따로
-            canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) 0xFF2E7D32.toInt() else WALK, !bicycle)) + r.gaps.map { TripSegment(it, GAP_GRAY, true) },
+            canvas()?.setTrip(listOf(TripSegment(path, if (bicycle) SPAN_GOOD.toInt() else WALK, !bicycle)) + spanSegments(r.spans, bicycle) + r.gaps.map { TripSegment(it, GAP_GRAY, true) },
                 listOf(TripMark(o.lat, o.lng, "출", MARK_START)) + viaLatLngs.map { TripMark(it.lat, it.lng, "경", MARK_TRANSFER) } + TripMark(d.lat, d.lng, "도", MARK_END))
             canvas()?.fitTo(path)
-            ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path, kinds = r.kinds, trip = trip))
+            ridePlan.value = Load.Ok(RidePlan(if (bicycle) PlanMode.Bicycle else PlanMode.Walk, m, sec, path = path, kinds = r.kinds, trip = trip,
+                tunnelMeters = r.spans.filter { it.kind == com.eunho.tagohub.data.WalkRouter.SpanKind.Tunnel && it.meters >= 5 }.sumOf { it.meters }.toInt()))
         }
     }
 
