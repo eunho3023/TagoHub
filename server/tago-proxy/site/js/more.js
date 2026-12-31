@@ -103,7 +103,8 @@ export function settings(root) {
       ? `<button class="link" ${act(() => go("map"))}>지도로 가기</button><button class="link" ${act(() => { Edits.setEditing(false); draw(); })}>끝내기</button>`
       : `<button class="btn" ${act(() => { Edits.setEditing(true); go("map"); })}>지도 고치기 시작</button>`) +
     `${Edits.hasAdminKey() ? `<button class="link" ${act(async () => { await Edits.setAdminKey(""); adminMsg = "관리자 키를 지웠어요"; draw(); })}>키 지우기</button>` : ""}</div>` +
-    `<button class="row" ${act(() => go("timefixes"))}><span class="grow"><b>시간표 고치기 제안</b><small>사람들이 보낸 버스·기차 시간 고침을 확인하고 승인해요</small></span></button></div>` +
+    `<button class="row" ${act(() => go("timefixes"))}><span class="grow"><b>시간표 고치기 제안</b><small>사람들이 보낸 버스·기차 시간 고침을 확인하고 승인해요</small></span></button>` +
+    `<button class="row" ${act(() => go("phrases"))}><span class="grow"><b>차량 문구 예약</b><small>정한 때에 지도 위 달리는 차 아래에 인사·응원 글을 띄워요</small></span></button></div>` +
     (adminMsg ? note(adminMsg) : ""));
   const draw = () => {
     root.innerHTML = header("설정") + sectionHead("화면 모드") +

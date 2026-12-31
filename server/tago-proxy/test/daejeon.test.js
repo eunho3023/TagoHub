@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, onwardTracker, placeBus, declutterCaptions, aheadDir, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
+const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, onwardTracker, placeBus, routeTurns, declutterCaptions, aheadDir, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
 const { slotOf, timeScore, byTime } = await import("../site/js/store.js");
 const { dotKey } = await import("../site/js/mapdiff.js");
 const { klidWebRequest, tsbisWebRequest } = await import("../src/proxy.js");
@@ -72,6 +72,10 @@ test("지도 버스 진행 방향·이름표 솎기·오늘 시간표·저상 �
   assert.deepEqual(declutterCaptions(wait, 16, 1).map((d) => d.bus3d.state || d.bus3d.caption), [null, "출발 대기"]);
   assert.deepEqual(declutterCaptions(wait.map((d) => ({ ...d, bus3d: { ...d.bus3d, state: "출발 대기" } })), 14, 1).map((d) => d.bus3d.state), ["출발 대기", null]);
   assert.deepEqual(declutterCaptions(ds, 14, 1).map((d) => d.bus3d?.caption ?? null), [null, null, null, null]);
+  // 번호표: 첫 차는 위, 겹치면 차 아래, 거기도 막히면 숨김. 떨어져 있으면 모두 위
+  const near = ["a", "b", "c"].map((id, i) => bus(id, 35.8, 127.1 + i * 0.00001, null));
+  assert.deepEqual(declutterCaptions(near, 14, 5).map((d) => d.bus3d.tag ?? null), [null, "low", "none"]);
+  assert.deepEqual(declutterCaptions(near.map((d, i) => ({ ...d, lat: 35.8 + i * 0.01 })), 14, 5).map((d) => d.bus3d.tag ?? null), [null, null, null]);
   // 기차 이름표는 멀리서도 남김 (축척은 topis.js 가 정함)
   assert.equal(declutterCaptions([{ id: "tr:r:1", lat: 37.5, lng: 127, bus3d: { rail: true, caption: "KTX 101" } }], 11, 40)[0].bus3d.caption, "KTX 101");
   const deps = { weekday: [360], sat: [400], holi: [] };
@@ -218,4 +222,23 @@ test("전주 110번: 늦은 자료로 한 정류장 뒤를 받아도 거꾸로 �
   const late = put(x(1, false), 200000);
   assert.equal(late.bus.nodeId, stops[1].id);
   assert.ok(north(late.dir));
+});
+
+test("지도 버스 물을 노선: 버스가 보이는 노선 먼저, 나머지는 돌아가며 모두", () => {
+  const cands = Array.from({ length: 100 }, (_, i) => ({ id: "r" + i, city: "1" })), seen = new Map(), asked = new Map();
+  let now = 1e6, rounds = 0, left = 1;
+  while (left && rounds++ < 10) {
+    const t = routeTurns(cands, seen, 40, 12000, now);
+    assert.ok(t.ask.length <= 40);
+    for (const c of t.ask) { seen.set(c.id, { asked: now, live: +c.id.slice(1) % 10 === 0 }); asked.set(c.id, (asked.get(c.id) || 0) + 1); }
+    left = t.left; now += 3000;
+  }
+  assert.equal(asked.size, 100);            // 세 번이면 모두
+  assert.equal(rounds, 3);
+  now += 12000;
+  const t = routeTurns(cands, seen, 40, 12000, now);
+  assert.ok([0, 10, 50, 90].every((i) => t.ask.some((c) => c.id === "r" + i)));   // 버스가 있는 노선은 늘
+  for (const c of cands) seen.get(c.id).live = true;
+  seen.delete("r99");
+  assert.ok(routeTurns(cands, seen, 40, 12000, now).ask.some((c) => c.id === "r99"));   // 버스 많은 곳에서도 새 노선 몫
 });

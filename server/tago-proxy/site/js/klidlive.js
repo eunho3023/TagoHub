@@ -44,6 +44,17 @@ export function project(line, p, dir = null, range = null) {
   return best != null ? best : any;
 }
 
+/** 선 위 거리 s 에서 차가 볼 쪽(도): 앞뒤 [half]m 두 점을 이은 방향이라 모퉁이에서 조금씩 꺾임. 너무 짧으면 null */
+export function noseAt(line, s, half = 12) {
+  const a = pointAt(line, s - half), b = pointAt(line, s + half);
+  return b.s - a.s < 2 ? null : meters([a.lat, a.lng], [b.lat, b.lng]) < 2 ? b.dir : brg([a.lat, a.lng], [b.lat, b.lng]);
+}
+/** 선 위 거리 a → b 사이에 꺾이는 점들 (뒤로 가면 거꾸로) */
+export function cornersBetween(line, a, b) {
+  const lo = Math.min(a, b), hi = Math.max(a, b), out = line.pts.filter((_, i) => line.cum[i] > lo && line.cum[i] < hi);
+  return a > b ? out.reverse() : out;
+}
+
 /** 선 위 거리 s 의 자리와 그곳 진행 방향 */
 export function pointAt(line, s) {
   const { pts, cum, len } = line;

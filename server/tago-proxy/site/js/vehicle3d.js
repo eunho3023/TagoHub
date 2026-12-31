@@ -106,15 +106,17 @@ function paint(el) {
   el.style.setProperty("--up", halfHeight(v.kind, v.deg).toFixed(1) + "px");
 }
 
-/** 말풍선: 상태(출발 대기·막차, 빨강)와 설명(저상 · 차량번호, OO행) */
+/** 말풍선: 노선 번호(차가 작을 때만, app.css .map[data-tag]), 상태(출발 대기·막차, 빨강)와 설명(저상 · 차량번호, OO행) */
 export function vehicleText(el, b) {
-  const v = el._v, key = (b.state || "") + "|" + (b.caption || "");
+  const v = el._v, bare = !b.state && !b.caption, key = (b.state || "") + "|" + (b.caption || "") + "|" + (b.tag || "");
   if (v.text === key) return;
   v.text = key;
   let t = el.querySelector(".cap");
-  if (key === "|") { if (t) t.remove(); return; }
+  if (bare && !b.no) { if (t) t.remove(); return; }
   if (!t) { t = document.createElement("div"); t.className = "cap"; el.appendChild(t); }
   t.textContent = "";
+  t.className = (bare ? "cap solo" : "cap") + (b.tag ? " " + b.tag : "");
+  if (b.no) { const n = document.createElement("em"); n.textContent = b.no; t.appendChild(n); }
   if (b.state) { const s = document.createElement("strong"); s.textContent = b.state; t.appendChild(s); }
   if (b.caption) { const s = document.createElement("span"); s.textContent = b.caption; t.appendChild(s); }
 }
@@ -131,24 +133,63 @@ export const WISHES = [
 ];
 const wishOf = new Map();
 /** 차 [id] 의 글: 처음 본 차례대로 나눠 줘서 서로 다르고, 같은 차는 지도를 움직여도 그대로 */
-export function wish(id) {
-  if (!wishOf.has(id)) wishOf.set(id, wishOf.size % WISHES.length);
-  return WISHES[wishOf.get(id)];
+export function wish(id, texts = WISHES) {
+  if (!wishOf.has(id)) wishOf.set(id, wishOf.size);
+  return texts[wishOf.get(id) % texts.length];
+}
+/** 새해 인사: 2027년 1월 1일 0시(한국 시각)부터 그날 하루 (2026-12-31 사용자). 앱 VehiclePhrases.NEW_YEAR 와 같음 */
+export const NEW_YEAR_PHRASE = { id: 0, start: Date.UTC(2026, 11, 31, 15), end: Date.UTC(2027, 0, 1, 15), target: "all", texts: WISHES };
+let plans = [NEW_YEAR_PHRASE];
+const maps = new Set();
+/** 관리자가 예약한 문구 (서버 /w/phrases, phrases.js 가 받음). 켜 둔 지도에도 바로 */
+export function setPhrases(list) {
+  plans = [NEW_YEAR_PHRASE, ...(Array.isArray(list) ? list : []).filter((p) => p && p.id > 0 && p.start < p.end && Array.isArray(p.texts) && p.texts.length)];
+  for (const el of maps) phraseTick(el);
+}
+/** 지금 [kind](bus·metro·rail) 차에 나올 예약: 관리자 것 먼저, 겹치면 늦게 시작한 것. 없으면 null */
+export function phraseNow(kind, now = Date.now()) {
+  let best = null;
+  for (const p of plans) {
+    if (now < p.start || now >= p.end || (p.target !== "all" && p.target !== kind)) continue;
+    if (!best || !!p.id - !!best.id > 0 || (!!p.id === !!best.id && (p.start - best.start || p.id - best.id) > 0)) best = p;
+  }
+  return best;
+}
+function say(el, now) {
+  const p = phraseNow(el._v.kind, now), t = p ? wish(el._v.id, p.texts) : "";
+  if (t) { if (el.dataset.wish !== t) el.dataset.wish = t; } else delete el.dataset.wish;
+}
+/** 지도 [el] 의 차마다 지금 나올 글을 맞추고, 다음에 바뀔 시각에 다시. 지도를 켜 둔 채 그때가 되어도 그 순간 바뀜 */
+export function phraseTick(el, now = Date.now()) {
+  maps.add(el);
+  for (const v of el.querySelectorAll(".mveh")) if (v._v) say(v, now);
+  const next = Math.min(...plans.flatMap((p) => [p.start, p.end]).filter((t) => t > now));
+  clearTimeout(el._phraseT);
+  if (next - now < 2 ** 31) el._phraseT = setTimeout(() => phraseTick(el), next - now + 20);
 }
 /** 지도 점 d ({color, bus3d}) → 차량 요소. 가운데가 점 자리 */
 export function vehicleEl(d) {
   const b = d.bus3d, el = document.createElement("div"), kind = kindOf(b), cv = document.createElement("canvas");
   el.className = "mveh " + kind + (b.faint ? " faint" : "");
   el.style.setProperty("--c", d.color);
-  if (Date.now() < NEW_YEAR[1]) el.dataset.wish = wish(d.id);
-  el._v = { kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: "|" };
+  el._v = { id: d.id, kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: null };
   el.appendChild(cv);
   if (b.no) { const n = document.createElement("b"); n.textContent = b.no; if (kind === "bus" && isSign(b.no)) n.className = "sign"; el.appendChild(n); }
   vehicleText(el, b);
+  say(el, Date.now());
   paint(el);
   return el;
 }
 
+/** 이보다 작은 각도는 돌리지 않음(도) · 가장 빨리 도는 빠르기(1초에 몇 도): 사거리에서 차가 휙 돌지 않고 1도씩 이어서 꺾임 (2026-12-31 사용자) */
+export const TURN_MIN = 0.5, TURN_MAX = 150;
+/** [ms] 뒤의 각도: 많이 남으면 고른 빠르기로, 다 와서는 천천히. 앱 VehicleLook.ease 와 같음 */
+export function turnStep(deg, aim, ms) {
+  const gap = turnBy(deg, aim), dt = Math.min(100, Math.max(0, ms));
+  if (Math.abs(gap) < TURN_MIN) return aim;
+  const by = Math.min(Math.abs(gap) * (1 - Math.exp(-dt / 160)), (TURN_MAX * dt) / 1000);
+  return norm360(deg + Math.sign(gap) * by);
+}
 /** 진행 방향을 deg 로: 가까운 쪽으로 부드럽게 돎. 방향을 모르면 지금 그대로 둠 */
 export function steer(el, deg) {
   const v = el && el._v;
@@ -158,19 +199,18 @@ export function steer(el, deg) {
     // 돌던 중이면 그 움직임을 멈춤: 남은 프레임이 나중에 돌면서 북쪽을 보게 됐음
     if (v.raf) { cancelAnimationFrame(v.raf); v.raf = 0; }
     v.aim = null;
-    if (v.known && Math.abs(turnBy(v.deg, deg)) < 1) return;
+    if (v.known && Math.abs(turnBy(v.deg, deg)) < TURN_MIN) return;
     v.known = true; v.deg = deg; paint(el);
     return;
   }
   v.aim = deg;
-  if (v.raf || Math.abs(turnBy(v.deg, deg)) < 2) return;
+  if (v.raf || Math.abs(turnBy(v.deg, deg)) < TURN_MIN) return;
   let last = performance.now();
   const step = (t) => {
     v.raf = 0;
     if (!el.isConnected || v.aim == null) return;
-    const gap = turnBy(v.deg, v.aim), k = 1 - Math.exp(-Math.min(100, Math.max(0, t - last)) / 140);
+    v.deg = turnStep(v.deg, v.aim, t - last);
     last = t;
-    v.deg = Math.abs(gap) < 1 ? v.aim : norm360(v.deg + gap * k);
     paint(el);
     if (v.deg !== v.aim) v.raf = requestAnimationFrame(step);
   };
@@ -184,8 +224,11 @@ export function headingOf(a, b, minM = 1) {
 }
 /** 움직이는 방향 [move] 를 믿을지: 자료의 방향 [told] 과 크게 다르면(위치 바로잡기로 뒤·옆으로 미끄러짐) 자료 쪽 */
 export const pickDir = (told, move) => (move == null ? told : dirOk(told) && Math.abs(turnBy(told, move)) > 75 ? told : move);
-/** 확대 정도에 따른 크기: 지도를 줄이면 차도 이어서 작아짐 (한 단계에 약 1.2~1.3배, 앱 VehicleLook.scaleAt 와 같은 값) */
-const SCALE = [[7, 0.22], [9, 0.3], [11, 0.42], [13, 0.64], [15, 0.95], [17, 1.3], [19, 1.6]];
+/**
+ * 확대 정도에 따른 크기: 지도를 줄이면 차도 이어서 작아짐. 차 너비가 그 축척의 큰길 너비를 넘지 않게
+ * (2026-12-31 사용자 "버스 도로에 맞게 줄여줘": 줌 15에서 차가 길의 두 배였음). 앱 VehicleLook.scaleAt 와 같은 값
+ */
+const SCALE = [[7, 0.22], [9, 0.27], [11, 0.33], [13, 0.4], [15, 0.48], [16, 0.58], [17, 0.76], [18, 1.05], [19, 1.4]];
 export function vehicleScale(z) {
   if (!(z > SCALE[0][0])) return SCALE[0][1];
   for (let i = 1; i < SCALE.length; i++) {
@@ -194,15 +237,7 @@ export function vehicleScale(z) {
   }
   return SCALE[SCALE.length - 1][1];
 }
-/** 새해 인사: 2027년 1월 1일 0시(한국 시각)부터 그날 하루 동안 달리는 차 아래에 (2026-12-31 사용자. 글은 WISHES, 모양은 app.css .map[data-ny]) */
-export const NEW_YEAR = [Date.UTC(2026, 11, 31, 15), Date.UTC(2027, 0, 1, 15)];
-export const isNewYear = (now = Date.now()) => now >= NEW_YEAR[0] && now < NEW_YEAR[1];
-/** 지도 [el] 에 새해 표시를 켜고 끔. 지도를 켜 둔 채 0시가 되어도 그 순간 바뀌게 그때 다시 부름 */
-export function newYear(el, now = Date.now()) {
-  if (isNewYear(now)) el.dataset.ny = "1"; else delete el.dataset.ny;
-  const next = NEW_YEAR.find((t) => t > now);
-  clearTimeout(el._ny);
-  if (next && next - now < 2 ** 31) el._ny = setTimeout(() => newYear(el), next - now + 20);
-}
+/** 이 축척보다 멀면 차가 작아 지붕에 번호를 못 씀: 번호를 차 위 말풍선에 (app.css .map[data-tag]) */
+export const TAG_ZOOM = 17.6;
 /** 번호를 숨길지 정하는 묶음 (app.css .map[data-vz]) */
 export const zoomBand = (z) => (z < 9.5 ? "far" : z < 12.5 ? "mid" : z < 15 ? "near" : "close");

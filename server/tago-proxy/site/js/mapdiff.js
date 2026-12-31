@@ -6,7 +6,7 @@
 /** 점 열쇠: 모양을 정하는 값 (같으면 그대로 둠) */
 // 입체 버스는 번호·이름표·진행 방향(15도 단위)까지: 빠져 있어 자리가 그대로인 버스는 이름표가 바뀌어도 예전 그림이 남았음
 // (줌 15 아래에서 이름표 없이 그린 버스가 확대해도 이름표 없이 남다가, 버스가 움직이면 생겼다 없어졌다 함, 2026-11-25)
-const bus3dKey = (b) => (b ? [b.no, b.caption || "", b.state || "", b.dir != null && Number.isFinite(b.dir) ? Math.round(b.dir / 15) : "", b.faint ? 1 : 0].join("/") : "");
+const bus3dKey = (b) => (b ? [b.no, b.caption || "", b.state || "", b.dir != null && Number.isFinite(b.dir) ? Math.round(b.dir / 5) : "", b.faint ? 1 : 0, b.tag || ""].join("/") : "");
 export const dotKey = (d) => [d.id, d.lat, d.lng, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, d.dir, d.arrow, d.chevron, bus3dKey(d.bus3d)].join("|");
 /**
  * 움직이는 점 열쇠: 위치를 뺀 모양만. id 가 있는 점은 자리가 바뀌어도 같은 그림을 옮겨 씀 ([reconcile] 의 move).
@@ -69,8 +69,8 @@ export function glidePath(from, to, via) {
   const k = Math.cos((from[0] * Math.PI) / 180);
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], (pts[i][1] - pts[i - 1][1]) * k));
   const len = cum[cum.length - 1];
-  /** 0~1 → 길을 따라 그만큼 간 자리 */
-  return (f) => {
+  /** 0~1 → 길을 따라 그만큼 간 자리. at.m: 길이(m), at.rest(f): 그만큼 간 뒤에 남은 점들 */
+  const at = (f) => {
     if (!(len > 0) || f >= 1) return to;
     const v = Math.max(0, f) * len;
     let i = 1;
@@ -78,4 +78,7 @@ export function glidePath(from, to, via) {
     const seg = cum[i] - cum[i - 1], t = seg > 0 ? (v - cum[i - 1]) / seg : 1;
     return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
   };
+  at.m = len * 110540;
+  at.rest = (f) => pts.slice(1).filter((_, i) => cum[i + 1] > f * len);
+  return at;
 }
