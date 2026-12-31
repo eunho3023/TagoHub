@@ -931,7 +931,7 @@ class VWorldCanvas(
                     look(v, sel)
                 }
                 vehicleLayer.add(mk)
-                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, v.dir)
+                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, v.dir ?: v.guess)
                 continue
             }
             m.marker.look(v, sel)
@@ -951,7 +951,7 @@ class VWorldCanvas(
                 // 방향을 안 주는 자료: 옮겨 간 쪽 (GPS 흔들림은 뺌)
                 if (v.dir == null && v.path.size < 2 && Geo.meters(shown.lat, shown.lng, start.lat, start.lng) >= 15.0) m.told = Geo.bearing(shown.lat, shown.lng, start.lat, start.lng)
             }
-            if (v.dir != null) m.told = v.dir
+            if (v.dir != null) m.told = v.dir else if (m.told == null) m.told = v.guess
             m.path = v.path
             m.startFrac = startFrac
             m.endFrac = maxOf(v.endFrac, startFrac)

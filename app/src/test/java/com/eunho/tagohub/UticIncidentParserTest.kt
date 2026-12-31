@@ -65,5 +65,10 @@ class UticIncidentParserTest {
         org.junit.Assert.assertFalse(u.sameAs(f.copy(title = "돌발 · 교통사고")))
         org.junit.Assert.assertFalse(u.sameAs(f.copy(lat = 37.501)))
         org.junit.Assert.assertFalse(u.sameAs(f.copy(from = null)))
+        // 종류가 다르면 다른 일: 사고 자리 옆의 통제·행사가 사라지지 않게
+        val crash = f.copy(title = "돌발 · 교통사고")
+        org.junit.Assert.assertTrue(u.copy(type = "1").sameAs(crash))
+        org.junit.Assert.assertFalse(u.copy(type = "5").sameAs(crash))
+        org.junit.Assert.assertFalse(u.copy(type = "3").sameAs(crash))
     }
 }

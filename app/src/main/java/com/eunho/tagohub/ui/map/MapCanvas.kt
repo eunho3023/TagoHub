@@ -42,6 +42,8 @@ data class VehiclePin(
     val kind: com.eunho.tagohub.data.VehicleKind = com.eunho.tagohub.data.VehicleKind.Bus,
     /** 자료가 알려 준 진행 방향 (도). 길을 따라 움직이는 동안은 길의 방향 */
     val dir: Double? = null,
+    /** [dir] 를 모르고 아직 옮겨 간 적도 없을 때 볼 쪽 (정류장 순서로 어림) */
+    val guess: Double? = null,
     /** 말풍선 앞에 빨갛게: 확실히 아는 상태만 (출발 대기, 막차) */
     val state: String? = null,
 )

@@ -47,6 +47,8 @@ object MetroTrains {
         val frac: Double,
         val toArriveSec: Int,
         val dest: Station,
+        /** 역에 서 있을 때 방향을 볼 구간: 이 역→다음 역, 종점이면 앞 역→이 역 */
+        val leg: Pair<Station, Station>? = null,
     ) {
         val stopped: Boolean get() = from == to
     }
@@ -158,7 +160,8 @@ object MetroTrains {
                 val s = t.stops[i]
                 if (sec in s.arr..s.dep) {
                     val here = st(s) ?: break
-                    out += Planned(t.lineKey, t.no, lineName, here, here, 0.0, 0, dest)
+                    out += Planned(t.lineKey, t.no, lineName, here, here, 0.0, 0, dest,
+                        t.stops.getOrNull(i + 1)?.let(::st)?.let { n -> here to n } ?: t.stops.getOrNull(i - 1)?.let(::st)?.let { b -> b to here })
                     break
                 }
                 val n = t.stops.getOrNull(i + 1) ?: break

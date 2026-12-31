@@ -66,6 +66,13 @@ object KlidLive {
         return best ?: any
     }
 
+    /** 선 위 [s] 자리의 진행 방향 */
+    fun dirAt(line: Line, s: Double): Double? {
+        val a = pointAt(line, (s - 8).coerceAtLeast(0.0))
+        val b = pointAt(line, s + 8)
+        return if (Geo.meters(a.lat, a.lng, b.lat, b.lng) < 1) null else Geo.bearing(a.lat, a.lng, b.lat, b.lng)
+    }
+
     fun pointAt(line: Line, s: Double): LatLng {
         val v = s.coerceIn(0.0, line.len)
         var i = 1

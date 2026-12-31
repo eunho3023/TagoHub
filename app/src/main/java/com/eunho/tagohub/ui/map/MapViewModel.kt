@@ -485,13 +485,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** 국가교통정보센터 돌발이 지금 지도에 나오는지 (꺼졌거나 오래돼 지웠으면 UTIC 것을 숨기지 않게) */
+    private fun itsEventsShown(): Boolean = "its_events" in overlays.value &&
+        layerGot.value["its_events"]?.at?.let { System.currentTimeMillis() - it < com.eunho.tagohub.data.LayerGot.DROP_MS } != false
+    private var itsEventsWere = false
+
     private fun pushUticIncidents() {
         val box = lastBox
         val pins = if (box == null) emptyList() else {
             val latMargin = (box[2] - box[0]).coerceAtLeast(0.0) * 0.15
             val lngMargin = (box[3] - box[1]).coerceAtLeast(0.0) * 0.15
             // 국가교통정보센터 돌발과 같은 일은 한 번만 (웹 dropCopies 와 같음)
-            val its = if ("its_events" in overlays.value) itsRoadItems["its_events"].orEmpty().filter { it.from != null } else emptyList()
+            val its = if (itsEventsShown()) itsRoadItems["its_events"].orEmpty().filter { it.from != null } else emptyList()
             uticItems.asSequence()
                 .filter { it.lat in (box[0] - latMargin)..(box[2] + latMargin) && it.lng in (box[1] - lngMargin)..(box[3] + lngMargin) }
                 .filter { u -> its.none(u::sameAs) }
@@ -795,6 +800,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             ("ex_flow" in overlays.value && com.eunho.tagohub.data.HighwayFlow.late) ||
             com.eunho.tagohub.data.ExMapLayers.tellCongestLate("ex_congest" in overlays.value, "ex_flow" in overlays.value)
         canvas?.setItsRoadFeatures(visible)
+        val events = itsEventsShown()
+        if (events != itsEventsWere) {
+            itsEventsWere = events
+            if (UTIC_INCIDENTS_OVERLAY in overlays.value) pushUticIncidents()
+        }
     }
 
     /** 1분마다 (지도 화면이 보일 때만): 지도를 움직이지 않아도 소통을 새로 받고, 그사이 오래된 색은 지움 (2026-12-22) */
@@ -2168,7 +2178,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 .mapIndexed { n, it ->
                     val p = roadLinks?.snap(it.lat, it.lng) ?: LatLng(it.lat, it.lng)
                     VehiclePin("sb:${it.row.routeId}|${it.bus.vehicleNo ?: n}", listOf(p), 1.0, 1.0, 0L,
-                        busRouteColor(it.row.routeType).toArgb(), it.row.routeNo, busCaption(it.bus), dir = it.dir)
+                        busRouteColor(it.row.routeType).toArgb(), it.row.routeNo, busCaption(it.bus), guess = it.dir)
                 }.toList())
             return
         }
@@ -2181,7 +2191,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             vb.buses.filter { inView(it.lat!!, it.lng!!) }.mapIndexed { n, b ->
                 val p = roadLinks?.snap(b.lat!!, b.lng!!) ?: LatLng(b.lat!!, b.lng!!)
                 VehiclePin("vb:${vb.route.routeId}|${b.vehicleNo ?: n}", listOf(p), 1.0, 1.0, 0L,
-                    busRouteColor(vb.route.routeType).toArgb(), vb.route.routeNo, busCaption(b), dir = vb.dirs[b])
+                    busRouteColor(vb.route.routeType).toArgb(), vb.route.routeNo, busCaption(b), guess = vb.dirs[b])
             }
         }.take(MAX_KLID_BUS_PINS)
         val pins = klidBusPositions.asSequence()
@@ -2207,7 +2217,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     color = it.routeType?.let { t -> busRouteColor(t).toArgb() } ?: KLID_BUS_COLOR,
                     // 이 자료의 차량번호는 번호판이 아닌 내부 번호, 저상 여부도 없어 이름표 없이 번호만
                     routeNo = it.routeNo.ifBlank { "버스" },
-                    dir = it.headingDeg?.toDouble(),
+                    // 서 있는 차는 방향이 -1 로 와서 북쪽으로 돌아가 보였음 → 노선 선의 방향, 그것도 없으면 앞서 보던 쪽 (2026-12-31)
+                    dir = (if (line != null && placed != null) com.eunho.tagohub.data.KlidLive.dirAt(line, placed.first) else null) ?: it.headingDeg?.takeIf { d -> d >= 0 },
                 )
             }
             .toList()
@@ -3672,8 +3683,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val data = mt.load() ?: return emptyList()
         val (day, sec) = mt.serviceClock(now)
         return mt.positions(data, day, sec, lines).map { p ->
+            // 역에 서 있으면 다음 역으로 가는 선로 방향 (종점이면 들어온 방향). 예전엔 종점 쪽을 봐서 선로와 어긋났음 (2026-12-31)
             val bearing = if (p.stopped) {
-                Geo.bearing(p.from.lat, p.from.lng, p.dest.lat, p.dest.lng)
+                val leg = p.leg?.let { (a, b) -> mt.track(data, p.lineKey, a, b).map { (la, ln) -> LatLng(la, ln) } }.orEmpty()
+                com.eunho.tagohub.data.VehicleLook.headingAt(leg, if (p.leg?.second == p.from) 1.0 else 0.0) ?: Geo.bearing(p.from.lat, p.from.lng, p.dest.lat, p.dest.lng)
             } else {
                 Geo.bearing(p.from.lat, p.from.lng, p.to.lat, p.to.lng)
             }

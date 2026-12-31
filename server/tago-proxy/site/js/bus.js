@@ -881,19 +881,21 @@ export function routeScreen(root, p, ctx) {
     // 목록과 같은 정류장 순번 (busAtStops: 오가는 길에 같은 정류장이 두 번 있으면 방향으로 고름)
     const listIdx = new Map();
     for (const [i, list] of B.busAtStops(r.stops, pos?.buses || [])) for (const b of list) if (b.vehicleNo) listIdx.set(b.vehicleNo, i);
+    // 기점에 서 있는 버스만 (실제 GPS 버스는 첫 구간을 달리는 동안에도 첫 정류장으로 셈)
+    const s0 = r.stops[0], atStart = (b) => !!b.atStop || (!(b.spd >= 4) && s0?.lat != null && meters([b.lat, b.lng], [s0.lat, s0.lng]) < 60);
     for (const b of pos?.buses || []) {
       if (b.lat == null) continue;
       const m = busXY(b, listIdx.get(b.vehicleNo) ?? -1);
       if (B.LowFloor.on() && b.kind && b.kind !== "저상") continue;
       // 진행 방향은 노선 선의 방향 (선에 붙였을 때). GPS 두 점으로 구한 방향은 꺾인 뒤에도 한동안 예전 방향이었음
       const hd = heading(b.vehicleNo, b.lat, b.lng);
-      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && listIdx.get(b.vehicleNo) === 0 ? "출발 대기" : null, dir: m.dir ?? hd } });
+      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
     }
     // 좌표가 없는 지역(경기 등): 버스가 있는 정류장 자리에 (폰 앱과 같음)
     for (const [i, list] of B.busAtStops(r.stops, (pos?.buses || []).filter((b) => b.lat == null))) {
       const xy = at(i);
       if (!xy) continue;
-      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && i === 0 ? "출발 대기" : null } }));
+      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && i === 0 ? "출발 대기" : null, dir: B.aheadDir(r.stops, b) } }));
     }
     MapView.dots(B.declutterCaptions(dots, MapView.zoom(), MapView.metersPerPx()), (d) => {
       // 레이어 점(돌발·자전거·주차장·편의시설·주유소·휴게소·CCTV): 지도 아래 카드 (topis.js card)

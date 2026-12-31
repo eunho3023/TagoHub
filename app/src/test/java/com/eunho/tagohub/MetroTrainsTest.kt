@@ -36,6 +36,10 @@ class MetroTrainsTest {
         val p = MetroTrains.positions(sample, "8", noon + 130).single()
         assertTrue(p.stopped)
         assertEquals("나역", p.from.name)
+        // 서 있는 동안 볼 쪽: 다음 역, 종점이면 들어온 쪽
+        assertEquals("나역" to "다역", p.leg!!.first.name to p.leg!!.second.name)
+        val end = MetroTrains.positions(sample, "8", noon + 300).single()
+        assertEquals("나역" to "다역", end.leg!!.first.name to end.leg!!.second.name)
     }
 
     @Test fun notRunningBeforeTheFirstOrAfterTheLastStop() {
