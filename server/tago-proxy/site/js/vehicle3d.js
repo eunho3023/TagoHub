@@ -177,5 +177,15 @@ export function vehicleScale(z) {
   }
   return SCALE[SCALE.length - 1][1];
 }
+/** 새해 인사: 2027년 1월 1일 0시(한국 시각)부터 그날 하루 동안 달리는 차 아래에 (2026-12-31 사용자. 문구는 app.css .map[data-ny]) */
+export const NEW_YEAR = [Date.UTC(2026, 11, 31, 15), Date.UTC(2027, 0, 1, 15)];
+export const isNewYear = (now = Date.now()) => now >= NEW_YEAR[0] && now < NEW_YEAR[1];
+/** 지도 [el] 에 새해 표시를 켜고 끔. 지도를 켜 둔 채 0시가 되어도 그 순간 바뀌게 그때 다시 부름 */
+export function newYear(el, now = Date.now()) {
+  if (isNewYear(now)) el.dataset.ny = "1"; else delete el.dataset.ny;
+  const next = NEW_YEAR.find((t) => t > now);
+  clearTimeout(el._ny);
+  if (next && next - now < 2 ** 31) el._ny = setTimeout(() => newYear(el), next - now + 20);
+}
 /** 번호를 숨길지 정하는 묶음 (app.css .map[data-vz]) */
 export const zoomBand = (z) => (z < 9.5 ? "far" : z < 12.5 ? "mid" : z < 15 ? "near" : "close");

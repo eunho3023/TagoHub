@@ -125,7 +125,7 @@ export function riverLines(x) {
 export function eventLines(x) {
   const title = [x.kind === "교통사고" ? "사고" : x.kind, x.detail].filter(Boolean).join(" · ");
   const when = eventWhen(x);
-  return [title, [x.road, x.lanes && x.lanes + " 막힘"].filter(Boolean).join(" · "), x.msg, when, x.src === "UTIC" ? "경찰청·지자체 (UTIC)" : "국가교통정보센터"].filter(Boolean);
+  return [title, [x.road, x.lanes && x.lanes + " 막힘"].filter(Boolean).join(" · "), x.msg, when, x.src === "UTIC" ? "경찰청·지자체 (UTIC)" : x.src || "국가교통정보센터"].filter(Boolean);
 }
 /** 열차 자리를 다시 계산하는 간격 (ms, 서버 요청 없음) */
 const TRAIN_TICK_MS = 2000;

@@ -3,7 +3,7 @@
 // - 같은 요청은 잠시 저장해 두고 나눠 줌 → 모든 사용자가 키 하나를 같이 써도 호출이 덜 나감
 // - 앱은 X-TagoHub-Token 헤더(비밀 값 APP_TOKEN)를 보내야 함 → 아무나 이 서버를 키 대신 쓰지 못하게
 import { liveSources, shapeLive } from "./liveinfo.js";
-import { RELAY_ONLY, cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hideKeys, safeError, HOST_KEYS, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
+import { RELAY_ONLY, cacheKey, cacheable, lastTtl, lastKey, relayOff, fillKeys, hideKeys, safeError, HOST_KEYS, hostTarget, ttlFor, upstreamPath, upstreamUrl, webRequest, exWebRequest, exUrl, exFlowCompact, itsFlowUrl, seoulWebRequest, seoulArrivalUrl, seoulPositionRequest, seoulPositionUrl, kacWebRequest, ovWebRequest, cctvRows, cctvFreshRequest, pickCctvUrl, itsEventRequest, itsEvents, mergeEvents, uticRequest, uticEvents, uticRisks, sigPlanUrl, sigPlanRows, SIGNAL_OPS, hrfcoRequests, damMerge, riverMerge, encodeKey, signalWebRequest, busWebRequest, icnWebRequest, klidWebRequest, tsbisWebRequest } from "./proxy.js";
 import { handleLog, handleWebLog, handleSegs, handleEdges, hitsFromBusLc, prevStore } from "./log.js";
 import { handleShape, shapeCron } from "./shape.js";
 import { recordGps, gpsInfo } from "./gps.js";
@@ -661,7 +661,7 @@ async function itsEventWeb(request, env, ctx) {
   const r = itsEventRequest(env.ITS_API_KEY), u = uticRequest(env.UTIC_API_KEY, "incidents");
   const headers = { "Content-Type": "application/json; charset=utf-8", ...WEB_HEADERS };
   if (!r && !u) return new Response(JSON.stringify({ at: null, items: [] }), { status: 503, headers });
-  const cache = caches.default, key = new Request("https://cache.tagohub/its/event/all4");
+  const cache = caches.default, key = new Request("https://cache.tagohub/its/event/all5");
   // 새로 받는 데 3~4초 걸려서, 때가 지난 답(15분 안)이 있으면 그것부터 주고 뒤에서 새로 받음 (2026-12-23 "교통정보 제공이 좀 늦는데")
   const hit = await cache.match(key);
   if (hit) {
@@ -683,7 +683,7 @@ async function itsEventFresh(r, u, env, ctx, cache, key, headers) {
     return items;
   };
   const [its, utic] = await Promise.allSettled([get(r, itsEvents), get(u, uticEvents)]);
-  const items = [...(its.status === "fulfilled" && its.value ? its.value : []), ...(utic.status === "fulfilled" && utic.value ? utic.value : [])];
+  const items = mergeEvents(its.status === "fulfilled" && its.value ? its.value : [], utic.status === "fulfilled" && utic.value ? utic.value : [], Date.now());
   const bad = (x) => (x.status === "rejected" ? String(x.reason && x.reason.message || x.reason).slice(0, 60) : null);
   const got = { its: its.status === "fulfilled" && its.value ? its.value.length : bad(its), utic: utic.status === "fulfilled" && utic.value ? utic.value.length : bad(utic) };
   if (!items.length) return new Response(JSON.stringify({ at: null, items: [], got }), { status: 502, headers });
