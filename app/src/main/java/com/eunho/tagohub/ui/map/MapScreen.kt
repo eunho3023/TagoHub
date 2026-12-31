@@ -2845,6 +2845,7 @@ private fun PlannerPanel(vm: MapViewModel) {
     val editing by t.editing.collectAsStateWithLifecycle()
     val selected by t.selected.collectAsStateWithLifecycle()
     val note by t.note.collectAsStateWithLifecycle()
+    val fromCenter by t.fromCenter.collectAsStateWithLifecycle()
     val saving by t.saving.collectAsStateWithLifecycle()
     // 누른 칸(출발·도착)이 바로 입력칸 (길찾기 탭과 같게. 집·회사로 저장할 때만 아래 검색칸)
     var q by rememberSaveable(editing) { mutableStateOf("") }
@@ -2864,7 +2865,7 @@ private fun PlannerPanel(vm: MapViewModel) {
             if (editing == null) HomeWorkChips(t)
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlanPointField("출발", if (editing == PlanField.Origin) "출발지를 입력하세요" else origin?.name ?: "내 위치", active = editing == PlanField.Origin, input = inputFor(PlanField.Origin)) { t.edit(PlanField.Origin) }
+                    PlanPointField("출발", if (editing == PlanField.Origin) "출발지를 입력하세요" else origin?.name ?: if (fromCenter) "지도 가운데 (내 위치를 몰라요)" else "내 위치", active = editing == PlanField.Origin, input = inputFor(PlanField.Origin)) { t.edit(PlanField.Origin) }
                     PlanPointField("도착", dest?.name ?: "목적지를 입력하세요", active = editing == PlanField.Dest, placeholder = dest == null, input = inputFor(PlanField.Dest)) {
                         t.edit(PlanField.Dest)
                     }
@@ -2895,6 +2896,7 @@ fun PlannerPage(vm: MapViewModel, onShowMap: () -> Unit, modifier: Modifier = Mo
     val editing by t.editing.collectAsStateWithLifecycle()
     val selected by t.selected.collectAsStateWithLifecycle()
     val note by t.note.collectAsStateWithLifecycle()
+    val fromCenter by t.fromCenter.collectAsStateWithLifecycle()
     val mode by t.mode.collectAsStateWithLifecycle()
     val ride by t.ridePlan.collectAsStateWithLifecycle()
     val saving by t.saving.collectAsStateWithLifecycle()
@@ -2907,7 +2909,7 @@ fun PlannerPage(vm: MapViewModel, onShowMap: () -> Unit, modifier: Modifier = Mo
             if (editing == null) HomeWorkChips(t)
             Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlanPointField("출발", if (editing == PlanField.Origin) "출발지를 입력하세요" else origin?.name ?: "내 위치", active = editing == PlanField.Origin, input = inputFor(PlanField.Origin)) { t.edit(PlanField.Origin) }
+                    PlanPointField("출발", if (editing == PlanField.Origin) "출발지를 입력하세요" else origin?.name ?: if (fromCenter) "지도 가운데 (내 위치를 몰라요)" else "내 위치", active = editing == PlanField.Origin, input = inputFor(PlanField.Origin)) { t.edit(PlanField.Origin) }
                     PlanPointField("도착", dest?.name ?: "목적지를 입력하세요", active = editing == PlanField.Dest, placeholder = dest == null, input = inputFor(PlanField.Dest)) {
                         t.edit(PlanField.Dest)
                     }

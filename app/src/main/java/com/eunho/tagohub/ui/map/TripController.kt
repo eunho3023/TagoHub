@@ -227,6 +227,8 @@ class TripController(
         if (mode.value == PlanMode.Car) drive()
     }
     val note = MutableStateFlow<String?>(null)
+    /** 내 위치를 몰라 지도 가운데에서 떠나는 경로인지. 출발 칸에 "내 위치"라고 적지 않게 (2026-12-31) */
+    val fromCenter = MutableStateFlow(false)
 
     /** 고른 출발·도착 시각 (null 이면 지금 출발) */
     val tripWhen = MutableStateFlow<com.eunho.tagohub.data.TripWhen?>(null)
@@ -425,7 +427,11 @@ class TripController(
     }
 
     /** 출발 자리: 고른 출발지, 비었으면 내 위치(모르면 한 번 받음), 그래도 없으면 지도 중심 (2026-12-26 사용자 "자동으로 내 위치로") */
-    private suspend fun startPoint(): LatLng? = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: locate() ?: center()
+    private suspend fun startPoint(): LatLng? {
+        val known = origin.value?.let { LatLng(it.lat, it.lng) } ?: me() ?: locate()
+        fromCenter.value = known == null
+        return known ?: center()
+    }
 
     private fun drive() {
         val d = dest.value ?: return
@@ -671,11 +677,12 @@ class TripController(
             plans.value = Load.Loading
             val o = origin.value ?: (me() ?: locate())?.let { PlanPoint("내 위치", null, it.lat, it.lng) }
                 ?: center()?.let { PlanPoint("지도 중심", null, it.lat, it.lng) }
+            fromCenter.value = o?.name == "지도 중심" && origin.value == null
             if (o == null) {
                 plans.value = Load.Fail("출발지를 정해주세요.")
                 return@launch
             }
-            note.value = if (origin.value == null && me() == null) "현재 위치를 몰라 지도 중심에서 출발해요. · 공공 자료" else "공공 자료(국가교통DB) 대중교통 길찾기 · 기다림은 실시간·배차시간표, 없으면 배차 어림"
+            note.value = if (fromCenter.value) "현재 위치를 몰라 지도 중심에서 출발해요. · 공공 자료" else "공공 자료(국가교통DB) 대중교통 길찾기 · 기다림은 실시간·배차시간표, 없으면 배차 어림"
 
             val vias = allVias()
             lates = com.eunho.tagohub.data.TrainLate.edits(); lateTried = null; lastPts = listOf(o) + vias + d
