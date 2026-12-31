@@ -11,6 +11,8 @@ import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import { norm } from "./trainfare.js";
+import { runsOn } from "./railtrains.js";
+export { runsOn };
 import * as Edits from "./edits.js";
 import { parseWeekday, weekdayTrips, weekdayNote, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
 
@@ -214,13 +216,6 @@ export function trainStations() {
   });
   return stationsP;
 }
-export function runsOn(remark, d) {
-  const r = remark.replace(/^실적/, "");
-  if (r === "평일") return d < 6;
-  if (r === "토") return d === 6;
-  if (r === "일") return d === 7;
-  return !!r && [...r].every((c) => WEEK.includes(c)) && r.includes(WEEK[d - 1]);
-}
 /** "20261123053000" → 그날 0시부터 분 (다음 날이면 1440 을 더함) */
 const planMin = (s, day) => { const d = String(s || "").replace(/\D/g, ""); if (d.length < 12) return null; return (d.slice(0, 8) > day ? 1440 : 0) + +d.slice(8, 10) * 60 + +d.slice(10, 12); };
 /**
@@ -237,7 +232,9 @@ export async function trainApi(depId, arrId, day) {
     })).filter((x) => x.depMin != null && x.arrMin != null && !seen.has(x.no + "|" + x.depMin) && seen.add(x.no + "|" + x.depMin)).sort((a, b) => a.depMin - b.depMin);
   } catch (e) { return null; }   // 못 받은 것 (열차가 없는 것 [] 과 다름)
 }
-/** from 에서 to 로 가는 그날 직통 열차 (출발 순) */
+/** 날짜 → 그날 다니는 열차를 고르는 값 (railtrains.js runsOn 의 day) */
+export const trainDay = (t) => ({ iso: isoDay(t), ymd: ymd(t) });
+/** from 에서 to 로 가는 그날([d] = trainDay) 직통 열차 (출발 순) */
 function directTrips(all, d, from, to) {
   const fk = norm(from), tk = norm(to), seen = new Set();
   return all.map((x) => {
@@ -311,7 +308,7 @@ export function trainScreen(root, chipsHtml) {
     trips = null; failed = apiFailed = false; transfers = null; showTransfers = false;
     draw();
     if (!train.dep || !train.arr) return;
-    const t = dayOf(train), d = isoDay(t);
+    const t = dayOf(train), d = trainDay(t);
     let all = [];
     try { all = await trainsNow(); trips = directTrips(all, d, train.dep, train.arr); } catch (e) { failed = true; trips = []; }
     // 직통이 없으면 환승 경로를 바로 찾아 줌 (앱과 같음)
@@ -359,7 +356,7 @@ export function trainScreen(root, chipsHtml) {
   const offRail = onRail(() => { if (alive && trainTab === "late" && paintLate) paintLate(); });
   const lateTimer = setInterval(() => { if (alive && trainTab === "late" && paintLate && !document.hidden) paintLate(); }, 30000);
   const transferHtml = () => {
-    if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trainsNow(), isoDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
+    if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trainsNow(), trainDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
     if (!transfers.length) return note("환승 1회로 갈 수 있는 열차를 찾지 못했어요. 2회 이상 환승이 필요하거나 그날 운행이 없을 수 있어요.");
     const now = nowMin(train), leg = (x) => `${[x.kind, x.no].filter(Boolean).join(" ")} ${clock(x.depMin)}→${clock(x.arrMin)}`;

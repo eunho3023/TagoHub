@@ -416,6 +416,18 @@ def align_couples(lines, runs, gap=5):
     return ["\t".join(rows[i][:2] + [remark_from_days(ds[i]) if ds[i] != days_of(rows[i][2]) else rows[i][2]] + rows[i][3:]) for i in order], fixed
 
 
+def split_dates(lines):
+    """→ (요일로 되풀이되는 줄들, 정해진 날짜에만 다니는 "날짜…" 줄들). 날짜 줄은 build_extra_trains.mjs 가 관리하므로 요일을 맞출 때 빼 둠
+    (요일 글자가 없어 그대로 두면 "다니는 요일이 없는 줄"로 지워짐)"""
+    dated = [l for l in lines if l.split("\t")[2].startswith("날짜")]
+    return [l for l in lines if l not in dated], dated
+
+
+def join_dates(lines, dated):
+    """빼 둔 날짜 줄을 번호 자리에 다시 넣음"""
+    return sorted(lines + dated, key=lambda l: int(l.split("\t")[0])) if dated else lines
+
+
 def write_lines(path, lines):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
@@ -435,7 +447,7 @@ def main(argv=None):
         today = dt.date.today()
         runs = [(d, fetch_day(key, d)) for d in (today - dt.timedelta(days=n) for n in range(14, 0, -1))]
         print("하루 열차 수:", ", ".join(f"{d:%m-%d}({WEEK[d.weekday()]}) {len({r['trn_no'] for r in rs})}" for d, rs in runs))
-        old = [l for l in open(args.out, encoding="utf-8").read().splitlines() if l.strip()]
+        old, dated = split_dates([l for l in open(args.out, encoding="utf-8").read().splitlines() if l.strip()])
         lines, count, new = by_weekday(old, runs)
         if not count:
             raise SystemExit("요일마다 두 번씩 받은 기록이 없어 파일을 바꾸지 않았습니다.")
@@ -444,7 +456,7 @@ def main(argv=None):
         print("시각을 맞춘 중련:", fixed)
         lines, ended = end_temp_stops(lines, today)
         print("임시 정차가 끝난 줄:", ended)
-        write_lines(args.out, lines)
+        write_lines(args.out, join_dates(lines, dated))
         return
     days = []
     for day, tag in pick_days(dt.date.today()):
@@ -455,8 +467,9 @@ def main(argv=None):
     if not days:
         raise SystemExit("받은 기록이 없어 파일을 바꾸지 않았습니다.")
     if args.widen:
-        old = [l for l in open(args.out, encoding="utf-8").read().splitlines() if l.strip()]
+        old, dated = split_dates([l for l in open(args.out, encoding="utf-8").read().splitlines() if l.strip()])
         lines, changed, missing = widen(old, days)
+        lines = join_dates(lines, dated)
         print(f"운행요일을 바꾸거나 지운 줄 {changed}/{len(old)} → {len(lines)}줄, 새로 더한 줄 {missing}")
     else:
         lines = build_lines(days)

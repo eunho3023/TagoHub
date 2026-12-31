@@ -1,7 +1,7 @@
 // 대중교통 길찾기에 기차 (KTX·ITX·무궁화 …) 넣기 (2026-12-26 사용자 "대중교통에 버스만 있는 게 아닌데 왜 버스로만 보여주는거야").
 // 국가교통DB 조각(transitroute.js)에는 버스·지하철만 있어, 역까지 가는 길 + 한국철도공사 열차 시간표 + 역에서 가는 길을 이어 붙임.
-// 배차 어림이 아니라 열차마다 실제 출발·도착 시각 (계획 시각. 지연·매진·임시열차는 모름). 앱 data/RailRouter.kt 와 같은 규칙.
-import { railNet, runsOn, hopPath, trainNorm, IRREGULAR_KIND } from "./railtrains.js";
+// 배차 어림이 아니라 열차마다 실제 출발·도착 시각 (계획 시각. 지연·매진은 모름). 앱 data/RailRouter.kt 와 같은 규칙.
+import { railNet, runsOn, dayBefore, hopPath, trainNorm, IRREGULAR_KIND } from "./railtrains.js";
 
 /** 이보다 가까우면(km) 기차를 찾지 않음 */
 export const RAIL_MIN_KM = 15;
@@ -28,14 +28,14 @@ export function railData(timetable, stations, paths = "") {
   return { net: railNet(timetable, stations, paths), names };
 }
 
-/** 그날(iso 월 1 … 일 7) 다니는 열차 [{no, kind, dest, st, dep, arr}] (초, 그날 0시부터). 어제 떠나 자정을 넘긴 열차는 하루 뺀 시각으로 */
-export function dayTrains(data, iso) {
-  const out = [], yday = iso === 1 ? 7 : iso - 1;
+/** 그날([day] 요일 월 1 … 일 7 또는 {iso, ymd}) 다니는 열차 [{no, kind, dest, st, dep, arr}] (초, 그날 0시부터). 어제 떠나 자정을 넘긴 열차는 하루 뺀 시각으로 */
+export function dayTrains(data, day) {
+  const out = [], yday = dayBefore(day);
   for (const r of data.net.runs) {
     if (r.kind === IRREGULAR_KIND) continue;
     const s = r.plan || r.stops;
     const add = (off) => out.push({ no: r.no, kind: r.kind, dest: r.dest, st: s.map((x) => x[0]), dep: s.map((x) => x[1] * 60 + off), arr: s.map((x) => x[2] * 60 + off) });
-    if (runsOn(r.remark, iso)) add(0);
+    if (runsOn(r.remark, day)) add(0);
     if (s[s.length - 1][2] > 1440 && runsOn(r.remark, yday)) add(-86400);
   }
   return out;

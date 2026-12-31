@@ -20,7 +20,7 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 45   # 열차 5분 + 항공 10분 남짓
+    timeout-minutes: 60   # 열차 5분 + 임시열차 10분(많은 주 25분까지) + 항공 10분 남짓
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +39,14 @@ jobs:
           python pipeline/build_train_timetable.py --bydays
           node pipeline/fill_train_kinds.mjs
           node pipeline/plan_train_times.mjs --new || echo "::warning::새 열차의 계획 시각을 다 채우지 못함"
+
+      # 명절처럼 임시열차가 많은 주에 오래 걸려도 다른 시간표는 올라가게 따로 (끝까지 받아야 파일을 바꾸므로 멈춰도 예전 것 그대로)
+      - name: 앞으로 4주 임시열차 (정해진 날짜에만 다니는 열차)
+        continue-on-error: true
+        timeout-minutes: 25
+        env:
+          TAGO_SERVICE_KEY: ${{ secrets.TAGO_SERVICE_KEY }}
+        run: node pipeline/build_extra_trains.mjs
 
       # 항공 시간표도 같이 (한국공항공사 운항 스케줄 API, 공공데이터포털 15158949). 실패해도 열차 시간표는 올림
       - name: 항공 시간표 만들기

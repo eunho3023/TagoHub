@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { clockKST, meters, railNet, applyTrainFixes, withDelays, setTrainLate, setLates, matesAt, coupledGroups, joinText, dayRuns, lateRows, railPositions, slidePath, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
+import { clockKST, dayBefore, meters, railNet, applyTrainFixes, withDelays, setTrainLate, setLates, matesAt, coupledGroups, joinText, dayRuns, lateRows, railPositions, slidePath, coupleTrains, coupledText, hopPath, metroData, metroTrack, metroPositions, metroClock, metroLine, metroLineOf, metroLinesIn, runsOn } from "../site/js/railtrains.js";
 
 const asset = (n) => readFileSync(new URL(`../../../app/src/main/assets/${n}`, import.meta.url), "utf8");
 const b36 = (n) => n.toString(36);
@@ -11,8 +11,8 @@ const STATIONS = ["N1\t가\t\t36.0\t127.0", "N2\t나\t\t36.0\t127.111", "N3\t다
 const TIMETABLE = ["1201\t\t실적평일\t가@600;나@612;다@624", "101\t\t실적평일\t가@620;다@640", "301\t\t실적토\tS가@700;다@720"].join("\n");
 
 test("한국 시각: 브라우저 시간대와 상관없이 (UTC 2026-12-07 01:30 = 한국 월요일 10:30)", () => {
-  assert.deepEqual(clockKST(Date.UTC(2026, 11, 7, 1, 30, 15)), { iso: 1, sec: 10 * 3600 + 30 * 60 + 15, ms: Date.UTC(2026, 11, 7, 1, 30, 15) });
-  assert.deepEqual(clockKST(Date.UTC(2026, 11, 6, 15, 0)), { iso: 1, sec: 0, ms: Date.UTC(2026, 11, 6, 15, 0) });   // 일요일 UTC 15시 = 월요일 0시
+  assert.deepEqual(clockKST(Date.UTC(2026, 11, 7, 1, 30, 15)), { iso: 1, ymd: "20261207", sec: 10 * 3600 + 30 * 60 + 15, ms: Date.UTC(2026, 11, 7, 1, 30, 15) });
+  assert.deepEqual(clockKST(Date.UTC(2026, 11, 6, 15, 0)), { iso: 1, ymd: "20261207", sec: 0, ms: Date.UTC(2026, 11, 6, 15, 0) });   // 일요일 UTC 15시 = 월요일 0시
 });
 
 test("한국 시각은 초 아래까지: 같은 초 안에서도 열차 자리가 고르게 나아감 (지도 점 떨림, 2026-12-20)", () => {
@@ -49,6 +49,28 @@ test("간선 열차: 수서발 역 이름(S가), 운행 요일, 자정 넘긴 �
   assert.deepEqual(railPositions(net, { iso: 1, sec: 0 }).map((p) => p.no), []);         // 일요일 출발편은 없음
   assert.equal(runsOn("금토일", 5), true);
   assert.equal(runsOn("금토일", 1), false);
+});
+
+test("임시열차도 같은 날 같은 시각에 달리면 중련으로 한 점", () => {
+  const net = railNet("366\tKTX-산천\t실적월화수목금토일\t가@600;나@620\n380\tKTX-산천\t날짜20261231\t가@600;나@620", STATIONS);
+  const at = (s) => { const c = clockKST(Date.parse(s + "+09:00")); return coupleTrains(net, railPositions(net, c)).map((p) => [p.no, (p.coupled || []).length]); };
+  assert.deepEqual(at("2026-12-31T10:10:00"), [["366", 1]]);
+  assert.deepEqual(at("2027-01-07T10:10:00"), [["366", 0]]);
+  assert.deepEqual([...matesAt(net, "380")].map(String), ["366"]);
+});
+
+test("임시열차: 적힌 날짜에만, 자정을 넘기면 다음 날까지. 날짜를 모르면 안 그림", () => {
+  const net = railNet("4007\tKTX\t날짜20261231,20270102\t가@1430;다@1450\t1430;1450", STATIONS);
+  const at = (s) => railPositions(net, clockKST(Date.parse(s + "+09:00"))).map((p) => p.no);
+  assert.deepEqual(at("2026-12-31T23:55:00"), ["4007"]);
+  assert.deepEqual(at("2027-01-01T00:05:00"), ["4007"]);     // 해가 바뀐 뒤 (어제 떠난 것)
+  assert.deepEqual(at("2027-01-01T23:55:00"), []);
+  assert.deepEqual(at("2027-01-07T23:55:00"), []);           // 같은 목요일이어도 다른 날
+  assert.deepEqual(at("2027-01-02T23:55:00"), ["4007"]);
+  assert.equal(runsOn("날짜20261231", 4), false);
+  assert.equal(runsOn("날짜20261231", { iso: 4, ymd: "20261231" }), true);
+  assert.deepEqual(dayBefore({ iso: 1, ymd: "20270301" }), { iso: 7, ymd: "20270228" });
+  assert.equal(dayBefore(1), 7);
 });
 
 test("간선 열차: 앱 시간표 파일로 평일 낮에 KTX·무궁화호를 포함해 100편 넘게", () => {

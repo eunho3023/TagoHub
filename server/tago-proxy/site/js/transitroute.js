@@ -509,7 +509,7 @@ export async function findTransit(from, to, base = "", nowMs = Date.now(), text 
   let routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
   const rail = await railWait;
   if (rail) {
-    const got = railRoutes(rail, dayTrains(rail, clockKST(nowMs).iso), [from.lat, from.lng], [to.lat, to.lng], now,
+    const got = railRoutes(rail, dayTrains(rail, clockKST(nowMs)), [from.lat, from.lng], [to.lat, to.lng], now,
       { reach: (a, b, sec) => groundRoute(net, a, b, sec, lookup), walkSec, retime: (r) => retime(r, now, lookup) });
     routes = mergeRail(got, routes, pickRoutes);
   }

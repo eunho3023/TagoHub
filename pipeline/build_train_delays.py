@@ -58,9 +58,11 @@ def key_of(n):
     return norm(display(n.strip()))
 
 
-def runs_on(remark, iso):
-    """운행요일 표기가 이 요일(월 1 … 일 7)에 다니는지 (railtrains.js runsOn)"""
+def runs_on(remark, iso, ymd=None):
+    """운행요일 표기가 이 요일(월 1 … 일 7)에 다니는지, "날짜20261231,…" 는 그 날짜 [ymd] 인지 (railtrains.js runsOn)"""
     r = re.sub(r"^실적", "", remark)
+    if r.startswith("날짜"):
+        return ymd is not None and ymd in r[2:].split(",")
     if r == "평일":
         return iso < 6
     if r == "토":
@@ -115,12 +117,12 @@ def actuals(rows):
     return out
 
 
-def day_delays(plans, acts, iso):
+def day_delays(plans, acts, iso, ymd=None):
     """하루 실적 → {열차번호: {역 key: 지연분}}. 그날 다니는 시간표 줄 중 맞는 역이 가장 많은 줄과 비교"""
     out = {}
     for no, act in acts.items():
         cands = plans.get(no) or []
-        cands = [c for c in cands if runs_on(c[0], iso)] or cands
+        cands = [c for c in cands if runs_on(c[0], iso, ymd)] or cands
         best, best_hit = None, 0
         for _, stops in cands:
             hit = sum(1 for k, _, _ in stops if k in act)
@@ -201,7 +203,7 @@ def load_days(key, today, cache_dir, days=DAYS, fetch=fetch_day):
 
 def build(plans, days):
     """[(날짜, 행들)] → 결과 사전"""
-    per_day = [day_delays(plans, actuals(rows), day.isoweekday()) for day, rows in days]
+    per_day = [day_delays(plans, actuals(rows), day.isoweekday(), day.strftime("%Y%m%d")) for day, rows in days]
     dates = sorted(d for d, _ in days)
     return {
         "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),

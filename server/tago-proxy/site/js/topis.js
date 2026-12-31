@@ -3,7 +3,7 @@
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText, meters, scheduleDay, addDays, seoulNow } from "./core.js";
 import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf } from "./trainpos.js";
-import { clockKST, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
+import { clockKST, dayBefore, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError } from "./trainlate.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
@@ -719,7 +719,7 @@ export function trafficLayer(onChange) {
   }
   /** 간선 열차 카드 내용 (지도 점·기차 탭이 같이 씀) */
   /** 열차가 떠난 날의 요일 (자정을 넘겨 달리는 열차는 어제) */
-  const runDay = (p) => { const c = clockKST(); return c.sec / 60 < p.plan[0][1] - 60 && p.plan[p.plan.length - 1][2] > 1440 ? ((c.iso + 5) % 7) + 1 : c.iso; };
+  const runDay = (p) => { const c = clockKST(); return c.sec / 60 < p.plan[0][1] - 60 && p.plan[p.plan.length - 1][2] > 1440 ? dayBefore(c) : c; };
   function railInfo(p) {
     // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
     const last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
