@@ -400,7 +400,7 @@ fun HomeSheet(
                 // 시트를 올리면 가장 먼저 보이는 정보: 가까운 정류장에 지금 오는 버스
                 LiveArrivalsCard(
                     onStop = search.onStop,
-                    onShowMap = { onOpenMap(MapMode.Bus) },
+                    onShowMap = { onOpenMap(MapMode.Transit) },     // Bus 로 열면 지하철·기차가 지도에서 사라짐
                     modifier = Modifier.padding(top = 2.dp),
                 )
                 ShortcutTiles(
@@ -414,7 +414,7 @@ fun HomeSheet(
                 Spacer(Modifier.height(10.dp))
                 Column(Modifier.onGloballyPositioned { favY = it.positionInParent().y.toInt() }) { Favorites(vm, onFavorite) }
                 Spacer(Modifier.height(16.dp))
-                NearbyStops(search.onStop, onShowMap = { onOpenMap(MapMode.Bus) })
+                NearbyStops(search.onStop, onShowMap = { onOpenMap(MapMode.Transit) })
                 Spacer(Modifier.height(16.dp))
                 TbnCard()
             }

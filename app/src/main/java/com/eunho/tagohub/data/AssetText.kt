@@ -15,7 +15,10 @@ object AssetText {
         StopDb.peek()?.let { db -> runCatching { db.file(name) }.getOrNull() }
             ?: asset(name)
 
-    /** 기차·항공 시간표처럼 저장소에서 고치는 파일: 앱 안 것이 더 나중에 고친 것이면(앱을 새로 깐 직후) 앱 안 것 */
+    /**
+     * 기차·항공·지하철 시간표처럼 저장소에서 고치는 파일: 앱 안 것이 더 나중에 고친 것이면(앱을 새로 깐 직후) 앱 안 것.
+     * 여기로 읽는 파일은 app/build.gradle.kts 의 timesAt 목록에도 넣음 (양산선 개통 날 지하철 시간표가 지난주 자료로 읽혀 빠졌음, 2026-12-31)
+     */
     fun readNewer(name: String): String? {
         val db = StopDb.peek()?.let { d -> runCatching { d.version() }.getOrNull() }
         return if (newer(db, com.eunho.tagohub.BuildConfig.TIMES_AT)) read(name) else asset(name)

@@ -172,7 +172,7 @@ object MetroTrains {
 
     @Volatile private var data: Data? = null
     /** 테스트용: 파일 글자를 바로 넣기 */
-    @Volatile var source: () -> String? = { AssetText.read(NAME) }
+    @Volatile var source: () -> String? = { AssetText.readNewer(NAME) }
         set(v) { field = v; data = null }
     private const val NAME = "metro_trains.tsv"
     private const val PATHS = "metro_paths.tsv"

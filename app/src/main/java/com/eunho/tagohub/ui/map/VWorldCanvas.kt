@@ -88,7 +88,7 @@ class VWorldCanvas(
     private data class RouteArgs(val color: Int?, val stops: List<RoutePin>, val shape: List<LatLng>?, val parts: List<List<LatLng>>?, val strong: Int?)
 
     // ── 층 (아래 → 위) ──
-    private val newRoadLayer = FolderOverlay()  // 배경 지도 그림에 아직 없는 새 도로 (NewRoads)
+    private val newRoadLayer = PassLayer()  // 배경 지도 그림에 아직 없는 새 도로 (NewRoads)
     private val itsLineLayer = FolderOverlay()
     private val tripLineLayer = FolderOverlay()
     private val routeLineLayer = FolderOverlay()
@@ -132,12 +132,16 @@ class VWorldCanvas(
     private val vehicleLayer = FolderOverlay()
     private val pinLayer = FolderOverlay()
     private val calloutLayer = FolderOverlay()
-    /** 내 위치 표시는 눌러도 할 일이 없으므로 누르기를 지도로 넘김 (전에는 그림 둘레까지 가로채, 서 있는 자리를 눌러도 아무 반응이 없었음 2026-12-27) */
-    private val meLayer = object : FolderOverlay() {
+    /**
+     * 보여 주기만 하는 층: 누르기를 지도로 넘김. 내 위치(전에는 그림 둘레까지 가로채, 서 있는 자리를 눌러도 아무 반응이 없었음 2026-12-27),
+     * 새 도로·새 도시철도의 이름 (역 이름을 누르면 그 역이 나오게 2026-12-31)
+     */
+    private class PassLayer : FolderOverlay() {
         override fun onSingleTapConfirmed(e: MotionEvent?, mapView: MapView?) = false
         override fun onSingleTapUp(e: MotionEvent?, mapView: MapView?) = false
         override fun onLongPress(e: MotionEvent?, mapView: MapView?) = false
     }
+    private val meLayer = PassLayer()
 
     private var hybrid: TilesOverlay? = null
     private var lastZoom = -1

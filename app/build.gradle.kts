@@ -44,12 +44,12 @@ val slim = project.hasProperty("slim")
 val store = project.hasProperty("store")
 
 /**
- * 앱에 넣는 기차·항공 시간표를 마지막으로 고친 때 (한국 시간 "202612281103", git 기록). 휴대폰에 있는 노선 자료(매주)가
+ * 앱에 넣는 기차·항공·지하철 시간표를 마지막으로 고친 때 (한국 시간 "202612281103", git 기록). 휴대폰에 있는 노선 자료(매주)가
  * 이보다 오래됐으면 앱 안 시간표를 씀 (data/AssetText.readNewer). git 이 없으면 0 = 늘 노선 자료
  */
 val timesAt: String = providers.exec {
     commandLine(listOf("git", "log", "-1", "--first-parent", "-m", "--format=%ct", "--") +
-        listOf("train_timetable.tsv", "train_stations.tsv", "air_schedule.tsv", "air_airlines.tsv", "air_airports.tsv").map { "app/src/main/assets/$it" })
+        listOf("train_timetable.tsv", "train_stations.tsv", "air_schedule.tsv", "air_airlines.tsv", "air_airports.tsv", "subway_schedule.tsv", "metro_trains.tsv").map { "app/src/main/assets/$it" })
     workingDir = rootDir
     isIgnoreExitValue = true
 }.standardOutput.asText.orNull?.trim()?.toLongOrNull()?.let {
