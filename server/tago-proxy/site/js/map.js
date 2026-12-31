@@ -9,7 +9,7 @@ import { manyDots } from "./manydots.js";
 import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
-import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand, vehicleScale } from "./vehicle3d.js";
+import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand, vehicleScale, newYear } from "./vehicle3d.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -377,6 +377,9 @@ async function leafletImpl() {
     if (b !== vz) el.dataset.vz = vz = b;
   };
   size(map.getZoom());
+  newYear(el);
+  // 잠든 휴대폰·숨은 탭은 0시 예약이 늦을 수 있어 다시 볼 때도 확인
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) newYear(el); });
   map.on("zoomanim", (e) => size(e.zoom));
   map.on("zoom zoomend", () => size(map.getZoom()));
   map.on("moveend", () => idleCbs.forEach((f) => f()));
