@@ -18,9 +18,12 @@ object TripStats {
     fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(KST).toLocalDate()
     private fun bare(s: String) = s.replace(Regex("\\(.*?\\)"), "").trim()
     private fun trainName(no: String) = no.replace(Regex("\\d.*$"), "").trim().ifEmpty { "기차" }
+    /** 노선·정류장 번호표에서 지역. 경기(GGB)·교통안전공단(TSB)은 여러 시군이 함께 써서 뒤의 세 숫자까지 */
+    private val AREA = Regex("^(?:GGB|TSB)\\d{3}|^[A-Z]+")
+    private fun area(id: String?) = AREA.find(id.orEmpty())?.value.orEmpty()
     private fun nameOf(r: MyTrips.Ride) = if (r.kind == MyTrips.Kind.Train) trainName(r.no) else r.no
     /** 노선 하나를 가르는 열쇠: 다른 도시의 같은 번호는 노선 번호표 앞 글자(JUB·GGB…)로 가름. 기차는 편마다 번호가 달라 종류(KTX…)로 */
-    private fun routeKey(r: MyTrips.Ride) = "${r.kind}|${nameOf(r)}|" + if (r.kind == MyTrips.Kind.Train) "" else r.routeId.orEmpty().takeWhile { it in 'A'..'Z' }
+    private fun routeKey(r: MyTrips.Ride) = "${r.kind}|${nameOf(r)}|" + if (r.kind == MyTrips.Kind.Train) "" else area(r.routeId)
 
     enum class What(val label: String) { Go("출발"), On("승차"), Off("하차"), End("도착") }
     /** [atMs] 를 모르면 null, [sure] 는 직접 적은 때(아니면 예상) */
@@ -71,6 +74,96 @@ object TripStats {
 
     /** 1년 보기의 마지막 달: 이번 달까지 열두 달. 보던 달이 그보다 앞이면 그 달이 든 열두 달 */
     fun yearEnd(month: YearMonth, now: YearMonth): YearMonth { var e = now; while (month < e.minusMonths(11)) e = e.minusMonths(12); return e }
+
+    // ── 노선 완주율, 안 타 본 노선 ──
+    /** 이름이 바뀐 역: 길찾기 자료의 옛 이름 → 노선 자료의 이름 */
+    private val OLD = mapOf("당고개" to "불암산", "뚝섬유원지" to "자양", "화전" to "한국항공대", "서구청" to "서해구청", "큰고개" to "동구청", "성당못" to "서부정류장", "이수" to "총신대입구", "총신대입구" to "이수")
+    private val MARKS = Regex("[\\s.·,]")
+    private fun station(s: String) = StationName.norm(s).replace(MARKS, "")
+    private fun plain(s: String) = bare(s).replace(MARKS, "")
+    private const val SPOT_M = 500
+    private const val TRIM = 6
+    /** 탄 구간 찾기: 길찾기 자료와 노선 자료의 정류장 이름이 조금 달라도(「합정역」·「합정역1번출구」) 가운데 정류장들로 맞춤 */
+    fun locate(stops: List<RouteStop>, names: List<String>): Pair<Int, Int>? {
+        MyTrips.findCut(stops, names)?.let { return it }
+        val s = stops.map { it.copy(name = plain(it.name)) }; val n = names.map(::plain)
+        for (k in 0..minOf(TRIM, n.size - 2)) for (a in 0..k) {
+            val mid = n.subList(a, n.size - (k - a)); val c = MyTrips.findCut(s, mid) ?: continue
+            // 덜어 냈을 때는 정류장 수가 맞아야 하고, 덜어 낸 만큼 앞뒤로 늘림
+            if (k > 0 && kotlin.math.abs(MyTrips.cut(s, c.first, c.second)!!.size - mid.size) > 1) continue
+            val i = c.first - a; val j = c.second + k - a
+            if (i >= 0 && j < stops.size) return i to j
+        }
+        return null
+    }
+    /** 자료에서 찾은 노선: 기점·종점(모르면 null)과 정류장 차례 */
+    class RouteBook(val start: String?, val end: String?, val stops: List<RouteStop>)
+    /** [from]·[to] 는 지하철이면 null. [got]/[all]: 지나간 정류장·역 */
+    data class Done(val kind: MyTrips.Kind, val no: String, val from: String?, val to: String?, val got: Int, val all: Int, val n: Int) {
+        /** 다 지났을 때만 100 */
+        val percent get() = 100 * got / all
+    }
+    data class Spot(val name: String, val n: Int, val at: List<RouteStop>)
+    private class Place(val name: String, val lat: Double, val lng: Double) { var n = 0; val at = LinkedHashMap<String, RouteStop>() }
+    /** [unknown]: 정류장 차례를 모르는 노선 번호 */
+    data class Progress(val rows: List<Done>, val unknown: List<String>, val stops: List<Spot>)
+    private class Seen(val kind: MyTrips.Kind, val no: String, val from: String?, val to: String?, val all: Int) { val got = HashSet<Any>(); var n = 0 }
+
+    /** 노선마다 지나간 정류장 (많이 지난 차례), 자주 타고 내린 정류장. 예정은 세지 않음. [routes] 의 열쇠는 TagoIds.legacy */
+    fun progress(list: List<MyTrips.Trip>, routes: Map<String, RouteBook>, lineOf: (String) -> RideLines.Line?, now: Long): Progress {
+        val by = LinkedHashMap<String, Seen>(); val unknown = LinkedHashSet<String>()
+        val places = ArrayList<Place>()
+        for (t in list) {
+            if (t.atMs > now) continue
+            val here = LinkedHashSet<Place>()
+            for (r in t.rides) {
+                val names = if (r.stops.size > 1) r.stops else listOf(r.board, r.alight)
+                if (r.kind == MyTrips.Kind.Subway) {
+                    val l = lineOf(r.no)
+                    if (l == null) { unknown += r.no.ifBlank { r.kind.label }; continue }
+                    val all = l.stations.map { station(it.name) }.toSet()
+                    val v = by.getOrPut("S|" + l.name) { Seen(r.kind, l.name, null, null, all.size) }
+                    v.n++
+                    names.mapNotNullTo(v.got) { x -> station(x).let { s -> listOf(s, OLD[s]).firstOrNull { it != null && it in all } } }
+                } else if (r.kind == MyTrips.Kind.Bus && !r.no.startsWith("시외·고속")) {   // 고속·시외버스는 정류장이 두어 곳뿐이라 세지 않음
+                    val id = r.routeId?.let(TagoIds::legacy)
+                    val b = id?.let { routes[it] }
+                    val cut = b?.let { locate(it.stops, names) }
+                    // 노선이 바뀌어 탔던 정류장이 없으면 셀 수 없음
+                    if (b == null || cut == null) { unknown += r.no.ifBlank { r.kind.label }; continue }
+                    val v = by.getOrPut(id) { Seen(r.kind, r.no, b.start ?: b.stops.first().name, b.end ?: b.stops.last().name, b.stops.size) }
+                    v.n++
+                    MyTrips.cut(b.stops, cut.first, cut.second)?.let { v.got.addAll(it) }
+                    // 순환 노선의 기점과 종점은 같은 곳
+                    if (MyTrips.isLoop(b.stops) && (0 in v.got || b.stops.lastIndex in v.got)) { v.got += 0; v.got += b.stops.lastIndex }
+                    for (i in listOf(cut.first, cut.second)) {
+                        val s = b.stops[i]
+                        val lat = s.lat ?: continue; val lng = s.lng ?: continue
+                        if (s.nodeId.startsWith("x:")) continue
+                        // 길 건너편은 한 곳으로, 이름만 같은 먼 정류장은 따로
+                        val p = places.firstOrNull { it.name == bare(s.name) && Geo.meters(it.lat, it.lng, lat, lng) < SPOT_M }
+                            ?: Place(bare(s.name), lat, lng).also { places += it }
+                        here += p; p.at[s.nodeId] = s
+                    }
+                }
+            }
+            here.forEach { it.n++ }
+        }
+        return Progress(
+            by.values.filter { it.got.isNotEmpty() }.map { Done(it.kind, it.no, it.from, it.to, it.got.size, it.all, it.n) }.sortedWith(compareByDescending<Done> { it.got.toDouble() / it.all }.thenByDescending { it.n }),
+            unknown.toList(), places.sortedByDescending { it.n }.map { Spot(it.name, it.n, it.at.values.toList()) },
+        )
+    }
+
+    data class Untried(val all: Int, val left: List<String>)
+    /** 정류장에 서는 노선 가운데 안 타 본 번호. 같은 번호의 갈래는 하나로, 하나라도 타 봤으면 타 본 것 */
+    fun untried(list: List<MyTrips.Trip>, at: List<BusRoute>, now: Long): Untried {
+        val rides = list.filter { it.atMs <= now }.flatMap { it.rides }.filter { it.kind == MyTrips.Kind.Bus }
+        val ids = rides.mapNotNull { r -> r.routeId?.let(TagoIds::legacy) }.toSet(); val nos = rides.map { area(it.routeId) + "|" + bare(it.no) }.toSet()
+        val by = at.filter { it.routeNo.isNotBlank() }.groupBy { bare(it.routeNo) }
+        return Untried(by.size, by.filter { (no, l) -> l.none { TagoIds.legacy(it.routeId) in ids || area(it.routeId) + "|" + no in nos } }.keys
+            .sortedWith(compareBy({ it.takeWhile(Char::isDigit).toIntOrNull() ?: Int.MAX_VALUE }, { it })))
+    }
 
     // ── 많이 다닌 길 ──
     /** (몇 번부터, 색, 이름) */

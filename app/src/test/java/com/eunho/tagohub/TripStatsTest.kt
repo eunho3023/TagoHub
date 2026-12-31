@@ -1,7 +1,11 @@
 package com.eunho.tagohub
 
 import com.eunho.tagohub.data.LatLng
+import com.eunho.tagohub.data.BusRoute
 import com.eunho.tagohub.data.MyTrips
+import com.eunho.tagohub.data.RideLines
+import com.eunho.tagohub.data.RouteStop
+import com.eunho.tagohub.data.SubRide
 import com.eunho.tagohub.data.TripStats
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -58,6 +62,46 @@ class TripStatsTest {
         assertEquals(setOf(1), TripStats.heat(listOf(trip(lines = listOf(MyTrips.Line(MyTrips.Kind.Bus, 0, p.take(26)), MyTrips.Line(MyTrips.Kind.Bus, 1, p.drop(25)))))).map { it.n }.toSet())
         assertNull(TripStats.timeline(MyTrips.untimed(trip(rides = listOf(ride("61", "가", "나", on = T + 1, off = T + 2)))))[1].atMs)
         assertTrue(TripStats.heat(listOf(trip(lines = listOf(line().copy(kind = MyTrips.Kind.Walk))))).isEmpty())
+    }
+
+    private fun stops(vararg n: String) = n.mapIndexed { i, s -> RouteStop("JUB$i", s, null, i, null, 35.8 + i * 0.01, 127.1) }
+    @Test
+    fun progressJoinsRiddenParts() {
+        val routes = mapOf("JUB1" to TripStats.RouteBook("가", "마", stops("가", "나", "다", "라", "마")))
+        val line = RideLines.Line("1", "1호선", listOf("서울", "시청", "종각").map { SubRide.Station(it, 37.5, 127.0) }, emptyList(), emptyList())
+        fun r(no: String, vararg s: String) = ride(no, s.first(), s.last()).copy(stops = s.toList())
+        val l = listOf(trip(rides = listOf(r("61", "가", "나", "다"))), trip(T + D, listOf(r("61", "나", "다", "라"))), trip(T + 9 * D, listOf(ride("61", "라", "마"))),
+            trip(T + 1, listOf(ride("99", "가", "나", "GGB9"), ride("시외·고속 전주-오산", "전주", "오산", ""), ride("서울1호선", "서울역", "시청(2)", "", MyTrips.Kind.Subway))))
+        val p = TripStats.progress(l, routes, { if (it == "서울1호선") line else null }, T + 2 * D)
+        assertEquals(listOf(listOf("61", 4, 5, 2, 80), listOf("1호선", 2, 3, 1, 66)), p.rows.map { listOf(it.no, it.got, it.all, it.n, it.percent) })
+        assertEquals(listOf("99"), p.unknown); assertEquals(listOf("가", "다", "나", "라"), p.stops.map { it.name })
+        assertEquals(100, TripStats.progress(l, routes, { null }, T + 10 * D).rows[0].percent)
+        val loop = stops("가", "나", "다", "라", "가").let { it.dropLast(1) + it[4].copy(nodeId = "JUB0", lat = 35.8) }
+        assertEquals(5, TripStats.progress(listOf(trip(rides = listOf(r("61", "가", "나", "다", "라")))), mapOf("JUB1" to TripStats.RouteBook(null, null, loop)), { null }, T).rows[0].got)
+    }
+
+    @Test
+    fun progressAllowsSlightlyDifferentNames() {
+        val s = stops("합정역1번출구", "홍대입구", "신촌", "동대문종합시장.종로6가", "라", "마")
+        assertEquals(0 to 3, TripStats.locate(s, listOf("합정역", "홍대입구", "신촌", "동대문종합시장종로6가")))
+        assertNull(TripStats.locate(s, listOf("홍대입구", "강남"))); assertNull(TripStats.locate(s, listOf("없는곳", "합정역1번출구", "홍대입구")))
+        val b = TripStats.RouteBook(null, null, stops("가", "나", "다", "라"))
+        val line = RideLines.Line("4", "4호선", listOf("불암산", "상계").map { SubRide.Station(it, 37.5, 127.0) }, emptyList(), emptyList())
+        val l = listOf(trip(rides = listOf(ride("202", "가", "나", "ICB165000059"))), trip(T + 1, listOf(ride("202", "다", "라", "ICB365000059"))), trip(T + 2, listOf(ride("서울4호선", "당고개", "상계", "", MyTrips.Kind.Subway))))
+        assertEquals(listOf("202" to 4, "4호선" to 2), TripStats.progress(l, mapOf("ICB165000059" to b), { line }, T + D).rows.map { it.no to it.got })
+        val far = TripStats.RouteBook(null, null, b.stops.map { it.copy(nodeId = "Z" + it.nodeId, lat = it.lat!! + 1) })
+        assertEquals(2, TripStats.progress(listOf(trip(), trip(T + 1, listOf(ride("5", "가", "나", "SEB5")))), mapOf("JUB1" to b, "SEB5" to far), { null }, T + D).stops.count { it.name == "가" })
+    }
+
+    @Test
+    fun untriedGroupsByNumber() {
+        fun b(id: String, no: String) = BusRoute(id, no, null, null, null, null, null, null, null, null, "35010")
+        val l = listOf(trip(), trip(T + 9 * D, listOf(ride("79", "가", "나"))))
+        assertEquals(TripStats.Untried(3, listOf("79", "110")), TripStats.untried(l, listOf(b("JUB1", "61"), b("JUB2", "61"), b("JUB4", "110"), b("JUB3", "79")), T + D))
+        assertEquals(TripStats.Untried(1, listOf("61")), TripStats.untried(l, listOf(b("SEB1", "61")), T + D))
+        // 경기·교통안전공단은 앞 글자가 같아도 시군이 다르면 다른 노선
+        val g = listOf(trip(rides = listOf(ride("1", "가", "나", "GGB208000007"))))
+        assertEquals(listOf("1"), TripStats.untried(g, listOf(b("GGB200000166", "1")), T + D).left); assertTrue(TripStats.untried(g, listOf(b("GGB208000008", "1")), T + D).left.isEmpty())
     }
 
     @Test

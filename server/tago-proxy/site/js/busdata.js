@@ -428,6 +428,27 @@ async function routeRaw(id, city) {
 }
 
 /**
+ * 서버에 묻지 않고 아는 노선만 (나의 이동 지도의 완주율: 어떤 노선을 탔는지 서버에 알리지 않게).
+ * 자료 파일(경기 밖 전국)과, 경기는 전에 열어 봐서 이 브라우저에 남은 것. 모르면 null, 자료를 받지 못했으면 오류
+ */
+export async function knownRoute(id, city = null) {
+  const legacy = legacyId(id), m = (await cached(`data/routes/${bucket(legacy)}.json`))[legacy];
+  if (m && m.no != null) return route(id, city);
+  for (const c of new Set([city || "", "", "31"])) {
+    const s = await cacheGet("route:" + (ggId(id) ? "g2:" : "") + legacy + ":" + c).catch(() => null);
+    if (s?.r?.stops?.length) return s.r;
+  }
+  return null;
+}
+/** 정류장(점 하나로 묶인 다른 시군 것까지)에 서는 노선 [{id, no}], 자료 파일로만. 번호를 모르는 노선(경기)은 no 가 null */
+export async function knownStopRoutes(id, lat, lng) {
+  const s = await stopAt(id, lat, lng);
+  if (!s) return [];
+  const ids = [...new Set([s, ...await spotMates(s)].flatMap((x) => x.routes))], sums = await routeSums(ids);
+  return ids.map((x) => ({ id: x, no: sums[x]?.no ? cleanNo(sums[x].no) : null }));
+}
+
+/**
  * 자료 조각에 없는 노선(경기·TAGO 지역)은 서버에 물어야 해서 느림 → 이 브라우저에 저장해 두고 다음부터 바로.
  * 저장한 것이 있으면 그것을 주고 뒤에서 새로 받아 저장 (다음에 열 때 반영). 하루 지나면 기다려서 새로 받음
  */

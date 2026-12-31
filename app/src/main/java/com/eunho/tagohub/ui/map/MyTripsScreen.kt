@@ -2,6 +2,7 @@ package com.eunho.tagohub.ui.map
 
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -44,9 +46,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -64,15 +66,29 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.eunho.tagohub.core.Fmt
+import com.eunho.tagohub.data.BusStop
+import com.eunho.tagohub.data.Graph
+import com.eunho.tagohub.data.Gyeonggi
+import com.eunho.tagohub.data.GyeonggiRouteBook
 import com.eunho.tagohub.data.IdAccount
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.MyTrips
 import com.eunho.tagohub.data.NavText
+import com.eunho.tagohub.data.RideLines
+import com.eunho.tagohub.data.StaticCache
+import com.eunho.tagohub.data.StopDb
+import com.eunho.tagohub.data.TagoIds
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import com.eunho.tagohub.data.TripCompare
-import com.eunho.tagohub.data.TripStats
 import com.eunho.tagohub.data.TripPlan
+import com.eunho.tagohub.data.TripStats
 import com.eunho.tagohub.ui.theme.LocalDarkTheme
 import com.eunho.tagohub.ui.theme.subwayLineColor
+import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
@@ -84,10 +100,6 @@ import org.osmdroid.views.overlay.CopyrightOverlay
 import org.osmdroid.views.overlay.FolderOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
-import java.time.Instant
-import java.time.LocalDate
-import java.time.YearMonth
-import java.time.ZoneId
 
 /** 나의 이동 지도를 여는 신호. 값이 0 이면 이 달 전체, 다른 수면 그 기록 */
 object MyTripsPage { val open = MutableStateFlow<Long?>(null) }
@@ -211,6 +223,11 @@ private fun MyTripsDialog(trip: TripController, start: Long?, onClose: () -> Uni
             TextButton(onClick = { TripDraft.open(0L) }, Modifier.padding(horizontal = 16.dp)) { Text("＋ 직접 넣기") }
             return@TripsWindow
         }
+        // 목록 밖에 둠: 내렸다 올라와도 다시 세지 않게. 지나간 길만 늘 때(하차 알림)도 다시 세지 않음
+        var progOpen by rememberSaveable { mutableStateOf(false) }
+        var progFailed by remember { mutableStateOf(false) }
+        val ridden = remember(items) { items.map { Triple(it.id, it.atMs, it.rides) } }
+        val progress by produceState<ProgressView?>(null, ridden, progOpen) { progFailed = false; value = if (progOpen) loadProgress(items, now).also { progFailed = it == null } else null }
         val months = items.map { YearMonth.from(dayOf(it.atMs)) }
         val thisMonth = YearMonth.from(dayOf(now))
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -235,6 +252,7 @@ private fun MyTripsDialog(trip: TripController, start: Long?, onClose: () -> Uni
                 if (hot) HeatLegend()
                 book?.takeIf { it.n > 0 }?.let { TripBook(it, mode != "month") }
             }
+            if (one == null) item(key = "progress") { TripProgress(progOpen, progress, progFailed) { progOpen = !progOpen } }
             item { if (one == null) OutlinedButton(onClick = { TripDraft.open(0L) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text("＋ 직접 넣기") } }
             if (here.isEmpty()) item { Text(if (mode == "month") "이 달에 남긴 이동이 없어요." else "이때 남긴 이동이 없어요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             // 1년·전체의 목록은 달마다 한 줄, 누르면 그 달
@@ -328,6 +346,80 @@ private fun TripBook(u: TripStats.Usage, whole: Boolean) {
     }
 }
 private const val SHOWN = 100
+
+private class ProgressView(val p: TripStats.Progress, val at: List<Pair<String, TripStats.Untried>>)
+private const val TOP_STOPS = 5
+/** 완주율과 안 타 본 노선에 쓸 노선 자료. 휴대폰 안의 자료만 읽고 서버에 어떤 노선을 탔는지 묻지 않음 */
+private suspend fun loadProgress(list: List<MyTrips.Trip>, now: Long): ProgressView? = withContext(Dispatchers.IO) {
+    val db = StopDb.peek() ?: return@withContext null
+    val rides = list.filter { it.atMs <= now }.flatMap { it.rides }
+    // 경기 노선 번호부: 받아야 하면 숫자 0~9 검색으로 모두 받는 것이라 탄 노선이 드러나지 않음. 늦으면 앱 안의 것
+    val gg by lazy { runBlocking { runCatching { withTimeoutOrNull(8_000) { GyeonggiRouteBook.get(Graph.gyeonggi) } }.getOrNull() } ?: db.gyeonggiFileRoutes().associateBy { it.routeId } }
+    val routes = rides.mapNotNull { r -> r.routeId.takeIf { r.kind == MyTrips.Kind.Bus } }.distinct().mapNotNull { id ->
+        val r = db.routeById(id) ?: if (Gyeonggi.isGyeonggi(id)) gg[id] else null
+        val file = db.routeStops(id)
+        // 개편된 경기 노선은 직접 넣을 때 받아 둔 지금 것으로 (rideStopsFor 와 같음)
+        val old = file.isEmpty() || Gyeonggi.isGyeonggi(id) && !GyeonggiRouteBook.sameStop(file.first().name, r?.startName)
+        val stops = (if (old) StaticCache.routeStops(id) else null) ?: file
+        if (stops.size < 2) return@mapNotNull null
+        TagoIds.legacy(id) to TripStats.RouteBook(r?.startName, r?.endName, stops)
+    }.toMap()
+    val lines = if (rides.any { it.kind == MyTrips.Kind.Subway }) RideLines.all() else emptyList()
+    val p = TripStats.progress(list, routes, { RideLines.byName(lines, it) }, now)
+    ProgressView(p, p.stops.take(TOP_STOPS).map { s ->
+        val at = s.at.flatMap { x -> val b = db.byId(x.nodeId) ?: return@flatMap emptyList<BusStop>(); listOf(b) + db.sameSpot(b) }.distinctBy { it.nodeId }
+        s.name to TripStats.untried(list, at.flatMap { b -> db.stopRoutes(b.nodeId) + db.routeIdsAtStop(b.nodeId, Gyeonggi.PREFIX).mapNotNull { gg[it] } }, now)
+    }.filter { it.second.all > 0 })
+}
+
+/** 노선 완주율과 안 타 본 노선 (모든 기록으로, 펼 때만 셈) */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TripProgress(open: Boolean, v: ProgressView?, failed: Boolean, onOpen: () -> Unit) {
+    val soft = MaterialTheme.colorScheme.onSurfaceVariant
+    @Composable
+    fun small(s: String) = Text(s, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = soft)
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("노선 완주율 · 안 타 본 노선", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+            Text(if (open) "접기" else "보기", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+        }
+        if (open) {
+            val x = v
+            if (x == null) small(if (failed) "노선 자료를 아직 받지 못했어요. 잠시 뒤 다시 펴 주세요." else "세는 중...") else {
+                x.p.rows.take(SHOWN).forEach { r ->
+                    val c = Color(tripColor(r.kind, r.no))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                            RideChip(r.kind, r.no)
+                            if (r.from != null) Text("${r.from} ↔ ${r.to}", style = MaterialTheme.typography.bodySmall, color = soft)
+                            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(6.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(3.dp))) {
+                                Box(Modifier.fillMaxWidth(r.got.toFloat() / r.all).height(6.dp).background(c, RoundedCornerShape(3.dp)))
+                            }
+                            Text("${if (r.kind == MyTrips.Kind.Subway) "역" else "정류장"} ${r.all}곳 가운데 ${r.got}곳 지남", style = MaterialTheme.typography.bodySmall, color = soft)
+                        }
+                        Text(if (r.percent == 100) "완주" else "${r.percent}%", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                    }
+                }
+                small((if (x.p.rows.isEmpty()) "완주율을 셀 수 있는 이동이 아직 없어요." else "지금까지 남긴 모든 이동으로 셌어요. 왕복 노선은 가는 길과 오는 길을 모두 지나야 100%예요.") +
+                    (if (x.p.rows.size > SHOWN) " 많이 지난 차례로 ${SHOWN}개까지 보여요 (모두 ${x.p.rows.size}개)." else "") +
+                    if (x.p.unknown.isEmpty()) "" else " 정류장 목록이 없거나 노선이 바뀌어 셀 수 없는 노선: " + x.p.unknown.take(20).joinToString(", ") + if (x.p.unknown.size > 20) " 외 ${x.p.unknown.size - 20}개" else "")
+                x.at.forEach { (name, u) ->
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                        Text(if (u.left.isEmpty()) "서는 노선 ${u.all}개를 모두 타 봤어요" else "서는 노선 ${u.all}개 가운데 ${u.left.size}개를 안 타 봤어요", style = MaterialTheme.typography.bodySmall, color = soft)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            u.left.take(40).forEach { Text(it, Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold) }
+                            if (u.left.size > 40) Text("외 ${u.left.size - 40}개", style = MaterialTheme.typography.bodySmall, color = soft)
+                        }
+                    }
+                }
+                if (x.at.isNotEmpty()) small("자주 타고 내린 정류장 ${x.at.size}곳에 서는 버스예요. 지금은 다니지 않는 노선이 섞여 있을 수 있어요.")
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
 
 /** 고른 기록의 시간 차례 */
 @OptIn(ExperimentalLayoutApi::class)
