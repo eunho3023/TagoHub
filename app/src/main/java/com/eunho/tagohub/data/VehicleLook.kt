@@ -51,14 +51,41 @@ object VehicleLook {
         return if (Geo.meters(a.lat, a.lng, b.lat, b.lng) < 1.0) null else Geo.bearing(a.lat, a.lng, b.lat, b.lng)
     }
 
+    /** 버스가 있는 정류장의 차례 (모르면 -1) */
+    fun stopIndex(stops: List<RouteStop>, bus: BusLocation): Int {
+        var i = if (bus.nodeId != null) stops.indexOfFirst { it.ord == bus.ord && it.nodeId == bus.nodeId } else -1
+        if (i < 0 && bus.nodeId != null) i = stops.indexOfFirst { it.nodeId == bus.nodeId }
+        if (i < 0 && bus.ord != null) i = stops.indexOfFirst { it.ord == bus.ord }
+        return i
+    }
+
+    /**
+     * 지도 버스가 노선을 거꾸로 가지 않게: 늦은 자료를 받아 정류장 차례가 조금([BACK_STOPS]) 줄면 앞서 받은 위치를 [BACK_HOLD_MS] 동안 그대로.
+     * 더 많이 줄거나(새 운행) 오래 이어지면 받아들임 (웹 busdata.js onwardTracker 와 같음, 사용자 보고 2026-12-31)
+     */
+    class Onward {
+        private class Seen(val i: Int, val bus: BusLocation, val at: Long)
+        private val last = HashMap<String, Seen>()
+        @Synchronized fun of(routeId: String, stops: List<RouteStop>, bus: BusLocation, now: Long = System.currentTimeMillis()): BusLocation {
+            val i = stopIndex(stops, bus)
+            if (i < 0 || bus.vehicleNo == null) return bus
+            val key = routeId + "|" + bus.vehicleNo
+            val p = last[key]
+            if (p != null && i < p.i && p.i - i <= BACK_STOPS && now - p.at < BACK_HOLD_MS) return p.bus
+            last[key] = Seen(i, bus, now)
+            if (last.size > 600) last.values.removeAll { now - it.at > BACK_HOLD_MS }
+            return bus
+        }
+    }
+    private const val BACK_STOPS = 3
+    private const val BACK_HOLD_MS = 45_000L
+
     /**
      * 진행 방향을 모르는 버스가 볼 쪽: 앞 정류장에서 온 방향과 다음 정류장으로 갈 방향을 가까운 정류장 쪽에 더 맞춰 섞음 (끝이면 한쪽만). 모르면 null.
      * 정류장 자리만 오는 지역(전주 등)은 버스가 옮겨 가기 전까지 모두 위를 보고 서 있었음 (웹 busdata.js aheadDir 과 같음)
      */
     fun aheadDir(stops: List<RouteStop>, bus: BusLocation): Double? {
-        var i = if (bus.nodeId != null) stops.indexOfFirst { it.ord == bus.ord && it.nodeId == bus.nodeId } else -1
-        if (i < 0 && bus.nodeId != null) i = stops.indexOfFirst { it.nodeId == bus.nodeId }
-        if (i < 0 && bus.ord != null) i = stops.indexOfFirst { it.ord == bus.ord }
+        val i = stopIndex(stops, bus)
         if (i < 0) return null
         fun dir(a: RouteStop?, b: RouteStop?): Double? {
             val la = a?.lat ?: return null

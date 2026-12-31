@@ -21,7 +21,17 @@ import kotlin.math.abs
 /** 차량 층: 한 번 그릴 때마다 말풍선 자리를 새로 셈 (겹치는 말풍선은 먼저 그린 차 것만) */
 class VehicleLayer : FolderOverlay() {
     internal val bubbles = ArrayList<RectF>()
-    override fun draw(canvas: Canvas, pj: Projection) { bubbles.clear(); super.draw(canvas, pj) }
+    /** 새해 글: 차와 말풍선을 다 그린 뒤 맨 위에 (말풍선 자리를 뺏거나 다음 차에 덮이지 않게) */
+    internal val after = ArrayList<(Canvas) -> Unit>()
+
+    // 지도는 MapView 를 받는 쪽을 부름. Projection 쪽만 고쳐 두어 자리 목록이 안 비워졌고, 첫 화면 뒤로 말풍선이 모두 사라졌음 (1.18~1.19)
+    override fun draw(canvas: Canvas, osmv: MapView, shadow: Boolean) { if (!shadow) fresh(canvas) { super.draw(canvas, osmv, false) } }
+    override fun draw(canvas: Canvas, pj: Projection) = fresh(canvas) { super.draw(canvas, pj) }
+    private inline fun fresh(canvas: Canvas, all: () -> Unit) {
+        bubbles.clear(); after.clear()
+        all()
+        after.forEach { it(canvas) }
+    }
 }
 
 /**
@@ -96,7 +106,10 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         if (seen < 1f) return
         no?.let { number(canvas, it, x, y, zoom, k) }
         if (selected || zoom >= bubbleZoom) bubble(canvas, x, y - VehicleLook.halfHeight(kind, deg) * k * density - 5 * density, k)
-        if (wish.isNotEmpty() && (selected || zoom >= 12.5) && VehicleLook.isNewYear()) greet(canvas, x, y + VehicleLook.halfHeight(kind, deg) * k * density + 5 * density, k)
+        if (wish.isNotEmpty() && (selected || zoom >= 12.5) && VehicleLook.isNewYear()) {
+            val top = y + VehicleLook.halfHeight(kind, deg) * k * density + 5 * density
+            layer.after += { greet(it, x, top, k) }
+        }
     }
 
     /** 차 아래 새해 인사 (위쪽 [top]). 겹치면 먼저 그린 차 것만 */

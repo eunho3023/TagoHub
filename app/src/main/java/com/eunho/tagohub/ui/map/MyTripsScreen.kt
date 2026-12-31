@@ -236,7 +236,7 @@ private fun Confirm(title: String, text: String, onClose: () -> Unit, onYes: () 
 private fun Stats(s: MyTrips.Sum) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth()) {
-            listOf("${s.count}번" to "이동", NavText.short(s.meters.toDouble()) to "거리", Fmt.minutes((s.sec / 60).toInt()) to "시간").forEach { (v, l) ->
+            listOf("${s.count}번" to "이동", NavText.short(s.meters.toDouble()) to "거리", (if (s.sec > 0) Fmt.minutes((s.sec / 60).toInt()) else "–") to "시간").forEach { (v, l) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(v, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     Text(l, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

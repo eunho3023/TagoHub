@@ -2008,6 +2008,32 @@ export function aheadDir(stops, bus) {
   return Math.abs(turn) > 120 ? go : norm360(came + (turn * dp) / (dp + dn));   // 되돌아가는 곳은 갈 쪽
 }
 
+/**
+ * 지도 버스가 노선을 거꾸로 가지 않게: 전주시 자료가 초당 한도로 거절되면 10~20초 늦은 TAGO 자료를 대신 받아 버스가 한 정류장 뒤로 갔다 왔음
+ * (사용자 보고 2026-12-31 "왜 역주행을 하냐", 110번). 정류장 차례 [i] 가 BACK_STOPS 안으로 줄면 앞서 받은 위치를 BACK_HOLD_MS 동안 그대로.
+ * 더 많이 줄거나(새 운행) 오래 이어지면 받아들임. 앱 VehicleLook.Onward 와 같음
+ */
+export const BACK_STOPS = 3, BACK_HOLD_MS = 45000;
+export function onwardTracker() {
+  const last = new Map();
+  return (key, i, bus, now = Date.now()) => {
+    const p = last.get(key);
+    if (p && i < p.i && p.i - i <= BACK_STOPS && now - p.at < BACK_HOLD_MS) return p.bus;
+    last.set(key, { i, bus, at: now });
+    if (last.size > 600) for (const [k, v] of last) if (now - v.at > BACK_HOLD_MS) last.delete(k);
+    return bus;
+  };
+}
+/**
+ * 지도 버스의 자리와 볼 쪽: {bus: 그릴 위치, dir}. [moved] = 움직임으로 잰 방향(bus → 도 또는 null).
+ * 정류장 자리만 오면 노선 차례의 방향, GPS 면 움직인 방향이되 노선과 90도 넘게 어긋나면 노선 쪽 (늦은 자료로 뒤로 간 것)
+ */
+export function placeBus(stops, x, key, onward, moved, now = Date.now()) {
+  const i = [...busAtStops(stops, [x]).keys()][0], bus = i == null ? x : onward(key, i, x, now);
+  const hd = moved(bus), g = aheadDir(stops, bus);
+  return { bus, dir: g == null ? hd : bus.atStop || hd == null || Math.abs(turnBy(hd, g)) > 90 ? g : hd };
+}
+
 // ── 도착 문구 (ArrivalText.kt) ──
 export function timeText(sec) {
   if (sec == null) return "정보없음";

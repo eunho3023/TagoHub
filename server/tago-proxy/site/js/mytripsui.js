@@ -35,7 +35,7 @@ export function myTripsScreen(root, p, ctx) {
       return;
     }
     const kinds = Object.entries(s.kinds).filter(([, m]) => m > 0).sort((a, b) => b[1] - a[1]);
-    html += `<div class="tripstat"><span><b>${s.count}번</b><small>이동</small></span><span><b>${distText(s.m)}</b><small>거리</small></span><span><b>${hm(s.sec)}</b><small>시간</small></span></div>` +
+    html += `<div class="tripstat"><span><b>${s.count}번</b><small>이동</small></span><span><b>${distText(s.m)}</b><small>거리</small></span><span><b>${s.sec ? hm(s.sec) : "–"}</b><small>시간</small></span></div>` +
       (kinds.length ? `<p class="tripkinds">${kinds.map(([k, m]) => `<i style="--c:${TRIP_COLORS[k]}"></i>${KIND_NAMES[k]} ${distText(m)}`).join(" ")}</p>` : "") +
       `<div class="map-slot"></div>`;
     if (one) html += `<div class="tripgo"><button class="pillbtn" ${act(() => { picked = null; draw(); })}>← 이 달 모두 보기</button><span class="grow"></span><button class="pillbtn" ${act(() => go("tripedit", String(one.id)))}>고치기</button></div>` + rideHtml(one);

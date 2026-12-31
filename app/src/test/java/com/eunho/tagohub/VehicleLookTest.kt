@@ -65,6 +65,15 @@ class VehicleLookTest {
     }
 
     @Test
+    fun lateDataDoesNotMoveBusBack() {
+        val stops = (1..9).map { RouteStop("JUB$it", "$it", null, it, null, 35.8 + it * 0.003, 127.1) }
+        fun bus(i: Int) = BusLocation("JUB$i", null, i, "1762", stops[i - 1].lat, 127.1)
+        val on = VehicleLook.Onward()
+        // 한 정류장 뒤는 앞 위치 그대로, 45초 넘게 이어지면 받아들임, 많이 줄면(새 운행) 바로
+        assertEquals(listOf(5, 6, 6, 6, 5, 1), listOf(5 to 0L, 6 to 15_000L, 5 to 30_000L, 6 to 45_000L, 5 to 95_000L, 1 to 96_000L).map { (i, t) -> on.of("r", stops, bus(i), t).ord })
+    }
+
+    @Test
     fun fracMatchesVehicleAt() {
         assertEquals(0.5, PathMath.fracAt(0.0, 1.0, 10_000, LatLng(37.5, 127.0), 600, 5_600), 1e-9)
         assertEquals(0.2, PathMath.fracAt(0.2, 1.0, 10_000, LatLng(37.5, 127.0), 600, 300), 1e-9)

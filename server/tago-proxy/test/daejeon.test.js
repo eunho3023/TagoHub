@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, declutterCaptions, aheadDir, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
+const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, onwardTracker, placeBus, declutterCaptions, aheadDir, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
 const { slotOf, timeScore, byTime } = await import("../site/js/store.js");
 const { dotKey } = await import("../site/js/mapdiff.js");
 const { klidWebRequest, tsbisWebRequest } = await import("../src/proxy.js");
@@ -201,4 +201,21 @@ test("방향을 모르는 버스는 다음 정류장 쪽을 봄, 끝 정류장�
   assert.ok(Math.abs(aheadDir(stops, { nodeId: "JUB3" })) < 1);
   assert.equal(aheadDir(stops, { nodeId: "JUB9" }), null);
   assert.equal(aheadDir([], { ord: 1 }), null);
+});
+
+test("전주 110번: 늦은 자료로 한 정류장 뒤를 받아도 거꾸로 가거나 돌아서지 않음", () => {
+  // 혁신호반3차 → 만성초 → 호반2차 (북쪽으로 가는 길)
+  const stops = [["JUB306032151", 35.833171, 127.06609], ["JUB312032093", 35.83675, 127.064735], ["JUB306032153", 35.843049, 127.063649], ["JUB305032327", 35.845367, 127.06211]].map(([id, lat, lng], i) => ({ id, seq: 21 + i, lat, lng }));
+  const x = (i, atStop = true) => ({ nodeId: stops[i].id, ord: stops[i].seq, vehicleNo: "1762", lat: stops[i].lat, lng: stops[i].lng, atStop });
+  const north = (d) => d > 300 || d < 60;
+  const onward = onwardTracker(), h = headingTracker(), put = (b, t) => placeBus(stops, b, "k", onward, (q) => h("k", q.lat, q.lng), t);
+  for (const [i, t, want] of [[1, 0, 1], [2, 15000, 2], [1, 30000, 2], [2, 45000, 2], [3, 60000, 3]]) {
+    const r = put(x(i, i !== 1), t);
+    assert.equal(r.bus.nodeId, stops[want].id);
+    assert.ok(north(r.dir), i + "번째 " + r.dir);
+  }
+  // 계속 뒤에 있으면 받아들이되, 보는 쪽은 노선 방향
+  const late = put(x(1, false), 200000);
+  assert.equal(late.bus.nodeId, stops[1].id);
+  assert.ok(north(late.dir));
 });
