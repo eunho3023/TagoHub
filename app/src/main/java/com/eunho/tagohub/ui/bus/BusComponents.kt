@@ -469,9 +469,9 @@ internal fun lastKnownLocation(ctx: Context): Location? {
 internal fun startLocationUpdates(ctx: Context, minMeters: Float = 3f, onLocation: (Location) -> Unit): () -> Unit {
     if (!hasLocationPermission(ctx)) return {}
     val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    val listener = android.location.LocationListener { onLocation(it) }
+    val listener = com.eunho.tagohub.core.SafeLocationListener(onLocation)
+    // 꺼져 있어도 걸어 둠: 앱을 켠 채 위치를 켜면 바로 받게 (전에는 앱을 나갔다 와야 잡혔음, 2026-12-31)
     listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        .filter { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) }
         .forEach { p -> runCatching { lm.requestLocationUpdates(p, 2000L, minMeters, listener, android.os.Looper.getMainLooper()) } }
     return { runCatching { lm.removeUpdates(listener) } }
 }
