@@ -396,7 +396,7 @@ export function stationScreen(root, p) {
       h += sectionHead(title.endsWith("방면") ? title : title + (main ? ` · ${main} 방면` : ""));
       const upcoming = today ? deps.filter((d) => d.min * 60 >= nowSec - 30) : deps;
       const shown = all ? deps : upcoming.slice(0, 6);
-      if (!shown.length) { h += note(deps.length ? "오늘 운행이 끝났어요" : "시간표가 없어요"); continue; }
+      if (!shown.length) { h += note(!deps.length ? "시간표가 없어요" : alerts.some((x) => x.late) ? "시간표의 열차는 끝났어요. 오늘은 막차를 늦춘 구간이 있으니 역 안내를 확인하세요" : "오늘 운행이 끝났어요"); continue; }
       h += `<div class="list">${shown.map((d) => {
         const left = d.min * 60 - nowSec, gone = today && left < -30;
         const lt = today && !gone && left < 3600 ? (left <= 60 ? "곧 도착" : left < 180 ? `${Math.floor(left / 60)}분 ${pad2(left % 60)}초` : Math.floor(left / 60) + "분") : "";
@@ -482,7 +482,7 @@ const subwayLines = () => (linesP ||= cachedText("data/files/subway_lines.json")
 export const seoulLineOf = (s) => lineIdOf(s);
 
 /** 지하철 알림 상자 (끝난 알림은 회색으로) */
-const alertHtml = (list) => list.map((x) => `<div class="metroalert${x.done ? " done" : ""}"><b>${esc(x.title)}</b><small>${esc(x.text)}</small><small>${esc(`${new Date(x.at + 9 * 3600e3).toISOString().slice(11, 16)} 서울교통공사 알림`)}</small></div>`).join("");
+const alertHtml = (list) => list.map((x) => `<div class="metroalert${x.done ? " done" : ""}"><b>${esc(x.title)}</b><small>${esc(x.text)}</small><small>${esc(x.by || `${new Date(x.at + 9 * 3600e3).toISOString().slice(11, 16)} 서울교통공사 알림`)}</small></div>`).join("");
 
 export function lineScreen(root, p, ctx) {
   if (String(p.id || "").startsWith("m:")) return metroLineScreen(root, p, ctx);

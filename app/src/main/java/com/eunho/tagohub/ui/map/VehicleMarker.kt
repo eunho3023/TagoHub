@@ -26,7 +26,7 @@ class VehicleLayer : FolderOverlay() {
 
 /**
  * 달리는 차량 한 대: 진행 방향으로 돌아간 입체 차 + 똑바로 선 노선 번호 + 위쪽 말풍선(상태는 빨강).
- * 멀리서 보면 차가 작아지고 글자는 줄어듦. 누르는 자리는 그림 크기와 관계없이 [TOUCH_DP].
+ * 확대 정도에 맞춰 차·번호·말풍선이 함께 커지고 작아짐. 누르는 자리는 그림 크기와 관계없이 [TOUCH_DP].
  */
 class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer: VehicleLayer, private val density: Float) : Marker(map) {
     var kind = VehicleKind.Bus
@@ -92,30 +92,34 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         BOX.set(x - half, y - half, x + half, y + half)
         canvas.drawBitmap(b, null, BOX, PIC)
         if (seen < 1f) return
-        no?.let { number(canvas, it, x, y, zoom) }
-        if (selected || zoom >= bubbleZoom) bubble(canvas, x, y - VehicleLook.halfHeight(kind, deg) * k * density - 5 * density)
+        no?.let { number(canvas, it, x, y, zoom, k) }
+        if (selected || zoom >= bubbleZoom) bubble(canvas, x, y - VehicleLook.halfHeight(kind, deg) * k * density - 5 * density, k)
     }
 
-    private fun number(c: Canvas, text: String, x: Float, y: Float, zoom: Double) {
+    private fun number(c: Canvas, text: String, x: Float, y: Float, zoom: Double, k: Float) {
         val bus = kind == VehicleKind.Bus
-        if (!bus && zoom < 12.5) return
-        TEXT.textSize = (if (zoom < 12.5) 10f else 12f) * density
-        if (bus && VehicleLook.isSign(text)) {
-            val w = TEXT.measureText(text) / 2 + 6 * density
-            BOX.set(x - w, y - 9 * density, x + w, y + 9 * density)
+        val sign = bus && VehicleLook.isSign(text)
+        // 멀리서는 번호가 차보다 커져 지도를 덮음: 차만 (웹 app.css data-vz 와 같음)
+        if (!sign && !selected && zoom < (if (bus) 9.5 else 12.5)) return
+        // 글자도 차와 같이: 너무 작아 못 읽게는 안 함
+        val u = density * k.coerceIn(.62f, 1.25f)
+        TEXT.textSize = 12 * u
+        if (sign) {
+            val w = TEXT.measureText(text) / 2 + 6 * u
+            BOX.set(x - w, y - 9 * u, x + w, y + 9 * u)
             signAt.set(BOX)
             FILL.color = Color.WHITE
-            c.drawRoundRect(BOX, 9 * density, 9 * density, FILL)
-            BOX.inset(1.2f * density, 1.2f * density)
+            c.drawRoundRect(BOX, 9 * u, 9 * u, FILL)
+            BOX.inset(1.2f * u, 1.2f * u)
             FILL.color = color
-            c.drawRoundRect(BOX, 8 * density, 8 * density, FILL)
+            c.drawRoundRect(BOX, 8 * u, 8 * u, FILL)
             TEXT.color = Color.WHITE
             c.drawText(text, x, y - (TEXT.ascent() + TEXT.descent()) / 2, TEXT)
             return
         }
-        val by = y - 4 * density - (TEXT.ascent() + TEXT.descent()) / 2
+        val by = y - 4 * k * density - (TEXT.ascent() + TEXT.descent()) / 2
         HALO.textSize = TEXT.textSize
-        HALO.strokeWidth = 2.6f * density
+        HALO.strokeWidth = 2.6f * u
         HALO.color = if (bus) Color.argb(190, 0, 0, 0) else Color.WHITE
         TEXT.color = if (bus) Color.WHITE else VehicleArt.shade(color, 0.82f)
         c.drawText(text, x, by, HALO)
@@ -123,29 +127,30 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     }
 
     /** 말풍선: 뾰족한 끝이 ([x], [tip]) */
-    private fun bubble(c: Canvas, x: Float, tip: Float) {
+    private fun bubble(c: Canvas, x: Float, tip: Float, k: Float) {
+        val u = density * k.coerceIn(.8f, 1.1f)
         val st = state?.takeIf { it.isNotBlank() }
         val cap = caption?.takeIf { it.isNotBlank() }
         if (st == null && cap == null) return
-        CAP.textSize = 11 * density
+        CAP.textSize = 11 * u
         CAP.isFakeBoldText = true
         val sw = st?.let { CAP.measureText(it) } ?: 0f
         CAP.isFakeBoldText = false
         val cw = cap?.let { CAP.measureText(it) } ?: 0f
-        val gap = if (st != null && cap != null) 4 * density else 0f
-        val w = (sw + gap + cw) / 2 + 7 * density
-        val r = RectF(x - w, tip - 23 * density, x + w, tip - 4 * density)
+        val gap = if (st != null && cap != null) 4 * u else 0f
+        val w = (sw + gap + cw) / 2 + 7 * u
+        val r = RectF(x - w, tip - 23 * u, x + w, tip - 4 * u)
         if (!selected && layer.bubbles.any { RectF.intersects(it, r) }) return
         layer.bubbles += r
         bubbleAt.set(r)
         FILL.color = Color.argb(60, 0, 0, 0)
-        c.drawRoundRect(RectF(r.left - density * 0.5f, r.top + density, r.right + density * 0.5f, r.bottom + density * 1.5f), 7 * density, 7 * density, FILL)
+        c.drawRoundRect(RectF(r.left - u * 0.5f, r.top + u, r.right + u * 0.5f, r.bottom + u * 1.5f), 7 * u, 7 * u, FILL)
         FILL.color = Color.WHITE
-        c.drawRoundRect(r, 7 * density, 7 * density, FILL)
-        c.drawPath(Path().apply { moveTo(x - 4 * density, r.bottom - 1); lineTo(x + 4 * density, r.bottom - 1); lineTo(x, tip); close() }, FILL)
+        c.drawRoundRect(r, 7 * u, 7 * u, FILL)
+        c.drawPath(Path().apply { moveTo(x - 4 * u, r.bottom - 1); lineTo(x + 4 * u, r.bottom - 1); lineTo(x, tip); close() }, FILL)
         val base = r.centerY() - (CAP.ascent() + CAP.descent()) / 2
-        if (st != null) { CAP.color = ALERT; CAP.isFakeBoldText = true; c.drawText(st, r.left + 7 * density, base, CAP) }
-        if (cap != null) { CAP.color = INK; CAP.isFakeBoldText = false; c.drawText(cap, r.left + 7 * density + sw + gap, base, CAP) }
+        if (st != null) { CAP.color = ALERT; CAP.isFakeBoldText = true; c.drawText(st, r.left + 7 * u, base, CAP) }
+        if (cap != null) { CAP.color = INK; CAP.isFakeBoldText = false; c.drawText(cap, r.left + 7 * u + sw + gap, base, CAP) }
     }
 
     /** 움직였는지 (다시 그릴 만큼) */

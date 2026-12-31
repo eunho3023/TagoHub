@@ -815,6 +815,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var evTriedAt = 0L
+
     /** 1분마다 (지도 화면이 보일 때만): 지도를 움직이지 않아도 소통을 새로 받고, 그사이 오래된 색은 지움 (2026-12-22) */
     fun tickFlow() {
         val on = (FLOW_LAYERS + DROP_LAYERS + com.eunho.tagohub.data.AlertLayers.LAYERS).filter { it in overlays.value }
@@ -823,9 +825,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (on.isEmpty() && com.eunho.tagohub.data.EvCharger.LAYER !in overlays.value) return
         pushItsRoadFeatures()
         on.filter { itsRoadJobs[it]?.isActive != true }.forEach(::refreshItsRoadLayer)
-        // 전기차 충전기는 하루 요청 수가 정해져 있어 지도를 움직이지 않으면 10분마다만
+        // 전기차 충전기는 하루 요청 수가 정해져 있어 지도를 움직이지 않으면 10분마다만 (못 받았을 때도)
         val ev = com.eunho.tagohub.data.EvCharger.LAYER
-        if (ev in overlays.value && itsRoadJobs[ev]?.isActive != true && layerGot.value[ev]?.at?.let { System.currentTimeMillis() - it > 10 * 60_000L } == true) refreshItsRoadLayer(ev)
+        val tick = android.os.SystemClock.elapsedRealtime()
+        if (ev in overlays.value && tick - evTriedAt > 10 * 60_000L && itsRoadJobs[ev]?.isActive != true && layerGot.value[ev]?.at?.let { System.currentTimeMillis() - it > 10 * 60_000L } == true) { evTriedAt = tick; refreshItsRoadLayer(ev) }
     }
 
     private fun persistItsRoadCache(id: String, features: List<ItsRoadFeature>, bounds: DoubleArray) {
@@ -4574,7 +4577,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val g = state?.track
             // GPS 좌표가 없는 버스(정류장 순번만 주는 지역, TAGO 가 정류장 좌표만 주는 버스)는 마지막으로 지난 정류장 자리에 연하게.
             // 같은 정류장에 여럿이면 조금씩 비켜 그림 (웹과 같음)
-            if (state?.live != true && (b.lat == null || b.lng == null || byStop)) {
+            if (byStop || state?.live != true && (b.lat == null || b.lng == null)) {
                 val at = com.eunho.tagohub.ui.bus.stopPosition(b, stops) ?: return@mapIndexedNotNull null
                 val k = standing[at] ?: 0
                 standing[at] = k + 1

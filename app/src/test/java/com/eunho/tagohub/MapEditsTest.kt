@@ -48,7 +48,7 @@ class MapEditsTest {
         assertEquals(null, EditPath.nearestStop(stops, LatLng(35.8050, 127.1050), 30.0))       // 멀면 그대로
     }
 
-    /** 정류장 시간표 소요시간이 웹(busdata.js offsetMinutes)과 같은 식: 거리 ÷ 300m/분 + 정류장마다 0.3분 (좌표 없는 정류장도 0.3분) */
+    /** 정류장 시간표 소요시간이 웹(busdata.js offsetMinutes)과 같은 식: 800m 까지 300m/분, 그 뒤 720m/분 + 정류장마다 0.3분 (좌표 없는 정류장도 0.3분), 농어촌은 0.65배 */
     @Test fun timetableTravelMatchesWeb() {
         val stops = listOf(
             RouteStop("A", "A", null, 1, null, 35.8, 127.1),
@@ -60,7 +60,9 @@ class MapEditsTest {
         assertEquals(0.6, f(1, 3), 1e-9)
         val stops2 = listOf(stops[0], stops[2].copy(ord = 2))
         val m = RouteTravel.webMeters(35.8, 127.1, 35.8, 127.11)
-        assertEquals(m / 300.0 + 0.3, RouteTravel.timetableFn(stops2)(1, 2), 1e-9)
+        assertEquals(800 / 300.0 + (m - 800) / 720 + 0.3, RouteTravel.timetableFn(stops2)(1, 2), 1e-9)
+        val rural = stops2.map { it.copy(nodeId = "TSB" + it.nodeId) }
+        assertEquals(0.65 * (800 / 300.0 + (m - 800) / 720 + 0.3), RouteTravel.timetableFn(rural)(1, 2), 1e-9)
     }
 
     /** 세종 예상 시간표만 세종 어림 (웹 test/crowd.test.js 와 같은 숫자) */
@@ -77,7 +79,7 @@ class MapEditsTest {
         assertEquals(0.2004, f(3, 4), 1e-6)
         assertEquals(f(1, 4), RouteTravel.timetableFn(stops, emptyMap(), "DJB30300128")(1, 4), 1e-9)
         listOf("SJB293000345", "SJB293000315", "SJB293000347", "DJB30300063", "CJB270004900", null).forEach {
-            assertEquals((555 + 1998) / 300.0 + 0.9, RouteTravel.timetableFn(stops, emptyMap(), it)(1, 4), 1e-6)
+            assertEquals((555 + 800) / 300.0 + 1198 / 720.0 + 0.9, RouteTravel.timetableFn(stops, emptyMap(), it)(1, 4), 1e-6)
         }
         assertEquals(1.5, RouteTravel.timetableFn(stops, mapOf("S1|S2" to 90.0), "SJB293000024")(1, 2), 1e-9)
     }

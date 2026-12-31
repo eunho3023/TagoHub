@@ -1,7 +1,7 @@
 // 지도 위 달리는 차량 그림의 계산 (site/js/vehicle3d.js): 방향·크기·색
 import test from "node:test";
 import assert from "node:assert/strict";
-import { norm360, turnBy, shade, halfHeight, headingOf, pickDir, zoomBand, isSign, kindOf, boxOf, SPEC, drawVehicle } from "../site/js/vehicle3d.js";
+import { norm360, turnBy, shade, halfHeight, headingOf, pickDir, zoomBand, vehicleScale, isSign, kindOf, boxOf, SPEC, drawVehicle } from "../site/js/vehicle3d.js";
 import { adjacency, placeTrain, trainDir, followTrack } from "../site/js/trainpos.js";
 
 test("차 머리는 가까운 쪽으로 돎", () => {
@@ -32,6 +32,9 @@ test("색·크기·이름", () => {
     for (let d = 0; d < 360; d += 15) assert.ok(halfHeight(k, d) <= boxOf(k) / 2, k + d);
   }
   assert.deepEqual([8, 11, 14, 17].map(zoomBand), ["far", "mid", "near", "close"]);
+  // 확대할 때마다 커지고 축소할 때마다 작아짐 (앱 VehicleLookTest 와 같은 값)
+  for (let z = 8; z <= 19; z++) assert.ok(vehicleScale(z) > vehicleScale(z - 1) * 1.05, "z" + z);
+  assert.deepEqual([5, 13, 14, 17, 22].map((z) => +vehicleScale(z).toFixed(3)), [0.22, 0.64, 0.795, 1.3, 1.6]);
   assert.deepEqual(["402", "1711", "9401-1", "마을1", "19:20", "센트럴시티", "정안휴게"].map(isSign), [false, false, true, false, true, true, true]);
   assert.deepEqual([{ rail: true }, { train: true }, { no: "1" }].map(kindOf), ["rail", "metro", "bus"]);
 });

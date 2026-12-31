@@ -9,7 +9,7 @@ import { manyDots } from "./manydots.js";
 import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
-import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand } from "./vehicle3d.js";
+import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand, vehicleScale } from "./vehicle3d.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -369,9 +369,16 @@ async function leafletImpl() {
   }
   // 웹 설정에서 밝게·어둡게를 바꾸면 지도 그림도 (브이월드 야간 지도)
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  // 멀리서 보면 차량을 작게
-  const band = () => { el.dataset.vz = zoomBand(map.getZoom()); };
-  band(); map.on("zoomend", band);
+  // 확대 정도에 맞춰 차량 크기를 바꿈: 두 손가락으로 벌리는 동안(zoom)과 단계가 바뀌는 움직임(zoomanim: 갈 단계)에 맞춰 같이
+  let vk = "", vz = "";
+  const size = (z) => {
+    const k = vehicleScale(z).toFixed(2), b = zoomBand(z);
+    if (k !== vk) el.style.setProperty("--vk", (vk = k));
+    if (b !== vz) el.dataset.vz = vz = b;
+  };
+  size(map.getZoom());
+  map.on("zoomanim", (e) => size(e.zoom));
+  map.on("zoom zoomend", () => size(map.getZoom()));
   map.on("moveend", () => idleCbs.forEach((f) => f()));
   const many = manyDots(L, map);
   map.on("click", (e) => {

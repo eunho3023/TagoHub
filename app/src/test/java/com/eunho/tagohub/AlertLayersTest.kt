@@ -31,7 +31,7 @@ class AlertLayersTest {
     @Test fun 댐과_하천_수위() {
         val d = AlertLayers.dams("""{"items":[{"id":"1","name":"충주댐","agency":"한국수자원공사","lat":37.0,"lng":128.0,"at":"2026-12-22 15:30","level":130.5,"inflow":20,"outflow":1234.5}]}""").single()
         assertEquals("dam:2:1", d.id)
-        assertEquals("방류 중 · 초당 1,235㎥ · 유입 초당 20㎥\n저수위 130.50m\n15:30 기준 · 한국수자원공사", d.details)
+        assertEquals("방류 중 · 초당 1,235㎥ · 유입 초당 20㎥\n저수위 130.50m\n12-22 15:30 기준 · 한국수자원공사", d.details)   // 반나절 지난 값은 날짜도
         val r = AlertLayers.rivers("""{"items":[{"id":"7","name":"평창군(송정교)","lat":37.6,"lng":128.5,"at":"15:30","wl":3.51,"stage":1,"att":3.1,"wrn":4.1,"alm":5,"srs":6}]}""").single()
         assertEquals("river:1:7", r.id)
         assertEquals("수위 3.51m · 관심\n기준 수위(m) 관심 3.1 · 주의 4.1 · 경보 5 · 심각 6\n15:30 기준", r.details)

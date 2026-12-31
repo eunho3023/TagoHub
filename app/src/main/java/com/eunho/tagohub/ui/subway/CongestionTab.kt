@@ -60,14 +60,16 @@ internal fun CongestionTab(d: StationDetail) {
         MessageBox("이 역의 혼잡도 자료가 없어요. (서울교통공사 1~8호선 역만 제공돼요)")
         return
     }
-    var day by remember { mutableStateOf(SubwayCongestion.Day.of(com.eunho.tagohub.data.Holidays.scheduleDay(LocalDate.now()))) }
+    // 새벽 3시 전은 전날 운행 (시간표 탭 DayType.today 와 같음)
+    val today = SubwayCongestion.Day.of(com.eunho.tagohub.data.Holidays.scheduleDay(LocalDate.now().minusDays(if (LocalTime.now().hour < 3) 1L else 0L)))
+    var day by remember { mutableStateOf(today) }
     val selectedName = selected?.routeName
     var lineChoice by remember(available) {
         mutableStateOf(available.firstOrNull { l -> selectedName != null && StationName.sameLine(selectedName, l) } ?: available.first())
     }
     val series = remember(day, lineChoice, stationName) { SubwayCongestion.forStation(day, lineChoice, stationName) }
     val nowSlot = remember { SubwayCongestion.slotOf(LocalTime.now()) }
-    val isToday = day == SubwayCongestion.Day.of(LocalDate.now().dayOfWeek)
+    val isToday = day == today
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

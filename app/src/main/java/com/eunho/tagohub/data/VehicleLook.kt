@@ -93,10 +93,10 @@ object VehicleLook {
     /** 그림 한 변 (어느 쪽으로 돌아도 다 들어감) */
     fun boxOf(kind: VehicleKind): Float = 2 * ceil(hypot(kind.w, kind.l) / 2 + LAYERS / 2f + 4)
 
-    /** 축척에 따른 크기: 멀리서 보면 작게 (손가락으로 확대하는 동안 이어서 커짐) */
+    /** 축척에 따른 크기: 지도를 줄이면 차도 이어서 작아짐 (한 단계에 약 1.2~1.3배, 웹 vehicle3d.js vehicleScale 과 같은 값) */
     fun scaleAt(zoom: Double): Float {
-        val z = doubleArrayOf(9.0, 11.0, 13.5, 15.5)
-        val k = floatArrayOf(.4f, .52f, .85f, 1.15f)
+        val z = doubleArrayOf(7.0, 9.0, 11.0, 13.0, 15.0, 17.0, 19.0)
+        val k = floatArrayOf(.22f, .3f, .42f, .64f, .95f, 1.3f, 1.6f)
         if (zoom <= z[0]) return k[0]
         for (i in 1 until z.size) if (zoom <= z[i]) return k[i - 1] + (k[i] - k[i - 1]) * ((zoom - z[i - 1]) / (z[i] - z[i - 1])).toFloat()
         return k.last()

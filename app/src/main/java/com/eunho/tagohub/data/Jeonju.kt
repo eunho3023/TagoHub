@@ -261,7 +261,9 @@ object TripPlanner {
             val j = line.stops.indexOfFirst { it.ord == toOrd }
             if (i >= 0 && j >= i) {
                 var min = 0.0
-                for (k in i until j) min += segmentDriveMinutes(line.dist(k, k + 1)) + DWELL_MIN_PER_STOP
+                for (k in i until j) min +=
+                    if (RouteTravel.rural(line.stops[k].nodeId)) RouteTravel.gapMinutes(line.dist(k, k + 1), RouteTravel.RURAL_FACTOR)
+                    else segmentDriveMinutes(line.dist(k, k + 1)) + DWELL_MIN_PER_STOP
                 return min
             }
         }

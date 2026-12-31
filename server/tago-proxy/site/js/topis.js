@@ -392,7 +392,7 @@ export function trafficLayer(onChange) {
     // 공영자전거(서울 따릉이 + 대전·세종·창원 등): 서울 밖도 있음. 서버가 1분 저장하므로 1분마다
     if (L("bike") && MapView.zoom() >= BIKE_ZOOM && now - bikeAt > 60000) {
       bikeAt = now;
-      getJson("w/topis/bike").then((v) => { bikes = Array.isArray(v) ? v : []; bikeGot = Date.now(); mark("bike", true); if (alive) onChange(); }).catch(() => { bikeAt = 0; mark("bike", false, () => { bikes = []; }); });
+      getJson("w/topis/bike").then((v) => { bikes = Array.isArray(v) ? v : []; bikeGot = Date.now(); mark("bike", true); if (alive) onChange(); }).catch(() => { bikeAt = now - 30000; mark("bike", false, () => { bikes = []; }); });
     }
     // 주차장: 고정 자료라 칸마다 한 번만 받음. 지도를 옮기는 사이 먼저 물은 것이 늦게 오면 버림 (마지막에 물은 것만)
     if (L("park") && b && MapView.zoom() >= PARKING_ZOOM) {
@@ -534,7 +534,7 @@ export function trafficLayer(onChange) {
     if (!L("traffic") || !inSeoul(b)) { visible = []; onChange(); return; }
     if (now - accAt > 120000) {
       accAt = now;
-      getJson("w/topis/acc").then((v) => { acc = Array.isArray(v) ? v : []; mark("traffic", true); if (alive) onChange(); }).catch(() => { accAt = 0; mark("traffic", false, () => { acc = []; }); });
+      getJson("w/topis/acc").then((v) => { acc = Array.isArray(v) ? v : []; mark("traffic", true); if (alive) onChange(); }).catch(() => { accAt = now - 60000; mark("traffic", false, () => { acc = []; }); });
     }
     const z = MapView.zoom();
     if (z < DRAW_ZOOM) { visible = []; onChange(); return; }

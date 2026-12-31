@@ -695,6 +695,7 @@ class TripController(
                     showLive(first, liveWaits(joined, trains), pts)
                     return@launch
                 }
+                modeMinutes.value = modeMinutes.value - PlanMode.Transit
                 // 구간마다 길은 있는데 이어 붙이니 탈 차가 없으면 막차가 지난 것
                 plans.value = Load.Fail(if (statuses.all { it == "OK" }) NO_RIDE_NOW else "경유 경로를 찾지 못했어요. ${routeFailure(*statuses.toTypedArray())}")
                 prefetchTimes(LatLng(o.lat, o.lng), d)
@@ -718,6 +719,7 @@ class TripController(
                 plans.value = Load.Fail(NO_RIDE_NOW)
                 nextStart.value = 0
                 resetTimesIfRouteChanged(LatLng(o.lat, o.lng), d)
+                modeMinutes.value = modeMinutes.value - PlanMode.Transit   // 앞서 찾은 시간이 탭에 남지 않게
                 prefetchTimes(LatLng(o.lat, o.lng), d)
                 // 늦게 오는 막차를 아직 탈 수 있는지 실시간으로 한 번 더 봄
                 val late = liveWaits(realWalks(gone.take(10)), tt)

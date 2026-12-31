@@ -591,7 +591,8 @@ test("세종 예상 시간표만 세종 어림: 기록이 먼저, 뺀 노선·�
     assert.equal(sejongPlan(id), false);
     assert.equal(offsetMinutes(stops, ids, 0, id), offsetMinutes(stops, ids));
   }
-  near(offsetMinutes(stops, ids), (555 + 1998) / 300 + 0.9);   // 노선을 안 주면(실시간 남은 시간) 예전 그대로
+  near(offsetMinutes(stops, ids), (555 + 800) / 300 + 1198 / 720 + 0.9);   // 800m 넘는 만큼은 국도 속도
+  near(segMinutes(stops.map((s) => ({ ...s, id: "TSB" + s.id })), 1), 0.65 * (18 + 160 + 1198 / 12) / 60);   // 농어촌
   Object.defineProperty(stops, "segs", { value: segMap({ segs: [["S1", "S2", 90, 5]] }), enumerable: false });
   assert.equal(planMinutes(stops, 0, "SJB293000024"), 1.5);
   assert.equal(segMinutes(stops, 0), 1.5);

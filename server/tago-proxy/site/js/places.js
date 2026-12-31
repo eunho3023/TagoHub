@@ -672,7 +672,7 @@ export function directionsScreen(root, p, ctx) {
     // 수단 탭: 아이콘·이름 아래 걸리는 시간, 고른 탭 밑줄이 옆으로 미끄러져 옮겨 감 (지난 자리 --x0 → 지금 --x)
     const mi = MODES.findIndex(([k]) => k === dir.mode);
     html += `<div class="modetabs" style="--n:${MODES.length};--x:${mi};--x0:${lastMode < 0 ? mi : lastMode}">${MODES.map(([k, l]) => { const m = minutesOf(k);
-      return `<button class="mtab ${dir.mode === k ? "on" : ""}" ${act(() => { dir.mode = k; dir.picked = null; draw(); })}>${icon(MODE_ICON[k], 20)}<span>${l}</span><small>${m != null ? duration(m) : dir.other[k] === null || (k === "transit" && !dir.routes) ? "…" : "–"}</small></button>`; }).join("")}<i class="mbar"></i></div>`;
+      return `<button class="mtab ${dir.mode === k ? "on" : ""}" ${act(() => { dir.mode = k; dir.picked = null; dropMissed(); draw(); })}>${icon(MODE_ICON[k], 20)}<span>${l}</span><small>${m != null ? duration(m) : dir.other[k] === null || (k === "transit" && !dir.routes) ? "…" : "–"}</small></button>`; }).join("")}<i class="mbar"></i></div>`;
     lastMode = mi;
     loadOthers();
     if (!dir.routes) load();

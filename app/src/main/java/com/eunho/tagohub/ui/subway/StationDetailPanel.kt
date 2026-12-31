@@ -472,7 +472,7 @@ private fun MetroAlert(n: com.eunho.tagohub.data.LiveInfo.Notice) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             Text(n.title, style = MaterialTheme.typography.titleSmall)
             Text(n.text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-            Text("${n.clock} 서울교통공사 알림", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text(n.by.ifBlank { "${n.clock} 서울교통공사 알림" }, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         }
     }
 }
@@ -560,7 +560,7 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
             val none = (schedule as? Load.Ok)?.value?.map { it.serviceMinute }?.takeIf { it.isNotEmpty() && day == DayType.today() }?.let { m ->
                 val n = LocalTime.now().let { it.hour * 60 + it.minute }.let { if (it < 180) it + 1440 else it }
                 fun clock(x: Int) = "%02d:%02d".format(x / 60 % 24, x % 60)
-                if (n < m.min()) "아직 첫차 전이에요. 첫차는 ${clock(m.min())}이에요." else if (n > m.max()) "오늘 운행이 끝났어요. 막차는 ${clock(m.max())}였어요." else null
+                if (n < m.min()) "아직 첫차 전이에요. 첫차는 ${clock(m.min())}이에요." else if (n > m.max()) if (alerts.any { it.late }) "시간표의 열차는 끝났어요. 오늘은 막차를 늦춘 구간이 있으니 역 안내를 확인하세요." else "오늘 운행이 끝났어요. 막차는 ${clock(m.max())}였어요." else null
             }
             LoadView(state, isEmpty = { it.isEmpty() }, emptyText = none ?: "현재 도착·출발 예정인 열차가 없어요.") { list ->
                 val now by produceState(LocalDateTime.now()) {

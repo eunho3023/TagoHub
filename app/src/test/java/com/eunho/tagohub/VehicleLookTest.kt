@@ -63,6 +63,9 @@ class VehicleLookTest {
         assertEquals(listOf(false, false, true, false, true, true, true), listOf("402", "1711", "9401-1", "마을1", "19:20", "센트럴시티", "정안휴게").map(VehicleLook::isSign))
         var last = 0f
         for (z in 70..190) { val s = VehicleLook.scaleAt(z / 10.0); assertTrue(s >= last); last = s }
-        assertEquals(1.15f, last, 1e-6f)
+        assertEquals(1.6f, last, 1e-6f)
+        // 확대할 때마다 커지고 축소할 때마다 작아짐 (웹 vehicle3d.test.js 와 같은 값)
+        for (z in 8..19) assertTrue(VehicleLook.scaleAt(z.toDouble()) > VehicleLook.scaleAt(z - 1.0) * 1.05f)
+        for ((z, k) in listOf(5.0 to .22f, 13.0 to .64f, 14.0 to .795f, 17.0 to 1.3f, 22.0 to 1.6f)) assertEquals(k, VehicleLook.scaleAt(z), 1e-3f)
     }
 }

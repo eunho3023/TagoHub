@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { liveSources, shapeLive, metroNotices, icnGates, icnLots, icnBuses, callTaxis, ferryStops, kstMs } from "../src/liveinfo.js";
+import { liveSources, shapeLive, metroNotices, plannedMetro, icnGates, icnLots, icnBuses, callTaxis, ferryStops, kstMs } from "../src/liveinfo.js";
 globalThis.location ??= { href: "https://x/", search: "", pathname: "/", hostname: "x", origin: "https://x" };
 globalThis.window ??= globalThis; globalThis.document ??= { addEventListener() {}, visibilityState: "visible", documentElement: { dataset: {}, style: { setProperty() {} } } };
 globalThis.addEventListener ??= () => {}; globalThis.localStorage ??= { getItem: () => null, setItem() {} };
@@ -25,6 +25,16 @@ test("지하철 알림: 끝났다는 알림이 앞 알림을 대신하고, 끝�
   assert.deepEqual(metroNotices([a, row("2026-12-27T08:20:00", "5호선 열차 지연 종료", "")], now).map((x) => x.done), [true, false]);
   assert.deepEqual(metroNotices([a, row("2026-12-27T08:20:00", "5호선 굽은다리역 정상 운행", "")], now).map((x) => x.done), [true]);
   assert.equal(metroNotices([row("2026-12-27T08:00:00", "5호선 열차 지연", ""), row("2026-12-27T08:20:00", "5호선 열차 지연 종료", "")], now).length, 1);
+});
+test("미리 발표된 하루짜리 변경은 그날만, 받은 알림 뒤에", () => {
+  const at = (t) => plannedMetro(kstMs(t)).map((x) => [x.title, !!x.late]);
+  assert.deepEqual(at("20261230200000"), []);
+  assert.deepEqual(at("20270101013000"), [["1호선 종각역 무정차 통과", false], ["오늘 밤 막차 연장", true]]);
+  assert.deepEqual(at("20270101020000"), []);
+  assert.equal(noticesOf(plannedMetro(kstMs("20261231230000")), "9호선").length, 1);
+  assert.equal(shapeLive("metro", { list: '{"response":{"body":{"items":{"item":[]}}}}' }, kstMs("20261231230000")).list.length, 2);
+  assert.equal(shapeLive("metro", { list: null }, kstMs("20261231230000")).list.length, 2);
+  assert.equal(shapeLive("metro", { list: null }, kstMs("20270101030000")), null);
 });
 test("출국장: 운영 안 하는 곳·오래된 값은 빼고 출국장마다 묶음", () => {
   const g = (id, w, op = "06:00~19:00", t = "20261227083000") => ({ gateId: id, waitTime: String(w), waitLength: "100", operatingTime: op, occurtime: t });
