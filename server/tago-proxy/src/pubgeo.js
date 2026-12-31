@@ -89,9 +89,14 @@ function vwItems(body) {
   return (r.result && r.result.items) || [];
 }
 
+/** 장소 자체가 아니라 그 자리에 딸린 시설로 적힌 분류 */
+const SIDE_CAT = /충전소|정류장|진출입시설/;
+/** 이름 견주기: 띄어쓰기·기호 빼고 ("스타벅스전주만성DT점" = "스타벅스 전주만성DT점") */
+const plainName = (s) => String(s || "").replace(/[\s()[\]·.,_\-]/g, "").toLowerCase();
+
 /**
  * 브이월드 장소 검색 결과 → [{name, address, lat, lng, category}].
- * 같은 이름·자리(같은 주소나 30m 안)는 하나로, 이름이 검색어와 같은 것 → 검색어로 시작 → 교통시설 → 가까운 곳 순.
+ * 같은 이름·자리(같은 주소나 30m 안, 충전소·정류장처럼 딸린 시설로 적힌 줄은 60m 안)는 하나로, 이름이 검색어와 같은 것 → 검색어로 시작 → 교통시설 → 가까운 곳 순.
  * 브이월드는 원래 순서가 들쭉날쭉(청주터미널 → 은행 지점 먼저)이라 다시 줄 세움
  */
 export function vworldPlaces(body, query, near, { transit = true } = {}) {
@@ -101,22 +106,26 @@ export function vworldPlaces(body, query, near, { transit = true } = {}) {
     const lat = num(it.point && it.point.y), lng = num(it.point && it.point.x), name = String(it.title || "").trim();
     if (lat == null || lng == null || !name) continue;
     const a = it.address || {};
-    // 같은 이름이 같은 주소이거나 30m 안이면 하나 (서울역 승강장이 여러 줄로 나왔음)
-    if (out.some((p) => p.name === name && ((a.road || a.parcel) && p.address === (a.road || a.parcel) || meters(p.lat, p.lng, lat, lng) < 30))) continue;
     const category = String(it.category || "").split(">").map((s) => s.trim()).filter(Boolean).pop() || null;
     const isTransit = TRANSIT.test(String(it.category || ""));
     if (!transit && isTransit) continue;
-    out.push({ name, address: a.road || a.parcel || null, lat, lng, category, transit: isTransit });
+    const got = { name, key: plainName(name), address: a.road || a.parcel || null, lat, lng, category, transit: isTransit, side: SIDE_CAT.test(category || "") };
+    // 같은 이름이 같은 주소이거나 30m 안이면 하나 (서울역 승강장이 여러 줄로 나왔음). 같은 매장이 전기차충전소로도 실려 두 번 나오면 매장 쪽을 남김 (2026-12-31)
+    const k = out.findIndex((p) => p.key === got.key && ((got.address && p.address === got.address) || meters(p.lat, p.lng, lat, lng) < (p.side !== got.side ? 60 : 30)));
+    if (k >= 0) { if (out[k].side && !got.side) out[k] = { ...got, address: got.address || out[k].address }; continue; }
+    out.push(got);
   }
+  const charge = /충전/.test(q);
   const dist = (p) => (near ? meters(p.lat, p.lng, near[0], near[1]) : 0);
   // 이름이 꼭 맞는 곳 → (지도 가운데가 있으면) 20km 안 → 이름이 검색어로 시작 → 나머지. 멀리 있는 "하이마트 군산점"보다 가까운 "롯데하이마트 둔산점" (2026-12-17)
   const rank = (p, d) => {
     const n = p.name.replace(/\s+/g, "");
-    return (n === q ? 0 : near && d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 2 + (p.transit ? 0 : 1);
+    return (n === q ? 0 : near && d <= 20000 ? 1 : n.startsWith(q) ? 2 : 3) * 3 + (p.transit ? 0 : !charge && /충전소/.test(p.category || "") ? 2 : 1);   // 충전소를 찾는 말이 아니면 충전소는 같은 차례 안에서 뒤로
   };
   return out.map((p, i) => { const d = dist(p); return { p, i, r: rank(p, d), d }; })
     .sort((x, y) => x.r - y.r || (near ? x.d - y.d : x.i - y.i))
-    .map(({ p }) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, category: p.category }));
+    // 건물 이름만 적힌 충전소("서울시청")를 그 건물의 분류처럼 보이지 않게 분류는 뺌
+    .map(({ p }) => ({ name: p.name, address: p.address, lat: p.lat, lng: p.lng, category: /충전소/.test(p.category || "") && !/충전/.test(p.name) ? null : p.category }));
 }
 
 /**
@@ -448,7 +457,7 @@ export function pubRequest(pathname, search) {
     // 범위 검색이 아니면 옛 앱이 정확한 자리를 보내도 약 1km 로 뭉뚱그려 씀 (저장 이름·브이월드 모두, 2026-12-22)
     if (at && !box) at = at.map((v) => +v.toFixed(2));
     return {
-      cacheKey: "place4?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
+      cacheKey: "place5?" + new URLSearchParams({ q, ...(at ? { y: at[0], x: at[1] } : {}), ...(box ? { r: String(r) } : {}) }), ttl: 86400,
       async run(env, get, ctx) {
         let failed = null;
         const ask = (query, bbox = box) => get(vwUrl("search", { service: "search", request: "search", version: "2.0", crs: "EPSG:4326", size: "30", page: "1", query, type: "place", ...(bbox ? { bbox } : {}) }, env.VWORLD_KEY))

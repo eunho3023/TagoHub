@@ -6,7 +6,7 @@
 
 import { scheduleIso } from "./holidays.js";
 import { fareOf } from "./transitfare.js";
-import { clockKST, withDelays, setLates } from "./railtrains.js";
+import { clockKST, setTrainFixes, withDelays, setLates } from "./railtrains.js";
 import { packTrains, unpackTrains, RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
 import { transfersOf } from "./transferwalk.js";
 
@@ -502,7 +502,7 @@ export function groundRoute(net, a, b, sec, lookup) {
 }
 
 /**
- * from·to {lat, lng} → {status, routes} (걷기 단계는 부른 쪽이 addWalks 로). lates: 오늘 직접 고친 열차 지연 {d: "YYYY-MM-DD", m: {번호: {역: 분}}} (그날 타는 기차에만)
+ * from·to {lat, lng} → {status, routes} (걷기 단계는 부른 쪽이 addWalks 로). lates: 오늘 직접 고친 열차 지연 {d: "YYYY-MM-DD", m: {번호: {역: 분}}} (그날 타는 기차에만), fixes: 관리자가 바로잡은 열차 시간표 {번호: [[역, 도착, 출발], …]}
  * status: OK · NO_RESULTS(근처 정류장·길 없음) · FAR(너무 멂) · NO_DATA(자료를 못 받음)
  */
 export async function findTransit(from, to, base = "", nowMs = Date.now(), text = null, lates = null) {
@@ -522,11 +522,14 @@ export async function findTransit(from, to, base = "", nowMs = Date.now(), text 
   let routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
   const rail = await railWait;
   if (rail) {
-    withDelays(rail.net, await avgWait);
+    const avg = await avgWait;
+    if (lates?.fixes) setTrainFixes(rail.net, lates.fixes);
+    withDelays(rail.net, avg);
     setLates(rail.net, lates?.d === new Date(nowMs + 9 * 3600e3).toISOString().slice(0, 10) ? lates.m : null);
     const got = railRoutes(rail, dayTrains(rail, clockKST(nowMs)), [from.lat, from.lng], [to.lat, to.lng], now,
       { reach: (a, b, sec) => groundRoute(net, a, b, sec, lookup), walkSec, retime: (r) => retime(r, now, lookup) });
-    routes = mergeRail(got, routes, pickRoutes);
+    // 막차가 지난 버스·지하철은 기차 경로가 있으면 견주지 않음 (기다림을 못 맞춘 짧은 시간이라 탈 수 있는 기차가 밀려났음)
+    routes = mergeRail(got, got.length ? routes.filter((r) => !r.missed) : routes, pickRoutes);
   }
   return { status: routes.length ? "OK" : "NO_RESULTS", routes, lookup };
 }

@@ -76,4 +76,16 @@ class TransitPickTest {
         assertFalse(TransitLive.isPassage(p, 0, 3000, 900.0))     // 먼 역(강 건너)은 실제 길로
         assertFalse(TransitLive.isDetour(500, 220.0))
     }
+
+    @Test fun 고친_지연이_걸리는_경로는_오늘_떠나는_기차만() {
+        val now = java.time.Instant.parse("2026-12-31T03:00:00Z").toEpochMilli()   // 한국 12시
+        val train = leg(no = "KTX 101").copy(train = true)
+        assertFalse(TransitPick.trainToday(plan(leg()), now))
+        assertTrue(TransitPick.trainToday(plan(train), now))
+        assertTrue(TransitPick.trainToday(plan(train).copy(leaveAt = now + 11 * 3_600_000L), now))
+        assertFalse(TransitPick.trainToday(plan(train).copy(leaveAt = now + 13 * 3_600_000L), now))
+        assertEquals(listOf("101"), TransitPick.trainNos(plan(leg(no = "700"), train)))
+        assertEquals(setOf("103", "105"), TransitPick.changedLates(mapOf("101" to mapOf("가" to 5, "나" to 3), "103" to mapOf("가" to 1)), mapOf("101" to mapOf("나" to 3, "가" to 5), "105" to mapOf("가" to 0))))
+        assertTrue(TransitPick.changedLates(emptyMap(), emptyMap()).isEmpty())
+    }
 }

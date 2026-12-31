@@ -45,6 +45,14 @@ object TransitPick {
 
     fun rangeText(p: TripPlan): String? = rangeOf(p)?.let { (a, b) -> "$a~${b}분" }
 
+    private fun kstDay(ms: Long) = Math.floorDiv(ms + 9 * 3_600_000L, 86_400_000L)
+    /** 오늘 떠나고 기차를 타는 경로인지: 오늘 직접 고친 지연이 걸림 (웹 transitpick.js trainToday 와 같음) */
+    fun trainToday(p: TripPlan, nowMs: Long = System.currentTimeMillis()): Boolean = p.legs.any { it.train } && kstDay(p.leaveAt ?: p.t0 ?: nowMs) == kstDay(nowMs)
+    /** 이 경로가 타는 열차 번호들 ("KTX 101" → "101") */
+    fun trainNos(p: TripPlan): List<String> = p.legs.filter { it.train }.map { it.routeNo.substringAfterLast(' ') }
+    /** 고친 지연 {번호: {역: 분}} 이 달라진 열차 번호들 */
+    fun changedLates(a: Map<String, Map<String, Int>>, b: Map<String, Map<String, Int>>): Set<String> = (a.keys + b.keys).filter { a[it] != b[it] }.toSet()
+
     enum class Sort(val label: String, val desc: String) {
         Fast("최단시간", "가장 빨리 도착하는 순서"),
         LessWalk("최소도보", "걷는 시간이 짧은 순서"),

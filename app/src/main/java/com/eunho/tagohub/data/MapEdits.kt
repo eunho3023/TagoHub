@@ -96,6 +96,22 @@ object MapEdits {
         return out
     }
 
+    /** 관리자가 바로잡은 기차 시간표 {열차 번호: [(역, 도착 분, 출발 분)]}. 시간표를 읽는 곳이 씌움 ([TrainTimetable.withFixes]) */
+    @Volatile var trainFixes: Map<String, List<Triple<String, Int?, Int?>>> = emptyMap()
+        private set
+
+    /** 서버의 train {번호: [[역, 도착|null, 출발|null], …]} */
+    fun parseTrainFixes(o: JSONObject?): Map<String, List<Triple<String, Int?, Int?>>> {
+        val out = HashMap<String, List<Triple<String, Int?, Int?>>>()
+        o?.keys()?.forEach { no ->
+            val a = o.optJSONArray(no) ?: return@forEach
+            out[no] = (0 until a.length()).mapNotNull { i ->
+                a.optJSONArray(i)?.takeIf { it.length() == 3 }?.let { s -> Triple(s.optString(0), if (s.isNull(1)) null else s.optInt(1), if (s.isNull(2)) null else s.optInt(2)) }
+            }
+        }
+        return out
+    }
+
     /** 오늘 지연을 모두에게 저장 (null 이면 지우기). 실패하면 이유 글 */
     suspend fun saveLates(day: String, m: Map<String, Map<String, Int>?>): String? {
         val o = JSONObject()
@@ -181,7 +197,11 @@ object MapEdits {
             m.keys().forEach { id -> m.optJSONArray(id)?.let { a -> parseLayout(a).takeIf { it.size >= 2 }?.let { newLayouts[id] = it } } }
         }
         val newLates = parseLates(o.optJSONObject("late"))
-        if (newLates != lates) { lates = newLates; lateVersion.value = lateVersion.value + 1 }
+        val newFixes = parseTrainFixes(o.optJSONObject("train"))
+        val fixesChanged = newFixes != trainFixes
+        if (fixesChanged) trainFixes = newFixes
+        // 시간표가 바로잡혔을 때도 알려 지도 열차가 새 시각으로 다시 그려지게
+        if (newLates != lates || fixesChanged) { lates = newLates; lateVersion.value = lateVersion.value + 1 }
         val groupsChanged = newGroups != StopMerge.manual.joins
         val changed = newLines != HashMap(lines) || newPoints != HashMap(points) || newLayouts != HashMap(layouts) || groupsChanged
         if (groupsChanged) StopMerge.manual = StopMerge.Manual(newGroups)

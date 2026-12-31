@@ -3228,6 +3228,11 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
                             )
+                            if (result.spots > 0) Text(
+                                com.eunho.tagohub.data.AccidentSpots.text(result.spots, result.mode == PlanMode.Bicycle),
+                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                            )
                             Text(
                                 "국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로 · 인도 있는 길을" else "자전거 경로 · 자전거도로를") +
                                     " 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. 자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, " +
@@ -3718,6 +3723,8 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
     val origin by t.origin.collectAsStateWithLifecycle()
     val dest by t.dest.collectAsStateWithLifecycle()
     val straight by t.straightNote.collectAsStateWithLifecycle()
+    val missedNow by t.missedNow.collectAsStateWithLifecycle()
+    val lateChanged by t.lateChanged.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
         item {
             Text(
@@ -3739,6 +3746,12 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                 BasisRow(p, null)
                 Text(com.eunho.tagohub.data.TransitPick.basisOf(p).help + " 길이 막히면 더 걸려요.", Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (missedNow || lateChanged) item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                WarnLine(if (missedNow) "이 경로로는 지금 탈 수 있는 차가 없어요" else "열차 지연이 바뀌었어요", Modifier.weight(1f))
+                TextButton(onClick = { t.plan() }) { Text("다시 찾기") }
             }
         }
         if (p.legs.any { it.train }) item {

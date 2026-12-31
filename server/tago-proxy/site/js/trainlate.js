@@ -21,11 +21,15 @@ function all() {
   return m;
 }
 
-/** 길찾기에 넘길 오늘 지연 {d, m} (운영자가 고친 것까지 2초만 기다림) */
+/** 길찾기에 넘길 오늘 지연 {d, m} 과 관리자가 바로잡은 열차 시간표 fixes (운영자가 고친 것까지 2초만 기다림) */
 export async function todayLates() {
   await Promise.race([editsReady().catch(() => null), new Promise((ok) => setTimeout(ok, 2000))]);
-  return { d: today(), m: all() };
+  return { d: today(), m: all(), fixes: trainFixes() };
 }
+const todayListeners = new Set();
+/** 오늘 직접 고친 지연이 바뀌었을 수 있을 때 부름 (평균 지연을 받은 것만으로는 부르지 않음) → 그만 받기. 길찾기가 씀 */
+export function onTodayLates(f) { todayListeners.add(f); return () => todayListeners.delete(f); }
+const tellToday = () => todayListeners.forEach((f) => { try { f(); } catch (x) { console.error(x); } });
 
 let net = null, avg = null, loading = null, day = null, fixKey = "";
 const listeners = new Set();
@@ -56,7 +60,7 @@ export function loadRail() {
   return loading;
 }
 // 운영자가 다른 기기에서 지연을 고치면 바로
-onLate(() => { if (net) { setLates(net, all()); tell(null); } });
+onLate(() => { if (net) { setLates(net, all()); tell(null); } tellToday(); });
 // 관리자가 시간표를 고치면 다시 만듦
 onEdits(() => { if (net && JSON.stringify(trainFixes()) !== fixKey) { loading = null; loadRail().catch(() => { /* 다음에 */ }); } });
 
@@ -85,6 +89,7 @@ function change(nos, edit) {
   write(mine);
   setLates(net, all());
   tell({ nos, old });
+  tellToday();
 }
 /** 관리자가 고친 것을 서버로 (− / + 를 잇달아 누르면 마지막 값만). 실패하면 이유를 보이고 고치기 전으로 */
 async function send() {
@@ -100,6 +105,7 @@ async function send() {
   // 실패했어도 그 열차를 모두 다시 보낼 것이면 이유를 보이지 않음 (다시 보내 저장되면 옛 이유가 남지 않게)
   if (err && Object.keys(m).every((n) => n in pending)) err = null;
   if (net) { setLates(net, all()); tell(null); }
+  tellToday();
   if (Object.keys(pending).length) timer = setTimeout(send, SEND_MS);
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") send(); });

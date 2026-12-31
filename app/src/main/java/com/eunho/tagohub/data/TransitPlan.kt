@@ -21,7 +21,9 @@ object TransitPlan {
     )
     data class Route(val type: String, val totalDistance: Int, val totalTime: Int, val transfers: Int, val fare: Int?, val steps: List<Step>,
         /** 표를 사는 기차·고속·시외버스 말고 버스·지하철 요금 (표 요금은 [TrainFare]) */
-        val groundFare: Int? = fare)
+        val groundFare: Int? = fare,
+        /** 막차가 지났거나 3시간 안에 탈 차가 없는 경로 (모두 그럴 때만 남김, 웹 missed 와 같음) */
+        val missed: Boolean = false)
 
     /** 앱 길찾기 결과로. 버스·지하철 단계 = 구간, 걷기 단계 = 출발·환승·도착 걷기 (실제 경로 포함) */
     fun toPlan(r: Route, source: String): TripPlan? {

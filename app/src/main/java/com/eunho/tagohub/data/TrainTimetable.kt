@@ -24,6 +24,9 @@ object TrainTimetable {
 
     private var byNo: Map<String, List<Train>> = emptyMap()
     private var trains: List<Train> = emptyList()
+    /** 바로잡기 전 시간표와, [trains] 에 씌운 고침 ([MapEdits.trainFixes]) */
+    private var raw: List<Train> = emptyList()
+    private var used: Map<String, List<Triple<String, Int?, Int?>>> = emptyMap()
     private var appContext: Context? = null
     @Volatile private var loaded = false
     /** 읽을 때 쓰던 노선 DB: 새 자료를 받으면 다시 읽음 */
@@ -36,10 +39,13 @@ object TrainTimetable {
     }
 
     private fun ensure() {
-        if (loaded && from === StopDb.peek()) return
+        if (loaded && from === StopDb.peek() && used === MapEdits.trainFixes) return
         synchronized(this) {
             val db = StopDb.peek()
-            if (loaded && from === db) return
+            if (loaded && from === db) {
+                if (used !== MapEdits.trainFixes) apply(raw)
+                return
+            }
             // 매주 노선 DB 에 함께 오는 새 시간표가 있으면 그것, 모양이 이상하면 앱 안 파일 (2026-12-31)
             val list = if (appContext == null) emptyList() else
                 AssetText.readNewer(FILE)?.let { runCatching { parse(it) }.getOrNull() }?.takeIf { it.size >= 300 } ?: AssetText.asset(FILE)?.let(::parse).orEmpty()
@@ -50,8 +56,17 @@ object TrainTimetable {
     }
 
     private fun apply(list: List<Train>) {
-        trains = list
-        byNo = list.groupBy { it.no }
+        val fixes = MapEdits.trainFixes
+        raw = list
+        trains = withFixes(list, fixes)
+        byNo = trains.groupBy { it.no }
+        used = fixes
+    }
+
+    /** 관리자가 바로잡은 시간표를 그 번호 열차에 씌움 (평일·토·일 모두, 웹 trips.js withTrainFix·railtrains.js applyTrainFixes 와 같음) */
+    fun withFixes(list: List<Train>, fixes: Map<String, List<Triple<String, Int?, Int?>>>): List<Train> = if (fixes.isEmpty()) list else list.map { t ->
+        val f = fixes[t.no].orEmpty().mapNotNull { (name, arr, dep) -> (dep ?: arr)?.let { Triple(name, it, arr ?: it) } }
+        if (f.size < 2) t else t.copy(stops = f.map { it.first to it.second }, arrivals = f.map { it.third })
     }
 
     internal fun set(list: List<Train>) {

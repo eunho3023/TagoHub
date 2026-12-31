@@ -11,7 +11,7 @@ import { parseStations, matchStations } from "./stations.js";
 import { shape as routeShape, stopAt, cardArrivals, officialTimes, searchStops, stopNamesNear, hasInitials, choIndexOf } from "./busdata.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, staggerIn } from "./ui.js";
 import { go, isWide } from "./nav.js";
-import { basisOf, rangeOf, walkSec, orderOf, bestTags, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
+import { basisOf, rangeOf, walkSec, orderOf, bestTags, rideable, trainToday, trainNos, changedLates, SORTS, BASIS, BASIS_HELP } from "./transitpick.js";
 import { toKorean, similar, weak, TIP } from "./suggest.js";
 import { MapView } from "./map.js";
 import { HomeWork, Recent } from "./store.js";
@@ -23,6 +23,7 @@ import { addTransfers, doorText } from "./subwaytransfer.js";
 import { addressOnly } from "./amenity.js";
 import { easyWalk, setEasyWalk, addBroken, EASY_NAME, EASY_NOTE } from "./easywalk.js";
 import { eventsOnLegs, eventCount, mayBlock } from "./onway.js";
+import { spotsNear, parseSpots, spotText } from "./accidentspots.js";
 import { eventWhen } from "./eventtime.js";
 import { loadFares, applyFares, fareText } from "./trainfare.js";
 import { NOW, isPlanned, isPast, whenError, whenText, toInput, fromInput, clockText, dayText, nearNow, spanOf, guessSec, latestStart, dayStart, daySec } from "./tripwhen.js";
@@ -54,7 +55,7 @@ const spanLines = (o, mode) => (o.spans || []).filter((x) => (x.kind === "tunnel
 const spanNote = (o, mode) => {
   const sum = (k) => (o.spans || []).filter((x) => x.kind === k && x.m >= 5).reduce((s, x) => s + x.m, 0), tunnel = sum("tunnel"), key = (k, t) => `<span><i style="background:${SPAN_COLOR[k]}"></i>${t}</span>`;
   return (mode === "bicycle" && o.spans?.length ? `<p class="spankey">${key("good", "자전거도로")}${key("road", "차도")}${tunnel ? key("tunnel", "터널·지하차도") : ""}</p>` : "") +
-    (tunnel ? note(`인도 표시가 없는 터널·지하차도를 ${distText(Math.max(10, Math.round(tunnel)))} 지나요 (지도에 빨간 구간). 차가 가까이 지나가니 조심하고, 밤에는 다른 길을 알아보세요`) : "");
+    (tunnel ? note(`인도 표시가 없는 터널·지하차도를 ${distText(Math.max(10, Math.round(tunnel)))} 지나요 (지도에 빨간 구간). 차가 가까이 지나가니 조심하고, 밤에는 다른 길을 알아보세요`) : "") + (o.spots ? note(spotText(o.spots, mode)) : "");
 };
 /** 길찾기 상태 (다른 화면에 다녀와도 남음) */
 export const dir = { from: null, to: null, vias: [], editing: "from", q: "", routes: null, status: null, picked: null, locating: null, mode: "transit", other: {}, carOpt: "recommend", sort: "best", when: NOW, whenOpen: false };
@@ -65,6 +66,8 @@ const MAX_VIAS = 5;
 /** 경유지마다 대중교통 갈아타기 여유 (앱 TripController.joinVia 와 같게 3분) */
 const VIA_BUFFER_S = 180;
 const CAR_RENEW_MS = 5 * 60000;
+/** 열차 지연을 고친 뒤 이만큼 기다렸다가 다시 찾음 (− / + 를 잇달아 누르는 동안은 기다림) */
+const LATE_WAIT_MS = 2000;
 const MODES = [["transit", "대중교통"], ["car", "자동차"], ["walk", "도보"], ["bicycle", "자전거"]];
 const MODE_COLOR = { car: "#2563eb", walk: "#16A34A", bicycle: "#E08A00" };
 const MODE_ICON = { transit: "bus", car: "car", walk: "walk", bicycle: "bike" };
@@ -156,10 +159,15 @@ const guideHtml = (s, si) => {
 /** 지나는 역·정류장 이름 (눌러서 펼침) */
 const passHtml = (s, si) => (s.stops.length > 2 ? `<details class="lift" data-op="${si}"${s.open ? " open" : ""}><summary>지나는 ${s.type === "BUS" ? "정류장" : "역"} ${s.stops.length - 1}곳 보기</summary><ol>${s.stops.slice(1).map((n, i, l) => `<li>${esc(n)}${i === l.length - 1 ? " <b>(내리는 곳)</b>" : ""}</li>`).join("")}</ol></details>` : "");
 
+/** 마지막으로 찾을 때 쓴 오늘 직접 고친 열차 지연 {번호: {역: 분}} */
+let usedLates = {};
+/** 탈 차가 없다는 답 (자료를 못 받은 것과 다름): 다음 차를 찾아 줌 */
+const NO_RIDE = /^(NO_RESULTS|MISSED)$/;
 /** 대중교통 한 구간: 공공 자료(국가교통DB GTFS). 자료를 못 받았으면 오류로 (못 찾은 것과 다르게 알림) */
 async function transit(from, to, at = Date.now()) {
-  // 기차를 찾을 만큼 먼 길이면 오늘 직접 고친 열차 지연도 넘김 (평소 지연은 transitroute.js 가 받음)
+  // 기차를 찾을 만큼 먼 길이면 오늘 직접 고친 열차 지연과 바로잡은 시간표도 넘김 (평소 지연은 transitroute.js 가 받음)
   const lates = meters(from.lat, from.lng, to.lat, to.lng) < 14000 ? null : await import("./trainlate.js").then((m) => m.todayLates()).catch(() => null);
+  if (lates) usedLates = lates.m;
   const pub = await findTransit(from, to, BASE, at, cachedText, lates);
   if (pub && pub.routes.length) return { status: "OK", lookup: pub.lookup, routes: pub.routes.map((r) => ({ ...r, steps: addWalks(r.steps, from, to) })) };
   return { status: (pub && pub.status) || "NO_RESULTS", routes: [] };
@@ -201,8 +209,8 @@ async function transitAll(start = Date.now()) {
   const lookup = new Map(res.flatMap((r) => [...(r.lookup || [])])), now = kstDaySec(start);
   const joined = combos.slice(0, 6).map((c) => joinRoutes(c.parts));
   joined.forEach((r) => retime(r, now, lookup));
-  const ok = joined.filter((r) => !r.missed);
-  return ok.length ? { status: "OK", routes: dropSameTrains(ok.sort((a, b) => a.totalTime - b.totalTime), rideKey), lookup, now } : { status: "NO_RESULTS", routes: [] };
+  const ok = rideable(joined);
+  return ok.length ? { status: "OK", routes: dropSameTrains(ok.sort((a, b) => a.totalTime - b.totalTime), rideKey), lookup, now } : { status: "MISSED", routes: [] };
 }
 /** 고른 시각의 요일로 시간표를 봄 (공휴일은 일요일) */
 const dayOn = (ms) => { const d = new Date(ms + 9 * 3600e3); return scheduleDay({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), dow: d.getUTCDay() }); };
@@ -251,7 +259,7 @@ async function transitWhen(w, early = () => {}) {
   // 도착 시각: 걸리는 시간을 어림해 그만큼 앞에서 한 번 찾고, 실제로 걸리는 시간을 안 뒤 한 번 더
   const pts = [dir.from, ...dir.vias, dir.to], guess = guessSec(pts.slice(1).reduce((a, p, i) => a + meters(pts[i].lat, pts[i].lng, p.lat, p.lng), 0) / 1000);
   const t0 = Date.now(), a = await take(soon(guess));
-  if (!a.routes.length && a.status !== "NO_RESULTS") return { status: a.status, all: [], routes: [] };
+  if (!a.routes.length && !NO_RIDE.test(a.status)) return { status: a.status, all: [], routes: [] };
   const best = a.routes.length ? Math.min(...a.routes.map((r) => r.totalTime)) : guess * 0.6;
   // 먼 길은 오래 걸리니 첫 결과부터 보여 줌
   if (Date.now() - t0 > 2500) early(fitWhen(a.routes, w));
@@ -274,8 +282,8 @@ async function transitWhen(w, early = () => {}) {
 async function nextStart(from, live = () => true) {
   for (let at = from + 3 * 3600e3; at <= from + 86400e3 && live(); at += 3 * 3600e3) {
     const r = await transitAll(at);
-    if (!r.routes.length && r.status !== "NO_RESULTS") return null;
-    const ok = r.routes.filter((x) => !x.missed);
+    if (!r.routes.length && !NO_RIDE.test(r.status)) return null;
+    const ok = rideable(r.routes);
     // 기차는 늦더라도 계획 출발 5분 앞에 (railroute.js BOARD_S)
     const spare = (s) => (s?.type === "TRAIN" ? 300 + (s.late?.dep || 0) * 60 : 120);
     if (ok.length) return Math.floor((at + Math.min(...ok.map((x) => { const s = x.steps.find((q) => q.type !== "WALKING"); return Math.max(0, (s?.wait || 0) - spare(s)); })) * 1000) / 60e3) * 60e3;
@@ -300,12 +308,17 @@ async function rideLeg(kind, a, b) {
   const pub = await findRide([a.lat, a.lng], [b.lat, b.lng], kind === "walk" && easyWalk() ? "easy" : kind, BASE);
   return pub;
 }
+let spotsP = null;
+const accidentSpots = () => (spotsP ||= cachedText("data/files/accident_spots.csv").then(parseSpots).catch(() => { spotsP = null; return null; }));
 /** 도보·자전거: 경유지가 있으면 구간을 이어 붙임 */
 const RIDE_MAX_M = { walk: 20000, bicycle: 50000 };   // walkroute.js MAX_M 과 같음
 async function ride(kind) {
+  accidentSpots();   // 길을 찾는 동안 함께 받음
   const legs = await Promise.all(legsOf().map(([a, b]) => rideLeg(kind, a, b)));
   if (legs.some((x) => !x)) return { none: true, far: legsOf().some(([a, b]) => meters(a.lat, a.lng, b.lat, b.lng) > RIDE_MAX_M[kind]) };
-  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), gaps: legs.flatMap((x) => x.gaps || []), spans: legs.flatMap((x) => x.spans || []),
+  // 사고가 잦았던 곳은 알리기만 (길은 그대로). 자료가 늦거나 없으면 그 줄만 빠짐
+  const spots = await Promise.race([accidentSpots(), new Promise((ok) => setTimeout(ok, 2500, null))]).catch(() => null);
+  return { sec: legs.reduce((a, x) => a + x.sec, 0), m: legs.reduce((a, x) => a + x.m, 0), pts: legs.flatMap((x) => x.pts), spots: spotsNear(legs.flatMap((x) => x.pts), spots, kind), gaps: legs.flatMap((x) => x.gaps || []), spans: legs.flatMap((x) => x.spans || []),
     ...Object.fromEntries(["side", "bike", "over", "tunnel"].map((k) => [k, legs.reduce((a, x) => a + (x[k] || 0), 0)])) };
 }
 /** 자동차 시간에 넣을 지금 도로 속도 (carlive.js). 20분 넘은 것은 쓰지 않음 */
@@ -479,7 +492,7 @@ export function directionsScreen(root, p, ctx) {
   /** 막차가 지났거나 첫차 전이면 다음에 언제 떠나면 되는지 찾아 안내 */
   function askNext(from) {
     dir.next = undefined;
-    if (dir.routes?.length || !/^(NO_RESULTS|MISSED)$/.test(dir.status)) return;
+    if (dir.routes?.length || !NO_RIDE.test(dir.status)) return;
     // 찾는 사이 다른 화면에 다녀와도 그대로 이어지게 곳·시각으로 견줌
     const key = sig(), same = () => sig() === key && dir.routes?.length === 0;
     dir.next = null;
@@ -494,34 +507,94 @@ export function directionsScreen(root, p, ctx) {
       if (isPlanned(dir.when)) { await loadWhen(my, dir.when); return; }
       const r = await transitAll();
       if (my !== seq) return;
-      dir.status = r.status; dir.routes = r.routes;
+      // 모두 막차가 지났으면 갈 수 있는 길처럼 보이지 않게 비우고 다음 차를 찾아 줌
+      const all = r.routes, list = rideable(all);
+      dir.status = list.length || !all.length ? r.status : "MISSED"; dir.routes = list; dir.lates = usedLates;
       askNext(Date.now());
-      askFares(r.routes, Date.now());
-      if (r.routes.length && dir.to.name !== MY_PLACE) Recent.addPlace(dir.to);
+      askFares(list, Date.now());
+      if (all.length && dir.to.name !== MY_PLACE) Recent.addPlace(dir.to);
       // 버스·지하철 기다림을 실시간 도착으로 (갈아타는 것도, transitlive.js). 목록을 보고 있으면 빠른 순으로 다시 늘어놓음
-      if (r.routes.length) {
-        const list = r.routes, vias = dir.vias.length > 0;
-        // 걷는 시간을 실제 길로 먼저 고쳐야 어느 버스를 탈 수 있는지 맞음
-        Promise.all(list.map((x) => walkSteps(x, BASE))).then(async (w) => {
-          const ch = await refineWaits(list, { ...LIVE_DEPS, timesAt: officialTimes }, r.lookup, kstDaySec());
-          return ch || w.some(Boolean);
-        }).then((ch) => {
-          if (!ch || my !== seq || dir.routes !== list) return;
-          // 시간표로 맞춰 보니 막차가 지난 경로는 뺌 (다른 경로가 있을 때, 고르기 전에만)
-          if (dir.picked == null && list.some((x) => !x.missed)) for (let i = list.length - 1; i >= 0; i--) if (list[i].missed) list.splice(i, 1);
-          if (dir.picked == null) dropSameTrains(list, vias ? rideKey : undefined);   // 버스가 늦어 같은 기차를 타게 된 경로
-          if (dir.picked == null) list.sort((a, b) => a.totalTime + 300 * a.transfers - (b.totalTime + 300 * b.transfers));
-          if (alive) draw();
-        });
+      if (all.length) {
+        settle(all, r.lookup).then((left) => {
+          if (my !== seq || dir.routes !== list) return;
+          if (dir.picked != null) { if (alive && !dir.editing) draw(); return; }
+          // 다시 맞춰 보니 막차가 지난 경로는 빼고, 늦게 오는 막차를 탈 수 있게 된 경로는 넣음
+          const none = !left.length;
+          if (none && !list.length) return;
+          list.splice(0, list.length, ...left);
+          dir.status = none ? "MISSED" : "OK";
+          if (none) askNext(Date.now()); else dir.next = undefined;
+          if (alive && !dir.editing) draw();
+        }).catch(() => { /* 처음 찾은 목록 그대로 */ });
       }
     } catch (e) { if (my === seq && !(isPlanned(dir.when) && dir.routes?.length)) { dir.status = "ERROR"; dir.routes = []; dir.next = undefined; } }
     if (alive) draw();
+  }
+  /** 걷는 길과 실시간·시간표까지 맞춘 뒤 탈 수 있는 경로만 빠른 순으로 */
+  async function settle(all, lookup) {
+    const vias = dir.vias.length > 0;
+    // 걷는 시간을 실제 길로 먼저 고쳐야 어느 버스를 탈 수 있는지 맞음
+    await Promise.all(all.map((x) => walkSteps(x, BASE)));
+    await refineWaits(all, { ...LIVE_DEPS, timesAt: officialTimes }, lookup, kstDaySec());
+    const left = dropSameTrains(rideable(all), vias ? rideKey : undefined);   // 버스가 늦어 같은 기차를 타게 된 경로
+    return left.sort((a, b) => a.totalTime + 300 * a.transfers - (b.totalTime + 300 * b.transfers));
+  }
+  // ── 오늘 직접 고친 열차 지연이 바뀌면: 보고 있는 목록은 뒤에서 다시 찾아 바꾸고, 고른 경로는 저절로 바꾸지 않고 알리기만 (앱 TripController.checkLates 와 같음) ──
+  let lateTimer = 0, offLates = null, lateBusy = false, lateTried = null;
+  const lateSoon = () => { clearTimeout(lateTimer); lateTimer = setTimeout(() => checkLates().catch(() => { /* 다음에 */ }), LATE_WAIT_MS); };
+  async function checkLates() {
+    if (!alive || dir.editing || lateBusy || !dir.routes?.some((r) => trainToday(r))) return;
+    const T = await import("./trainlate.js");
+    if (!alive) return;
+    offLates ||= T.onTodayLates(lateSoon);
+    const now = (await T.todayLates()).m, nos = changedLates(dir.lates, now), before = dir.routes;
+    if (!alive || dir.editing || lateBusy || !before) return;
+    const r = dir.picked != null ? before[dir.picked] : null;
+    if (r) {
+      const hit = trainToday(r) && trainNos(r).some((no) => nos.has(no));
+      if (!!r.lateChanged !== hit) { r.lateChanged = hit; if (dir.mode === "transit") draw(); }
+      return;
+    }
+    const key = JSON.stringify(now);
+    if (!nos.size) { lateTried = null; return; }
+    if (key === lateTried) return;   // 이 지연으로는 다시 찾지 못했음: 또 바뀔 때까지 그대로
+    lateBusy = true; lateTried = key;
+    try { if (await loadAgain(before)) lateTried = null; } finally { lateBusy = false; }
+    lateSoon();   // 찾는 사이 또 바뀌었는지 한 번 더
+  }
+  /** 보던 목록([before])을 그대로 둔 채 다시 찾아, 다 맞춘 뒤 한 번에 바꿈. 자료를 못 받았으면 false (보던 것 그대로) */
+  async function loadAgain(before) {
+    const my = seq, w = dir.when, same = () => my === seq && dir.routes === before && dir.when === w && dir.picked == null && !dir.editing;
+    let left, status;
+    if (isPlanned(w)) {
+      if (isPast(w)) return false;
+      const r = await transitWhen(w);
+      if (!r.all.length && !NO_RIDE.test(r.status)) return false;
+      await settleWhen(r.all);
+      left = fitWhen(r.all, w).slice(0, 6); status = left.length ? "OK" : w.kind === "dep" ? "MISSED" : "LATE";
+    } else {
+      const r = await transitAll();
+      if (!r.routes.length && !NO_RIDE.test(r.status)) return false;
+      left = await settle(r.routes, r.lookup); status = left.length ? "OK" : "MISSED";
+    }
+    if (!same()) return true;
+    dir.lates = usedLates; dir.routes = enteredList = left; dir.status = status;
+    if (!isPlanned(w) || w.kind === "dep") askNext(isPlanned(w) ? w.at : Date.now());
+    askFares(left, isPlanned(w) ? w.at : Date.now());
+    if (alive && dir.mode === "transit") draw();
+    return true;
+  }
+  /** 고른 시각의 경로들에 걷는 길과 그날 버스 시간표를 붙임. 버스 시간표는 떠나는 날 것으로 (밤 12시 넘어 도착하면 떠나는 날은 전날) */
+  async function settleWhen(every) {
+    await Promise.all(every.map((x) => walkSteps(x, BASE)));
+    await Promise.all([...new Set(every.map((x) => x.day0))].map((d) => officialWaits(every.filter((x) => x.day0 === d), (s) => officialTimes(s, dayOn(d)))));
   }
   /** 고른 시각의 경로: 먼저 보여 주고, 걷는 길과 그날 버스 시간표를 받아 다시 맞춤 (실시간 도착은 쓰지 않음) */
   async function loadWhen(my, w) {
     const five = (l) => l.slice(0, 6), mine = () => my === seq && dir.when === w;
     const r = await transitWhen(w, (l) => { if (l.length && mine()) { dir.routes = five(l); dir.status = "OK"; if (alive) draw(); } });
     if (!mine()) return;
+    dir.lates = usedLates;
     // 첫 결과에서 벌써 하나를 골라 보고 있으면 목록은 그대로 둠
     if (dir.picked == null) dir.routes = five(r.routes);
     dir.status = dir.routes.length ? "OK" : r.all.length && w.kind === "dep" ? "MISSED" : r.status;
@@ -531,9 +604,7 @@ export function directionsScreen(root, p, ctx) {
     if (!r.all.length) return;
     askFares([...r.all, ...dir.routes], w.at);
     const list = dir.routes, every = [...new Set([...r.all, ...list])];
-    await Promise.all(every.map((x) => walkSteps(x, BASE)));
-    // 버스 시간표는 떠나는 날 것으로 (밤 12시 넘어 도착하면 떠나는 날은 전날)
-    await Promise.all([...new Set(every.map((x) => x.day0))].map((d) => officialWaits(every.filter((x) => x.day0 === d), (s) => officialTimes(s, dayOn(d)))));
+    await settleWhen(every);
     // 이미 하나를 골라 보고 있으면 차례는 그대로 두고 시각만
     if (my !== seq || dir.routes !== list) return;
     if (dir.picked != null) list.forEach((x) => fitOne(x, w));
@@ -556,6 +627,15 @@ export function directionsScreen(root, p, ctx) {
       ${pickErr ? `<p class="warnline" role="alert">${esc(pickErr)}</p>` : ""}
       ${pickKind === "dep" ? `<div class="quick">${[[10, "10분 뒤"], [30, "30분 뒤"], [60, "1시간 뒤"]].map(([m, l]) => `<button class="pillbtn" ${act(() => later(m))}>${l}</button>`).join("")}</div>` : ""}
       <div class="whenbtns"><button class="pillbtn" ${act(() => { dir.whenOpen = false; draw(); })}>닫기</button><button class="btn" ${act(() => { pickErr = whenError(pickMs); if (pickErr) draw(true); else setWhen({ kind: pickKind, at: pickMs }); })}>이 시각으로 찾기</button></div></div>`;
+  }
+  /** 지금 출발인데 실시간으로 다시 맞춰 보니 탈 차가 없는 경로 (고른 시각은 late 로 따로 알림) */
+  const gone = (r) => !!r.missed && r.leaveAt == null;
+  /** 경로를 보는 사이 막차가 지난 것은 목록으로 돌아올 때 뺌. 하나도 안 남으면 처음부터 다시 찾음 */
+  function dropMissed() {
+    if (!dir.routes?.some(gone)) return;
+    const left = dir.routes.filter((x) => !gone(x));
+    dir.routes = left.length ? left : null;
+    if (left.length) enteredList = left;
   }
   drawNow = draw;
   function draw(force) {
@@ -607,13 +687,15 @@ export function directionsScreen(root, p, ctx) {
         `<button class="btn" ${act(() => setWhen({ kind: "dep", at }))}>${t} 출발로 찾기</button>`;
       return;
     }
-    if (!dir.routes.length) { root.innerHTML = html + walkRow + (dir.next === null ? note("탈 차가 없어 다음 차를 찾고 있어요") : note(MESSAGES[dir.status] || "경로를 받지 못했어요. " + tryLater())); return; }
+    if (!dir.routes.length) { root.innerHTML = html + walkRow + (dir.next === null ? note("탈 차가 없어 다음 차를 찾고 있어요") : note(dir.status === "MISSED" && !isPlanned(dir.when) ? "지금은 탈 수 있는 대중교통이 없어요. 시각을 바꿔 보세요" : MESSAGES[dir.status] || "경로를 받지 못했어요. " + tryLater())); return; }
     applyFares(dir.routes);
+    if (dir.routes.some((x) => trainToday(x))) lateSoon();
     const r = dir.routes[dir.picked];
     if (r) {
-      html += `<button class="link pad" ${act(() => { dir.picked = null; draw(); })}>← 다른 경로</button><div class="map-slot"></div>
+      html += `<button class="link pad" ${act(() => { dir.picked = null; dropMissed(); draw(); })}>← 다른 경로</button><div class="map-slot"></div>
         <div class="list tl"><div class="sum" data-t="sum">${sumHtml(r)}</div>
         <div class="span" data-t="span">${spanHtml(r)}</div>
+        ${gone(r) || r.lateChanged ? `<div class="step"><small class="warnline">⚠ ${gone(r) ? "이 경로로는 지금 탈 수 있는 차가 없어요" : "열차 지연이 바뀌었어요"}</small><button class="pillbtn" ${act(() => { dir.routes = null; dir.picked = null; draw(); })}>다시 찾기</button></div>` : ""}
         ${r.late ? `<div class="step"><small class="warnline">⚠ 걷는 길과 시간표를 다시 맞춰 보니 이 경로로는 고른 시각에 맞추기 어려워요. 다른 경로를 골라 주세요</small></div>` : ""}
         ${r.steps.some((s) => s.type === "SUBWAY" && s.weekday && s.sched != null) ? `<div class="step"><small class="warnline">⚠ 이 지하철역은 평일 시간표밖에 없어 평일 시각으로 맞췄어요. 주말·공휴일에는 다를 수 있으니 막차를 꼭 확인하세요</small></div>` : ""}
         ${coachNote(r) ? `<div class="step"><small class="warnline">⚠ ${esc(coachNote(r, dayOn(isPlanned(dir.when) ? dir.when.at : Date.now()) > 5))}</small></div>` : ""}
@@ -775,8 +857,9 @@ export function directionsScreen(root, p, ctx) {
     const r = dir.mode === "transit" && dir.picked != null && dir.routes?.[dir.picked];
     if (!r || renewing || r.leaveAt) return;
     renewing = true;
+    const was = gone(r);
     try { await freshenLive(r, LIVE_DEPS); } finally { renewing = false; }
-    if (alive && dir.routes?.[dir.picked] === r) liveTexts(r);
+    if (alive && dir.routes?.[dir.picked] === r) { if (gone(r) !== was && dir.mode === "transit" && !dir.editing && !dir.whenOpen) draw(); else liveTexts(r); }
   }
   function liveTexts(r) {
     applyFares([r]);
@@ -801,5 +884,5 @@ export function directionsScreen(root, p, ctx) {
       if (st) { const t = waitText(st), c = st.live || st.sched != null ? "live" : ""; if (el.textContent !== t) el.textContent = t; if (el.className !== c) el.className = c; }
     });
   }, 30000);
-  return () => { alive = false; clearInterval(waitTimer); offReturn(); MapView.onTap(null); };
+  return () => { alive = false; clearInterval(waitTimer); clearTimeout(lateTimer); offLates?.(); offReturn(); MapView.onTap(null); };
 }
