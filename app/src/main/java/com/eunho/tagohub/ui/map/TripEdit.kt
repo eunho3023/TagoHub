@@ -61,7 +61,8 @@ import java.time.ZoneId
 
 /*
  * 나의 이동 지도에 직접 넣기·고치기 (사용자 요청 2026-12-31, 웹 tripedit.js 와 같은 차례):
- * 날짜 → 교통수단 → 노선 → 승차 정류장 → 하차 정류장 → 지도에 구간 표시. 정류장은 목록이나 지도의 점을 눌러 고름.
+ * 날짜 → 출발지·경유지·목적지 → 그 시각에 갈 수 있는 경로(갈아타기 포함) 고르기 → 탄 노선을 모두 보여 줌.
+ * 찾는 경로가 없거나 다른 노선을 탔으면 노선 → 승차 정류장 → 하차 정류장을 직접. 정류장은 목록이나 지도의 점을 눌러 고름.
  */
 
 private val KST: ZoneId = ZoneId.of("Asia/Seoul")
@@ -216,11 +217,107 @@ internal class TripForm(was: MyTrips.Trip?) {
     var arrive by mutableStateOf<Int?>(null)
     var legs by mutableStateOf(was?.let { MyTrips.legs(it) }.orEmpty())
     var changed by mutableStateOf(false)
+
+    private val spots = was?.places?.takeIf { it.size > 1 }?.map { PlanPoint(it.name, null, it.lat, it.lng) }
+        // 적어 둔 곳이 없는 기록(길찾기에서 남긴 것)은 첫 걷는 길의 시작과 마지막 선의 끝으로
+        ?: was?.let { t ->
+            val walks = t.lines.filter { it.kind == MyTrips.Kind.Walk }; val rides = t.lines.filter { it.kind != MyTrips.Kind.Walk }
+            // 걷는 길이 20m 안이면 남지 않아, 남은 걷는 길이 갈아타는 길일 수 있음 → 처음 탄 곳·마지막에 내린 곳에 닿는 것만
+            fun touch(x: LatLng?, y: LatLng?) = x == null || y == null || com.eunho.tagohub.core.Geo.meters(x.lat, x.lng, y.lat, y.lng) < 200
+            val on = rides.firstOrNull()?.points?.firstOrNull(); val off = rides.lastOrNull()?.points?.lastOrNull()
+            val a = walks.firstOrNull()?.points?.takeIf { touch(it.lastOrNull(), on) }?.firstOrNull() ?: on
+            val b = walks.lastOrNull()?.points?.takeIf { touch(it.firstOrNull(), off) }?.lastOrNull() ?: off
+            if (a != null && b != null) listOf(PlanPoint(t.from, null, a.lat, a.lng), PlanPoint(t.to, null, b.lat, b.lng)) else null
+        }.orEmpty()
+    var from by mutableStateOf(spots.firstOrNull())
+    var vias by mutableStateOf(spots.drop(1).dropLast(1))
+    var to by mutableStateOf(spots.drop(1).lastOrNull())
+    /** 경로를 고르는 중, 출발지·목적지를 화면에서 골랐는지 */
+    var choosing by mutableStateOf(was == null)
+    var placed = false
+    var found by mutableStateOf<Pair<String?, List<TripPlan>>?>(null)
+    var foundKey: Any? = null
+    var path by mutableStateOf<TripPlan?>(null)
+    /** 경로를 고른 횟수: 같은 경로를 다시 골라도 길 모양을 다시 넣음 */
+    var picks by mutableIntStateOf(0)
+    /** 다시 찾기를 누른 횟수 */
+    var again by mutableIntStateOf(0)
+    /** 고른 경로를 찾은 시각과 지금 적힌 출발 시각이 다름 */
+    val stale get() = base?.let { it.atMs != MyTrips.whenOf(day, minute) } == true
+    /** 고른 경로로 만든 기록 (걷는 길 포함) */
+    var base by mutableStateOf<MyTrips.Trip?>(null)
+    fun points(): List<PlanPoint>? = from?.let { a -> to?.let { b -> listOf(a) + vias + b } }
+    fun moved() { placed = true; choosing = true }
+    fun choose(p: TripPlan, pts: List<PlanPoint>) {
+        base = MyTrips.of(p, pts.first().name, pts.last().name, p.leaveAt ?: 0L)
+        path = p; picks++; choosing = false; placed = true
+    }
+}
+private class PlaceAsk(val what: String, val index: Int)
+/** 경유지 최대 (웹과 같음) */
+private const val MAX_VIAS = 5
+
+@Composable
+private fun PlaceSlot(label: String, at: PlanPoint?, color: Color, onRemove: (() -> Unit)? = null, onClick: () -> Unit) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Box(Modifier.size(14.dp).background(color, CircleShape))
+    Column(Modifier.weight(1f)) {
+        Small(label)
+        Text(at?.name ?: "눌러서 고르기", fontWeight = FontWeight.Bold)
+        at?.sub?.takeIf { it.isNotBlank() && it != at.name }?.let { Small(it) }
+    }
+    if (onRemove != null) TextButton(onClick = onRemove) { Text("빼기") }
+}
+
+/** 경로 후보 하나: 탄 노선을 갈아탄 차례대로 모두 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlanRow(p: TripPlan, onClick: () -> Unit) {
+    val rides = remember(p) { MyTrips.of(p, "", "", 0L).rides }
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            rides.forEachIndexed { i, r -> if (i > 0) Text("→"); Badge(r.no.ifBlank { r.kind.label }, Color(tripColor(r.kind, r.no))) }
+        }
+        Small("${if (rides.size > 1) "환승 ${rides.size - 1}번" else "환승 없음"} · 약 ${p.minutes}분")
+        rides.forEach { Small("${it.no}: ${it.board} → ${it.alight}") }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** 출발지·경유지·목적지 찾기 */
+@Composable
+private fun ColumnScope.PlacePicker(ask: PlaceAsk, trip: TripController, f: TripForm, onBack: () -> Unit, onPick: (PlanPoint) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    var got by remember { mutableStateOf<List<PlanPoint>>(emptyList()) }
+    var state by remember { mutableStateOf("") }
+    val own by trip.homeWork.state.collectAsState()
+    val recent by RecentDestinations.items.collectAsState()
+    LaunchedEffect(q) {
+        got = emptyList(); state = ""
+        if (q.isBlank()) return@LaunchedEffect
+        if (q.trim().length < 2) { state = "두 글자 이상 적어 주세요."; return@LaunchedEffect }
+        delay(250)
+        state = "찾는 중..."
+        val r = trip.findPlaces(q, if (ask.what == "출발지") f.to else f.from ?: f.to)
+        got = r.getOrDefault(emptyList())
+        state = if (r.isFailure) "장소를 찾지 못했어요. 인터넷을 확인하고 다시 해 주세요" else if (got.isEmpty()) "찾는 곳이 없어요. 이름을 짧게 줄이거나 주소로 찾아 보세요" else ""
+    }
+    Head("${ask.what} 고르기", "장소·정류장·역 이름이나 주소") { onBack() }
+    OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), singleLine = true, label = { Text("${ask.what} 찾기") })
+    if (state.isNotEmpty()) Small(state, Modifier.padding(16.dp, 8.dp))
+    val list = if (q.isNotBlank()) got.map { null to it } else listOf("집" to own.home, "회사" to own.work, "학교" to own.school).mapNotNull { (l, x) -> x?.let { l to PlanPoint(it.name, null, it.lat, it.lng) } } + recent.map { "최근" to PlanPoint(it.name, it.sub, it.lat, it.lng) }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        itemsIndexed(list) { _, (tag, x) ->
+            Column(Modifier.fillMaxWidth().clickable { onPick(x) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                Text((if (tag != null) "$tag · " else "") + x.name, fontWeight = FontWeight.Bold)
+                x.sub?.takeIf { it.isNotBlank() }?.let { Small(it) }
+            }
+        }
+    }
 }
 
 /** [was] 가 null 이면 새로 넣기. 저장하면 [onSaved] 에 그 번호 */
 @Composable
-internal fun TripEditDialog(was: MyTrips.Trip?, onClose: () -> Unit, onSaved: (Long) -> Unit) {
+internal fun TripEditDialog(was: MyTrips.Trip?, trip: TripController, onClose: () -> Unit, onSaved: (Long) -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val fresh = remember { TripDraft.form == null }
@@ -237,11 +334,14 @@ internal fun TripEditDialog(was: MyTrips.Trip?, onClose: () -> Unit, onSaved: (L
     var error by remember { mutableStateOf<String?>(null) }
     var pick by remember { mutableStateOf<Pick?>(null) }
     var leaving by remember { mutableStateOf(false) }
-    val touched = changed || day != start.toLocalDate() || minute != startMinute || arrive != end
+    var place by remember { mutableStateOf<PlaceAsk?>(null) }
+    var shaping by remember { mutableStateOf(false) }
+    val touched = changed || f.placed || day != start.toLocalDate() || minute != startMinute || arrive != end
 
     fun back() {
         val p = pick
-        if (p == null) { if (touched) leaving = true else onClose() }
+        if (place != null) place = null
+        else if (p == null) { if (touched) leaving = true else onClose() }
         else if (p.open) p.close() else { p.close(); pick = null }
     }
     fun save() {
@@ -252,24 +352,63 @@ internal fun TripEditDialog(was: MyTrips.Trip?, onClose: () -> Unit, onSaved: (L
             else -> null
         }
         if (error != null) return
-        val base = was ?: MyTrips.Trip(at, at, "", "", 0, 0, emptyList(), emptyList(), hand = true)
+        val base = f.base?.copy(id = was?.id ?: at, hand = was?.hand ?: true, tracks = was?.tracks.orEmpty()) ?: was ?: MyTrips.Trip(at, at, "", "", 0, 0, emptyList(), emptyList(), hand = true)
         var t = (if (changed) MyTrips.withRides(base, legs) else base).copy(atMs = at, edited = was != null)
+        val pts = f.points()
+        if ((f.placed || was?.places?.isNotEmpty() == true) && pts != null) t = t.copy(from = pts.first().name, to = pts.last().name, places = pts.map { MyTrips.Place(it.name, it.lat, it.lng) })
         val e = arrive
         if (e != null) t = t.copy(sec = MyTrips.spentSec(at, day, e), real = true)
-        else if (changed || t.real) t = t.copy(sec = 0, real = false)
+        else if (t.real || f.stale || (changed && t.lines.none { it.kind == MyTrips.Kind.Walk })) t = t.copy(sec = 0, real = false)
         val id = MyTrips.store(t, was == null)
         if (id == null) error = "기록이 꽉 차서 이보다 오래된 이동은 남길 수 없어요. 안 쓰는 기록을 지우고 다시 해 주세요" else onSaved(id)
     }
     fun time(m: Int, onPick: (Int) -> Unit) = TimePickerDialog(context, { _, h, mm -> onPick(h * 60 + mm); error = null }, m / 60, m % 60, false).show()
 
+    // 고른 곳들과 그날 그 시각으로 경로를 찾음 (지금 오는 차가 아니라 시간표로)
+    val seeking = f.choosing || legs.isEmpty()
+    LaunchedEffect(seeking, f.from, f.vias, f.to, day, minute, f.again) {
+        val pts = f.points()?.takeIf { seeking } ?: return@LaunchedEffect
+        val key = listOf(pts, day, minute)
+        if (f.foundKey == key && f.found?.second?.isNotEmpty() == true) return@LaunchedEffect
+        f.found = null
+        f.found = trip.findTrips(pts, MyTrips.whenOf(day, minute))
+        f.foundKey = key
+    }
+    // 고른 경로의 길 모양을 받아 바꿈. 오래 걸리면 정류장을 이은 선 그대로
+    LaunchedEffect(f.picks) {
+        val p = f.path ?: return@LaunchedEffect
+        val mine = f.picks
+        shaping = true
+        try {
+            // 따로 돌려 기다림: 인터넷이 멈춰 있어도 정한 시간에 끝나게
+            val got = scope.async { runCatching { trip.linesOf(p) }.getOrNull() }
+            val drawn = withTimeoutOrNull(SHAPE_WAIT_MS) { got.await() }
+            val base = f.base
+            if (drawn != null && base != null && f.picks == mine) {
+                f.base = MyTrips.of(p, base.from, base.to, base.atMs, drawn)
+                val fine = MyTrips.legs(f.base!!)
+                // 그 사이 빼거나 바꾼 것이 있으면, 그대로인 노선에만 길 모양을 넣음
+                legs = if (!changed) fine else legs.map { l -> fine.firstOrNull { it.ride == l.ride && it.line != null } ?: l }
+            }
+        } finally { if (f.picks == mine) shaping = false }
+    }
+
     TripsWindow(onBack = { back() }) {
         val p = pick
+        place?.let { ask ->
+            PlacePicker(ask, trip, f, { back() }) { x ->
+                when (ask.what) { "출발지" -> f.from = x; "목적지" -> f.to = x; else -> f.vias = if (ask.index < f.vias.size) f.vias.toMutableList().also { it[ask.index] = x } else f.vias + x }
+                place = null; error = null
+                f.moved()
+            }
+            return@TripsWindow
+        }
         if (p != null) {
             Head(if (p.index >= 0) "탄 것 고치기" else "탄 것 고르기", if (p.open) "승차 → 하차" else "교통수단 → 노선") { back() }
             if (p.open) StopPicker(p) {
                 val leg = p.leg() ?: return@StopPicker
                 legs = if (p.index >= 0) legs.toMutableList().also { it[p.index] = leg } else legs + leg
-                changed = true; error = null
+                changed = true; error = null; f.choosing = false
                 p.close(); pick = null
             } else RoutePicker(p)
             return@TripsWindow
@@ -285,28 +424,62 @@ internal fun TripEditDialog(was: MyTrips.Trip?, onClose: () -> Unit, onSaved: (L
                 PillChip(arrive?.let { clockText(it) + " 도착" } ?: "도착 시각 넣기 (몰라도 돼요)", false, { time(arrive ?: minute) { arrive = it } }, dropdown = true)
                 if (arrive != null) TextButton(onClick = { arrive = null }) { Text("도착 시각 빼기") }
             }
-            Label("탄 것")
-            if (legs.isEmpty()) Small("버스나 지하철을 골라 탄 곳과 내린 곳을 정해 주세요.")
-            legs.forEachIndexed { i, l ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Badge(l.ride.no.ifBlank { l.ride.kind.label }, Color(tripColor(l.ride.kind, l.ride.no)))
-                        Text("${l.ride.board} → ${l.ride.alight}", fontWeight = FontWeight.Bold)
-                        Small(rideText(l.ride))
+            Label("어디에서 어디로")
+            PlaceSlot("출발지", f.from, ON) { place = PlaceAsk("출발지", 0) }
+            f.vias.forEachIndexed { i, v -> PlaceSlot(if (f.vias.size > 1) "경유지 ${i + 1}" else "경유지", v, Color(0xFFE08A00), { f.vias = f.vias.filterIndexed { k, _ -> k != i }; f.moved() }) { place = PlaceAsk("경유지", i) } }
+            PlaceSlot("목적지", f.to, OFF) { place = PlaceAsk("목적지", 0) }
+            if (f.vias.size < MAX_VIAS) TextButton(onClick = { place = PlaceAsk("경유지", f.vias.size) }) { Text("＋ 경유지 추가") }
+            if (f.choosing || legs.isEmpty()) {
+                val pts = f.points()
+                if (pts == null) Small("출발지와 목적지를 고르면 탈 수 있는 경로를 갈아타기까지 찾아 드려요.")
+                else {
+                    Label("어떤 경로로 갔나요?")
+                    val got = f.found
+                    if (got == null) Small("경로를 찾는 중...") else if (got.second.isEmpty()) { Small(got.first ?: "경로를 찾지 못했어요."); TextButton(onClick = { f.again++ }) { Text("다시 찾기") } }
+                    got?.second?.forEach { p -> PlanRow(p) { f.choose(p, pts); legs = MyTrips.legs(f.base!!); changed = false; error = null } }
+                }
+                TextButton(onClick = { pick = Pick(-1, null, scope) }) { Text("찾는 경로가 없으면 탄 노선을 직접 고르기") }
+                if (legs.isNotEmpty()) TextButton(onClick = { f.choosing = false }) { Text("탄 노선은 그대로 두기") }
+            } else {
+                Label("탄 노선")
+                legs.forEachIndexed { i, l ->
+                    if (i > 0) Small(MyTrips.transferText(legs[i - 1].ride, l.ride))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Badge(l.ride.no.ifBlank { l.ride.kind.label }, Color(tripColor(l.ride.kind, l.ride.no)))
+                            Text("${l.ride.board} → ${l.ride.alight}", fontWeight = FontWeight.Bold)
+                            Small(rideText(l.ride))
+                        }
+                        if (l.ride.kind != MyTrips.Kind.Train) TextButton(onClick = { pick = Pick(i, l.ride, scope) }) { Text("고치기") }
+                        TextButton(onClick = { legs = legs.filterIndexed { k, _ -> k != i }; changed = true }) { Text("빼기") }
                     }
-                    if (l.ride.kind != MyTrips.Kind.Train) TextButton(onClick = { pick = Pick(i, l.ride, scope) }) { Text("고치기") }
-                    TextButton(onClick = { legs = legs.filterIndexed { k, _ -> k != i }; changed = true }) { Text("빼기") }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (f.points() != null) OutlinedButton(onClick = { f.choosing = true }) { Text("다른 경로 고르기") }
+                    OutlinedButton(onClick = { pick = Pick(-1, null, scope) }) { Text("갈아탄 것 더 넣기") }
                 }
             }
-            OutlinedButton(onClick = { pick = Pick(-1, null, scope) }, Modifier.fillMaxWidth()) { Text(if (legs.isEmpty()) "버스·지하철 고르기" else "갈아탄 것 더 넣기") }
-            val lines = legs.mapNotNull { l -> l.line?.takeIf { it.size > 1 }?.let { TripStroke(it, tripColor(l.ride.kind, l.ride.no), 6f) } }
-            if (lines.isNotEmpty()) Box(Modifier.fillMaxWidth().height(220.dp).clipToBounds()) {
-                TripPickMap(lines, listOf(TripDot(lines.first().points.first(), ON.toArgb(), 8f, "승차"), TripDot(lines.last().points.last(), OFF.toArgb(), 8f, "하차")), legs.map { it.ride }) {}
+            if (f.stale && !seeking) Small("출발 시각이 바뀌었어요. 그 시각의 경로로 넣으려면 「다른 경로 고르기」를 눌러 주세요. 그대로 남기면 걸린 시간은 비워 둬요.")
+            // 노선만 고쳤으면 걷는 길도 함께 그림
+            val lines = remember(legs, f.base, changed) {
+                val b = f.base ?: was
+                val drawn = if (changed && b != null && legs.isNotEmpty()) MyTrips.withRides(b, legs).lines else b?.lines
+                if (drawn != null) drawn.filter { it.points.size > 1 }.map { TripStroke(it.points, tripColor(it.kind, legs.getOrNull(it.ride)?.ride?.no), if (it.kind == MyTrips.Kind.Walk) 3f else 6f) }
+                else legs.mapNotNull { l -> l.line?.takeIf { it.size > 1 }?.let { TripStroke(it, tripColor(l.ride.kind, l.ride.no), 6f) } }
             }
-            Small(if (was != null && !was.hand && !was.edited) "탄 것을 바꾸면 길찾기가 그린 걷는 길은 빠지고, 고른 정류장 사이만 남아요." else "기록은 이 휴대폰에만 있고 서버로 보내지 않아요. 노선과 정류장 목록만 받아 와요.")
+            val dots = remember(legs, f.from, f.vias, f.to) {
+                val rides = legs.map { it.ride }
+                val on = legs.mapIndexedNotNull { i, l -> l.line?.firstOrNull()?.let { TripDot(it, tripColor(l.ride.kind, l.ride.no), 8f, MyTrips.rideLabel(rides, i)) } }
+                if (on.isNotEmpty()) on + listOfNotNull(legs.last().line?.lastOrNull()?.let { TripDot(it, OFF.toArgb(), 8f, "하차 · ${rides.last().alight}") })
+                else listOfNotNull(f.from?.let { TripDot(LatLng(it.lat, it.lng), ON.toArgb(), 8f, "출발") }) + f.vias.map { TripDot(LatLng(it.lat, it.lng), 0xFFE08A00.toInt(), 8f, "경유") } + listOfNotNull(f.to?.let { TripDot(LatLng(it.lat, it.lng), OFF.toArgb(), 8f, "도착") })
+            }
+            if (dots.size > 1) Box(Modifier.fillMaxWidth().height(260.dp).clipToBounds()) {
+                TripPickMap(lines, dots, listOf(legs.map { it.ride }, dots.map { it.label }), lines.flatMap { it.points }.ifEmpty { dots.map { it.at } }) {}
+            }
+            Small("기록은 이 휴대폰에만 있고 서버로 보내지 않아요. 찾는 말과 노선·정류장 목록만 서버에 물어요.")
         }
         error?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error) }
-        Button(onClick = { save() }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp), shape = CircleShape) { Text(if (was != null) "고친 대로 저장" else "나의 이동 지도에 남기기", fontWeight = FontWeight.ExtraBold) }
+        if (!seeking) Button(onClick = { save() }, Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 52.dp), enabled = !shaping, shape = CircleShape) { Text(if (shaping) "길 모양을 받는 중..." else if (was != null) "고친 대로 저장" else "나의 이동 지도에 남기기", fontWeight = FontWeight.ExtraBold) }
     }
     if (leaving) AlertDialog(
         onDismissRequest = { leaving = false }, title = { Text("적던 것을 버릴까요?") },

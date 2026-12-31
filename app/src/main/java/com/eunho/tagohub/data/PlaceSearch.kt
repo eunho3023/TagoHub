@@ -280,6 +280,10 @@ object NoticeClient {
     private fun get(url: String): String? = client.newCall(Request.Builder().url(url).build()).execute().use { r ->
         r.body?.string()?.takeIf { r.isSuccessful && it.trimStart().startsWith("[") }
     }
+    /** 차량 문구 예약. 못 받으면 null (있던 것 그대로) */
+    suspend fun phrases(): List<VehiclePhrases.Phrase>? = withContext(Dispatchers.IO) {
+        DataProxy.current?.url?.trimEnd('/')?.let { base -> runCatching { get("$base/w/phrases") }.getOrNull() }?.let(VehiclePhrases::parse)
+    }
     suspend fun load(): List<Notices.Notice> = withContext(Dispatchers.IO) {
         val server = DataProxy.current?.url?.trimEnd('/')?.let { base -> runCatching { get("$base/w/notices") }.getOrNull() }
         if (server != null) return@withContext Notices.parse(server)

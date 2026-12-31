@@ -11,6 +11,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.view.MotionEvent
 import com.eunho.tagohub.data.VehicleKind
 import com.eunho.tagohub.data.VehicleLook
+import com.eunho.tagohub.data.VehiclePhrases
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.Projection
@@ -48,8 +49,8 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     /** 연하게 (GPS 가 아니라 정류장 자리, 오래된 위치) */
     var faint = false
     var selected = false
-    /** 새해 첫날 차 아래에 보일 글 */
-    var wish = ""
+    /** 차 아래에 예약한 문구를 보일 때 쓸 차 이름 (VehiclePhrases). 비면 안 보임 */
+    var wishId = ""
     /** 이 축척부터 말풍선 (고른 차는 언제나) */
     var bubbleZoom = 14.0
     /** 새로 생길 때 서서히 나타남. 계속 다시 그리지 않는 지도(고속버스 위치)에서는 끔: 흐린 채로 멈춰 안 보였음 */
@@ -98,22 +99,33 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         val zoom = pj.zoomLevel
         val seen = if (appear && ValueAnimator.areAnimatorsEnabled()) ((System.currentTimeMillis() - born).toFloat() / APPEAR_MS).coerceIn(0f, 1f) else 1f
         val k = VehicleLook.scaleAt(zoom) * (if (selected) 1.2f else 1f)
-        val (b, s) = art.body(kind, color, deg, aim != null, k)
+        val (b, s, more) = art.body(kind, color, deg, aim != null, k)
         PIC.alpha = (255 * seen * (if (faint) 0.5f else 1f)).toInt()
         val half = b.width / 2f * s * (0.7f + 0.3f * seen)
         BOX.set(x - half, y - half, x + half, y + half)
+        canvas.save()
+        canvas.rotate(more, x, y)
         canvas.drawBitmap(b, null, BOX, PIC)
+        canvas.restore()
         if (seen < 1f) return
-        no?.let { number(canvas, it, x, y, zoom, k) }
-        if (selected || zoom >= bubbleZoom) bubble(canvas, x, y - VehicleLook.halfHeight(kind, deg) * k * density - 5 * density, k)
-        if (wish.isNotEmpty() && (selected || zoom >= 12.5) && VehicleLook.isNewYear()) {
-            val top = y + VehicleLook.halfHeight(kind, deg) * k * density + 5 * density
-            layer.after += { greet(it, x, top, k) }
+        val reach = VehicleLook.halfHeight(kind, deg) * k * density + 5 * density
+        // 차가 길 너비로 작으면 번호는 지붕이 아니라 차 위 번호표에
+        val tag = zoom < VehicleLook.TAG_ZOOM
+        no?.let { if (!tag) number(canvas, it, x, y, zoom, k) }
+        bubble(canvas, x, y - reach, y + reach, k, no?.takeIf { tag && numberSeen(it, zoom) }, selected || zoom >= bubbleZoom)
+        if (wishId.isNotEmpty() && (selected || zoom >= 12.5)) VehiclePhrases.textFor(wishId, kind)?.let { text ->
+            layer.after += { greet(it, text, x, y + reach, k) }
         }
     }
 
-    /** 차 아래 새해 인사 (위쪽 [top]). 겹치면 먼저 그린 차 것만 */
-    private fun greet(c: Canvas, x: Float, top: Float, k: Float) {
+    /** 멀리서는 번호가 차보다 커져 지도를 덮음: 차만 (웹 app.css data-vz 와 같음) */
+    private fun numberSeen(text: String, zoom: Double): Boolean {
+        val bus = kind == VehicleKind.Bus
+        return selected || (bus && VehicleLook.isSign(text)) || zoom >= (if (bus) 9.5 else 12.5)
+    }
+
+    /** 차 아래 예약한 문구 (위쪽 [top]). 겹치면 먼저 그린 차 것만 */
+    private fun greet(c: Canvas, wish: String, x: Float, top: Float, k: Float) {
         val u = density * k.coerceIn(.8f, 1.1f)
         CAP.textSize = 11 * u
         CAP.isFakeBoldText = true
@@ -130,8 +142,7 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     private fun number(c: Canvas, text: String, x: Float, y: Float, zoom: Double, k: Float) {
         val bus = kind == VehicleKind.Bus
         val sign = bus && VehicleLook.isSign(text)
-        // 멀리서는 번호가 차보다 커져 지도를 덮음: 차만 (웹 app.css data-vz 와 같음)
-        if (!sign && !selected && zoom < (if (bus) 9.5 else 12.5)) return
+        if (!numberSeen(text, zoom)) return
         // 글자도 차와 같이: 너무 작아 못 읽게는 안 함
         val u = density * k.coerceIn(.62f, 1.25f)
         TEXT.textSize = 12 * u
@@ -157,31 +168,53 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         c.drawText(text, x, by, TEXT)
     }
 
-    /** 말풍선: 뾰족한 끝이 ([x], [tip]) */
-    private fun bubble(c: Canvas, x: Float, tip: Float, k: Float) {
+    /**
+     * 차 위 말풍선(뾰족한 끝이 [tip]): 번호 [chip] + 상태·설명([full] 일 때).
+     * 다른 차 것과 겹치면 번호만, 그래도 겹치면 차 아래([low]), 거기도 막히면 안 그림
+     */
+    private fun bubble(c: Canvas, x: Float, tip: Float, low: Float, k: Float, chip: String?, full: Boolean) {
         val u = density * k.coerceIn(.8f, 1.1f)
-        val st = state?.takeIf { it.isNotBlank() }
-        val cap = caption?.takeIf { it.isNotBlank() }
-        if (st == null && cap == null) return
+        val st = state?.takeIf { full && it.isNotBlank() }
+        val cap = caption?.takeIf { full && it.isNotBlank() }
+        val bare = st == null && cap == null
+        if (bare && chip == null) return
         CAP.textSize = 11 * u
-        CAP.isFakeBoldText = true
-        val sw = st?.let { CAP.measureText(it) } ?: 0f
-        CAP.isFakeBoldText = false
-        val cw = cap?.let { CAP.measureText(it) } ?: 0f
-        val gap = if (st != null && cap != null) 4 * u else 0f
-        val w = (sw + gap + cw) / 2 + 7 * u
-        val r = RectF(x - w, tip - 23 * u, x + w, tip - 4 * u)
-        if (!selected && layer.bubbles.any { RectF.intersects(it, r) }) return
+        fun wide(t: String?, bold: Boolean): Float { CAP.isFakeBoldText = bold; return t?.let { CAP.measureText(it) } ?: 0f }
+        val nw = if (chip != null) wide(chip, true) + 8 * u else 0f
+        val sw = wide(st, true)
+        val cw = wide(cap, false)
+        val gap = 4 * u
+        fun free(r: RectF) = selected || layer.bubbles.none { RectF.intersects(it, r) }
+        fun above(w: Float) = RectF(x - w / 2, tip - 23 * u, x + w / 2, tip - 4 * u)
+        val words = listOf(nw, sw, cw).filter { it > 0 }
+        var plain = bare
+        var r = if (bare) above(nw + 4 * u) else above(words.sum() + gap * (words.size - 1) + (if (chip != null) 9 else 14) * u)
+        if (!free(r)) {
+            if (chip == null) return
+            plain = true
+            r = above(nw + 4 * u)
+            if (!free(r)) r = RectF(r.left, low, r.right, low + 19 * u)
+            if (!free(r)) return
+        }
         layer.bubbles += r
         bubbleAt.set(r)
         FILL.color = Color.argb(60, 0, 0, 0)
         c.drawRoundRect(RectF(r.left - u * 0.5f, r.top + u, r.right + u * 0.5f, r.bottom + u * 1.5f), 7 * u, 7 * u, FILL)
         FILL.color = Color.WHITE
         c.drawRoundRect(r, 7 * u, 7 * u, FILL)
-        c.drawPath(Path().apply { moveTo(x - 4 * u, r.bottom - 1); lineTo(x + 4 * u, r.bottom - 1); lineTo(x, tip); close() }, FILL)
+        if (r.top < low) c.drawPath(Path().apply { moveTo(x - 4 * u, r.bottom - 1); lineTo(x + 4 * u, r.bottom - 1); lineTo(x, tip); close() }, FILL)
         val base = r.centerY() - (CAP.ascent() + CAP.descent()) / 2
-        if (st != null) { CAP.color = ALERT; CAP.isFakeBoldText = true; c.drawText(st, r.left + 7 * u, base, CAP) }
-        if (cap != null) { CAP.color = INK; CAP.isFakeBoldText = false; c.drawText(cap, r.left + 7 * u + sw + gap, base, CAP) }
+        var at = r.left + (if (chip != null) 2 else 7) * u
+        if (chip != null) {
+            FILL.color = color
+            c.drawRoundRect(RectF(at, r.top + 2 * u, at + nw, r.bottom - 2 * u), 5 * u, 5 * u, FILL)
+            CAP.color = Color.WHITE; CAP.isFakeBoldText = true
+            c.drawText(chip, at + 4 * u, base, CAP)
+            at += nw + gap
+        }
+        if (plain) return
+        if (st != null) { CAP.color = ALERT; CAP.isFakeBoldText = true; c.drawText(st, at, base, CAP); at += sw + gap }
+        if (cap != null) { CAP.color = INK; CAP.isFakeBoldText = false; c.drawText(cap, at, base, CAP) }
     }
 
     /** 움직였는지 (다시 그릴 만큼) */

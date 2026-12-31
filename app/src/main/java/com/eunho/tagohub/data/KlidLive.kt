@@ -46,11 +46,12 @@ object KlidLive {
     private fun angDiff(a: Double, b: Double): Double { val d = Math.abs(a - b) % 360.0; return if (d > 180) 360 - d else d }
 
     /** 점을 선에 붙인 자리(처음부터 m). 왕복 노선은 같은 길을 두 번 지나므로 진행 방향과 75° 안인 구간 먼저. [SNAP_M] 안에 없으면 null */
-    fun project(line: Line, p: LatLng, dir: Double?): Double? {
+    fun project(line: Line, p: LatLng, dir: Double?, from: Double = 0.0, to: Double = Double.MAX_VALUE, strict: Boolean = false): Double? {
         var best: Double? = null; var bestD = SNAP_M
         var any: Double? = null; var anyD = SNAP_M
         val pts = line.pts
         for (i in 1 until pts.size) {
+            if (line.cum[i] < from || line.cum[i - 1] > to) continue
             val a = pts[i - 1]; val b = pts[i]
             val kx = Math.cos(Math.toRadians(a.lat))
             val bx = (b.lng - a.lng) * kx; val by = b.lat - a.lat
@@ -63,7 +64,18 @@ object KlidLive {
             if (d < anyD) { anyD = d; any = s }
             if (dir != null && angDiff(bearing(a, b), dir) <= 75.0 && d < bestD) { bestD = d; best = s }
         }
-        return best ?: any
+        return best ?: if (strict && dir != null) null else any
+    }
+
+    /**
+     * 지난 자리 [was](m)에서 이어 갈 새 자리. 방향이 맞는 곳을 앞뒤에서 먼저 찾아 지난 자리에 가까운 쪽으로 (웹 klidlive.js follow 와 같음).
+     * 전엔 앞 4km 안에 방향이 맞는 곳이 없으면 가까운 반대편 차로를 골라, 조금 뒤로 고쳐진 버스가 종점을 돌아오듯 달렸음
+     */
+    fun follow(line: Line, p: LatLng, dir: Double?, was: Double): Double? {
+        val a = project(line, p, dir, was - 60, was + 4000, strict = true)
+        val b = project(line, p, dir, was - 1500, was - 60, strict = true)
+        if (a != null && b != null) return if (Math.abs(a - was) <= Math.abs(b - was)) a else b
+        return a ?: b ?: project(line, p, dir, strict = true) ?: project(line, p, dir, was - 60, was + 4000) ?: project(line, p, dir)
     }
 
     /** 선 위 [s] 자리의 진행 방향 */
@@ -104,6 +116,43 @@ object KlidLive {
         val sec = ((now - atMs) / 1000.0).coerceIn(0.0, LEAD_MAX_S)
         val done = minOf(lead, v * sec)
         return Move(slice(line, s0, s0 + lead), done / lead, ((lead - done) / v * 1000).toLong())
+    }
+
+    /**
+     * 노선마다 물어 받는 버스(정류장·화면 버스)를 노선 선 위에 놓고, 받을 때마다 앞 자리에서 새 자리까지 선을 따라 이어 감 (웹 app.js place 와 같음).
+     * 전에는 정류장 자리(길가)에 놓여 정류장끼리 이은 방향을 봐서 길을 가로로 막고 서 있었음 (2026-12-31)
+     */
+    class Runner {
+        private class St(val line: Line, val raw: LatLng, val from: Double, val to: Double, val at: Long, val ms: Long, val flip: Boolean) { var seen = at }
+        private val st = HashMap<String, St>()
+
+        /** 지나는 길과 끝에서 볼 쪽. 선에서 멀면 null */
+        class Run(val path: List<LatLng>, val startFrac: Double, val leftMs: Long, val dir: Double?)
+
+        /** [dir]: 노선 차례로 본 쪽 (오가는 길이 같은 노선에서 줄을 고름). [ms]: 새 자리까지 가는 시간 (다음 자료가 올 때까지) */
+        fun run(key: String, line: Line, raw: LatLng, dir: Double?, ms: Long, now: Long): Run? {
+            // 한동안 안 그린 차(화면 밖, 닫은 정류장)는 옛 자리에서 잇지 않음: 몇 km 를 몇 초에 날아왔음
+            val o = st[key]?.takeIf { it.line === line && now - it.seen <= STALE_MS }
+            val cur = if (o != null && o.raw == raw) o else {
+                val was = o?.let { it.from + (it.to - it.from) * ((now - it.at).toDouble() / it.ms).coerceIn(0.0, 1.0) }
+                val s = if (was != null) follow(line, raw, dir, was) else project(line, raw, dir)
+                if (s == null) { st.remove(key); return null }
+                val d = dirAt(line, s)
+                val flip = dir != null && d != null && angDiff(dir, d) > 120
+                // 뒤로 간 것(위치 흔들림)이나 너무 먼 것은 그 자리로
+                val ahead = was != null && (if (flip) s < was else s > was) && Math.abs(s - was) < 4000
+                St(line, raw, if (ahead) was!! else s, s, now, ms, flip).also { st[key] = it }
+            }
+            cur.seen = now
+            val end = dirAt(line, cur.to)?.let { if (cur.flip) (it + 180) % 360 else it } ?: dir
+            if (Math.abs(cur.to - cur.from) < 3) return Run(listOf(pointAt(line, cur.to)), 1.0, 0L, end)
+            val path = if (cur.from < cur.to) slice(line, cur.from, cur.to) else slice(line, cur.to, cur.from).reversed()
+            val f = ((now - cur.at).toDouble() / cur.ms).coerceIn(0.0, 1.0)
+            return Run(path, f, ((1 - f) * cur.ms).toLong(), end)
+        }
+
+        private val STALE_MS = 45_000L
+        fun trim() { if (st.size > 2000) st.clear() }
     }
 
     /** 차마다 앞 위치(평균 속도용)와 이번 위치를 선에 붙인 것 */

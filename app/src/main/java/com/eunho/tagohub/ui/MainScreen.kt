@@ -289,7 +289,7 @@ fun MainScreen() {
     com.eunho.tagohub.ui.common.AppUpdateHost()
     // 자유주행·경로 안내가 끝나면 주행 기록 (위치별 속도, 단속카메라 앞 과속 여부)
     com.eunho.tagohub.ui.map.DriveLogHost()
-    com.eunho.tagohub.ui.map.MyTripsHost()
+    com.eunho.tagohub.ui.map.MyTripsHost(mapVm.trip)
     val manageFavorites by com.eunho.tagohub.ui.home.FavoriteManage.open.collectAsStateWithLifecycle()
     if (showHistory || manageFavorites) com.eunho.tagohub.ui.home.HistoryManageDialog(
         mapVm,

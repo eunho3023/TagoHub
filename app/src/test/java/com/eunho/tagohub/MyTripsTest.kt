@@ -146,6 +146,23 @@ class MyTripsTest {
     }
 
     @Test
+    fun changingOnlyTheRouteKeepsTheWalks() {
+        val ride = MyTrips.Ride(MyTrips.Kind.Bus, "1", "가", "나(2호선)", 1000)
+        val l = listOf(LatLng(35.8, 127.1), LatLng(35.81, 127.1))
+        val t = MyTrips.Trip(1, 1, "집", "회사", 1300, 600, listOf(ride), listOf(MyTrips.Line(MyTrips.Kind.Walk, -1, l), MyTrips.Line(MyTrips.Kind.Bus, 0, l)),
+            places = listOf(MyTrips.Place("집", 35.8, 127.1), MyTrips.Place("시장", 35.805, 127.1), MyTrips.Place("회사", 35.81, 127.1)))
+        assertEquals(t, MyTrips.decode(MyTrips.encode(t)))                       // 고른 곳도 저장됨
+        val e = MyTrips.withRides(t, listOf(MyTrips.Leg(ride.copy(no = "2", meters = 1100), l.reversed())))
+        assertEquals(listOf("집", "회사", 1400, "2", 2), listOf(e.from, e.to, e.meters, e.rides[0].no, e.lines.size))
+        assertEquals(l.reversed(), e.lines[1].points)
+        assertEquals(1, MyTrips.withRides(t, listOf(MyTrips.Leg(ride.copy(alight = "다"), l))).lines.size)
+        val next = MyTrips.Ride(MyTrips.Kind.Subway, "2호선", "나", "라", 1)
+        assertEquals("환승 · 나", MyTrips.transferText(ride, next))
+        assertEquals("환승 · 라 → 가", MyTrips.transferText(next, ride))
+        assertEquals("2. 2호선 · 나", MyTrips.rideLabel(listOf(ride, next), 1))
+    }
+
+    @Test
     fun storeKeepsOthersAndSaysWhenFull() {
         try {
             MyTrips.clear()

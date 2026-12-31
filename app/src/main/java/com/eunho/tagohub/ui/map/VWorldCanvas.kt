@@ -154,7 +154,7 @@ class VWorldCanvas(
     /** 움직이는 차량 (버스·열차) */
     private class Mover(
         val marker: VehicleMarker, var path: List<LatLng>, var startFrac: Double, var endFrac: Double, var durMs: Long,
-        var glideFrom: LatLng?, var glideMs: Long, var t0: Long, var told: Double?,
+        var glideFrom: LatLng?, var glideMs: Long, var t0: Long, var told: Double?, var road: Boolean = false,
     ) {
         private var headPath: List<LatLng>? = null
         private var headLen = 0.0
@@ -262,7 +262,8 @@ class VWorldCanvas(
                 val p = PathMath.vehicleAt(m.path, m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed)
                 m.marker.moveTo(p.lat, p.lng)
                 // 차 머리를 길을 따라 돌림
-                m.marker.steer(VehicleLook.pickDir(m.told, m.heading(PathMath.fracAt(m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed))))
+                val way = m.heading(PathMath.fracAt(m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed))
+                m.marker.steer(if (m.road) way ?: m.told else VehicleLook.pickDir(m.told, way))
                 if (m.marker.step(now, since) || elapsed < m.glideMs + m.durMs) moving = true
             }
             mapView.invalidate()
@@ -911,7 +912,7 @@ class VWorldCanvas(
 
     private fun VehicleMarker.look(v: VehiclePin, sel: Boolean) {
         kind = v.kind; color = v.color; no = v.routeNo?.takeIf { it.isNotBlank() }; caption = v.caption; state = v.state; faint = v.faint; selected = sel
-        if (VehicleLook.isNewYear()) wish = VehicleLook.wish(v.id)
+        wishId = v.id
         // 기차 이름표는 축척을 따로 정해 보냄 (TRAIN_LABEL_ZOOM)
         bubbleZoom = if (v.kind == VehicleKind.Rail) 0.0 else 14.0
     }
@@ -933,7 +934,7 @@ class VWorldCanvas(
                     look(v, sel)
                 }
                 vehicleLayer.add(mk)
-                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, v.dir ?: v.guess)
+                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, v.dir ?: v.guess, v.road)
                 continue
             }
             m.marker.look(v, sel)
@@ -954,6 +955,7 @@ class VWorldCanvas(
                 if (v.dir == null && v.path.size < 2 && Geo.meters(shown.lat, shown.lng, start.lat, start.lng) >= 15.0) m.told = Geo.bearing(shown.lat, shown.lng, start.lat, start.lng)
             }
             if (v.dir != null) m.told = v.dir else if (m.told == null) m.told = v.guess
+            m.road = v.road
             m.path = v.path
             m.startFrac = startFrac
             m.endFrac = maxOf(v.endFrac, startFrac)

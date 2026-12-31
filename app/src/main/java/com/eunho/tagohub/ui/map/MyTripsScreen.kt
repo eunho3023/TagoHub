@@ -147,14 +147,14 @@ internal fun MyTripsEntry() {
 
 /** 설정·길찾기에서 여는 화면을 띄움 (MainScreen 에 한 번) */
 @Composable
-fun MyTripsHost() {
+fun MyTripsHost(trip: TripController) {
     val open by MyTripsPage.open.collectAsStateWithLifecycle()
-    open?.let { id -> MyTripsDialog(id.takeIf { it != 0L }) { MyTripsPage.open.value = null } }
+    open?.let { id -> MyTripsDialog(trip, id.takeIf { it != 0L }) { MyTripsPage.open.value = null } }
 }
 
 /** 나의 이동 지도: 달마다 다닌 길을 지도에 겹쳐 보고, 날짜별로 보거나 지움 (웹 mytripsui.js 와 같음) */
 @Composable
-private fun MyTripsDialog(start: Long?, onClose: () -> Unit) {
+private fun MyTripsDialog(trip: TripController, start: Long?, onClose: () -> Unit) {
     val items by MyTrips.items.collectAsStateWithLifecycle()
     var picked by rememberSaveable { mutableStateOf(start) }
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(dayOf(items.firstOrNull { it.id == start }?.atMs ?: System.currentTimeMillis())).toString()) }
@@ -180,7 +180,7 @@ private fun MyTripsDialog(start: Long?, onClose: () -> Unit) {
         TripDraft.editing?.let { e ->
             val t = items.firstOrNull { it.id == e }
             // 새로 남긴 것이 다른 달이면 그 달을 펴서 보여 줌
-            if (e == 0L || t != null) key(e) { TripEditDialog(t, { TripDraft.close() }) { id -> TripDraft.close(); picked = id; MyTrips.items.value.firstOrNull { it.id == id }?.let { monthText = YearMonth.from(dayOf(it.atMs)).toString() } } }
+            if (e == 0L || t != null) key(e) { TripEditDialog(t, trip, { TripDraft.close() }) { id -> TripDraft.close(); picked = id; MyTrips.items.value.firstOrNull { it.id == id }?.let { monthText = YearMonth.from(dayOf(it.atMs)).toString() } } }
         }
         if (failed) Text("저장 공간이 없어 방금 남긴 기록은 앱을 끄면 사라질 수 있어요.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         if (items.isEmpty()) {
@@ -263,12 +263,15 @@ private fun TripRow(t: MyTrips.Trip, on: Boolean, now: Long, onClick: () -> Unit
             val first = t.tracks.firstOrNull()?.firstOrNull()
             if (first != null) Text("실제로 지나간 길 ${NavText.short(t.trackMeters)} (${clock(first.atMs)}~${clock(t.tracks.last().last().atMs)})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                t.rides.forEach { r ->
+                t.rides.forEachIndexed { i, r ->
+                    if (i > 0) Text("→", fontSize = 12.sp)
                     Text(r.no.ifBlank { r.kind.label }, Modifier.background(Color(tripColor(r.kind, r.no)), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
             // 고른 기록은 탄 것마다 어디서 어디까지 몇 정거장인지와 지난 정류장
-            if (on) t.rides.forEach { r ->
+            if (on && t.places.size > 2) Text("경유 " + t.places.drop(1).dropLast(1).joinToString(", ") { it.name }, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+            if (on) t.rides.forEachIndexed { i, r ->
+                if (i > 0) Text(MyTrips.transferText(t.rides[i - 1], r), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(listOf(r.no.ifBlank { r.kind.label }, "${r.board} → ${r.alight}", rideText(r)).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                 if (r.stops.size > 2) Text(r.stops.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -350,7 +353,9 @@ private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean) {
                 setAnchor(0.5f, 1f); setInfoWindow(null)
                 setOnMarkerClickListener { _, _ -> true }
             })
-            if (rides.isNotEmpty()) { end(rides.first().points.first(), "타는 곳"); end(rides.last().points.last(), "내리는 곳") }
+            val all = trips.first().rides
+            rides.forEach { l -> end(l.points.first(), if (l.ride in all.indices) MyTrips.rideLabel(all, l.ride) else "타는 곳") }
+            if (rides.isNotEmpty()) end(rides.last().points.last(), "내리는 곳")
         }
         // 지나간 길이 늘어날 때마다 손으로 옮긴 지도를 되돌리지 않게, 보는 기록이 바뀔 때만 맞춤
         val ids = trips.map { it.id }
