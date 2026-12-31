@@ -12,7 +12,7 @@ import { tidyRoad, removeKnots } from "./roadline.js";
 import * as Ahead from "./busahead.js";
 import { MAX_SIDE_M, twoWayMask, offsetRight, shiftRight } from "./sideline.js";
 import { trafficLayer } from "./topis.js";
-import { liveTracker, lineOf, STOP_GAP_M, WIN_PAD_M, GPS_LEAD_S, project as projectOn } from "./klidlive.js";
+import { liveTracker, lineOf, STOP_GAP_M, WIN_PAD_M, GPS_LEAD_S, project as projectOn, noseAt } from "./klidlive.js";
 export { offsetRight };
 
 // 버스 위치는 15초마다 (사용자 요청 2026-11-25: 5초일 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 그 사이는 늦은 만큼 앞으로 움직여 그리고, 새로고침 단추로 바로
@@ -829,7 +829,7 @@ export function routeScreen(root, p, ctx) {
       // 꺾이는 점마다 들어오는 조각·나가는 조각 기준 오른쪽 두 점 (그린 선의 모서리와 같게)
       for (const k of ks.slice(0, 40)) { const a = toRight(road[k], up ? k - 1 : k), c = toRight(road[k], up ? k : k - 1); via.push(a); if (c[0] !== a[0] || c[1] !== a[1]) via.push(c); }
     }
-    return { xy, dir: q.dir, via };
+    return { xy, dir: noseAt(liveLine, q.s) ?? q.dir, via, back: prev != null && q.s < prev };
   };
   const ON_LINE_M = 100;
   /** 점을 그린 노선 선(drawn) 위 가장 가까운 곳으로. 선이 없거나 [ON_LINE_M] 넘게 멀면 그대로 */
@@ -894,7 +894,7 @@ export function routeScreen(root, p, ctx) {
       const hd = heading(b.vehicleNo, b.lat, b.lng);
       // GPS 자리로 오해하지 않게: 정류장 자리뿐인 버스·1분 넘게 지난 위치는 연하게 그리고 이름표에 알림
       const note = vehicleNote(!!b.atStop || !gpsRoute(), b.dataAt);
-      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [note, busCaption(b)].filter(Boolean).join(" · ") || null, faint: !!note, state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
+      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, back: m.back, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [note, busCaption(b)].filter(Boolean).join(" · ") || null, faint: !!note, state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
     }
     // 좌표가 없는 지역(경기 등): 버스가 있는 정류장 자리에 (폰 앱과 같음)
     for (const [i, list] of B.busAtStops(r.stops, (pos?.buses || []).filter((b) => b.lat == null))) {

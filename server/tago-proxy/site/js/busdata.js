@@ -1,7 +1,7 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
 import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay, seoulNow } from "./core.js";
-import { headingOf, norm360, turnBy } from "./vehicle3d.js";
+import { headingOf, norm360, turnBy, vehicleScale } from "./vehicle3d.js";
 import { edgesOf, fitOffset, FIT_DAYS } from "./routerows.js";
 import * as Edits from "./edits.js";
 import { seoulTime, dropOld } from "./busahead.js";
@@ -1511,10 +1511,28 @@ export function declutterCaptions(dots, zoom, metersPerPx) {
   const kept = [], show = new Set();
   const says = (d) => !!d.bus3d && (!!d.bus3d.state || (!!d.bus3d.caption && (zoom >= 15 || !own(d))));
   for (const d of dots.filter(says).sort((a, b) => !!b.bus3d.state - !!a.bus3d.state || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
-    if (kept.some((k) => Math.abs(meters(k.lat, d.lng, k.lat, k.lng)) / mpp < 70 && Math.abs(meters(d.lat, d.lng, k.lat, d.lng)) / mpp < 26)) continue;
+    if (kept.some((k) => Math.abs(meters(k.lat, d.lng, k.lat, k.lng)) / mpp < 84 && Math.abs(meters(d.lat, d.lng, k.lat, d.lng)) / mpp < 26)) continue;
     kept.push(d); show.add(d);
   }
-  return dots.map((d) => (!says(d) || show.has(d) ? d : { ...d, bus3d: { ...d.bus3d, caption: null, state: null } }));
+  return tagPlaces(dots.map((d) => (!says(d) || show.has(d) ? d : { ...d, bus3d: { ...d.bus3d, caption: null, state: null } })), mpp, vehicleScale(zoom));
+}
+/**
+ * 번호표 자리: 차가 작아 번호를 말풍선에 쓰므로(vehicle3d.js TAG_ZOOM) 몰려 있는 버스의 번호표가 서로 덮지 않게.
+ * 위가 막혔으면 차 아래(tag "low"), 아래도 막혔으면 번호 없이 차만("none", 확대하면 나옴)
+ */
+function tagPlaces(dots, mpp, k) {
+  const wide = (s, per) => [...String(s || "")].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? per * 1.6 : per), 0), used = [], tag = new Map();
+  const lat0 = dots.length ? dots[0].lat : 0, kx = 111320 * Math.cos((lat0 * Math.PI) / 180) / mpp, ky = 110540 / mpp;
+  const put = (d, side) => {
+    const b = d.bus3d, more = b.state || b.caption, w = (wide(b.no, 7) + (more ? wide(b.state, 6.5) + wide(b.caption, 6.5) + 22 : 14)) / 2, x = d.lng * kx, y = -d.lat * ky + side * (24 * k + 13);
+    if (used.some((u) => Math.abs(u.x - x) < u.w + w && Math.abs(u.y - y) < 19)) return false;
+    used.push({ x, y, w });
+    return true;
+  };
+  const cars = dots.filter((d) => d.bus3d && !d.bus3d.train && !d.bus3d.rail), says = (d) => !!(d.bus3d.state || d.bus3d.caption);
+  for (const d of cars.filter(says)) put(d, -1);
+  for (const d of cars.filter((d) => !says(d)).sort((a, b) => (a.id < b.id ? -1 : 1))) if (!put(d, -1)) tag.set(d, put(d, 1) ? "low" : "none");
+  return tag.size ? dots.map((d) => (tag.has(d) ? { ...d, bus3d: { ...d.bus3d, tag: tag.get(d) } } : d)) : dots;
 }
 /** 저상버스만 보기 (이 브라우저에 기억, 정류장 도착·지도 버스) */
 export const LowFloor = {
@@ -2032,6 +2050,24 @@ export function placeBus(stops, x, key, onward, moved, now = Date.now()) {
   const i = [...busAtStops(stops, [x]).keys()][0], bus = i == null ? x : onward(key, i, x, now);
   const hd = moved(bus), g = aheadDir(stops, bus);
   return { bus, dir: g == null ? hd : bus.atStop || hd == null || Math.abs(turnBy(hd, g)) > 90 ? g : hd };
+}
+
+/**
+ * 화면 안 노선 [cands]([{id, city}], 가운데에서 가까운 것부터) 중 이번에 위치를 물을 것 [max] 개.
+ * 전에는 늘 가까운 40개만 물어, 지도를 옮기면 40개가 바뀌면서 빠진 노선의 버스가 사라졌음 (2026-12-31 사용자 "지도를 움직일때마다 몇몇 버스가 사라졌다가").
+ * 버스가 보이는 노선 → 아직 안 물은 노선 → 물은 지 오래된 노선. [freshMs] 안에 물은 것은 뺌. [seen]: id → {asked, live}
+ * 버스가 보이는 노선이 아주 많아도 [max] 의 1/4 은 새 노선 몫
+ */
+export function routeTurns(cands, seen, max, freshMs, now = Date.now()) {
+  const live = [], fresh = [], old = [];
+  for (const c of cands) {
+    const r = seen.get(c.id);
+    if (!r) fresh.push(c); else if (now - r.asked >= freshMs) (r.live ? live : old).push(c);
+  }
+  const early = (a, b) => seen.get(a.id).asked - seen.get(b.id).asked;
+  live.sort(early); old.sort(early);
+  const other = [...fresh, ...old], keep = Math.min(other.length, Math.ceil(max / 4)), first = live.slice(0, max - keep);
+  return { ask: [...first, ...other.slice(0, max - first.length)], left: Math.max(0, fresh.length - (max - first.length)) };
 }
 
 // ── 도착 문구 (ArrivalText.kt) ──

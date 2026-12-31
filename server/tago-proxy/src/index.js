@@ -17,6 +17,7 @@ import { handleReport } from "./report.js";
 import { handleEdits } from "./edits.js";
 import { handleTimefix } from "./timefix.js";
 import { handleNotices } from "./notices.js";
+import { handlePhrases } from "./phrases.js";
 import { handleCandidates, newsDue, newsCron } from "./newsalert.js";
 import { handleAuth } from "./auth.js";
 import { GLOBAL_LIMIT, cleanHits } from "./globallimit.js";
@@ -212,6 +213,14 @@ async function web(request, url, env, ctx) {
       if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
     }
     return handleNotices(request, env);
+  }
+  // 차량 문구 예약 (src/phrases.js): 관리자가 웹 설정에서. 쓰기(POST)는 주소마다 분당 제한
+  if (url.pathname === "/w/phrases") {
+    if (request.method === "POST" && env.WEB_LIMIT) {
+      const { success } = await env.WEB_LIMIT.limit({ key: "phrase:" + (request.headers.get("CF-Connecting-IP") || "unknown") });
+      if (!success) return new Response("too many requests", { status: 429, headers: { ...WEB_HEADERS, "Retry-After": "60" } });
+    }
+    return handlePhrases(request, env);
   }
   if (request.method !== "GET") return new Response("GET only", { status: 405, headers: WEB_HEADERS });
   if (url.pathname === "/w/batch") return webBatch(request, url, env, ctx);

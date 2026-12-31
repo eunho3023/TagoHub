@@ -15,12 +15,13 @@ import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace, routeEngine } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
-import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, onwardTracker, placeBus, declutterCaptions, LowFloor } from "./busdata.js";
+import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, onwardTracker, placeBus, routeTurns, declutterCaptions, LowFloor } from "./busdata.js";
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
 import { ChipResults, SearchPins } from "./chips.js";
-import { liveTracker, lineOf } from "./klidlive.js";
+import { liveTracker, lineOf, project, pointAt, noseAt, cornersBetween } from "./klidlive.js";
+import { turnBy, norm360 } from "./vehicle3d.js";
 import * as home from "./home.js";
 import * as bus from "./bus.js";
 import * as more from "./more.js";
@@ -55,8 +56,8 @@ const later = (load, name) => (root, p, ctx) => {
   });
   return () => { alive = false; done?.(); };
 };
-const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js"), COACH = () => import("./coachmap.js"), MYTRIPS = () => import("./mytripsui.js"), TRIPEDIT = () => import("./tripedit.js");
-const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip"), coachMap = later(COACH, "coachMap"), myTrips = later(MYTRIPS, "myTripsScreen"), tripEdit = later(TRIPEDIT, "tripEditScreen");
+const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js"), COACH = () => import("./coachmap.js"), MYTRIPS = () => import("./mytripsui.js"), TRIPEDIT = () => import("./tripedit.js"), PHRASES = () => import("./phraseui.js");
+const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip"), coachMap = later(COACH, "coachMap"), myTrips = later(MYTRIPS, "myTripsScreen"), phraseScreen = later(PHRASES, "phraseScreen"), tripEdit = later(TRIPEDIT, "tripEditScreen");
 
 /** 화면 이름 → 그리는 함수 (root, params, ctx) → 정리 함수 */
 const SCREENS = {
@@ -83,6 +84,7 @@ const SCREENS = {
   traintrip: trainTrip,
   coachmap: coachMap,
   timefixes: more.timefixScreen,
+  phrases: phraseScreen,
   mytrips: myTrips,
   tripedit: tripEdit,
 };
@@ -196,8 +198,12 @@ export async function openStation(g, line, still = () => true) {
 /** 지도 버스 다시 받는 주기: 15초 (사용자 요청 2026-11-25, 5초였을 때 TAGO 버스 위치 하루 한도가 아침에 바닥남). 사이엔 새로고침 단추 */
 const MAP_BUS_MS = 15000;
 /** 초정밀 버스가 없는 지역: 이 확대부터 화면 안 정류장 노선마다 버스 위치를 물음, 노선은 가운데 정류장부터 이만큼 (한 번에 묻는 수) */
-const VIEW_BUS_ZOOM = 15, VIEW_ROUTES = 40;
-/** 노선 버스 위치를 다시 묻지 않는 시간 (지도를 옮길 때) */
+const VIEW_BUS_ZOOM = 14, VIEW_ROUTES = 40;
+/** 화면 안 노선이 VIEW_ROUTES 보다 많으면 나머지를 이어서 묻기까지 */
+const VIEW_MORE_MS = 3000;
+/** 한 번 받은 버스를 새 답 없이 보여 두는 시간: 지도를 옮기거나 한 번 못 받아도 사라지지 않게 */
+const BUS_KEEP_MS = 75000;
+/** 노선 버스 위치를 다시 묻지 않는 시간 (지도를 옮길 때. 15초마다 새로 받는 것보다 짧게) */
 const POS_MEMO_MS = 12000;
 export function stopsMap(host, focus) {
   let stops = [], picked = focus, stations = [];
@@ -224,7 +230,7 @@ export function stopsMap(host, focus) {
     while (lineBusy < 4 && lineWait.length) {
       const g = lineWait.shift(), k = lineKey(g);
       lineBusy++;
-      loadLine(g).then((l) => { liveLines.set(k, l); }, () => {}).finally(() => { linePending.delete(k); lineBusy--; if (alive) pumpLines(); });
+      loadLine(g).then((l) => { liveLines.set(k, l); if (l && g.routeId && routes.has(g.routeId)) { place(g.routeId); showSoon(); } }, () => {}).finally(() => { linePending.delete(k); lineBusy--; if (alive) pumpLines(); });
     }
   };
   const lineGet = (g) => {
@@ -245,129 +251,148 @@ export function stopsMap(host, focus) {
       return [p ? { ...d, lat: p.lat, lng: p.lng, bus3d: { ...d.bus3d, dir: p.dir ?? d.bus3d.dir } } : d];
     });
   };
-  // 노선 버스 위치는 POS_MEMO_MS 동안 다시 묻지 않음: 지도를 조금씩 옮길 때마다 같은 노선 40개를 다시 물어 버스가 늦게 떴음 (사용자 보고 2026-12-08).
-  // 15초마다 새로 받는 것(MAP_BUS_MS)보다 짧아 정해진 새로고침은 그대로 새 위치
-  const posMemo = new Map();
-  const routePos = (id, c) => {
-    const now = Date.now(), m = posMemo.get(id);
-    if (m && now - m.at < POS_MEMO_MS) return m.p;
-    const p = positions({ id, city: c }, { background: true }).catch(() => null);
-    posMemo.set(id, { at: now, p });
-    p.then((r) => { if (!r || r.state !== "ok") posMemo.delete(id); });
-    if (posMemo.size > 400) for (const [k, v] of posMemo) if (now - v.at > POS_MEMO_MS) posMemo.delete(k);
-    return p;
-  };
   /**
-   * 화면 안 정류장(가운데부터)에 서는 노선들의 버스 위치 → 지도 점. 노선마다 답이 오는 대로 [onRoute](노선 id, 그 노선 점들)
-   * (전엔 40개 노선 답을 모두 기다렸다 한꺼번에 그려 가장 늦은 답만큼 늦었음). 물은 노선 id 들을 돌려줌
+   * 노선 버스: 노선 id → {asked 물은 때, at 받은 때, live 버스가 있는지, items: [{d: 지도 점, x: 받은 위치, key}]}.
+   * 지도를 옮겨도 버리지 않고 BUS_KEEP_MS 동안 둠. 화면 밖 버스도 함께 두어 지도를 끌면 바로 보임
    */
+  const routes = new Map();
+  /** 보일 노선: null 이면 노선 버스 없음(초정밀 지역·서울·멀리 봄), true 모두, Set 고른 정류장 노선만 */
+  let viewCity, only = null, klidDots = [], showT = 0, moreT = 0, busStops = [];
   const stopsMemo = new Map(), stopsGot = new Map();
   // 한 번에 4개 노선씩만 받음: 버스 위치·도착 정보를 받는 것을 막지 않게
-  let aimBusy = 0, aimDraw = 0;
+  let aimBusy = 0;
   const aimWait = [];
   const aimTurn = (job) => new Promise((ok, no) => {
     aimWait.push(() => job().then(ok, no).finally(() => { aimBusy--; aimNext(); }));
     aimNext();
   });
   const aimNext = () => { while (alive && aimBusy < 4 && aimWait.length) { aimBusy++; aimWait.shift()(); } };
-  /** 버스들 [items] = [{d: 지도 점, x: 받은 위치, key}] 의 자리와 볼 쪽을 노선 차례에 맞춤 (busdata.js placeBus. 노선 정류장 자료는 한 번만 받음) */
-  const aim = (id, city, items) => {
-    if (!items.length) return;
-    const put = (list) => {
-      for (const { d, x, key } of items) { const p = placeBus(list, x, key, onward, (b) => heading(key, b.lat, b.lng)); d.lat = p.bus.lat; d.lng = p.bus.lng; d.bus3d.dir = p.dir; }
-    };
-    if (stopsGot.has(id)) return put(stopsGot.get(id));
-    if (!stopsMemo.has(id)) stopsMemo.set(id, aimTurn(() => routeInfo(id, city)).then((r) => { const l = r?.stops || []; if (l.length) stopsGot.set(id, l); return l; }).catch(() => { stopsMemo.delete(id); return []; }));
-    stopsMemo.get(id).then((list) => {
-      put(list);
-      if (!aimDraw) aimDraw = setTimeout(() => { aimDraw = 0; if (alive) draw(); }, 120);
-    });
-  };
-  const viewBuses = async (b, onRoute) => {
-    const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, ids = [], city = new Map();
-    for (const s of [...stops].sort((x, y) => Math.hypot(x.lat - cla, x.lng - clo) - Math.hypot(y.lat - cla, y.lng - clo))) {
-      // 경기 노선(GGB)은 위치 좌표를 주지 않아 지도에 못 그림: 묻지 않음
-      for (const id of s.routes || []) if (!city.has(id) && !id.startsWith("GGB") && ids.length < VIEW_ROUTES) { ids.push(id); city.set(id, s.city); }
-      if (ids.length >= VIEW_ROUTES) break;
-    }
-    if (!ids.length) return ids;
-    const sums = await routeSums(ids).catch(() => ({}));
-    await Promise.all(ids.map((id) => routePos(id, city.get(id)).then((r) => {
-      const out = [], turn = [], s = sums[id] || {};
-      if (r && r.state === "ok") for (const x of r.buses) {
-        if (x.lat == null || x.lng == null || x.lat < b.s || x.lat > b.n || x.lng < b.w || x.lng > b.e) continue;
-        if (LowFloor.on() && x.kind && x.kind !== "저상") continue;
-        const key = id + "|" + (x.vehicleNo || out.length);
-        out.push({ id: "vb:" + key, lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8,
-          bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: null },
-          go: { id, city: city.get(id), no: s.no, type: s.type } });
-        turn.push({ d: out[out.length - 1], x, key });
+  /** 노선 선 위에서 마지막으로 그린 거리 (차마다): 다음 자리까지 모퉁이를 따라가게 */
+  const lineAt = new Map();
+  /**
+   * 노선 [id] 의 버스 자리와 볼 쪽을 정함: 노선 차례(busdata.js placeBus) → 노선 선을 받았으면 선 위로 옮기고 길 방향을 봄.
+   * 정류장 자리(길가)에 정류장끼리 이은 방향으로 그려, 차가 길을 가로로 막고 서 있었음 (2026-12-31 사용자 "버스 도로에 맞게")
+   */
+  const place = (id) => {
+    const r = routes.get(id);
+    if (!r || !r.live) return;
+    const list = stopsGot.get(id) || [], line = lineGet({ routeId: id, city: r.city });
+    for (const { d, x, key } of r.items) {
+      const p = placeBus(list, x, key, onward, (b) => heading(key, b.lat, b.lng)), at = [p.bus.lat, p.bus.lng];
+      let to = at, dir = p.dir;
+      if (line) {
+        const was = lineAt.get(key);
+        // 오가는 길이 같은 노선: 지난 자리 앞쪽에서 먼저 찾고(되돌아가는 줄로 붙지 않게), 없으면 볼 쪽이 맞는 곳
+        let m = was != null ? project(line, at, p.dir, [was - 60, was + 4000]) : null;
+        if (m == null) m = project(line, at, p.dir);
+        if (m != null) {
+          const q = pointAt(line, m), nose = noseAt(line, m);
+          // 선을 거꾸로 그린 노선이면 반대로
+          const flip = nose != null && p.dir != null && Math.abs(turnBy(p.dir, nose)) > 120;
+          dir = nose == null ? dir : flip ? norm360(nose + 180) : nose;
+          to = [q.lat, q.lng];
+          // 뒤로 조금 간 것(GPS 흔들림)은 길 방향을 따라 돌지 않게 back
+          if (was != null && was !== m) { d.via = Math.abs(m - was) < 4000 ? cornersBetween(line, was, m) : null; d.back = m < was !== flip; }
+          lineAt.set(key, m);
+        } else lineAt.delete(key);
       }
-      aim(id, city.get(id), turn);
-      onRoute(id, out);
-    })));
-    return ids;
+      d.lat = to[0]; d.lng = to[1]; d.bus3d.dir = dir;
+    }
+  };
+  /** 지금 보일 버스: 초정밀 버스 + 노선 버스(화면과 그 둘레 절반까지) */
+  const shownBy = new Map();
+  const known = () => {
+    if (!only) return klidDots;
+    const now = Date.now(), b = MapView.bounds(), out = [], has = new Set(), low = LowFloor.on(), pick = only !== true;
+    if (!b) return klidDots;
+    // 같은 버스가 형제 노선(같은 번호, 다른 노선 id) 답에 함께 들어 있음: 한 대로. 앞서 보이던 노선 것을 이어서 (자리가 왔다 갔다 하지 않게)
+    const cars = new Map(), rank = (id, o) => (now - routes.get(id).at < 30000 ? 4 : 0) + (shownBy.get(o.d.id) === id ? 2 : 0) + (lineAt.has(o.key) ? 1 : 0);
+    const dy = (b.n - b.s) / 2, dx = (b.e - b.w) / 2;
+    for (const [id, r] of routes) {
+      if (!r.live || now - r.at > BUS_KEEP_MS || (pick && !only.has(id))) continue;
+      for (const o of r.items) {
+        const was = cars.get(o.d.id);
+        if (was && rank(was.id, was.o) >= rank(id, o)) continue;
+        cars.set(o.d.id, { id, o });
+      }
+    }
+    for (const [car, { id, o }] of cars) {
+      const { d, x } = o;
+      shownBy.set(car, id);
+      // 저상버스만 보기: 차 종류를 아는 지역만 거름 (모르는 지역은 그대로)
+      if (low && x.kind && x.kind !== "저상") continue;
+      if (!pick && (d.lat < b.s - dy || d.lat > b.n + dy || d.lng < b.w - dx || d.lng > b.e + dx)) continue;
+      out.push(pick && picked?.id ? { ...d, go: { ...d.go, from: picked.id } } : d); has.add(id);
+    }
+    // 초정밀 자료가 조금만 오는 지역: 따로 물어 버스가 나온 노선은 그것만 (같은 버스가 두 번 보이지 않게)
+    return [...(pick ? [] : klidDots.filter((k) => !has.has(k.go.id))), ...out];
+  };
+  const showSoon = () => { if (!showT) showT = setTimeout(() => { showT = 0; if (alive) { busDots = known(); draw(); } }, 120); };
+  /** 노선 [list]([{id, city}]) 의 버스 위치를 물음. 노선마다 답이 오는 대로 그림. 못 받은 노선은 있던 버스를 그대로 둠 (전엔 못 받으면 "버스 없음"으로 보고 지웠음) */
+  const askRoutes = async (list, urgent) => {
+    const now = Date.now();
+    for (const { id, city } of list) { const r = routes.get(id); if (r) r.asked = now; else routes.set(id, { asked: now, at: 0, live: false, items: [], city }); }
+    const sums = await routeSums(list.map((c) => c.id)).catch(() => ({}));
+    await Promise.all(list.map(async ({ id, city }) => {
+      const got = await positions({ id, city }, urgent ? undefined : { background: true }).catch(() => null), r = routes.get(id);
+      if (!alive || !r || !got || got.state !== "ok") return;
+      const s = sums[id] || {};
+      r.items = got.buses.filter((x) => x.lat != null && x.lng != null).map((x, i) => {
+        const key = id + "|" + (x.vehicleNo || i);
+        return { x, key, d: { id: "vb:" + (x.vehicleNo && s.no ? city + "|" + s.no + "|" + x.vehicleNo : key), lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8, slow: true,
+          bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: null }, go: { id, city, no: s.no, type: s.type } } };
+      });
+      r.at = Date.now(); r.live = r.items.length > 0;
+      if (r.live && !stopsGot.has(id) && !stopsMemo.has(id)) stopsMemo.set(id, aimTurn(() => routeInfo(id, city)).then((v) => { if (v?.stops?.length) { stopsGot.set(id, v.stops); place(id); showSoon(); } else stopsMemo.delete(id); }, () => stopsMemo.delete(id)));
+      place(id); showSoon();
+    }));
   };
   const busTick = async () => {
     if (!alive) return true;
-    const my = ++busSeq, p0 = picked, b = MapView.bounds(), z = MapView.zoom();
-    let out = [];
+    clearTimeout(moreT);
+    const my = ++busSeq, p0 = picked, b = MapView.bounds(), z = MapView.zoom(), off = () => my !== busSeq || !alive || picked !== p0;
     try {
       if (p0 && p0.name && p0.id) {
-        const sums = await stopRoutes(p0).catch(() => []);
-        const got = await Promise.all(sums.filter((s) => s.id).map((s) => positions({ id: s.id, city: s.city || p0.city }).then((r) => ({ s, r })).catch(() => null)));
-        for (const g of got) {
-          if (!g || g.r.state !== "ok") continue;
-          const turn = [];
-          for (const x of g.r.buses) {
-            if (x.lat == null || x.lng == null) continue;
-            // 저상버스만 보기: 차 종류를 아는 지역만 거름 (모르는 지역은 그대로)
-            if (LowFloor.on() && x.kind && x.kind !== "저상") continue;
-            const key = g.s.id + "|" + (x.vehicleNo || out.length);
-            out.push({ id: "sb:" + key, lat: x.lat, lng: x.lng, color: busColor(g.s.type), ring: "#fff", r: 8,
-              bus3d: { no: g.s.no, caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: null },
-              go: { id: g.s.id, city: g.s.city || p0.city, no: g.s.no, type: g.s.type, from: p0.id } });
-            turn.push({ d: out[out.length - 1], x, key });
-          }
-          aim(g.s.id, g.s.city || p0.city, turn);
-        }
+        const sums = (await stopRoutes(p0).catch(() => [])).filter((s) => s.id);
+        if (off()) return true;
+        only = new Set(sums.map((s) => s.id));
+        busDots = known(); draw();
+        const now = Date.now();
+        await askRoutes(sums.map((s) => ({ id: s.id, city: s.city || p0.city })).filter((c) => now - (routes.get(c.id)?.asked || 0) > 4000), true);
       } else if (b && z >= 13) {
-        const ks = await klidBuses(b);
-        for (const k of ks) live.update(k.key, { lat: k.lat, lng: k.lng, at: k.at || Date.now(), spd: k.spd, dir: k.dir });
-        live.keep(new Set(ks.map((k) => k.key)));
-        out = ks.map((k) => ({ id: "kb:" + k.key, lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
-          bus3d: { no: k.no || "버스", caption: null, dir: k.dir != null && k.dir >= 0 ? k.dir : heading(k.key, k.lat, k.lng) }, go: { id: k.routeId, city: k.city, no: k.no, type: k.type },
-          live: { key: k.key, routeId: k.routeId, city: k.city, no: k.no } }));
-        // 초정밀 버스가 없는 지역(서울 빼고), 줌 15부터: 화면 안 정류장에 서는 노선마다 버스 위치 (가운데 정류장 노선부터 VIEW_ROUTES 개).
-        // 노선마다 답이 오는 대로 그림. 그 사이 지난번에 그린 이 화면 안 버스는 그 노선 답이 올 때까지 그대로 둠 (옮길 때마다 비었다 다시 뜨지 않게)
-        const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, far = (s) => Math.hypot(s.lat - cla, s.lng - clo);
-        const mid = stops.reduce((m, s) => (s.city && s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e && (!m || far(s) < far(m)) ? s : m), null);
-        if (z >= VIEW_BUS_ZOOM && !klidCovers(b, mid?.city) && !inSeoulView(b)) {
-          const inView = (d) => d.lat >= b.s && d.lat <= b.n && d.lng >= b.w && d.lng <= b.e;
-          const byRoute = new Map();
-          for (const d of busDots) if (d.id.startsWith("vb:") && inView(d)) { if (!byRoute.has(d.go.id)) byRoute.set(d.go.id, []); byRoute.get(d.go.id).push(d); }
-          const klid = out;
-          // 초정밀 자료가 조금만 오는 지역: 따로 물어 버스가 나온 노선은 그것만 (같은 버스가 두 번 보이지 않게)
-          const both = () => [...klid.filter((k) => !byRoute.get(k.go.id)?.length), ...[...byRoute.values()].flat()];
-          let drawT = null;
-          const publish = () => {
-            drawT = null;
-            if (my !== busSeq || !alive || picked !== p0) return;
-            busDots = both();
-            draw();
-          };
-          if (klid.length || byRoute.size) publish();
-          const asked = await viewBuses(b, (id, dots) => { byRoute.set(id, dots); if (!drawT) drawT = setTimeout(publish, 120); });
-          // 이번에 묻지 않은 노선(화면 밖으로 나간 정류장 것)의 지난 버스는 뺌
-          const keep = new Set(asked);
-          for (const id of [...byRoute.keys()]) if (!keep.has(id)) byRoute.delete(id);
-          clearTimeout(drawT);
-          out = both();
+        const ks = await klidBuses(b).catch(() => null);
+        if (off()) return true;
+        if (ks) {
+          for (const k of ks) live.update(k.key, { lat: k.lat, lng: k.lng, at: k.at || Date.now(), spd: k.spd, dir: k.dir });
+          live.keep(new Set(ks.map((k) => k.key)));
+          klidDots = ks.map((k) => ({ id: "kb:" + k.key, lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
+            bus3d: { no: k.no || "버스", caption: null, dir: k.dir != null && k.dir >= 0 ? k.dir : heading(k.key, k.lat, k.lng) }, go: { id: k.routeId, city: k.city, no: k.no, type: k.type },
+            live: { key: k.key, routeId: k.routeId, city: k.city, no: k.no } }));
         }
-      }
+        // 초정밀 버스가 없는 지역(서울 빼고): 화면 안 정류장에 서는 노선마다 버스 위치. 줌 13에서는 이미 보이던 노선만 이어서
+        const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, far = (s) => Math.hypot(s.lat - cla, s.lng - clo);
+        const near = busStops.filter((s) => s.city && s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e).sort((x, y) => far(x) - far(y));
+        // 줌 13은 정류장을 안 받아 지역을 모름: 앞서 알던 지역으로 (모르면 이웃 지역 네모에 걸려 양산 버스가 모두 사라졌음)
+        if (near[0]) viewCity = near[0].city;
+        only = klidCovers(b, viewCity) || inSeoulView(b) ? null : true;
+        busDots = known(); draw();
+        if (only) {
+          const cands = new Map();
+          // 지금 보이는 버스의 노선은 정류장이 화면 밖이어도. 경기 노선(GGB)은 위치 좌표를 주지 않아 지도에 못 그림: 묻지 않음
+          for (const d of busDots) if (!d.live) cands.set(d.go.id, d.go.city);
+          if (z >= VIEW_BUS_ZOOM) for (const s of near) for (const id of s.routes || []) if (!cands.has(id) && !id.startsWith("GGB")) cands.set(id, s.city);
+          const { ask, left } = routeTurns([...cands].map(([id, city]) => ({ id, city })), routes, VIEW_ROUTES, POS_MEMO_MS);
+          if (ask.length) await askRoutes(ask, false);
+          if (left && !off()) moreT = setTimeout(() => { if (alive && !document.hidden) busTick(); }, VIEW_MORE_MS);
+        }
+        if (ks == null) return false;
+      } else { only = null; klidDots = []; }
+      for (const [id, r] of routes) if (Date.now() - r.asked > 600000) routes.delete(id);
+      if (lineAt.size > 2000) lineAt.clear();
+      if (shownBy.size > 2000) shownBy.clear();
     } catch (e) { return false; }
-    if (my !== busSeq || !alive || picked !== p0) return true;
-    busDots = out;
+    if (off()) return true;
+    busDots = known();
     draw();
     return true;
   };
@@ -492,7 +517,7 @@ export function stopsMap(host, focus) {
         // 지도 고치기 중 정류장은 하나로 합친 고치기 화면으로 (옮기기·묶기·노선 모양이 한 곳에, 2026-11-30)
         if (picked) { const s0 = picked; go("fixstops", s0.id, { lat: s0.lat, lng: s0.lng }); return; }
         if (picked) pickMove("stop:" + picked.id, "stop", [picked.id], picked.lat, picked.lng, picked.name);
-        busDots = []; busPoll?.now();
+        busPoll?.now();
         drawBanner(); draw();
       },
     );
@@ -510,14 +535,18 @@ export function stopsMap(host, focus) {
   };
   const load = () => {
     clearTimeout(timer);
+    // 가지고 있던 버스는 기다리지 않고 바로 (지도를 줄였을 때 새로 들어온 곳이 답이 올 때까지 비어 있었음)
+    if (alive && only && MapView.zoom() >= 13) { busDots = known(); draw(); }
     timer = setTimeout(async () => {
       const b = MapView.bounds();
       if (!b || !alive) return;
       const z = MapView.zoom();
-      [stops, stations] = await Promise.all([
-        z < 15 ? [] : stopsIn(b.s, b.w, b.n, b.e).catch(() => stops),
+      [busStops, stations] = await Promise.all([
+        z < VIEW_BUS_ZOOM ? [] : stopsIn(b.s, b.w, b.n, b.e, z < 15 ? 2000 : undefined).catch(() => busStops),
         !Edits.editing() || z < STATION_ZOOM ? [] : stationGroups().then((gs) => stationsIn(gs, b.s, b.w, b.n, b.e)),
       ]);
+      // 줌 14는 버스를 찾는 데만 쓰고 정류장 점은 15부터
+      stops = z < 15 ? [] : busStops;
       if (focus && !picked?.name) picked = stops.find((s) => s.id === focus.id) || picked;
       if (alive) draw();
       // 지도를 옮기면 지도 범위 버스도 바로 (정류장 노선 버스는 15초마다 그대로).
@@ -542,17 +571,17 @@ export function stopsMap(host, focus) {
       drawBanner(); draw();
       return;
     }
-    // 정류장을 골라 두었을 때만 그 정류장 노선 버스(sb:)를 빼고 화면 버스를 새로 받음.
+    // 정류장을 골라 두었을 때만 화면 버스를 새로 받음 (그 정류장 노선 버스는 그대로 두고 나머지가 더해짐).
     // 예전엔 빈 곳을 누를 때마다 버스를 모두 지웠다가 다시 받아서, 클릭할 때마다 버스가 사라졌다 나타났음 (2026-12-20)
     const hadStop = !!picked?.name;
     picked = null; info = null; moving = null;
-    if (hadStop) { busDots = busDots.filter((d) => !String(d.id).startsWith("sb:")); busPoll?.now(); }
+    if (hadStop) { only = true; busDots = known(); busPoll?.now(); }
     drawBanner(); draw();
   });
   MapView.ready.then(() => { load(); if (alive) busPoll = livePoll(busTick, MAP_BUS_MS); });
   // 초정밀 버스가 보이면 1초마다 다시 그림 (움직이는 자리)
   const liveTimer = setInterval(() => { if (alive && !document.hidden && busDots.some((d) => d.live)) draw(); }, 1000);
-  return () => { alive = false; offPins(); clearInterval(liveTimer); busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
+  return () => { alive = false; clearTimeout(moreT); clearTimeout(showT); offPins(); clearInterval(liveTimer); busPoll?.stop(); off(); offEdit(); card.remove(); banner.remove(); traffic.destroy(); MapView.lines([]); };
 }
 
 /** 주소 카드에 처음 보이는 지번 수 */
@@ -694,7 +723,7 @@ Sync.start();
 show();
 document.getElementById("splash")?.remove();
 // 나중에 받는 파일은 첫 화면이 다 뜬 뒤 한가할 때 하나씩 미리 (배포로 옛 파일이 없어지기 전에 받아 두는 뜻도 있음)
-setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX, COACH, MYTRIPS, TRIPEDIT]) await load().catch(() => {}); }, 5000);
+setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX, COACH, MYTRIPS, TRIPEDIT, PHRASES]) await load().catch(() => {}); }, 5000);
 watchFresh();
 // 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)
 if (!onboardSeen() && /^#?\/?(home)?$/.test(location.hash)) showOnboarding();

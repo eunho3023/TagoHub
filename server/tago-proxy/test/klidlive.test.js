@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lineOf, project, pointAt, liveTracker, LEAD_MAX_S, STOP_GAP_M } from "../site/js/klidlive.js";
+import { lineOf, project, pointAt, noseAt, cornersBetween, liveTracker, LEAD_MAX_S, STOP_GAP_M } from "../site/js/klidlive.js";
+import { glidePath } from "../site/js/mapdiff.js";
 
 // 동쪽으로 1km 갔다가 같은 길로 돌아오는 왕복 노선 (위도 35.5, 경도 0.011° ≈ 1km)
 const E = 0.011;
@@ -138,4 +139,16 @@ test("정류장 자리만 오는 버스는 목록의 걸리는 시간에 맞춰 
   t.update("j", { lat: 35.5, lng: 129, at: arrived });
   let p; for (let k = 0; k <= 150; k++) p = t.pos("j", line, arrived + k * 1000, stops, win);
   assert.ok(Math.abs(p.s - go * 0.45) < 20, `${p.s}`);         // 절반이 지나면 절반 자리
+});
+
+test("길 따라 꺾기: 모퉁이에서 방향이 이어서 바뀌고 남은 길을 앎",()=>{
+  const l=lineOf([[37.5,127],[37.5,127.002],[37.502,127.002]]),c=l.cum[1];
+  let last=noseAt(l,c-30);assert.ok(Math.abs(last-90)<1);
+  for(let s=c-30;s<=c+30;s++){const d=noseAt(l,s);assert.ok(Math.abs(((d-last+540)%360)-180)<12,s+" "+last+" "+d);last=d}
+  assert.ok(last<1||last>359);
+  assert.equal(noseAt(lineOf([[37,127],[37,127]]),0),null);
+  assert.deepEqual(cornersBetween(l,10,l.len-5),[[37.5,127.002]]);
+  assert.ok(project(l,[37.5,127.001],90)>80);
+  const at=glidePath([37.5,127],[37.502,127.002],[[37.5,127.002]]);
+  assert.ok(Math.abs(at.m-l.len)<5);assert.equal(at.rest(0.1).length,2);assert.equal(at.rest(0.9).length,1);
 });

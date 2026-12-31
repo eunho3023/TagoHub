@@ -9,7 +9,8 @@ import { manyDots } from "./manydots.js";
 import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
-import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand, vehicleScale, newYear } from "./vehicle3d.js";
+import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand, vehicleScale, phraseTick, TAG_ZOOM } from "./vehicle3d.js";
+import { startPhrases } from "./phrases.js";
 
 const el = document.createElement("div");
 el.className = "map";
@@ -78,21 +79,35 @@ const NO_POP = /^(cctv|ost|os|station|st|bd|rest|gas|park|bike|pl|ev|acc|rk|sg|d
  * 걸리는 시간은 지난번 옮긴 뒤 지난 시간 (화면마다 1초·2초·5초 간격으로 다시 그려서 그 사이를 메움), 너무 멀면(1km) 바로
  */
 /** via: 지난 자리와 새 자리 사이 노선 선이 꺾이는 점들 → 곧게 가로지르지 않고 선을 따라 (사용자 보고 2026-12-21 "좌회전·우회전 때 선을 안 따라가") */
-function glide(m, to, via = null) {
+/** 차 머리를 정할 때 보는 앞뒤 거리(m): 차 길이쯤 떨어진 두 점을 이으면 모퉁이에서 실제 차처럼 조금씩 꺾임 */
+const NOSE_M = 14, TAIL_M = 8;
+/** maxMs: 가장 오래 걸리는 시간. 15초마다 받는 지도 버스는 15초 동안 이어서 (5초 달리고 10초 서 있었음) */
+function glide(m, to, via = null, maxMs = 5000, back = false) {
   const from = m.getLatLng(), now = performance.now();
-  const dur = Math.max(250, Math.min(5000, m._glideLast ? now - m._glideLast : 1000));
+  const dur = Math.max(250, Math.min(maxMs, m._glideLast ? now - m._glideLast : 1000));
+  // 아직 가는 중에 새 자리를 받음: 가던 길의 남은 모퉁이도 지나서 (건물을 가로지르지 않게)
+  if (via && m._glide && m._glideAt) via = [...m._glideAt.rest(m._glideK || 0), ...via];
   m._glideLast = now;
   if (m._glide) cancelAnimationFrame(m._glide);
   m._glide = 0;
   const far = Math.abs(from.lat - to[0]) > 0.01 || Math.abs(from.lng - to[1]) > 0.01;
-  if (REDUCE() || far || document.hidden) { m.setLatLng(to); return; }
-  const at = glidePath([from.lat, from.lng], to, via && via.length ? via : null), veh = m._tagoEl && m._tagoEl._veh;
+  if (REDUCE() || (far && !(via && via.length)) || document.hidden) { m.setLatLng(to); return; }
+  const road = !!via && !back, at = glidePath([from.lat, from.lng], to, via && via.length ? via : null), veh = m._tagoEl && m._tagoEl._veh;
+  const ahead = at.m > 0 ? NOSE_M / at.m : 1, behind = at.m > 0 ? TAIL_M / at.m : 1, slow = dur > 5000;
+  let last = 0;
+  m._glideAt = at; m._glideK = 0;
   const step = (t) => {
     if (m._map && m._map._animatingZoom) { m._glide = requestAnimationFrame(step); return; }
-    const k = Math.min(1, (t - now) / dur), p = at(k);
-    m.setLatLng(p);
-    // 모퉁이에서 차 머리도 길을 따라 (조금 앞 자리를 봄)
-    if (veh && k < 0.98) steer(veh, pickDir(veh._told, headingOf(p, at(Math.min(1, k + 0.06)))));
+    const k = Math.min(1, Math.max(0, (t - now) / dur));
+    // 오래 천천히 가는 차가 많을 때 가벼우라고 1초에 30번쯤만
+    if (slow && k < 1 && t - last < 30) { m._glide = requestAnimationFrame(step); return; }
+    last = t; m._glideK = k;
+    m.setLatLng(at(k));
+    if (veh) {
+      // 모퉁이에서 차 머리도 길을 따라. 노선 선을 따라가는 중이면 길 방향을 그대로 믿음: 도착할 곳의 방향과 75도 넘게 달라도(사거리) 옆으로 가지 않게
+      const h = k < 1 ? headingOf(at(Math.max(0, k - behind)), at(Math.min(1, k + ahead)), road ? 3 : 1) : null;
+      steer(veh, k >= 1 ? veh._told : road ? h : pickDir(veh._told, h));
+    }
     m._glide = k < 1 ? requestAnimationFrame(step) : 0;
   };
   m._glide = requestAnimationFrame(step);
@@ -228,11 +243,11 @@ function dotEl(d) {
 }
 
 /** 옮겨 쓰는 점(mapdiff dotShapeKey)의 지금 내용: 누를 때 쓸 내용, 말풍선, 진행 방향 */
-function turnDot(el, d) {
+function turnDot(el, d, gliding = false) {
   if (!el || typeof el !== "object") return;
   el._d = d;
   // 움직이는 동안의 방향은 glide·trainTrail 이 길을 따라 돌림
-  if (d.bus3d) { if (el._veh) { vehicleText(el._veh, d.bus3d); el._veh._told = d.bus3d.dir; steer(el._veh, d.bus3d.dir); } return; }
+  if (d.bus3d) { if (el._veh) { vehicleText(el._veh, d.bus3d); el._veh._told = d.bus3d.dir; if (!gliding) steer(el._veh, d.bus3d.dir); } return; }
   const a = el.querySelector(".mdot > svg");
   if (a && d.dir != null && Number.isFinite(d.dir)) a.style.transform = `rotate(${Math.round(d.dir)}deg)`;
 }
@@ -370,16 +385,18 @@ async function leafletImpl() {
   // 웹 설정에서 밝게·어둡게를 바꾸면 지도 그림도 (브이월드 야간 지도)
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   // 확대 정도에 맞춰 차량 크기를 바꿈: 두 손가락으로 벌리는 동안(zoom)과 단계가 바뀌는 움직임(zoomanim: 갈 단계)에 맞춰 같이
-  let vk = "", vz = "";
+  let vk = "", vz = "", tag = null;
   const size = (z) => {
     const k = vehicleScale(z).toFixed(2), b = zoomBand(z);
     if (k !== vk) el.style.setProperty("--vk", (vk = k));
     if (b !== vz) el.dataset.vz = vz = b;
+    if ((z < TAG_ZOOM) !== tag) { tag = z < TAG_ZOOM; el.toggleAttribute("data-tag", tag); }
   };
   size(map.getZoom());
-  newYear(el);
-  // 잠든 휴대폰·숨은 탭은 0시 예약이 늦을 수 있어 다시 볼 때도 확인
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) newYear(el); });
+  phraseTick(el);
+  startPhrases();
+  // 잠든 휴대폰·숨은 탭은 예약한 시각에 못 깰 수 있어 다시 볼 때도 확인
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) phraseTick(el); });
   map.on("zoomanim", (e) => size(e.zoom));
   map.on("zoom zoomend", () => size(map.getZoom()));
   map.on("moveend", () => idleCbs.forEach((f) => f()));
@@ -452,9 +469,9 @@ async function leafletImpl() {
             if (d.slide && o._slideKey !== d.slide.key && !REDUCE() && !document.hidden) { o._slideKey = d.slide.key; trainSlide(o, d); }
             else if (o._sliding) { /* 옮기는 중: 다음 갱신 때 이어 감 */ }
             else if (String(d.id).startsWith("tr:")) trainTrail(o, o._glideTo, d.at);
-            else if (d.bus3d) glide(o, o._glideTo, d.via); else o.setLatLng(o._glideTo);
+            else if (d.bus3d) glide(o, o._glideTo, d.via, d.slow ? 15000 : 5000, d.back); else o.setLatLng(o._glideTo);
           }
-          turnDot(o._tagoEl, d);
+          turnDot(o._tagoEl, d, !!o._glide);
         });
     },
     flow,
