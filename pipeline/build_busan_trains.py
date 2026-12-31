@@ -1,5 +1,5 @@
 """
-부산 1~4호선 열차별 시각표 → app/src/main/assets/metro_trains.tsv 의 BS 줄 (지도에 열차의 "시간표상 위치", 2026-12-30)
+부산 1~4호선·양산선 열차별 시각표 → app/src/main/assets/metro_trains.tsv 의 BS·YS 줄 (지도에 열차의 "시간표상 위치", 2026-12-30, 양산선 2026-12-31)
 
 KRIC 에는 부산교통공사 시각표가 없어서(build_metro_trains.mjs), 이미 받아 둔 역별 시간표(subway_schedule.tsv, 국토교통부
 SubwayInfo)를 이어 붙인다. 역별 시간표에는 열차 번호가 없지만 노선·요일·방향·종점이 같은 열차끼리는 서로 앞지르지 않으므로,
@@ -17,11 +17,15 @@ import re
 import statistics
 import sys
 
+import openings
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ASSETS = ROOT / "app/src/main/assets"
 DAY = {"01": "8", "02": "7", "03": "9"}
 MAX_HOP = 7       # 이웃 역 사이는 길어야 4분쯤
 DWELL_S = 25      # 역에 서 있는 시간
+# 시각표가 아직 없는 새 종점: 앞 역에서 떠나는 열차는 여기서 (2호선 양산중앙, 시간은 어림). 이 역의 시각표가 나오면 쓰지 않음
+NEW_END = {"MTRBS20243": ("MTRBS20244", openings.JUNGANG_S // 60)}
 DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 
@@ -44,7 +48,7 @@ def norm(name):
     return s[:-1] if s.endswith("역") and len(s) > 2 else s
 
 
-def chain(order, deps, least=None):
+def chain(order, deps, least=None, most=MAX_HOP):
     """order: 가는 차례의 역, deps: 역 → [출발 분(오름차순)] (종점이 같은 열차들) → [[(역, 분)…]…].
     least: (역, 다음 역) → 적어도 걸리는 분. 그보다 일찍 떠나는 것은 그 역에서 시작하는 열차 (호포·신평 출발 열차가 앞 열차와 이어졌음)"""
     done, live, prev = [], [], None
@@ -60,7 +64,7 @@ def chain(order, deps, least=None):
             t = tr[-1][1]
             while left and left[0] < t + need:   # 앞 역에 없던 출발: 여기서 시작하는 열차
                 nxt.append([(s, left.popleft())])
-            if left and left[0] - t <= MAX_HOP:
+            if left and left[0] - t <= most:
                 tr.append((s, left.popleft()))
                 nxt.append(tr)
             else:
@@ -132,7 +136,9 @@ def build(schedule, stations):
             table[line, c[2], c[3], ends[e]].setdefault(c[1], []).append(m)
     p, t, notes = [], [], []
     for line in sorted(codes):
-        order = sorted(codes[line])
+        ends = {e for (ln, *_, e) in table if ln == line}
+        order = sorted(codes[line] | {e for e in ends if e in pos})      # 시각표 없는 새 종점도 (양산중앙)
+        fresh = {a: b for a, b in NEW_END.items() if b[0] in ends and b[0] not in codes[line]}
         for s in order:
             if s not in pos:
                 notes.append(f"좌표 없는 역 {s}")
@@ -160,6 +166,9 @@ def build(schedule, stations):
         mean = {k: statistics.mean(v) for k, v in mean.items()}
         for (day, ud, end), (trains, way) in sorted(found.items()):
             for tr in sorted(trains, key=lambda x: x[0][1]):
+                if tr[0][0] in fresh and end != fresh[tr[0][0]][0]:
+                    s, m = fresh[tr[0][0]]
+                    tr = [(s, tr[0][1] - m), *tr]
                 if len(tr) < 2 or tr[-1][0] not in way[-2:]:
                     n["끊김"] += 1
                     continue
@@ -171,6 +180,35 @@ def build(schedule, stations):
                 t.append("\t".join(["T", "BS", line, DAY[day], no, ";".join(f"{s[5:]}@{b36(a)}@{b36(d)}" for s, a, d in stops)]))
         notes.append(f"{line}호선 역 {len(order)} 열차 {dict(n)}")
     return p, t, notes
+
+
+def yangsan(schedule):
+    """양산선 → (P 줄들, T 줄들, 알림들). 역 사이 시간이 하루 내내 거의 같아(openings.YS_GAPS, 출퇴근 때 1분 짧은 곳이 있음) 그것으로 잇고, 토요일 시각표가 따로 없으면 휴일 것으로"""
+    ids = {"MTRYSY1" + c: (n, la, ln) for c, n, la, ln, _ in openings.LINE_YS}
+    table = collections.defaultdict(dict)
+    for l in schedule:
+        c = l.split("\t")
+        if c[0] == "T" and len(c) > 5 and c[1] in ids:
+            table[c[2], c[3]][c[1]] = sorted(m for m, _ in times(c[5]))
+    if not table:
+        return [], [], ["양산선 시각표 없음"]
+    for ud in "DU":
+        if ("02", ud) not in table and ("03", ud) in table:
+            table["02", ud] = table["03", ud]
+    p = ["\t".join(["P", "YS", "Y1", "양산선", s[5:], n, str(la), str(ln)]) for s, (n, la, ln) in ids.items()]
+    t, n = [], collections.Counter()
+    for (day, ud), deps in sorted(table.items()):
+        way = list(ids) if ud == "D" else list(ids)[::-1]
+        gaps = dict(zip(zip(way, way[1:]), openings.YS_GAPS["N" if ud == "D" else "S"]))
+        trains = chain(way, deps, {k: s // 60 - 1 for k, s in gaps.items()}, max(gaps.values()) // 60 + 1)
+        for tr in sorted(trains, key=lambda x: x[0][1]):
+            if len(tr) < 2 or tr[-1][0] != way[-1]:
+                n["끊김"] += 1
+                continue
+            n[day] += 1
+            stops = smooth(tr, {k: s / 60 for k, s in gaps.items()})
+            t.append("\t".join(["T", "YS", "Y1", DAY[day], f"{ud}{n[day]:03d}", ";".join(f"{s[5:]}@{b36(a)}@{b36(d)}" for s, a, d in stops)]))
+    return p, t, [f"양산선 역 {len(p)} 열차 {dict(n)}"]
 
 
 def main(argv=None):
@@ -186,7 +224,10 @@ def main(argv=None):
     if len(t) < old * 0.8:   # 역별 시간표를 덜 받았거나 모양이 바뀜: 지난 것 그대로
         print(f"부산 열차가 {old}편에서 {len(t)}편으로 크게 줄어 쓰지 않음")
         return 1
-    rows = [l for l in now if l and l.split("\t")[1] != "BS"]
+    yp, yt, more = yangsan(read(a.schedule))
+    print("\n".join(more))
+    p, t, made = p + yp, t + yt, {"BS", "YS"} if yt else {"BS"}      # 새 시간표에 양산선이 빠졌으면 지난 것 그대로
+    rows = [l for l in now if l and l.split("\t")[1] not in made]
     rows = [l for l in rows if l[0] == "P"] + p + [l for l in rows if l[0] == "T"] + t
     if a.out != ASSETS / "metro_trains.tsv" and rows == [l for l in now if l]:
         print("부산 열차 시각표가 앱 안 파일과 같음")

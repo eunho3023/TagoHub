@@ -16,8 +16,8 @@ import { liveInfo, noticesOf } from "./liveinfo.js";
 import { newStations, withNew, fixEnds, noteOf } from "./subwaynew.js";
 import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
 
-/** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 부산·대구·대전·광주·부산김해경전철 */
-const METRO_OPS = new Set(["BS", "DG", "DJ", "GJ", "BG"]);
+/** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 부산·대구·대전·광주·부산김해경전철·양산선 */
+const METRO_OPS = new Set(["BS", "DG", "DJ", "GJ", "BG", "YS"]);
 let metroP = null;
 const metroFile = () => (metroP ||= Promise.all([cachedText("data/files/metro_trains.tsv"), cachedText("data/files/metro_paths.tsv").catch(() => "")]).then(([t, p]) => metroData(t, p)).catch((e) => { metroP = null; throw e; }));
 
@@ -34,7 +34,7 @@ export async function stationNamesByInitials(q, limit = 6) {
 
 // ── 노선 찾기 (사용자 요청 2026-12-07: 노선 번호로도) ──
 /** 시간표 열차 노선 화면이 있는 도시철도 (metro_trains.tsv 노선 열쇠) */
-const METRO_LINE_LIST = [["BS:1", "부산 1호선"], ["BS:2", "부산 2호선"], ["BS:3", "부산 3호선"], ["BS:4", "부산 4호선"], ["DG:1", "대구 1호선"], ["DG:2", "대구 2호선"], ["DG:3", "대구 3호선"], ["DJ:1", "대전 1호선"], ["GJ:1", "광주 1호선"], ["BG:B1", "부산김해경전철"]];
+const METRO_LINE_LIST = [["BS:1", "부산 1호선"], ["BS:2", "부산 2호선"], ["BS:3", "부산 3호선"], ["BS:4", "부산 4호선"], ["DG:1", "대구 1호선"], ["DG:2", "대구 2호선"], ["DG:3", "대구 3호선"], ["DJ:1", "대전 1호선"], ["GJ:1", "광주 1호선"], ["BG:B1", "부산김해경전철"], ["YS:Y1", "양산선"]];
 /** 검색어에 맞는 노선 [{id, name, color}] (수도권: 실시간 노선 화면, 그 밖: "m:열쇠" 시간표 노선 화면) */
 export async function searchLines(q) {
   const seoul = Object.entries(await subwayLines().catch(() => ({}))).filter(([, L]) => lineMatches(L.name, q)).map(([id, L]) => ({ id, name: L.name, color: L.color }));
@@ -226,9 +226,9 @@ let kricP = null;
 const kricTable = () => (kricP ||= Promise.all([cachedText("data/files/kric_subway_station_codes.tsv"), cachedText("data/files/subway_stations.tsv")])
   .then(([a, b]) => parseKric(a, b)).catch((e) => { kricP = null; throw e; }));
 // 띠 색: 서울·수도권은 subwayColor, 부산·대구·광주·대전은 그 도시 노선 색 (역 ID 의 운영기관 글자로)
-const CITY_LINE_COLOR = { BS: { 1: "#F06A00", 2: "#81BF48", 3: "#BB8C00", 4: "#217DCB" }, DG: { 1: "#D93F5C", 2: "#00AA80", 3: "#FFB100" }, GJ: { 1: "#009088" }, DJ: { 1: "#007448" } };
+const CITY_LINE_COLOR = { BS: { 1: "#F06A00", 2: "#81BF48", 3: "#BB8C00", 4: "#217DCB" }, DG: { 1: "#D93F5C", 2: "#00AA80", 3: "#FFB100" }, GJ: { 1: "#009088" }, DJ: { 1: "#007448" }, YS: { "": METRO_COLOR["YS:Y1"] } };
 function stripColor(s) {
-  const byCity = CITY_LINE_COLOR[s.id.slice(3, 5)], no = (/(\d)호선/.exec(s.line || "") || [])[1];
+  const byCity = CITY_LINE_COLOR[s.id.slice(3, 5)], no = (/(\d)호선/.exec(s.line || "") || ["", ""])[1];
   return (byCity && byCity[no]) || (byCity ? "#4B5563" : subwayColor(s.line) || "#4B5563");
 }
 async function neighborsOf(s) {

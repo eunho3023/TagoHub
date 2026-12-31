@@ -73,6 +73,7 @@ private fun regionalLineColor(name: String): Color? {
     fun has(n: Int) = name.contains("${n}호선")
     return when {
         "부산김해" in name -> Color(0xFF8652A1)
+        "양산" in name -> Color(0xFF59C3B8)
         "부산" in name && has(1) -> Color(0xFFF06A00)
         "부산" in name && has(2) -> Color(0xFF81BF48)
         "부산" in name && has(3) -> Color(0xFFBB8C00)

@@ -406,5 +406,6 @@ export function subwayColor(name) {
   if (n.includes("신림")) return "#6789CA";
   if (n.includes("에버라인") || n.includes("용인")) return "#56AD2D";
   if (n.includes("의정부")) return "#FDA600";
+  if (n.includes("양산")) return "#59C3B8";
   return "#4B5563";
 }
