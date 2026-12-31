@@ -27,8 +27,8 @@ class RailTrains(
         val stopIndex: List<Int> = train?.let { t -> var n = -1; t.stops.map { if (n + 1 < stops.size && key(it.first) == stops[n + 1].first) ++n else -1 } }.orEmpty()
     }
 
-    /** 지연을 더한 시각. [late] 역마다 더한 분, [user] 사람이 고친 것인지 (아니면 최근 2주 평균), [avg] 평균 기록이 있는지 */
-    class Live(val stops: List<Pair<String, Int>>, val arrivals: List<Int>, val late: List<Int>, val user: Boolean, val avg: Boolean)
+    /** 지연을 더한 시각. [late] 역마다 더한 분, [user] 사람이 고친 것인지 (아니면 최근 2주 평균), [avg] 평균 기록이 있는지, [today] 직접 고쳤거나 붙어 가는 짝에서 옮겨 온 오늘 값인지 (길찾기가 씀) */
+    class Live(val stops: List<Pair<String, Int>>, val arrivals: List<Int>, val late: List<Int>, val user: Boolean, val avg: Boolean, val today: Boolean = user)
 
     /** 정차역 하나: 계획 도착·출발 분, 지연을 더한 도착·출발 분, 늦은 분. [key]: 지연을 고칠 때 쓰는 역 이름 (좌표가 없어 못 고치면 null) */
     data class StopLate(val name: String, val planArr: Int, val planDep: Int, val arr: Int, val dep: Int, val late: Int, val key: String?)
@@ -119,16 +119,20 @@ class RailTrains(
      * [edits] 사람이 고친 오늘 지연 (그 역부터 다음 고친 역 전까지 그 분, 처음 고친 역 앞은 평균). 붙어 가는 구간은 두 열차 지연을 하나로.
      * 웹 railtrains.js withDelays·lateRun·syncCoupled 와 같은 계산
      */
-    fun setDelays(avg: Map<String, Map<String, Int>>, edits: Map<String, Map<String, Int>>) {
+    fun setDelays(avg: Map<String, Map<String, Int>>, edits: Map<String, Map<String, Int>>) { live = delays(avg, edits) }
+
+    /** [setDelays] 의 계산만 (지도에 그리는 것은 그대로 두고 길찾기에서 씀) */
+    fun delays(avg: Map<String, Map<String, Int>>, edits: Map<String, Map<String, Int>>): Map<Run, Live> {
         val late = HashMap<Run, IntArray>()
         val base = HashSet<Run>()
         val user = HashSet<Run>()
+        val today = HashSet<Run>()
         for (r in runs) {
             var last = 0
             val a = avg[r.no]?.let { d -> base += r; IntArray(r.stops.size) { k -> d[r.stops[k].first]?.let { last = maxOf(0, it) }; last } }
             val e = edits[r.no]
             if (e != null) {
-                user += r
+                user += r; today += r
                 var cur: Int? = null
                 late[r] = IntArray(r.stops.size) { k -> e[r.stops[k].first]?.let { cur = maxOf(0, it) }; cur ?: a?.get(k) ?: 0 }
             } else if (a != null) late[r] = a
@@ -138,13 +142,14 @@ class RailTrains(
                 val x = late[r]?.get(i + d) ?: 0
                 val y = late[q]?.get(j + d) ?: 0
                 val v = if (r in user && q !in user) x else if (q in user && r !in user) y else maxOf(x, y)
+                if ((r in today) != (q in today) && (r in user || q in user)) { today += r; today += q }
                 if (x != v) late.getOrPut(r) { IntArray(r.stops.size) }[i + d] = v
                 if (y != v) late.getOrPut(q) { IntArray(q.stops.size) }[j + d] = v
             }
         }
-        live = late.mapValues { (r, l) ->
+        return late.mapValues { (r, l) ->
             val (arr, dep) = shifted(r.stops.indices.map { r.arrivals.getOrNull(it) ?: r.stops[it].second }, r.stops.map { it.second }, l.toList())
-            Live(r.stops.mapIndexed { k, s -> s.first to dep[k] }, arr, l.toList(), r in user, r in base)
+            Live(r.stops.mapIndexed { k, s -> s.first to dep[k] }, arr, l.toList(), r in user, r in base, r in today)
         }
     }
 

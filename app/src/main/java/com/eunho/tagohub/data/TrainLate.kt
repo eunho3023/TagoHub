@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import java.time.LocalDate
@@ -86,6 +87,14 @@ object TrainLate {
             rail.setDelays(a, e)
             applied = key
         }
+    }
+
+    /** 길찾기에 쓸 지연 (평균, 직접 고친 것). 고친 것은 오늘 하루만이라 [date] 가 오늘일 때만. 평균을 받는 중이면 4초까지 기다림 */
+    suspend fun forTrip(date: LocalDate): Pair<Map<String, Map<String, Int>>, Map<String, Map<String, Int>>> {
+        loadAvg()
+        if (avg.isEmpty()) withTimeoutOrNull(4000) { avgJob?.join() }
+        val d = date.toString()
+        return avg to if (d == today()) all(d) else emptyMap()
     }
 
     /** 최근 2주 평균을 받음 (6시간마다, 못 받으면 1분 뒤 다시). 받기 전에는 계획 시각 그대로 */

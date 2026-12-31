@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
 /**
  * 대중교통 길찾기에 기차 (KTX·ITX·무궁화 …) 넣기 (2026-12-26). 웹 site/js/railroute.js 와 같은 규칙.
  * 국가교통DB 조각([TransitRouter])에는 버스·지하철만 있어, 역까지 가는 길 + 한국철도공사 열차 시간표 + 역에서 가는 길을 이어 붙임.
- * 배차 어림이 아니라 열차마다 실제 출발·도착 시각 (계획 시각. 지연·매진은 모름).
+ * 배차 어림이 아니라 열차마다 실제 출발·도착 시각. 도착은 계획에 지연(최근 2주 평균, 오늘 직접 고친 것)을 더함 (2026-12-31). 매진은 모름.
  */
 object RailRouter {
     /** 이보다 가까우면(km) 기차를 찾지 않음 */
@@ -28,8 +28,15 @@ object RailRouter {
     private const val EXTRA_S = 60   // TransitRouter.TRANSFER_EXTRA_S 와 같음
     const val SOURCE = " · 기차는 열차 시간표"
 
-    /** 그날 다니는 열차 한 편. 시각은 초 (그날 0시부터, 어제 떠나 자정을 넘긴 열차는 하루 뺀 시각) */
-    class Train(val run: RailTrains.Run, val dep: IntArray, val arr: IntArray) {
+    /** 지연: [dep] 늦게 떠나는 분, [arr] 늦게 닿는 분, [user] 오늘 직접 고친 것인지 (아니면 평소) */
+    data class Late(val dep: Int, val arr: Int, val user: Boolean)
+
+    /**
+     * 그날 다니는 열차 한 편. 시각은 초 (그날 0시부터, 어제 떠나 자정을 넘긴 열차는 하루 뺀 시각).
+     * [arr] 는 지연을 더한 시각. [dep] 는 오늘 직접 고친 열차만 늦추고, 평소 지연은 더하지 않음 (오늘은 제때 떠날 수 있으므로).
+     * [by] 는 역에 닿아 있어야 하는 때: 늘 계획 출발 시각 (늦는다고 믿고 갔다가 놓치지 않게). [late] 역마다 늦게 닿는 분
+     */
+    class Train(val run: RailTrains.Run, val dep: IntArray, val arr: IntArray, val by: IntArray = dep, val late: IntArray = IntArray(arr.size), val user: Boolean = false) {
         val st: List<String> = run.stops.map { it.first }
         val ktx: Boolean get() = run.kind.startsWith("KTX")
     }
@@ -39,6 +46,8 @@ object RailRouter {
         val boardKey: String get() = train.st[i]
         val dep: Int = train.dep[i]
         val arr: Int = train.arr[j]
+        val by: Int = train.by[i]
+        val late: Late? = if (train.user || train.late[j] > 0) Late((dep - by) / 60, train.late[j], train.user) else null
         /** "KTX 101" */
         val label: String get() = "${train.run.kind} ${train.run.no}"
         val dest: String get() = train.run.destName
@@ -61,13 +70,18 @@ object RailRouter {
         return RailTrains.display(raw).replace(Regex("\\(.*?\\)"), "").trim()
     }
 
-    /** 그날([date]) 다니는 열차 */
-    fun dayTrains(rail: RailTrains, date: java.time.LocalDate): List<Train> {
+    /** 그날([date]) 다니는 열차. [live]: 지연 ([RailTrains.delays]) */
+    fun dayTrains(rail: RailTrains, date: java.time.LocalDate, live: Map<RailTrains.Run, RailTrains.Live> = emptyMap()): List<Train> {
         val yday = date.minusDays(1)
         val out = ArrayList<Train>()
         for (r in rail.runs) {
             if (r.kind == RailTrains.IRREGULAR_KIND) continue
-            fun add(off: Int) { out += Train(r, IntArray(r.stops.size) { r.stops[it].second * 60 + off }, IntArray(r.stops.size) { r.arrivals[it] * 60 + off }) }
+            val q = live[r]; val n = r.stops.size
+            fun add(off: Int) {
+                val by = IntArray(n) { r.stops[it].second * 60 + off }
+                out += Train(r, if (q?.today == true) IntArray(n) { q.stops[it].second * 60 + off } else by, IntArray(n) { (q?.arrivals ?: r.arrivals)[it] * 60 + off },
+                    by, IntArray(n) { (q?.arrivals ?: r.arrivals)[it] - r.arrivals[it] }, q?.today == true)
+            }
             if (TrainTimetable.runsOn(r.remark, date)) add(0)
             if (r.arrivals.last() > 1440 && TrainTimetable.runsOn(r.remark, yday)) add(-86400)
         }
@@ -97,7 +111,7 @@ object RailRouter {
                     if (b >= 0 && t.arr[i] < (got[s]?.arr ?: Int.MAX_VALUE)) got[s] = Reach(t.arr[i], listOf(Hop(t.st[b], s, t)))
                     val f = from[s] ?: continue
                     // 같은 열차면 더 일찍 닿는(역까지 덜 가는) 역에서 탐
-                    if (f + extra <= t.dep[i] && t.dep[i] - f <= WAIT_S && f < br) { b = i; br = f }
+                    if (f + extra <= t.by[i] && t.dep[i] - f <= WAIT_S && f < br) { b = i; br = f }
                 }
             }
             return got
@@ -125,7 +139,7 @@ object RailRouter {
      */
     fun take(options: List<Option>, at: Int, afterTrain: Boolean): Pair<Option, Int>? {
         val from = at + if (afterTrain) CHANGE_S else BOARD_S
-        for (day in intArrayOf(0, 86400)) options.filter { it.dep + day >= from && it.dep + day - at <= WAIT_S }.minByOrNull { it.arr }?.let { return it to it.dep + day }
+        for (day in intArrayOf(0, 86400)) options.filter { it.by + day >= from && it.dep + day - at <= WAIT_S }.minByOrNull { it.arr }?.let { return it to it.dep + day }
         return null
     }
 
@@ -176,7 +190,7 @@ object RailRouter {
                     val options = direct(rail, trains, h.a, h.z, ok)
                     val (o, dep) = take(options, now + t, prev) ?: continue@next
                     steps += TransitPlan.Step("TRAIN", null, o.meters, o.arr - o.dep, o.stops, listOf(TransitPlan.Vehicle(o.label, null)), o.path,
-                        waitSec = dep - now - t, sched = Math.floorMod(dep, 86400), options = options)
+                        waitSec = dep - now - t, sched = Math.floorMod(dep, 86400), options = options, late = o.late)
                     t = dep - now + o.arr - o.dep
                     prev = true
                 }

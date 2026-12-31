@@ -175,6 +175,8 @@ data class TripLeg(
     /** 기차 구간 (KTX·ITX·무궁화 …, [RailRouter]): 탈 수 있는 열차들과 행선지 */
     val train: Boolean = false,
     val trainOptions: List<RailRouter.Option> = emptyList(),
+    /** 기차 지연 (평소 또는 오늘 직접 고친 것). 없으면 null */
+    val trainLate: RailRouter.Late? = null,
     val trainDest: String? = null,
     /** 어느 방면인지: 지나는 정류장·역 ID 차례, 노선 종점 이름, 지하철 종착역 ID, 정류장 번호. [ends] 는 [path] 를 선로 모양으로 바꾸기 전 (타는 역, 다음 역, 내릴 역) */
     val stopIds: List<String> = emptyList(),

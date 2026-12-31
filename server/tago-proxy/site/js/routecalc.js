@@ -33,8 +33,8 @@ const make = () => new Worker(new URL("./routeworker.js", import.meta.url), { ty
 const car = lane(make), ride = lane(make), bus = lane(make);
 export const findDrive = (...a) => car("findDrive", a, driveHere);
 export const findRide = (...a) => ride("findRide", a, rideHere);
-/** text(화면 쪽 자료 읽기)는 일꾼에 못 보내므로 화면에서 계산할 때만 씀 */
-export const findTransit = async (from, to, base, at, text) => {
-  const got = await bus("findTransit", [from, to, base, at], (...a) => transitHere(...a, text));
+/** text(화면 쪽 자료 읽기)는 일꾼에 못 보내므로 화면에서 계산할 때만 씀. lates: 오늘 직접 고친 열차 지연 */
+export const findTransit = async (from, to, base, at, text, lates = null) => {
+  const got = await bus("findTransit", [from, to, base, at, null, lates], (f, t, b, n) => transitHere(f, t, b, n, text, lates));
   return got.routes.some((r) => r.steps.some((s) => s.options)) ? unpackTransit(got) : got;
 };

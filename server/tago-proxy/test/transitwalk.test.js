@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { addWalks, walkHint, coachRoads, walkSteps } from "../site/js/transitwalk.js";
+import { addWalks, walkHint, coachRoads, walkSteps, isBrokenWay } from "../site/js/transitwalk.js";
 
 const bus = (no, stops, points) => ({ type: "BUS", guidance: null, distance: 1000, time: 300, stops, vehicles: [no], points });
 const from = { name: "영생고", lat: 35.8160, lng: 127.0933 }, to = { name: "동암고등학교", lat: 35.8060, lng: 127.1012 };
@@ -88,4 +88,18 @@ test("걷기를 실제 길로 바꾸면 총 시간·거리도 달라진 만큼 �
   const t = { totalTime: 900, steps: addWalks([sub([from.lat, from.lng], [35.8100, 127.0950]), sub([35.8110, 127.0960], [to.lat, to.lng])], from, to) };
   assert.equal(await walkSteps(t, "", async () => assert.fail("역 안은 묻지 않음")), false);
   assert.equal(t.totalTime, 900);
+});
+
+test("갈아타는 걷기: 바로 옆 정류장인데 멀리 도는 길은 끊긴 선 탓으로 보고 어림 그대로", async () => {
+  assert.equal(isBrokenWay(4597, 9), true);
+  assert.equal(isBrokenWay(300, 50), false);
+  assert.equal(isBrokenWay(900, 166), false);   // 하천 건너편은 실제 길로
+  for (const [north, m] of [[35.8151, 14], [35.8165, 4597]]) {
+    const a = [35.8150, 127.0940], b = [north, 127.0940], find = async () => ({ pts: [a, b], gaps: [], m: 4597, sec: 4137 });
+    const s = { type: "WALKING", distance: 14, time: 13, stops: [], vehicles: [], points: [a, b], from: a, to: b, rough: true };
+    const r = { totalTime: 600, steps: [bus("1", ["가", "나"], [[35.8, 127], a]), s, bus("2", ["다", "라"], [b, [35.9, 127]])] };
+    await walkSteps(r, "", find);
+    assert.equal(r.steps[1].distance, m);
+    assert.equal(r.totalTime, m === 14 ? 600 : 600 + 4137 - 13);
+  }
 });

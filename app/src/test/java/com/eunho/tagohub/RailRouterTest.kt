@@ -44,6 +44,29 @@ class RailRouterTest {
         assertEquals(listOf("1201", "1301"), got.getValue("마").hops.map { it.train.run.no })
     }
 
+    /** 웹 railroute.test.js 와 같은 값 */
+    @Test fun 기차_지연() {
+        fun list(avg: Map<String, Map<String, Int>>, mine: Map<String, Map<String, Int>> = emptyMap()) = RailRouter.dayTrains(rail, java.time.LocalDate.of(2026, 12, 23), rail.delays(avg, mine))
+        fun from(l: List<RailRouter.Train>, now: Int) = RailRouter.routes(rail, l, a, z, now) { _, _, _ -> null }
+        fun text(r: TransitPlan.Route) = TransitLive.legWaitText(TransitPlan.toPlan(r, TransitRouter.SOURCE)!!.legs[0])
+        // 평소 지연은 도착에만
+        val r = from(list(mapOf("101" to mapOf("가" to 2, "다" to 4, "라" to 7))), 580 * 60)[0]
+        assertEquals(600 * 60, r.steps[0].sched); assertEquals(87 * 60, r.totalTime)
+        assertEquals("10:00 출발 → 11:00 도착 (열차 시간표) · 평소 7분 늦어 11:07쯤 도착", text(r))
+        assertTrue(TransitLive.trainNote(TransitPlan.toPlan(r, TransitRouter.SOURCE)!!).contains("최근 2주 평균 지연"))
+        // 오늘 20분 늦음: 떠나는 때도 늦지만, 계획 출발보다 늦게 닿으면 태우지 않음
+        val b = list(mapOf("101" to mapOf("라" to 7)), mapOf("101" to mapOf("가" to 20)))
+        val x = from(b, 580 * 60).first { names(it).single() == "KTX 101" }
+        assertEquals("10:00 출발 → 11:00 도착 (열차 시간표) · 오늘 20분 늦게 10:20쯤 출발, 11:20쯤 도착", text(x)); assertEquals(100 * 60, x.totalTime)
+        assertTrue(from(b, 605 * 60).none { names(it).single() == "KTX 101" })
+        assertEquals("10:00 출발 → 11:00 도착 (열차 시간표) · 오늘 정시", text(from(list(mapOf("101" to mapOf("라" to 7)), mapOf("101" to mapOf("가" to 0))), 580 * 60)[0]))
+        // 앞 기차가 평소 늦으면 갈아탈 여유가 모자란 열차는 잡지 않음
+        fun ma(m: Int) = "마" in RailRouter.reachable(list(mapOf("1201" to mapOf("나" to m))), mapOf("가" to 580 * 60))
+        assertTrue(ma(5)); assertTrue(!ma(10))
+        // 지도에 쓰는 지연은 그대로
+        assertNull(rail.liveOf(rail.runs[0]))
+    }
+
     @Test fun 기차_요금() {
         fun t(no: String, kind: String, won: Int) = com.eunho.tagohub.data.Trip(kind, no, "가", "라", null, null, listOf("어른" to won))
         val table = com.eunho.tagohub.data.TrainFare.table(listOf(t("101", "KTX", 59800), t("201", "KTX-산천", 53000), t("1201", "무궁화호", 28600)))

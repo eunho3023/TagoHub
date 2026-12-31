@@ -80,14 +80,21 @@ export function departWhen(sec, due) {
   return at ? `${at}쯤 출발 (${left})` : `${left} 출발`;
 }
 
-const hhmm = (sec) => { const m = Math.floor(sec / 60) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
+const hhmm = (sec) => { const m = ((Math.floor(sec / 60) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
 /** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 지하철 시간표면 "08:42 출발 (시간표)", 아니면 "배차 약 8분" */
 /** 실시간 도착을 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (databadge.STALE_SEC 과 같음) */
 export const STALE_SEC = 120;
+/** 기차 시각: 계획 시각 뒤에 지연을 더한 때를 따로 (평소 = 최근 2주 평균, 오늘 = 직접 고친 것). 앱 TransitLive.trainText 와 같음 */
+export function trainText(s) {
+  const L = s.late, end = s.sched + s.time, plan = `${hhmm(s.sched - (L?.dep || 0) * 60)} 출발 → ${hhmm(end - (L?.arr || 0) * 60)} 도착 (열차 시간표)`;
+  if (!L) return plan;
+  if (L.user) return plan + (L.dep > 0 ? ` · 오늘 ${L.dep}분 늦게 ${hhmm(s.sched)}쯤 출발, ${hhmm(end)}쯤 도착` : L.arr > 0 ? ` · 오늘 ${L.arr}분 늦게 ${hhmm(end)}쯤 도착` : " · 오늘 정시");
+  return plan + ` · 평소 ${L.arr}분 늦어 ${hhmm(end)}쯤 도착`;
+}
 /** 배차가 이보다 뜸하면 시간표를 확인하라고 덧붙임 */
 export const RARE_S = 2400;
 export function waitText(s, now = Date.now()) {
-  if (s.type === "TRAIN" && s.sched != null) return `${hhmm(s.sched)} 출발 → ${hhmm(s.sched + s.time)} 도착 (열차 시간표)`;
+  if (s.type === "TRAIN" && s.sched != null) return trainText(s);
   if (s.live) {
     // 받은 뒤 지난 만큼 줄여 보여 줌. 2분 넘게 지났으면 몇 분 전 자료인지 함께 (2026-12-21 "몇 분 전 자료" 점검: 예전엔 받은 숫자 그대로 멈춰 있었음)
     // 지난 시간은 초 단위로 내림 (받자마자 그리면 몇 밀리초 지나 9분이 8분으로 보이던 것)
@@ -175,5 +182,5 @@ export function timeNote(r) {
   const done = [live ? `${live}은 실시간 도착`.replace("버스은", "버스는") : "", origin ? "기점에 서 있는 버스는 출발 시각표" : "", bus ? "버스는 지자체 배차시간표" : "", coach ? "고속·시외버스는 2025년 3월 평일 시간표" : "", sched ? (live.includes("지하철") ? "실시간에 아직 없는 지하철은 역 시간표(평일 기준)" : "지하철은 역 시간표(평일 기준)") : "", train ? "기차는 열차 시간표" : ""].filter(Boolean).join(", ");
   return "국가교통DB 전국 대중교통 자료(공공 자료)로 찾은 경로예요. " +
     (done ? (guess ? `${done}${ro} 맞췄고, 나머지 기다림은 배차 간격으로 어림했어요` : `${done}${ro} 맞췄어요`) : "기다리는 시간은 배차 간격으로 어림했어요") +
-    (train ? ". 기차는 한국철도공사 시간표의 계획 시각이라 오늘의 지연·매진은 들어 있지 않아요. 표는 코레일에서 따로 확인해 주세요" : "");
+    (train ? ". " + (some((s) => s.late?.user) ? "기차는 한국철도공사 시간표에 오늘 지연을 더했어요" : some((s) => s.late) ? "기차는 한국철도공사 시간표에 최근 2주 평균 지연을 더했고, 오늘 지연은 다를 수 있어요" : "기차는 한국철도공사 시간표의 계획 시각이라 오늘 지연은 들어 있지 않아요") + ". 매진은 알 수 없으니 표는 코레일에서 따로 확인해 주세요" : "");
 }

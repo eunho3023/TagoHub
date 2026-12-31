@@ -6,7 +6,7 @@
 
 import { scheduleIso } from "./holidays.js";
 import { fareOf } from "./transitfare.js";
-import { clockKST } from "./railtrains.js";
+import { clockKST, withDelays, setLates } from "./railtrains.js";
 import { packTrains, unpackTrains, RAIL_MIN_KM, railData, dayTrains, railRoutes, mergeRail, takeTrain } from "./railroute.js";
 import { transfersOf } from "./transferwalk.js";
 
@@ -33,9 +33,11 @@ const walkSec = (m) => (m * DETOUR) / WALK_MPS;
 /** 서지 않고 지나기만 하는 지점: "한남대교(가상)" · "금산IC(미정차)" · "(가상)양산JC". "제주버스터미널(가상정류소)" 같은 곳은 실제로 탐 */
 export const passOnly = (name) => /^\((가상|미정차|무정차)\)|\((가상|미정차|무정차)\)$/.test(name || "");
 
+/** 정류장 짝의 열쇠 (차례 상관없이) */
+const pairKey = (a, b) => Math.min(a, b) * 1e7 + Math.max(a, b);
 /** 지역 조각들 → 노선망. 같은 정류장·같은 묶음은 한 번만 (조각마다 겹쳐 들어 있음) */
 export function buildNet(tiles, day = 0) {
-  const idx = new Map(), id = [], name = [], lat = [], lng = [];
+  const idx = new Map(), id = [], name = [], lat = [], lng = [], far = new Map();
   const pats = [], seenPat = new Set();
   for (const t of tiles) {
     if (!t || !t.stops) continue;
@@ -44,6 +46,8 @@ export function buildNet(tiles, day = 0) {
       if (i == null) { i = id.length; idx.set(s[0], i); id.push(s[0]); name.push(s[1]); lat.push(s[2] / 1e5); lng.push(s[3] / 1e5); }
       return i;
     });
+    // 갈아탈 때 직선보다 많이 돌아가야 하는 짝 (하천·선로 건너편 등, pipeline/build_transfer_gaps.mjs): 실제로 걷는 거리를 어림과 셈이 같게 바꿔 둠
+    for (let k = 0; k + 2 < (t.far?.length || 0); k += 3) far.set(pairKey(map[t.far[k]], map[t.far[k + 1]]), t.far[k + 2] / DETOUR);
     for (const p of t.pats) {
       const stops = p[7].map((k) => map[k]);
       const key = p[0] + "|" + p[2] + "|" + p[5] + "|" + stops.join(",");
@@ -68,7 +72,7 @@ export function buildNet(tiles, day = 0) {
     const l = transfersOf(x)?.filter(([b]) => idx.has(b)).map(([b, sec]) => [idx.get(b), (sec * WALK_MPS) / DETOUR]);
     if (l?.length) xfer.set(i, l);
   });
-  return { id, name, lat, lng, pats, at, grid, G, xfer, pass: name.map(passOnly) };
+  return { id, name, lat, lng, pats, at, grid, G, xfer, far, pass: name.map(passOnly) };
 }
 
 /** 점에서 r(m) 안 정류장 [[정류장, 거리m]] 가까운 순 */
@@ -170,8 +174,9 @@ export function raptor(net, from, to, nowSec = null, ban = new Set()) {
       let near = stopsNear(net, net.lat[s], net.lng[s], TRANSFER_M);
       const own = net.xfer?.get(s);
       if (own) near = [...near.filter(([t]) => !own.some((x) => x[0] === t)), ...own];
-      for (const [t, m] of near) {
+      for (const [t, d] of near) {
         if (t === s || rodeSet.has(t)) continue;
+        const m = net.far?.get(pairKey(s, t)) ?? d;
         const v = arr + walkSec(m);
         if (v < cur[t] && v < best[t]) { cur[t] = v; best[t] = v; par.set(t, { walk: s, m }); improved.add(t); }
       }
@@ -480,6 +485,14 @@ function loadRail(base, text) {
   return (railP ||= Promise.all([get("data/files/train_timetable.tsv"), get("data/files/train_stations.tsv"), Promise.resolve(get("data/files/rail_paths.tsv")).catch(() => "")])
     .then(([t, s, p]) => railData(t, s, p)).catch(() => { railP = null; return null; }));
 }
+let avgP = null, avgAt = 0;
+/** 열차 최근 2주 평균 지연 (1시간마다 새로). 4초 안에 못 받으면 null (계획 시각 그대로) */
+function loadAvg(base) {
+  if (avgP && Date.now() - avgAt < 3600e3) return avgP;
+  avgAt = Date.now();
+  const stop = new AbortController(), t = setTimeout(() => stop.abort(), 4000);
+  return (avgP = fetch(base + "w/ov/train/delays", { signal: stop.signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))).catch(() => { avgP = null; return null; }).finally(() => clearTimeout(t)));
+}
 /** 기차 말고 버스·지하철로 a → b [위도, 경도] 가장 나은 하나 (없으면 null) */
 export function groundRoute(net, a, b, sec, lookup) {
   const from = { lat: a[0], lng: a[1] }, to = { lat: b[0], lng: b[1] };
@@ -489,14 +502,14 @@ export function groundRoute(net, a, b, sec, lookup) {
 }
 
 /**
- * from·to {lat, lng} → {status, routes} (걷기 단계는 부른 쪽이 addWalks 로).
+ * from·to {lat, lng} → {status, routes} (걷기 단계는 부른 쪽이 addWalks 로). lates: 오늘 직접 고친 열차 지연 {d: "YYYY-MM-DD", m: {번호: {역: 분}}} (그날 타는 기차에만)
  * status: OK · NO_RESULTS(근처 정류장·길 없음) · FAR(너무 멂) · NO_DATA(자료를 못 받음)
  */
-export async function findTransit(from, to, base = "", nowMs = Date.now(), text = null) {
+export async function findTransit(from, to, base = "", nowMs = Date.now(), text = null, lates = null) {
   const km = meters(from.lat, from.lng, to.lat, to.lng) / 1000;
   if (km > MAX_KM) return { status: "FAR", routes: [] };
   if (km < 0.3) return { status: "EQUAL_POINTS", routes: [] };
-  const railWait = km >= RAIL_MIN_KM ? loadRail(base, text) : null;
+  const railWait = km >= RAIL_MIN_KM ? loadRail(base, text) : null, avgWait = railWait && loadAvg(base);
   const have = await loadIndex(base);
   if (!have) return { status: "NO_DATA", routes: [] };
   const tiles = (await Promise.all(tilesFor(from, to, have).map((k) => loadTile(k, base)))).filter(Boolean);
@@ -509,6 +522,8 @@ export async function findTransit(from, to, base = "", nowMs = Date.now(), text 
   let routes = plan(net, from, to, now, (r) => subwayTimes(r, lookup, now));
   const rail = await railWait;
   if (rail) {
+    withDelays(rail.net, await avgWait);
+    setLates(rail.net, lates?.d === new Date(nowMs + 9 * 3600e3).toISOString().slice(0, 10) ? lates.m : null);
     const got = railRoutes(rail, dayTrains(rail, clockKST(nowMs)), [from.lat, from.lng], [to.lat, to.lng], now,
       { reach: (a, b, sec) => groundRoute(net, a, b, sec, lookup), walkSec, retime: (r) => retime(r, now, lookup) });
     routes = mergeRail(got, routes, pickRoutes);

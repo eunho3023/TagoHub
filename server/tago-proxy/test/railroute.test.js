@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { railData, dayTrains, stationsFor, railReach, railRoutes, mergeRail, takeTrain, dropSameTrains, trainKey, cloneStep, BOARD_S } from "../site/js/railroute.js";
 import { retime, pickRoutes, packTransit, unpackTransit } from "../site/js/transitroute.js";
-import { waitText, firstRide } from "../site/js/transitlive.js";
+import { waitText, firstRide, timeNote } from "../site/js/transitlive.js";
+import { withDelays, setLates } from "../site/js/railtrains.js";
 import { inStation } from "../site/js/transitwalk.js";
 import { fareOf } from "../site/js/transitfare.js";
 import { fareTable, fareIn, applyFares, fareText, terminalPairs, stationAt } from "../site/js/trainfare.js";
@@ -34,6 +35,39 @@ test("기차 길찾기: 임시열차는 적힌 날짜에만", () => {
 test("기차 길찾기: 그날 열차 (임시열차 빼고, 어제 떠나 자정 넘긴 열차는 하루 뺀 시각)", () => {
   assert.ok(!trains.some((t) => t.no === "9999"));
   assert.deepEqual(trains.filter((t) => t.no === "105").map((t) => t.dep[0]), [1420 * 60, 1420 * 60 - 86400]);
+});
+
+test("기차 길찾기: 평소 지연은 도착에만, 직접 고친 지연은 떠나는 때에도 더하고 역에는 계획 시각까지", () => {
+  const late = (avg, mine) => { const d = railData(TT, ST); withDelays(d.net, { trains: avg }); setLates(d.net, mine); return dayTrains(d, 3); };
+  const from = (list, now) => railRoutes(data, list, A, Z, now, { reach: () => null, walkSec, retime: (r) => retime(r, now, new Map()) });
+  // 101 이 평소 다 역 4분, 라 역 7분 늦음
+  const a = from(late({ 101: { 가: 2, 다: 4, 라: 7 } }, null), 580 * 60)[0], s = a.steps[0];
+  assert.equal(s.sched, 600 * 60);
+  assert.equal(a.totalTime, 87 * 60);
+  assert.deepEqual(s.late, { dep: 0, arr: 7, user: false });
+  assert.equal(waitText(s), "10:00 출발 → 11:00 도착 (열차 시간표) · 평소 7분 늦어 11:07쯤 도착");
+  assert.match(timeNote(a), /최근 2주 평균 지연/);
+  // 오늘 20분 늦음: 떠나는 때도 늦지만, 계획 출발보다 늦게 닿으면 태우지 않음
+  const b = late({ 101: { 라: 7 } }, { 101: { 가: 20 } }), x = from(b, 580 * 60).find((r) => r.steps[0].vehicles[0] === "KTX 101");
+  assert.equal(waitText(x.steps[0]), "10:00 출발 → 11:00 도착 (열차 시간표) · 오늘 20분 늦게 10:20쯤 출발, 11:20쯤 도착");
+  assert.equal(x.totalTime, 100 * 60);
+  assert.ok(!from(b, 605 * 60).some((r) => r.steps[0].vehicles[0] === "KTX 101"));
+  // 오늘 정시로 고치면 평소 지연도 없음. 일꾼을 거쳐도 그대로
+  const c = from(late({ 101: { 라: 7 } }, { 101: { 가: 0 } }), 580 * 60);
+  assert.equal(waitText(c[0].steps[0]), "10:00 출발 → 11:00 도착 (열차 시간표) · 오늘 정시");
+  const p = unpackTransit(structuredClone(packTransit({ status: "OK", routes: [a] }))).routes[0];
+  assert.deepEqual(p.steps[0].late, s.late);
+  assert.equal(takeTrain(p.steps[0], 590 * 60), 600 * 60);
+  // 지연이 없는 다음 열차로 바꿔 타면 지연 글도 없어짐
+  assert.equal(takeTrain(p.steps[0], 630 * 60), 640 * 60);
+  assert.equal(p.steps[0].late, null);
+});
+
+test("기차 길찾기: 앞 기차가 평소 늦으면 갈아탈 여유가 모자란 열차는 잡지 않음", () => {
+  // 1201 이 나 역 10:28 → 5분 늦으면 10:33, 여유 11분이면 10:45 열차를 아직 타고, 10분 늦으면 못 탐
+  const at = (m) => { const d = railData(TT, ST); withDelays(d.net, { trains: { 1201: { 나: m } } }); return railReach(dayTrains(d, 3), new Map([["가", 580 * 60]])).has("마"); };
+  assert.equal(at(5), true);
+  assert.equal(at(10), false);
 });
 
 test("기차 길찾기: 가까운 역만", () => {

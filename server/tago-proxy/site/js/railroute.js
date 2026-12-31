@@ -1,6 +1,6 @@
 // 대중교통 길찾기에 기차 (KTX·ITX·무궁화 …) 넣기 (2026-12-26 사용자 "대중교통에 버스만 있는 게 아닌데 왜 버스로만 보여주는거야").
 // 국가교통DB 조각(transitroute.js)에는 버스·지하철만 있어, 역까지 가는 길 + 한국철도공사 열차 시간표 + 역에서 가는 길을 이어 붙임.
-// 배차 어림이 아니라 열차마다 실제 출발·도착 시각 (계획 시각. 지연·매진은 모름). 앱 data/RailRouter.kt 와 같은 규칙.
+// 배차 어림이 아니라 열차마다 실제 출발·도착 시각. 도착은 계획에 지연(최근 2주 평균, 오늘 직접 고친 것)을 더함 (2026-12-31). 매진은 모름. 앱 data/RailRouter.kt 와 같은 규칙.
 import { railNet, runsOn, dayBefore, hopPath, trainNorm, IRREGULAR_KIND } from "./railtrains.js";
 
 /** 이보다 가까우면(km) 기차를 찾지 않음 */
@@ -28,13 +28,17 @@ export function railData(timetable, stations, paths = "") {
   return { net: railNet(timetable, stations, paths), names };
 }
 
-/** 그날([day] 요일 월 1 … 일 7 또는 {iso, ymd}) 다니는 열차 [{no, kind, dest, st, dep, arr}] (초, 그날 0시부터). 어제 떠나 자정을 넘긴 열차는 하루 뺀 시각으로 */
+/**
+ * 그날([day] 요일 월 1 … 일 7 또는 {iso, ymd}) 다니는 열차 [{no, kind, dest, st, dep, arr, by, late, user}] (초, 그날 0시부터). 어제 떠나 자정을 넘긴 열차는 하루 뺀 시각으로.
+ * arr 는 지연(railtrains.js withDelays·setLates 를 해 둔 net)을 더한 시각. dep 는 오늘 직접 고친 열차만 늦추고, 평소 지연은 더하지 않음 (오늘은 제때 떠날 수 있으므로).
+ * by 는 역에 닿아 있어야 하는 때: 늘 계획 출발 시각 (늦는다고 믿고 갔다가 놓치지 않게). late 역마다 늦게 닿는 분
+ */
 export function dayTrains(data, day) {
   const out = [], yday = dayBefore(day);
   for (const r of data.net.runs) {
     if (r.kind === IRREGULAR_KIND) continue;
-    const s = r.plan || r.stops;
-    const add = (off) => out.push({ no: r.no, kind: r.kind, dest: r.dest, st: s.map((x) => x[0]), dep: s.map((x) => x[1] * 60 + off), arr: s.map((x) => x[2] * 60 + off) });
+    const s = r.plan || r.stops, q = r.stops, user = !!r.today;
+    const add = (off) => { const by = s.map((x) => x[1] * 60 + off); out.push({ no: r.no, kind: r.kind, dest: r.dest, st: s.map((x) => x[0]), by, dep: user ? q.map((x) => x[1] * 60 + off) : by, arr: q.map((x) => x[2] * 60 + off), late: q.map((x, i) => x[2] - s[i][2]), user }); };
     if (runsOn(r.remark, day)) add(0);
     if (s[s.length - 1][2] > 1440 && runsOn(r.remark, yday)) add(-86400);
   }
@@ -64,7 +68,7 @@ export function railReach(trains, ready, ok = () => true) {
         if (b >= 0 && t.arr[i] < (got.get(t.st[i])?.arr ?? Infinity)) got.set(t.st[i], { arr: t.arr[i], a: t.st[b], z: t.st[i], train: t });
         const f = from.get(t.st[i]);
         // 같은 열차면 더 일찍 닿는(역까지 덜 가는) 역에서 탐
-        if (f && f.at + extra <= t.dep[i] && t.dep[i] - f.at <= RAIL_WAIT_S && f.at < br) { b = i; br = f.at; }
+        if (f && f.at + extra <= t.by[i] && t.dep[i] - f.at <= RAIL_WAIT_S && f.at < br) { b = i; br = f.at; }
       }
     }
     return got;
@@ -84,7 +88,7 @@ export function railReach(trains, ready, ok = () => true) {
 /** a 에서 z 로 바로 가는 그날 열차들 (떠나는 순) */
 const direct = (trains, a, z, ok) => trains.flatMap((t) => {
   const i = t.st.indexOf(a), j = i < 0 ? -1 : t.st.indexOf(z, i + 1);
-  return j > 0 && ok(t) ? [{ dep: t.dep[i], arr: t.arr[j], t, i, j }] : [];
+  return j > 0 && ok(t) ? [{ dep: t.dep[i], by: t.by[i], arr: t.arr[j], t, i, j }] : [];
 }).sort((x, y) => x.dep - y.dep || x.arr - y.arr);
 
 /** 기차 단계. trains: 탈 수 있는 열차들 (앞 버스가 늦으면 다음 열차로 바꿈, takeTrain) */
@@ -103,7 +107,9 @@ function filled(step, o) {
   pts.push(net.coords.get(st[st.length - 1]));
   let m = 0;
   for (let k = 1; k < pts.length; k++) m += far(pts[k - 1], pts[k]);
-  return { train: o, time: o.arr - o.dep, distance: Math.round(m), stops: st.map((s) => names.get(s) || s), vehicles: [`${o.t.kind} ${o.t.no}`], dest: o.t.dest, points: pts, arrive: o.arr };
+  return { train: o, time: o.arr - o.dep, distance: Math.round(m), stops: st.map((s) => names.get(s) || s), vehicles: [`${o.t.kind} ${o.t.no}`], dest: o.t.dest, points: pts, arrive: o.arr,
+    // 지연: dep 떠나는 분, arr 닿는 분, user 오늘 직접 고친 것인지 (아니면 평소). 없으면 null
+    late: o.t.user || o.t.late[o.j] > 0 ? { dep: Math.round((o.dep - o.by) / 60), arr: o.t.late[o.j], user: o.t.user } : null };
 }
 const fill = (step, o) => Object.assign(step, o.done ? { ...o.done, train: o } : filled(step, o));
 /**
@@ -116,7 +122,7 @@ export function packTrains(step) {
   const opts = step.trains.map((o) => {
     const { train, ...done } = filled(step, o), key = done.stops.join() + "|" + o.t.kind, had = lines.get(key);
     if (had) { done.points = had.points; done.stops = had.stops; } else lines.set(key, done);
-    return { dep: o.dep, arr: o.arr, done };
+    return { dep: o.dep, by: o.by, arr: o.arr, done };
   });
   return { ...step, train: opts[step.trains.indexOf(step.train)] || null, options: opts };
 }
@@ -135,7 +141,7 @@ export function takeTrain(step, at, afterTrain = false) {
   // 자정을 넘겨 다음 날로 넘어간 구간(경유지 뒤)은 하루 더한 시각으로도 봄
   for (const day of [0, 86400]) {
     let best = null;
-    for (const o of step.trains) if (o.dep + day >= from && o.dep + day - at <= RAIL_WAIT_S && (!best || o.arr < best.arr)) best = o;
+    for (const o of step.trains) if (o.by + day >= from && o.dep + day - at <= RAIL_WAIT_S && (!best || o.arr < best.arr)) best = o;
     if (best) { if (step.train !== best) fill(step, best); return best.dep + day; }
   }
   return null;

@@ -56,7 +56,7 @@ object TransitRouter {
     fun passOnly(name: String) = PASS.containsMatchIn(name)
 
     /** 조각 하나 (서버 JSON 그대로): stops [id, 이름, 위도e5, 경도e5], pats [노선ID, 종류, 이름, 긴이름, 배차, 첫차, 막차, [정류장], [구간초]] */
-    class TileData(val stops: List<StopRow>, val pats: List<PatRow>)
+    class TileData(val stops: List<StopRow>, val pats: List<PatRow>, /** 직선보다 많이 돌아가야 하는 정류장 짝 [정류장, 정류장, 실제로 걷는 m, …] */ val far: IntArray = IntArray(0))
     class StopRow(val id: String, val name: String, val lat: Double, val lng: Double)
     class PatRow(val live: String, val kind: Int, val name: String, val head: Int, val first: Int, val last: Int, val stops: IntArray, val gaps: IntArray, val cate: String = "", /** 토요일·일요일(공휴일) 배차 초 (평일과 다를 때만) */ val week: IntArray? = null)
 
@@ -65,6 +65,8 @@ object TransitRouter {
         val id: List<String>, val name: List<String>, val lat: DoubleArray, val lng: DoubleArray,
         /** 지하철 환승역 → (다른 노선 역, 거리m): 공식 환승 시간을 걷기 어림과 셈이 같게 거리로 바꾼 것 (웹 transitroute.js xfer 와 같음) */
         val xfer: Map<Int, List<Pair<Int, Double>>> = emptyMap(),
+        /** 갈아탈 때 직선보다 많이 돌아가야 하는 짝 ([pair]) → 거리m (걷기 어림과 셈이 같게 DETOUR 로 나눈 것, 웹 far 와 같음) */
+        val far: Map<Long, Double> = emptyMap(),
         val pats: List<Pat>, val at: Array<IntArray>, private val grid: Map<Long, IntArray>, val pass: BooleanArray = BooleanArray(name.size) { passOnly(name[it]) },
     ) {
         /** 점에서 r(m) 안 정류장 (정류장, 거리m) 가까운 순 */
@@ -85,6 +87,7 @@ object TransitRouter {
         companion object {
             const val G = 0.003
             fun key(y: Long, x: Long) = y * 1_000_003L + x
+            fun pair(a: Int, b: Int) = minOf(a, b).toLong() * 10_000_000L + maxOf(a, b)
         }
     }
 
@@ -103,7 +106,7 @@ object TransitRouter {
             PatRow(a[0].s(), a[1].i(), a[2].s(), a[4].i(), a[5].i(), a[6].i(),
                 a[7].l().map { it.i() }.toIntArray(), a[8].l().map { it.i() }.toIntArray(), a.getOrNull(9).s(), a.getOrNull(10)?.l()?.map { it.i() }?.toIntArray())
         }
-        return TileData(stops, pats)
+        return TileData(stops, pats, root["far"].l().map { it.i() }.toIntArray())
     }
 
     /** 조각들 → 노선망. 같은 정류장·같은 묶음은 한 번만 (조각마다 겹쳐 들어 있음) */
@@ -111,11 +114,13 @@ object TransitRouter {
         val idx = HashMap<String, Int>()
         val id = ArrayList<String>(); val name = ArrayList<String>(); val lat = ArrayList<Double>(); val lng = ArrayList<Double>()
         val pats = ArrayList<Pat>(); val seen = HashSet<String>()
+        val far = HashMap<Long, Double>()
         for (t in tiles) {
             val map = IntArray(t.stops.size) { k ->
                 val s = t.stops[k]
                 idx.getOrPut(s.id) { id += s.id; name += s.name; lat += s.lat; lng += s.lng; id.size - 1 }
             }
+            for (k in 0 until t.far.size / 3) far[Net.pair(map[t.far[k * 3]], map[t.far[k * 3 + 1]])] = t.far[k * 3 + 2] / DETOUR
             for (p in t.pats) {
                 val stops = IntArray(p.stops.size) { map[p.stops[it]] }
                 if (!seen.add(p.live + "|" + p.name + "|" + p.first + "|" + stops.joinToString(","))) continue
@@ -133,7 +138,7 @@ object TransitRouter {
             val l = TransferWalk.of(x).mapNotNull { (b, sec) -> idx[b]?.let { it to sec * WALK_MPS / DETOUR } }
             if (l.isNotEmpty()) xfer[i] = l
         }
-        return Net(id, name, lat.toDoubleArray(), lng.toDoubleArray(), xfer, pats,
+        return Net(id, name, lat.toDoubleArray(), lng.toDoubleArray(), xfer, far, pats,
             Array(id.size) { atL[it].toIntArray() }, gridL.mapValues { it.value.toIntArray() })
     }
 
@@ -229,8 +234,9 @@ object TransitRouter {
             for ((s, arr) in rode) {
                 val own = net.xfer[s].orEmpty()
                 val near = net.near(net.lat[s], net.lng[s], TRANSFER_M)
-                for ((t, m) in if (own.isEmpty()) near else near.filter { (t, _) -> own.none { it.first == t } } + own) {
+                for ((t, d) in if (own.isEmpty()) near else near.filter { (t, _) -> own.none { it.first == t } } + own) {
                     if (t == s || t in rodeSet) continue
+                    val m = net.far[Net.pair(s, t)] ?: d
                     val v = arr + walkSec(m)
                     if (v < cur[t] && v < best[t]) { cur[t] = v; best[t] = v; par[t] = Par.Walk(s, m); improved += t }
                 }
@@ -509,6 +515,9 @@ object TransitRouter {
                 }
             }.awaitAll()
         }.filterNotNull()
+        // 기차 지연: 최근 2주 평균, 오늘이면 직접 고친 것까지
+        val date = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate()
+        val late = if (trains && km >= RailRouter.MIN_KM) runCatching { TrainLate.forTrip(date) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrNull() else null
         val routes = RouteWork.lock.withLock {
             withContext(Dispatchers.Default) {
                 val tt = if (subTexts.isEmpty()) null else parseSubs(subTexts, allWeekday = day > 0 && !subDays)
@@ -518,8 +527,7 @@ object TransitRouter {
                 // 기차 (KTX·ITX·무궁화 …): 멀 때만
                 val rail = if (trains && km >= RailRouter.MIN_KM) RailTrains.load() else null
                 if (rail == null) base else {
-                    val date = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate()
-                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, date), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
+                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, date, late?.let { rail.delays(it.first, it.second) }.orEmpty()), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
                 }
             }
         }
