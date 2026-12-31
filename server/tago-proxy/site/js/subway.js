@@ -150,7 +150,7 @@ function congestionTable() {
       out.get(k).push({ dir: f[3].trim(), values: f[4].split(",").map((v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : -1; }) });
     }
     return out;
-  });
+  }).catch((e) => { congP = null; throw e; });
   return congP;
 }
 function facilityTable() {
@@ -165,7 +165,7 @@ function facilityTable() {
       out.get(k).push(f);
     });
     return out;
-  });
+  }).catch((e) => { facP = null; throw e; });
   return facP;
 }
 const lineNorm = (s) => s.replace(/ /g, "").replace(/선$/, "");
@@ -340,6 +340,8 @@ export function stationScreen(root, p) {
   }
   newStations().then((f) => { fresh = f; if (alive && noteOf(f, s.id)) draw(); });
   neighborsOf(s).then((v) => { nb = v; if (alive && v) draw(); }).catch(() => {});
+  /** 자료 파일을 못 받았을 때 (자료가 없는 역과 구분) */
+  const missed = () => note("받지 못했어요. " + tryLater()) + `<button class="link pad" ${act(() => draw())}>다시 시도</button>`;
   async function draw() {
     if (!alive) return;
     let h = header(s.name, rowLine(s), { back: true, star: { on: Favorites.hasStation(s), toggle: () => { Favorites.toggleStation(s); draw(); } } }) +
@@ -348,9 +350,11 @@ export function stationScreen(root, p) {
       h += segs([["W", "평일"], ["S", "토요일"], ["U", "일요일"]], congDay, (k) => (congDay = k));
       root.innerHTML = h + `<div id="c">${note("혼잡도를 불러오는 중...")}</div>`;
       const seoulArea = !Object.keys(CITY).some((k) => s.id.startsWith(k));
-      const list = seoulArea ? ((await congestionTable().catch(() => new Map())).get(`${congDay}|${s.line.trim()}|${stationNorm(s.name)}`) || []) : [];
+      const table = seoulArea ? await congestionTable().catch(() => null) : new Map();
+      const list = seoulArea && table ? (table.get(`${congDay}|${s.line.trim()}|${stationNorm(s.name)}`) || []) : [];
       const box = root.querySelector("#c");
       if (!box) return;
+      if (!table) { box.innerHTML = missed(); return; }
       if (!list.length) { box.innerHTML = note("이 역은 혼잡도 자료가 없어요 (서울교통공사 1~8호선만 있어요)"); return; }
       const t = seoulNow(), slot = slotOf(t.h, t.mi);
       box.innerHTML = `<div class="list">${list.map((x) => {
@@ -363,9 +367,10 @@ export function stationScreen(root, p) {
     }
     if (tab === 2) {
       root.innerHTML = h + `<div id="c">${note("역 시설 정보를 불러오는 중...")}</div>`;
-      const list = await facilities(s).catch(() => []);
+      const list = await facilities(s).catch(() => null);
       const box = root.querySelector("#c");
       if (!box) return;
+      if (!list) { box.innerHTML = missed(); return; }
       if (!list.length) { box.innerHTML = note("이 역은 시설 정보가 없어요"); return; }
       const groups = new Map();
       list.forEach((f) => { if (!groups.has(f.category)) groups.set(f.category, new Set()); groups.get(f.category).add(f.detail); });

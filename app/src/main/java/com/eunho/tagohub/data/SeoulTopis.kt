@@ -187,7 +187,7 @@ object SeoulTopis {
             }
             ACC -> parseAcc(get("acc") ?: throw java.io.IOException("서울 돌발정보를 받지 못했어요")).filter { it.lat in s..n && it.lng in w..e && EventTime.on(it.type, it.from, it.to) }.map { a ->
                 val when_ = EventTime.period(a.from, a.to).orEmpty()
-                ItsRoadFeature("$ACC:${a.id}", ACC, accName(a), listOf(a.info.replace(Regex("\\n+"), " "), when_).filter { it.isNotBlank() }.joinToString("\n"), a.lat, a.lng)
+                ItsRoadFeature("$ACC:${a.id}", ACC, accName(a), listOf(a.info.replace(Regex("\\n+"), " "), when_).filter { it.isNotBlank() }.joinToString("\n"), a.lat, a.lng, from = a.from)
             }
             else -> emptyList()
         }
@@ -307,6 +307,8 @@ object SeoulTopis {
         if (System.currentTimeMillis() - liftsAt > 5 * 60_000 || lifts.isEmpty()) {
             val got = parseLifts(get("elevator"))
             if (got.isNotEmpty()) { lifts = got; liftsAt = System.currentTimeMillis() }
+            // 새로 못 받은 채 30분 지난 고장 기록은 버림 (고친 승강기를 고장이라고 하지 않게)
+            else if (System.currentTimeMillis() - liftsAt > 30 * 60_000) lifts = emptyMap()
         }
         return lifts[liftKey(station)].orEmpty()
     }

@@ -53,6 +53,18 @@ test("레이어 받은 때 한 줄 (앱 LayerGot.note 와 같음)", async () => 
   assert.equal(layerNote(null), "");
 });
 
+test("새로 못 받은 채 오래된 레이어: 자료마다 다른 때에 지도에서 뺌 (앱 LayerGot 과 같음)", async () => {
+  const { layerNote, dropMs, refNote } = await import("../site/js/databadge.js");
+  assert.deepEqual(["event", "bike", "dam", "river", "warn", "ferry", "risk"].map((k) => dropMs(k) / 60000), [30, 30, 60, 60, 60, 60, 180]);
+  const got = { at: 1000, failed: true };
+  assert.equal(layerNote(got, 1000 + 1800000, dropMs("event")), "연결 지연 · 30분 전");
+  assert.equal(layerNote(got, 1000 + 1860000, dropMs("event")), "새로 받지 못해 지도에서 뺐어요 · 31분 전 자료");
+  assert.equal(layerNote(got, 1000 + 1860000, dropMs("dam")), "연결 지연 · 31분 전");
+  assert.equal(layerNote({ at: 1000 }, 1000 + 7200000, dropMs("dam")), "2시간 전 받음");   // 실패하지 않았으면 그대로
+  assert.equal(refNote("2026-10-30"), "2026.10.30까지 모은 자료예요. 그 뒤 없어졌거나 바뀌었을 수 있어요");
+  assert.equal(refNote(""), "그사이 없어졌거나 바뀌었을 수 있어요");
+});
+
 test("정류장 기준: 받은 때를 붙이고, 오래되면 연결 지연으로", async () => {
   const { dataBadge, refreshBadge } = await import("../site/js/databadge.js");
   const now = 1e12;

@@ -31,7 +31,7 @@ import { favsScreen } from "./favs.js";
 import * as Edits from "./edits.js";
 import * as Sync from "./sync.js";
 import "./modes.js";
-import { installBadges } from "./databadge.js";
+import { installBadges, refNote } from "./databadge.js";
 import { installMarquee } from "./marquee.js";
 installBadges();
 installMarquee();
@@ -654,7 +654,7 @@ export function placeCard(ll, known = null) {
     // 설명(자리·시간·요금·전화, 전화는 누르면 걸림). 15m 넘으면 거리
     const nearHtml = near.map((x) => x === nap && !cardDesc(x) ? "" : `<small class="lot near">${esc(CARD_NAMES[x.kind] || x.kind)} · ${esc(x.name)}${x.m >= 15 ? ` <i>${x.m}m</i>` : ""}${cardDesc(x) ? " · " + telLinks(esc(cardDesc(x))) : ""}${x.wait ? ` · <b class="wk">${esc(waitText(x.wait))}</b>` : ""}</small>`).join("");
     pickCard.innerHTML = `<div class="pickbody"><b>${esc(road || place.name)}</b>${line ? `<small>${esc(line)}</small>` : ""}${lotHtml}${stHtml}` +
-      (rest ? `<div class="restin">${restHtml}</div>` : "") + nearHtml + `${shopsHtml(list, title)}</div>` +
+      (rest ? `<div class="restin">${restHtml}</div>` : "") + nearHtml + (near.length ? `<small class="lot near">${refNote("")}</small>` : "") + `${shopsHtml(list, title)}</div>` +
       `<button class="btn" data-k="from">출발</button><button class="btn" data-k="via">경유</button><button class="btn" data-k="to">도착</button><button class="link" data-k="x">닫기</button>`;
     pickCard.querySelectorAll("button").forEach((b) => b.addEventListener("click", async () => {
       const k = b.dataset.k;

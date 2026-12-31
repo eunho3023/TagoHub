@@ -27,6 +27,15 @@ export function dropCopies(items, now = Date.now()) {
   const day = (x) => String(x.from || "").slice(0, 10), its = items.filter((x) => x.src !== "UTIC" && x.from && eventOn(x, now));
   return items.filter((x) => x.src !== "UTIC" || !its.some((y) => y.kind === x.kind && day(y) === day(x) && Math.hypot((x.lat - y.lat) * 111000, (x.lng - y.lng) * 88000) < 80));
 }
+/**
+ * 한국도로공사 돌발·서울시 돌발([x])이 공사·사고·통제([events])에도 있는지: 시작한 때가 분까지 같고 150m 안 (2026-12-31 돌발 129건 가운데 122건이 같은 자리·같은 분이었음).
+ * 그 레이어가 켜져 보일 때만 하나를 뺌. 앱 EventTime.copyOf 와 같음
+ */
+export function copyOf(x, events, now = Date.now()) {
+  if (!/\d:\d{2}/.test(x.from || "")) return false;
+  const at = eventMs(x.from);
+  return at != null && events.some((y) => /\d:\d{2}/.test(y.from || "") && eventMs(y.from) === at && Math.hypot((x.lat - y.lat) * 111000, (x.lng - y.lng) * 88000) < 150 && eventOn(y, now));
+}
 const text = (s) => String(s).replace(/^(\d{4})-(\d{2})-(\d{2})/, "$1.$2.$3");
 /** "2026.12.23 14:03부터 2026.12.24 18:00까지" (없는 쪽은 뺌) */
 export const eventWhen = (x) => [x.from && text(x.from) + "부터", x.to && text(x.to) + "까지"].filter(Boolean).join(" ");

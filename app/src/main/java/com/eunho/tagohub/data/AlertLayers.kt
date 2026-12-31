@@ -48,6 +48,11 @@ object AlertLayers {
 
     private fun m3(v: Double) = if (v >= 100) String.format(Locale.US, "%,d", Math.round(v)) else String.format(Locale.US, "%.1f", v).removeSuffix(".0")
 
+    /** 잰 때 "2026-12-31 14:40" → "14:40 기준". 반나절 넘게 지났으면 날짜도 (어제 값을 오늘 것처럼 보이지 않게, 웹 topis.js damAt 과 같음) */
+    fun damAt(at: String?, now: Long = System.currentTimeMillis()): String? = at?.takeIf { it.length > 11 }?.let { t ->
+        (if (now - (EventTime.ms(t) ?: now) > 12 * 3_600_000L) t.drop(5) else t.drop(11)) + " 기준"
+    }
+
     /** 등급: 2 초당 100㎥ 이상, 1 방류 중, 0 멈춤·모름 */
     fun dams(text: String): List<ItsRoadFeature> = items(text).mapNotNull { x ->
         val lat = x.d("lat") ?: return@mapNotNull null; val lng = x.d("lng") ?: return@mapNotNull null
@@ -58,7 +63,7 @@ object AlertLayers {
             listOfNotNull(
                 now + (x.d("inflow")?.let { " · 유입 초당 ${m3(it)}㎥" } ?: ""),
                 x.d("level")?.let { String.format(Locale.US, "저수위 %.2fm", it) },
-                listOfNotNull(x.s("at")?.takeIf { it.length > 11 }?.let { it.drop(11) + " 기준" }, x.s("agency")).joinToString(" · ").ifEmpty { null },
+                listOfNotNull(damAt(x.s("at")), x.s("agency")).joinToString(" · ").ifEmpty { null },
             ).joinToString("\n"), lat, lng,
         )
     }
@@ -191,14 +196,46 @@ object AlertLayers {
 
 /** 실시간 레이어를 언제 받았는지 한 줄 (웹 databadge.js layerNote 와 같은 말) */
 data class LayerGot(val at: Long? = null, val failed: Boolean = false) {
-    fun note(now: Long = System.currentTimeMillis()): String {
+    /** [drop] (ms) 넘게 새로 못 받았으면 지도에서 뺐다고 (웹 databadge.js layerNote 와 같음) */
+    fun note(now: Long = System.currentTimeMillis(), drop: Long? = null): String {
         val a = at ?: return if (failed) "받지 못했어요" else ""
         val s = maxOf(0, (now - a) / 1000)
         val ago = if (s < 60) "방금" else if (s < 3600) "${s / 60}분 전" else "${s / 3600}시간 전"
+        if (failed && drop != null && now - a > drop) return "새로 받지 못해 지도에서 뺐어요 · $ago 자료"
         return if (failed) "연결 지연 · $ago" else "$ago 받음"
     }
     companion object {
-        /** 새로 못 받은 채 이만큼 지난 돌발·정체·자전거 대수는 지도에서 뺌 (지난 일을 지금 것처럼 보이지 않게) */
-        const val DROP_MS = 30 * 60_000L
+        /**
+         * 새로 못 받은 채 이만큼(ms) 지난 것은 지도에서 뺌 (지난 일을 지금 것처럼 보이지 않게). 빨리 바뀌는 돌발·정체·자전거·충전기는 30분,
+         * 천천히 바뀌는 댐·수위·특보·여객선은 1시간 (웹 databadge.js dropMs 와 같은 값, 2026-12-31). 빼지 않는 레이어는 null
+         */
+        fun dropMs(id: String): Long? = when (id) {
+            AlertLayers.DAM, AlertLayers.RIVER, AlertLayers.WARN, AlertLayers.FERRY -> 60 * 60_000L
+            "ex_burst", "ex_congest", "its_events", "utic_incidents", SeoulTopis.ACC, SeoulTopis.BIKE, EvCharger.LAYER -> 30 * 60_000L
+            else -> null
+        }
+        /** [got] 이 오래돼 지도에서 뺄 때가 됐는지 */
+        fun old(id: String, got: LayerGot?, now: Long = System.currentTimeMillis()): Boolean {
+            val drop = dropMs(id) ?: return false
+            return now - (got?.at ?: return false) >= drop
+        }
+    }
+}
+
+/** 지도 점을 눌렀을 때 보이는 제공 기관 */
+object LayerSource {
+    fun of(f: ItsRoadFeature): String = when {
+        f.layer == AlertLayers.DAM || f.layer == AlertLayers.RIVER -> "한강홍수통제소"
+        f.layer == AlertLayers.WARN -> "기상청"
+        f.layer == AlertLayers.FERRY -> "한국해양교통안전공단"
+        f.layer == SeoulTopis.ACC || f.layer == SeoulTopis.FLOW -> "서울시 교통정보(TOPIS)"
+        // id "seoul_bike:<대수>:<대여소>": 서울 밖은 "지역코드:번호", 실시간 대수 없는 곳은 "std:순번"
+        f.layer == SeoulTopis.BIKE -> f.id.split(":", limit = 3).getOrNull(2).orEmpty().let { if (it.startsWith("std:")) "전국자전거대여소표준데이터" else if (':' in it) "한국지역정보개발원" else "서울시 따릉이" }
+        f.layer == EvCharger.LAYER -> "한국환경공단·한국전력공사"
+        f.layer == Parking.LAYER -> if (f.id.startsWith("${Parking.LAYER}:live:")) "한국교통안전공단" else "전국주차장정보표준데이터"
+        f.layer == "amenity_ibk" -> "중소기업은행"
+        f.layer in Amenity.KINDS -> "공공데이터포털 표준데이터"
+        f.layer.startsWith("ex_") -> "한국도로공사"
+        else -> "국토교통부 국가교통정보센터"
     }
 }

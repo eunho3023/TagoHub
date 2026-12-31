@@ -19,7 +19,7 @@ const memo = new Map();
 const SHOW = 150;
 const ask = (kind, p, all) => getJson("w/pub/store", { cat: kind, lat: p.lat.toFixed(4), lng: p.lng.toFixed(4), n: all ? "all" : CELL_FULL }).then((r) => r.places || []);
 
-/** 화면 가운데 근처 [kind] 가게 [{id, name, address, lat, lng, category, dist}] */
+/** 화면 가운데 근처 [kind] 가게 [{id, name, address, lat, lng, category, dist}]. 못 받았으면 빈 목록에 failed */
 export function storesAt(kind, b) {
   if (!STORE_KINDS[kind] || !b) return Promise.resolve([]);
   const at = { lat: (b.s + b.n) / 2, lng: (b.w + b.e) / 2 }, c = rough(at), k = kind + "|" + c.lat + "|" + c.lng;
@@ -33,10 +33,10 @@ export function storesAt(kind, b) {
           .map((x) => ({ ...x, kind, id: kind + ":" + x.lat.toFixed(5) + "," + x.lng.toFixed(5) }))
           .filter((x) => !seen.has(x.id + x.name) && seen.add(x.id + x.name));
       })
-      .catch(() => { memo.delete(k); return []; }));
+      .catch(() => { memo.delete(k); return null; }));
   }
   // 거리는 받은 뒤 기기 안에서: 지도 가운데에서 가까운 150곳
-  return memo.get(k).then((l) => l.map((x) => ({ ...x, dist: Math.round(meters(at.lat, at.lng, x.lat, x.lng)) })).sort((x, y) => x.dist - y.dist).slice(0, SHOW));
+  return memo.get(k).then((l) => (l ? l.map((x) => ({ ...x, dist: Math.round(meters(at.lat, at.lng, x.lat, x.lng)) })).sort((x, y) => x.dist - y.dist).slice(0, SHOW) : Object.assign([], { failed: true })));
 }
 export function storeDots(list) {
   return (list || []).map((x) => ({ id: "st:" + x.id, lat: x.lat, lng: x.lng, color: STORE_KINDS[x.kind].color, ring: "#fff", r: 8, label: STORE_KINDS[x.kind].label }));

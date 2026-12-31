@@ -115,6 +115,7 @@ private fun distText(m: Int?): String? = m?.let { if (it >= 1000) "%.1fkm".forma
 fun MapChipSheet(vm: MapViewModel, maxHeight: Dp) {
     val code by vm.chip.collectAsStateWithLifecycle()
     val list by vm.chipPlaces.collectAsStateWithLifecycle()
+    val failed by vm.chipFailed.collectAsStateWithLifecycle()
     val chip = chipOf(code) ?: return
     Surface(
         Modifier.fillMaxWidth().height(maxHeight * 0.45f),
@@ -125,7 +126,7 @@ fun MapChipSheet(vm: MapViewModel, maxHeight: Dp) {
         Column(Modifier.navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(chip.label + (list?.let { " ${it.size}" } ?: ""), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    Text(chip.label + (list?.takeIf { !failed }?.let { " ${it.size}" } ?: ""), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     Text("지도 가운데에서 가까운 순", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(onClick = { vm.pickChip(chip.code, chip.glyph) }) {
@@ -139,6 +140,11 @@ fun MapChipSheet(vm: MapViewModel, maxHeight: Dp) {
             val l = list
             when {
                 l == null -> Text("찾는 중…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 못 받은 것을 없다고 하지 않음 (웹 chips.js chipNote 와 같음)
+                failed -> Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("받지 못했어요", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { vm.pickChip(chip.code, chip.glyph) }) { Text("다시 시도") }
+                }
                 l.isEmpty() -> Text("이 둘레 ${if (chip.code == "SIGHT") "10km" else "1.5km"} 안에 ${chip.label}이(가) 없어요. 지도를 옮기고 「현 지도에서 다시 찾기」를 눌러 보세요.",
                     Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> LazyColumn {

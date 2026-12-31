@@ -28,6 +28,9 @@ class ParkingLiveTest {
         assertEquals("parking:live:12:A", ParkingLive.feature(lot, c["A"]).id)
         assertTrue(ParkingLive.feature(lot.copy(id = "B"), c["B"]).details.startsWith("만차"))
         assertEquals("71면 · 공영 · 유료", ParkingLive.feature(lot, null).details)
+        val at = java.time.OffsetDateTime.parse("2026-12-31T14:40:20+09:00").toInstant().toEpochMilli()
+        assertEquals("빈자리 12면 / 49면 · 공영 · 유료 · 실시간 · 14:40 받음", ParkingLive.feature(lot, c["A"], at).details)
+        assertEquals("71면 · 공영 · 유료", ParkingLive.feature(lot, null, at).details)
     }
 }
 

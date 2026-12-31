@@ -1,7 +1,7 @@
 # TagoHub — TAGO(1613000) 통합 교통 앱
 
 국토교통부 TAGO와 KRIC 철도 Open API 등 공공 교통 API를 하나의 앱으로 묶었습니다.
-Kotlin + Jetpack Compose + Retrofit, 패키지 `com.eunho.tagohub`.
+Kotlin + Jetpack Compose + OkHttp, 패키지 `com.eunho.tagohub`.
 TagoTransit 과 같은 규칙(`BuildConfig.TAGO_SERVICE_KEY`, `TagoResult`, HTTP/1.1 강제, 페이지 크기 폴백)을 따르므로 모듈 단위로 옮겨 붙일 수 있습니다.
 
 ## 실행
@@ -11,7 +11,7 @@ TagoTransit 과 같은 규칙(`BuildConfig.TAGO_SERVICE_KEY`, `TagoResult`, HTTP
 2. 열차별 도시철도 운행정보를 쓰려면 `KRIC_SUBWAY_KEY=...` 도 추가
 3. UTIC 교통정보 링크를 쓰려면 `UTIC_API_KEY=...` 도 추가
 4. ITS 도로정보·CCTV를 보려면 ITS 오픈API의 해당 서비스를 신청하고 `ITS_API_KEY=...` 를 추가
-5. Android Studio 에서 열고 실행 (minSdk 26, AGP 8.5.2, Kotlin 2.0.20)
+5. Android Studio 에서 열고 실행 (minSdk 26, AGP 9.4.1, Kotlin 2.2.10)
 
 data.go.kr 은 서비스마다 활용신청이 따로입니다. 화면에 "서비스 접근 거부 (코드 20)" 이 뜨면 해당 서비스 신청 상태를 확인하세요. 초정밀 버스 위치는 한국지역정보개발원 통합데이터 서비스도 별도 신청해야 합니다:
 버스정류소정보 · 버스노선정보 · 버스위치정보 · 버스도착정보 · 지하철정보 · 열차정보 · 국내항공운항정보 · 고속버스정보 · 시외버스정보 · 고속버스도착정보
@@ -609,7 +609,7 @@ ITS 지도 레이어는 최근 조회 결과를 기기에 최대 24시간 보관
 
 ```
 core/   TagoXml(공통 파서) · TagoTime(시간 포맷) · Fmt · TagoResult/Load      ← 안드로이드 의존성 없음
-data/   TagoApi(Retrofit, 전 엔드포인트) · Network · TagoRepository · Mappers · Models
+data/   TagoApi(전 엔드포인트) · Network · TagoRepository · Mappers · Models
 ui/     theme · common · map(OSMDroid + 브이월드) · timetable(기차·항공·고속·시외 공용) · bus · subway · coach
 assets/subway_stations.tsv  전국 도시철도역 좌표
 test/   ParserTest + PDF 실제 응답 픽스처

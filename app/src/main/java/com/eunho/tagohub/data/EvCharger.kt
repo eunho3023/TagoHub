@@ -149,6 +149,8 @@ object EvCharger {
         return if ('%' in raw) raw else java.net.URLEncoder.encode(raw, "UTF-8")
     }
 
+    /** 새로 못 받으면 전에 받은 상태를 이만큼까지만 씀. 더 지나면 못 받은 것으로 (지도가 받은 때를 보여 주다가 뺌, [LayerGot]) */
+    private const val KEEP_MS = 15 * 60_000L
     private val districtInfo = HashMap<String, Pair<Long, List<Charger>>>()
     private val changeCache = HashMap<String, Pair<Long, Map<String, Pair<Int, String>>>>()
     private val codeAt = HashMap<String, String>()
@@ -166,7 +168,7 @@ object EvCharger {
                 page++
             }
             out
-        } ?: return synchronized(districtInfo) { districtInfo[code]?.second }
+        } ?: return synchronized(districtInfo) { districtInfo[code]?.takeIf { System.currentTimeMillis() - it.first < KEEP_MS }?.second }
         synchronized(districtInfo) { districtInfo[code] = System.currentTimeMillis() to got }
         return got
     }
@@ -176,7 +178,7 @@ object EvCharger {
         synchronized(changeCache) { changeCache[zcode]?.takeIf { System.currentTimeMillis() - it.first < 60_000 }?.let { return it.second } }
         val got = withContext(Dispatchers.IO) {
             parseChanges(fetch("$ME_URL/getChargerStatus?serviceKey=${meKey()}&pageNo=1&numOfRows=9999&dataType=JSON&period=10&zcode=$zcode"))
-        } ?: return synchronized(changeCache) { changeCache[zcode]?.second.orEmpty() }
+        } ?: return synchronized(changeCache) { changeCache[zcode]?.takeIf { System.currentTimeMillis() - it.first < KEEP_MS }?.second.orEmpty() }
         synchronized(changeCache) { changeCache[zcode] = System.currentTimeMillis() to got }
         return got
     }
@@ -237,28 +239,31 @@ object EvCharger {
 
     private val kepcoCache = HashMap<String, Pair<Long, List<Charger>>>()
 
-    private suspend fun kepcoRegion(name: String): List<Charger> {
+    /** 못 받으면 null */
+    private suspend fun kepcoRegion(name: String): List<Charger>? {
         synchronized(kepcoCache) { kepcoCache[name]?.takeIf { System.currentTimeMillis() - it.first < 120_000 }?.let { return it.second } }
         val key = com.eunho.tagohub.BuildConfig.KEPCO_API_KEY.trim()
-        if (key.isEmpty()) return emptyList()
+        if (key.isEmpty()) return null
         val got = withContext(Dispatchers.IO) {
             val url = KEPCO_URL.toHttpUrl().newBuilder().addQueryParameter("addr", name).addQueryParameter("apiKey", key).addQueryParameter("returnType", "json").build()
             fetch(url.toString())?.let(::parse)
-        } ?: return synchronized(kepcoCache) { kepcoCache[name]?.second.orEmpty() }
+        } ?: return synchronized(kepcoCache) { kepcoCache[name]?.takeIf { System.currentTimeMillis() - it.first < KEEP_MS }?.second }
         synchronized(kepcoCache) { kepcoCache[name] = System.currentTimeMillis() to got }
         return got
     }
 
-    private suspend fun kepco(s: Double, w: Double, n: Double, e: Double): List<Charger> = coroutineScope {
+    /** 하나도 못 받으면 null */
+    private suspend fun kepco(s: Double, w: Double, n: Double, e: Double): List<Charger>? = coroutineScope {
         val names = REGIONS.filter { it.s <= n && it.n >= s && it.w <= e && it.e >= w }.takeIf { it.size <= 3 }?.flatMap { it.names }
             ?: return@coroutineScope emptyList()
-        names.map { async { kepcoRegion(it) } }.awaitAll().flatten().distinctBy { it.station + "|" + it.id }
+        val got = names.map { async { kepcoRegion(it) } }.awaitAll().filterNotNull()
+        if (got.isEmpty() && names.isNotEmpty()) null else got.flatten().distinctBy { it.station + "|" + it.id }
     }
 
-    /** 화면 범위의 충전소 (시·군·구 단위로 받으므로 넓게 보면 안 받음) */
+    /** 화면 범위의 충전소 (시·군·구 단위로 받으므로 넓게 보면 안 받음). 두 기관 모두 못 받으면 IOException */
     suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> {
         if (n - s > 0.6 || e - w > 0.8) return emptyList()
-        val all = ministry(s, w, n, e) ?: kepco(s, w, n, e)
+        val all = ministry(s, w, n, e) ?: kepco(s, w, n, e) ?: throw java.io.IOException("전기차 충전소 정보를 받지 못했어요")
         val cla = (s + n) / 2
         val clo = (w + e) / 2
         return stations(all.filter { it.lat in s..n && it.lng in w..e })

@@ -60,6 +60,9 @@ object Parking {
     private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
     private val lock = Mutex()
     private var have: Set<String>? = null
+    /** 자료에 든 가장 늦은 날짜 "2026-10-30" (한 번 받은 뒤에) */
+    @Volatile var ref: String? = null
+        private set
     private val tiles = HashMap<String, List<Lot>>()
 
     private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
@@ -69,20 +72,23 @@ object Parking {
         }.getOrNull()
     }
 
-    /** 화면 범위의 주차장 점 */
+    /** 화면 범위의 주차장 점. 못 받아서 보여 줄 것이 없으면 IOException (정말 없는 것과 구분) */
     suspend fun features(s: Double, w: Double, n: Double, e: Double): List<ItsRoadFeature> = coroutineScope {
         val index = lock.withLock {
             have ?: get("parking/index.json")?.let { body ->
                 val root = runCatching { com.eunho.tagohub.core.MiniJson.parse(body) }.getOrNull() as? Map<*, *>
+                root?.get("ref")?.let { ref = it.toString() }
                 (root?.get("tiles") as? List<*>)?.mapNotNull { it?.toString() }?.toSet()
             }?.also { have = it }
-        } ?: return@coroutineScope emptyList()
-        val want = tilesIn(s, w, n, e).filter { it in index }.take(MAX_TILES)
-        val lots = want.map { t ->
+        }
+        val want = tilesIn(s, w, n, e).filter { index != null && it in index }.take(MAX_TILES)
+        val parts: List<List<Lot>?> = want.map { t ->
             async {
-                lock.withLock { tiles[t] } ?: parseTile(t, get("parking/$t.json")).also { got -> if (got.isNotEmpty()) lock.withLock { tiles[t] = got } }
+                lock.withLock { tiles[t] } ?: get("parking/$t.json")?.let { parseTile(t, it) }?.also { got -> if (got.isNotEmpty()) lock.withLock { tiles[t] = got } }
             }
-        }.awaitAll().flatten()
+        }.awaitAll()
+        val missed = index == null || parts.any { it == null }
+        val lots = parts.filterNotNull().flatten()
         val cla = (s + n) / 2
         val clo = (w + e) / 2
         // 실시간 빈자리를 주는 주차장(한국교통안전공단)은 그 점으로 보이고, 같은 자리(약 60m)의 표준데이터 점은 뺌
@@ -90,7 +96,8 @@ object Parking {
         val counts = if (live.isEmpty()) emptyMap() else ParkingLive.counts()
         val near = { l: Lot -> live.any { hypot(it.lat - l.lat, (it.lng - l.lng) * 0.8) < 0.00055 } }
         val std = lots.filter { it.lat in s..n && it.lng in w..e && !near(it) }.map { (it.lat to it.lng) to feature(it) }
-        val now = live.map { (it.lat to it.lng) to ParkingLive.feature(it, counts[it.id]) }
+        val now = live.map { (it.lat to it.lng) to ParkingLive.feature(it, counts[it.id], ParkingLive.gotAt) }
+        if (missed && std.isEmpty() && now.isEmpty()) throw java.io.IOException("주차장 자료를 받지 못했어요")
         (now + std).sortedBy { (p, _) -> hypot(p.first - cla, (p.second - clo) * 0.8) }.take(MAX).map { it.second }
     }
 }
@@ -129,12 +136,13 @@ object ParkingLive {
         }.toMap()
     }
 
-    /** 지도 점: "빈자리 12면 / 49면 · 공영 · 유료 · 실시간". 빈자리를 못 받으면 면 수만 */
-    fun feature(l: Lot, c: Count?) = ItsRoadFeature(
+    /** 지도 점: "빈자리 12면 / 49면 · 공영 · 유료 · 실시간 · 14:40 받음". 빈자리를 못 받으면 면 수만. [at] 은 빈자리를 받은 때(ms) */
+    fun feature(l: Lot, c: Count?, at: Long? = null) = ItsRoadFeature(
         "${Parking.LAYER}:live:${c?.free ?: "-"}:${l.id}", Parking.LAYER, l.name,
         listOf(
             c?.let { if (it.free == 0) "만차 (${it.total}면)" else "빈자리 ${it.free}면 / ${it.total}면" } ?: if (l.spaces > 0) "${l.spaces}면" else "",
             l.owner, l.fee, if (c != null) "실시간" else "",
+            if (c != null && at != null) HM.format(java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.of("Asia/Seoul"))) + " 받음" else "",
         ).filter { it.isNotBlank() }.joinToString(" · "),
         l.lat, l.lng,
     )
@@ -151,8 +159,15 @@ object ParkingLive {
 
     private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build() }
     private val lock = Mutex()
+    private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale.ROOT)
+    /** 다음에 물을 때를 재는 시계 */
     private var at = 0L
     private var counts: Map<String, Count> = emptyMap()
+    /** 빈자리를 마지막으로 받은 때 (ms, 아직이면 null) */
+    @Volatile var gotAt: Long? = null
+        private set
+    /** 새로 못 받은 채 이만큼 지난 빈자리는 보이지 않음 (면 수만): 만차가 풀렸거나 찼을 수 있음 */
+    private const val KEEP_MS = 10 * 60_000L
 
     suspend fun counts(): Map<String, Count> = lock.withLock {
         if (System.currentTimeMillis() - at < 60_000) return@withLock counts
@@ -164,8 +179,9 @@ object ParkingLive {
                     .use { r -> if (r.isSuccessful) parseCounts(r.body?.string()) else emptyMap() }
             }.getOrDefault(emptyMap())
         }
-        if (got.isNotEmpty()) { counts = got; at = System.currentTimeMillis() }
+        if (got.isNotEmpty()) { counts = got; at = System.currentTimeMillis(); gotAt = at }
         else at = System.currentTimeMillis() - 45_000   // 실패하면 15초 뒤 다시
+        if (System.currentTimeMillis() - (gotAt ?: 0L) > KEEP_MS) counts = emptyMap()
         counts
     }
 }

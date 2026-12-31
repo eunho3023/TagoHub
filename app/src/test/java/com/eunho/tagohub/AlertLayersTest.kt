@@ -50,4 +50,34 @@ class AlertLayersTest {
         assertEquals("연결 지연 · 12분 전", LayerGot(1000, true).note(1000 + 12 * 60_000))
         assertEquals("받지 못했어요", LayerGot(null, true).note(0))
     }
+
+    /** 웹 test/databadge.test.js 와 같은 값 */
+    @Test fun 오래된_레이어는_자료마다_다른_때에_뺌() {
+        assertEquals(listOf(30L, 30L, 30L, 30L, 60L, 60L, 60L, 60L), listOf("its_events", "utic_incidents", "seoul_bike", "ev", "dam", "river", "warn", "ferry").map { LayerGot.dropMs(it)!! / 60_000 })
+        assertNull(LayerGot.dropMs("ex_rest"))
+        val got = LayerGot(1000, true)
+        assertEquals("연결 지연 · 30분 전", got.note(1000 + 1_800_000, LayerGot.dropMs("its_events")))
+        assertEquals("새로 받지 못해 지도에서 뺐어요 · 31분 전 자료", got.note(1000 + 1_860_000, LayerGot.dropMs("its_events")))
+        assertEquals("연결 지연 · 31분 전", got.note(1000 + 1_860_000, LayerGot.dropMs("dam")))
+        assertTrue(LayerGot.old("its_events", got, 1000 + 1_860_000) && !LayerGot.old("dam", got, 1000 + 1_860_000))
+        assertTrue(!LayerGot.old("ex_rest", got, Long.MAX_VALUE) && !LayerGot.old("dam", null, Long.MAX_VALUE))
+    }
+
+    @Test fun 댐_잰_때가_오래됐으면_날짜도() {
+        val now = java.time.OffsetDateTime.parse("2026-12-31T15:00:00+09:00").toInstant().toEpochMilli()
+        assertEquals("14:40 기준", AlertLayers.damAt("2026-12-31 14:40", now))
+        assertEquals("12-30 21:30 기준", AlertLayers.damAt("2026-12-30 21:30", now))
+        assertNull(AlertLayers.damAt(null, now))
+    }
+
+    @Test fun 점마다_제공_기관() {
+        fun of(id: String, layer: String) = com.eunho.tagohub.data.LayerSource.of(com.eunho.tagohub.data.ItsRoadFeature(id, layer, "", "", 37.0, 127.0))
+        assertEquals("서울시 따릉이", of("seoul_bike:7:ST-1", "seoul_bike"))
+        assertEquals("한국지역정보개발원", of("seoul_bike:3:3611000000:A1", "seoul_bike"))
+        assertEquals("전국자전거대여소표준데이터", of("seoul_bike:-:std:1", "seoul_bike"))
+        assertEquals("서울시 교통정보(TOPIS)", of("seoul_acc:1", "seoul_acc"))
+        assertEquals("한국도로공사", of("ex_burst:1", "ex_burst"))
+        assertEquals("공공데이터포털 표준데이터", of("amenity_oneway:1", "amenity_oneway"))
+        assertEquals("국토교통부 국가교통정보센터", of("its_events:1", "its_events"))
+    }
 }

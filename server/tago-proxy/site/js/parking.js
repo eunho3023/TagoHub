@@ -39,16 +39,30 @@ export function parkingLines(x) {
   ].filter(Boolean);
 }
 
+/** 못 받은(오류) 답은 빈 자료로 저장하지 않게 던짐 */
+export const okJson = (r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); };
+/** 받은 목록들을 하나로. 못 받은 것(null)이 있으면 failed 를 붙임 (화면이 "없어요" 대신 "받지 못했어요"라고 하게) */
+export function joinLists(lists) {
+  const out = lists.flatMap((l) => l || []);
+  if (lists.includes(null)) out.failed = true;
+  return out;
+}
+let refP = "";
+/** 자료에 든 가장 늦은 날짜 "2026-10-30" (목록을 받은 뒤에, 모르면 "") */
+export const parkingRef = () => refP;
 let indexP = null;
 const tileP = new Map();
-/** 화면 범위 b 의 주차장 (있는 칸만 받음, 받은 칸은 기억) */
+/** 화면 범위 b 의 주차장 (있는 칸만 받음, 받은 칸은 기억). 못 받은 칸이 있으면 목록에 failed */
 export async function parkingIn(b) {
-  if (!indexP) indexP = fetch("parking/index.json").then((r) => (r.ok ? r.json() : { tiles: [] })).catch(() => { indexP = null; return { tiles: [] }; });
-  const have = new Set((await indexP).tiles || []);
+  if (!indexP) indexP = fetch("parking/index.json").then(okJson).catch(() => { indexP = null; return null; });
+  const index = await indexP;
+  if (!index) return joinLists([null]);
+  refP = index.ref || "";
+  const have = new Set(index.tiles || []);
   const want = tilesIn(b).filter((t) => have.has(t)).slice(0, 12);
   const lists = await Promise.all(want.map((t) => {
-    if (!tileP.has(t)) tileP.set(t, fetch(`parking/${t}.json`).then((r) => (r.ok ? r.json() : [])).then((rows) => parkingList(t, rows)).catch(() => { tileP.delete(t); return []; }));
+    if (!tileP.has(t)) tileP.set(t, fetch(`parking/${t}.json`).then(okJson).then((rows) => parkingList(t, rows)).catch(() => { tileP.delete(t); return null; }));
     return tileP.get(t);
   }));
-  return lists.flat();
+  return joinLists(lists);
 }

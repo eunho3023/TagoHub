@@ -2,6 +2,8 @@
 // 앱 지도설정의 "CCTV"·"휴게소" 층과 검색의 "주유소"와 같은 자료. 그리기·켜기는 topis.js 교통 층
 import { getText, getJson, esc, cachedText, tryLater } from "./core.js";
 import { act } from "./ui.js";
+import { layerNote } from "./databadge.js";
+import { joinLists } from "./parking.js";
 import { gasPrices } from "./road.js";
 import { placesIn, roadsideStop } from "./amenity.js";
 
@@ -97,12 +99,12 @@ export async function playCctv(x) {
 export const REST_ZOOM = 9;
 const REST_COLOR = "#2E7D32";
 let restP = null;
-/** 고속도로 휴게소 위치 [{id, cd, name, route, lat, lng}] (서버에 올린 앱과 같은 파일 ex_places.json) */
+/** 고속도로 휴게소 위치 [{id, cd, name, route, lat, lng}] (서버에 올린 앱과 같은 파일 ex_places.json). 못 받았으면 빈 목록에 failed */
 export function restAll() {
   if (!restP) restP = cachedText("data/files/ex_places.json").then((t) => (JSON.parse(t).ex_rest || []).map((r) => ({
     id: r.stdRestCd || r.unitCode, cd: r.stdRestCd || "", name: (r.unitName || "").trim(), route: r.routeName || "",
     lat: parseFloat(r.yValue), lng: parseFloat(r.xValue),
-  })).filter((r) => r.name && r.lat > 32 && r.lng > 124)).catch(() => { restP = null; return []; });
+  })).filter((r) => r.name && r.lat > 32 && r.lng > 124)).catch(() => { restP = null; return joinLists([null]); });
   return restP;
 }
 /** 고른 곳이 고속도로 휴게소·졸음쉼터 자리면 그곳, 아니면 null (자료를 3초 안에 못 받아도 null: 길찾기를 붙잡지 않게) */
@@ -120,28 +122,32 @@ export function restDots(list, b) {
 const restRoot = (n) => String(n || "").trim().replace(/(휴게소|주유소|졸음쉼터)$/, "");
 const won = (n) => (n ? n.toLocaleString("ko-KR") + "원" : null);
 const restMemo = new Map();
-const rows = (path, cd) => getText("w/ex/restinfo/" + path, { stdRestCd: cd }).then((b) => JSON.parse(b).list || []).catch(() => []);
+const rows = (path, cd) => getText("w/ex/restinfo/" + path, { stdRestCd: cd }).then((b) => JSON.parse(b).list || []).catch(() => null);
 /** 휴게소 카드: 먼저 이름·노선, 받는 대로 주유 가격·편의시설·브랜드·대표 메뉴 */
 export function restCard(x, fill) {
   const head = `<div><b>${esc(x.name)}</b><small>${esc(x.route)} 휴게소</small>`;
   if (!restMemo.has(x.id)) {
     restMemo.set(x.id, Promise.all([
-      gasPrices().catch(() => []),
+      gasPrices().catch(() => null),
       x.cd ? rows("restConvList", x.cd) : [], x.cd ? rows("restBrandList", x.cd) : [], x.cd ? rows("restBestfoodList", x.cd) : [],
-    ]).then(([gas, conv, brand, food]) => {
+    ]).then((all) => {
+      const [gas, conv, brand, food] = all.map((v) => v || []), failed = all.includes(null);
+      if (failed) restMemo.delete(x.id);   // 못 받은 것이 있으면 다음에 열 때 다시
       const g = gas.find((v) => restRoot(v.name) === restRoot(x.name));
       const uniq = (a) => [...new Set(a.filter(Boolean))];
       const foods = food.filter((f) => f.foodNm).sort((a, b) => ((b.recommendyn === "Y" || b.bestfoodyn === "Y") - (a.recommendyn === "Y" || a.bestfoodyn === "Y")))
         .slice(0, 5).map((f) => f.foodNm + (f.foodCost ? " " + won(parseInt(f.foodCost, 10)) : ""));
-      return [
+      const lines = [
         g && ["주유" + (g.company ? " " + g.company : ""), ["휘발유 " + won(g.gasoline), "경유 " + won(g.diesel), g.lpg ? "LPG " + won(g.lpg) : null].filter((v) => v && !v.endsWith("null")).join(" · ")],
         ["편의시설", uniq(conv.map((c) => c.psName)).join(" · ")],
         ["브랜드", uniq(brand.map((c) => c.brdName)).join(" · ")],
         ["대표 메뉴", uniq(foods).join(" · ")],
       ].filter((l) => l && l[1]);
-    }).catch(() => []));
+      return Object.assign(lines, { failed });
+    }).catch(() => { restMemo.delete(x.id); return Object.assign([], { failed: true }); }));
   }
-  restMemo.get(x.id).then((lines) => fill(head + (lines.length ? lines.map(([k, v]) => `<small><b>${esc(k)}</b> ${esc(v)}</small>`).join("") : "<small>자세한 정보가 없어요</small>") + "</div>"));
+  restMemo.get(x.id).then((lines) => fill(head + (lines.length ? lines.map(([k, v]) => `<small><b>${esc(k)}</b> ${esc(v)}</small>`).join("") : lines.failed ? "" : "<small>자세한 정보가 없어요</small>") +
+    (lines.failed ? `<small>${lines.length ? "일부 정보를" : "자세한 정보를"} 받지 못했어요 · <button class="link" ${act(() => fill(restCard(x, fill)))}>다시 시도</button></small>` : "") + "<small>한국도로공사</small></div>"));
   return head + "<small>주유 가격·편의시설을 불러오는 중...</small></div>";
 }
 
@@ -155,26 +161,27 @@ function gasCell(a, o) {
   const k = a + "_" + o;
   if (!cellP.has(k)) {
     const lat = ((a + 0.5) * CELL).toFixed(4), lng = ((o + 0.5) * CELL).toFixed(4);
+    // at: 받은 때 (카드에)
     cellP.set(k, getJson("w/pub/gas", { lat, lng, r: 1500 })
-      .then((r) => (r.stations || []).filter((g) => g.lat >= a * CELL && g.lat < (a + 1) * CELL && g.lng >= o * CELL && g.lng < (o + 1) * CELL))
-      .catch(() => { cellP.delete(k); return []; }));
+      .then((r) => (r.stations || []).filter((g) => g.lat >= a * CELL && g.lat < (a + 1) * CELL && g.lng >= o * CELL && g.lng < (o + 1) * CELL).map((g) => ({ ...g, at: Date.now() })))
+      .catch(() => { cellP.delete(k); return null; }));
   }
   return cellP.get(k);
 }
-/** 화면 범위의 주유소 (가운데 칸부터 9칸까지) */
+/** 화면 범위의 주유소 (가운데 칸부터 9칸까지). 못 받은 칸이 있으면 목록에 failed */
 export async function gasIn(b) {
   const cla = (b.s + b.n) / 2 / CELL, clo = (b.w + b.e) / 2 / CELL;
   const cells = [];
   for (let a = Math.floor(b.s / CELL); a <= Math.floor(b.n / CELL); a++)
     for (let o = Math.floor(b.w / CELL); o <= Math.floor(b.e / CELL); o++) cells.push([a, o, Math.hypot(a + 0.5 - cla, o + 0.5 - clo)]);
   const lists = await Promise.all(cells.sort((x, y) => x[2] - y[2]).slice(0, 9).map(([a, o]) => gasCell(a, o)));
-  const seen = new Set();
-  return lists.flat().filter((g) => !seen.has(g.id) && seen.add(g.id));
+  const seen = new Set(), all = joinLists(lists);
+  return Object.assign(all.filter((g) => !seen.has(g.id) && seen.add(g.id)), { failed: all.failed });
 }
 export function gasDots(list, b) {
   if (!b) return [];
   return nearCenter(list, b, 120).map((x) => ({ id: "gas:" + x.id, lat: x.lat, lng: x.lng, color: GAS_COLOR, ring: "#fff", r: 8, label: "주" }));
 }
 export function gasCard(x) {
-  return `<div><b>${esc(x.name)}</b>${x.brand ? `<small>${esc(x.brand)}</small>` : ""}${x.price ? `<small>휘발유 ${Number(x.price).toLocaleString("ko-KR")}원 (오피넷)</small>` : ""}</div>`;
+  return `<div><b>${esc(x.name)}</b>${x.brand ? `<small>${esc(x.brand)}</small>` : ""}${x.price ? `<small>휘발유 ${Number(x.price).toLocaleString("ko-KR")}원</small>` : ""}<small>${esc(["한국석유공사 오피넷", x.at ? layerNote({ at: x.at }) : ""].filter(Boolean).join(" · "))}</small></div>`;
 }

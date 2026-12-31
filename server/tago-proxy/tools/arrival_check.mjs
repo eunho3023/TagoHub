@@ -240,9 +240,21 @@ export function results(p, endMs) {
     seen.add(key);
     const x = p.routes.find((r) => r.id === s.id), res = settle(s, x.tracks.get(s.v), endMs);
     if (res.state !== "ok") { count[res.state]++; continue; }
-    out.push({ place: p.name, no: s.no, band, sec: Math.round(s.sec), prev: s.prev, err: res.errSec, ownErr: Math.round(res.errSec + s.sec - s.own), atLeast: !!res.atLeast });
+    out.push({ place: p.name, no: s.no, at: s.at, band, sec: Math.round(s.sec), prev: s.prev, err: res.errSec, ownErr: Math.round(res.errSec + s.sec - s.own), atLeast: !!res.atLeast });
   }
   return { out, count };
+}
+
+/**
+ * 노선마다·시간대마다 나눈 결과 → {routes: [[이름, stats]…], hours: [[이름, stats]…]}. 노선은 잰 수가 [min]개 이상인 것만 2분 안이 낮은 순,
+ * 시간대는 예측을 받은 한국 시각("08시")의 차례. 잰 수가 적은 줄은 한두 대에 좌우되므로 표에 잰 수도 함께 (2026-12-31)
+ */
+export function breakdown(all, min = RULES.minPlace) {
+  const by = (key) => { const m = new Map(); for (const x of all) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x.err); } return [...m].map(([k, v]) => [k, stats(v)]); };
+  return {
+    routes: by((x) => `${x.place} ${x.no}`).filter(([, s]) => s.n >= min).sort((a, b) => a[1].in2 - b[1].in2 || b[1].n - a[1].n || (a[0] < b[0] ? -1 : 1)),
+    hours: by((x) => new Date(x.at + 9 * 3600e3).toISOString().slice(11, 13) + "시").sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+  };
 }
 
 function arg(name, def) { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : def; }
@@ -276,6 +288,7 @@ export async function main() {
   const v = judge([...sums, ...skipped], s);
   const line = (name, x) => `| ${name} | ${x.n} | ${mmss(x.med)} | ${x.in1 ?? "-"}% | ${x.in2 ?? "-"}% | ${x.in3 ?? "-"}% | ${x.late ?? "-"}% | ${x.early ?? "-"}% |`;
   const head = "| 구분 | 잰 수 | 오차 가운데 값 | 1분 안 | 2분 안 | 3분 안 | 2분 넘게 늦게 옴 | 2분 넘게 일찍 옴 |\n|---|---|---|---|---|---|---|---|";
+  const parts = breakdown(all);
   const kst = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(0, 16).replace("T", " ");
   const text = [
     "## 버스 도착 예측 점검", "",
@@ -283,10 +296,11 @@ export async function main() {
     `### ${{ ok: "✅ 통과", bad: "❌ 안 맞음", unknown: "⚠️ 판단 불가" }[v.state]}${v.why.length ? ": " + v.why.join(" / ") : ""}`, "",
     `제대로 잰 지역 ${v.done}/${places.length}곳 (적어도 ${v.need}곳), 그 지역들의 평균 2분 안 ${v.avg ?? "-"}%`,
     ...(v.state === "unknown" ? ["아래 비율은 잰 것만의 값이라 전국 정확도로 보면 안 됨"] : []), "",
-    head, line("화면에 보이는 예측", s), ...BANDS.map(([n], i) => line("- " + n, stats(all.filter((x) => x.band === i).map((x) => x.err)))), line("우리 어림 (위치 + 지난 기록)", own), "",
+    head, line("화면에 보이는 예측", s), ...BANDS.map(([n], i) => line("- " + n, stats(all.filter((x) => x.band === i).map((x) => x.err)))), ...parts.hours.map(([n, x]) => line("- " + n + " (예측을 받은 때)", x)), line("우리 어림 (위치 + 지난 기록)", own), "",
     `버스를 놓쳐 재지 못함 ${lost}, 예측과 맞는 버스가 위치 자료에 없던 비율 ${asked ? Math.round((noBus * 100) / asked) : "-"}% (${noBus}/${asked})`, "",
     "| 지역 | 정류장 | 노선 | 잰 수 | 오차 가운데 값 | 2분 안 | 치우침 | 우리 어림 2분 안 | 놓침 | 버스 없음 | 위치 못 받음 | 판정에 |", "|---|---|---|---|---|---|---|---|---|---|---|---|", ...rows,
-    ...skipped.map((p) => `| ${p.name} | - | - | 0 | - | - | - | - | - | - | - | 못 잼: ${p.why} |`),
+    ...skipped.map((p) => `| ${p.name} | - | - | 0 | - | - | - | - | - | - | - | 못 잼: ${p.why} |`), "",
+    `노선마다 (잰 수 ${RULES.minPlace}개 이상, 2분 안이 낮은 순)`, "", head, ...parts.routes.map(([n, x]) => line(n, x)),
   ].join("\n");
   console.log(text);
   const fs = await import("node:fs");
