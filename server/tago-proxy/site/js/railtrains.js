@@ -211,6 +211,24 @@ export function applyTrainFixes(net, fixes) {
   return n;
 }
 
+/**
+ * 이미 지연까지 더해 둔 철도망에 고친 시간표([fixes], applyTrainFixes 와 같은 꼴)를 다시 씌움. 고친 것이 없어진 열차는 원래 시간표로 (길찾기는 철도망을 한 번 만들어 계속 씀).
+ * 바뀌었으면 더해 둔 지연을 모두 지우고 true: 이어서 withDelays·setLates 를 다시 부름
+ */
+export function setTrainFixes(net, fixes) {
+  const key = JSON.stringify(fixes || {});
+  if (!net || key === (net.fixKey || "{}")) return false;
+  for (const r of net.runs) {
+    if (r.was) { r.stops = r.was.stops; r.dest = r.was.dest; delete r.was; delete r.fixed; } else r.stops = r.plan || r.stops;
+    for (const k of ["plan", "avgLate", "late", "lateSrc", "latePts", "today", "mates", "pairs"]) delete r[k];
+    if (fixes?.[r.no]) r.was = { stops: r.stops, dest: r.dest };
+  }
+  net.coupleDone = false;   // 시각이 바뀌면 붙어 가는 짝도 다시
+  net.fixKey = key;
+  applyTrainFixes(net, fixes);
+  return true;
+}
+
 /** 계획 정차역에 역마다 늦은 분을 더함 (늦춘 뒤에도 도착 ≤ 출발, 앞 역 출발 ≤ 뒤 역 도착) */
 function shifted(plan, late) {
   let prev = -Infinity;

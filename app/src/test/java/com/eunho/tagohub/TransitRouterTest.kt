@@ -142,5 +142,9 @@ class TransitRouterTest {
         val walk = timed.steps.filter { it.type == "WALKING" }.takeWhile { true }.firstOrNull()?.time ?: 0
         assertTrue(Math.abs(ride.waitSec!! - (727 * 60 - 12 * 3600 - walk)) <= 2)
         assertTrue(Math.abs((timed.totalTime - plain.totalTime) - (ride.waitSec!! - 150)) <= 2)
+        // 모두 막차가 지났으면 길은 주되 표시함 (웹 missed 와 같음)
+        assertTrue(!timed.missed)
+        val gone = TransitRouter.plan(net, from, to, 13 * 3600, TransitRouter.parseSubs(listOf("""{"v":2,"ids":["C","D"],"seqs":[[0,1]],"d":{"C":[400,0]}}""")))
+        assertTrue(gone.isNotEmpty() && gone.all { it.missed })
     }
 }

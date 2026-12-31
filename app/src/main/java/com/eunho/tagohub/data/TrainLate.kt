@@ -76,6 +76,9 @@ object TrainLate {
     private fun sending(day: String) = pending.takeIf { it.first == day }?.second.orEmpty()
     private fun all(day: String) = merge(MapEdits.latesOf(day), mine(day), sending(day))
 
+    /** 오늘 직접 고친 지연 전부 (평균은 빼고) */
+    fun edits(): Map<String, Map<String, Int>> = all(today())
+
     private var applied: List<Any>? = null
 
     /** 바뀐 것이 있으면(날짜가 바뀐 것도) [rail] 에 지연을 다시 더함. 화면 스레드 밖에서 */
