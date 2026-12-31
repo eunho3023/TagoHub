@@ -7,6 +7,7 @@ import * as Account from "./account.js";
 import * as Sync from "./sync.js";
 import { policyOn } from "./newpolicy.js";
 import { agoText } from "./databadge.js";
+import { rowLine } from "./stations.js";
 
 /** 연동 상태 한 줄 {on, title, text} (설정 화면과 같은 뜻) */
 export function syncState(now = Date.now()) {
@@ -80,8 +81,8 @@ export function favsScreen(root) {
           : `<button class="mini on" ${picked.size ? act(() => { asking = true; draw(); }) : "disabled"}>고른 것 지우기${picked.size ? ` (${picked.size})` : ""}</button>`}</div>` +
         `<div class="list">${list.map((x) => { const n = listOf(x.kind).items.length, st = x.kind === "station";
           return `<div class="row favrow" data-fk="${esc(x.k)}"><input type="checkbox" data-pick="${esc(x.k)}" aria-label="${esc(x.s.name)} 고르기" ${picked.has(x.k) ? "checked" : ""}>
-          <span class="badge" style="background:${st ? subwayColor(x.s.line) : busColor(x.s.type)}">${icon(st ? "subway" : "bus", 16)}</span>
-          <button class="grow plain" ${act(() => (st ? go("subway", x.s.id, { name: x.s.name, line: x.s.line }) : x.kind === "route" ? go("route", x.s.id, { city: x.s.city, no: x.s.no, type: x.s.type || "" }) : go("stop", x.s.id, { lat: x.s.lat, lng: x.s.lng })))}><b>${esc(x.s.name)}</b><small>${esc(st ? x.s.line : x.kind === "route" ? [x.s.start, x.s.end].filter(Boolean).join(" ↔ ") : x.s.no ? "정류장 번호 " + x.s.no : "정류장")}</small></button>
+          <span class="badge" style="background:${st ? subwayColor(rowLine(x.s)) : busColor(x.s.type)}">${icon(st ? "subway" : "bus", 16)}</span>
+          <button class="grow plain" ${act(() => (st ? go("subway", x.s.id, { name: x.s.name, line: x.s.line }) : x.kind === "route" ? go("route", x.s.id, { city: x.s.city, no: x.s.no, type: x.s.type || "" }) : go("stop", x.s.id, { lat: x.s.lat, lng: x.s.lng })))}><b>${esc(x.s.name)}</b><small>${esc(st ? rowLine(x.s) : x.kind === "route" ? [x.s.start, x.s.end].filter(Boolean).join(" ↔ ") : x.s.no ? "정류장 번호 " + x.s.no : "정류장")}</small></button>
           <button class="mini up" aria-label="${esc(x.s.name)} 위로" ${x.i ? act(() => move(x, -1)) : "disabled"}>▲</button><button class="mini down" aria-label="${esc(x.s.name)} 아래로" ${x.i < n - 1 ? act(() => move(x, 1)) : "disabled"}>▼</button></div>`; }).join("")}</div>`
         : note("정류장·역·노선 화면의 ☆ 를 누르면 여기에 모여요.")) +
       ((tab === "all" || tab === "stop") && Favorites.stops.items.length > 1 ? sectionHead("홈에서 보이는 차례") + `<div class="segs">${[[true, "내가 정한 순서"], [false, "이 시간에 자주 보는 순서"]].map(([v, l]) =>

@@ -6,7 +6,7 @@
 /** 점 열쇠: 모양을 정하는 값 (같으면 그대로 둠) */
 // 입체 버스는 번호·이름표·진행 방향(15도 단위)까지: 빠져 있어 자리가 그대로인 버스는 이름표가 바뀌어도 예전 그림이 남았음
 // (줌 15 아래에서 이름표 없이 그린 버스가 확대해도 이름표 없이 남다가, 버스가 움직이면 생겼다 없어졌다 함, 2026-11-25)
-const bus3dKey = (b) => (b ? [b.no, b.caption || "", b.dir != null && Number.isFinite(b.dir) ? Math.round(b.dir / 15) : ""].join("/") : "");
+const bus3dKey = (b) => (b ? [b.no, b.caption || "", b.state || "", b.dir != null && Number.isFinite(b.dir) ? Math.round(b.dir / 15) : ""].join("/") : "");
 export const dotKey = (d) => [d.id, d.lat, d.lng, d.color, d.ring, d.r, d.label, d.labelColor, d.labelUp ? 1 : 0, d.dir, d.arrow, d.chevron, bus3dKey(d.bus3d)].join("|");
 /**
  * 움직이는 점 열쇠: 위치를 뺀 모양만. id 가 있는 점은 자리가 바뀌어도 같은 그림을 옮겨 씀 ([reconcile] 의 move).
@@ -19,7 +19,8 @@ const hasDir = (v) => (v != null && Number.isFinite(v) ? 1 : 0);
 const isTrain = (d) => String(d.id).startsWith("tr:");
 export const dotShapeKey = (d) => [d.id, d.color, d.ring, d.r, isTrain(d) ? "" : d.label, d.labelColor, d.labelUp ? 1 : 0, hasDir(d.dir), d.arrow, d.chevron,
   // 입체 버스의 진행 방향은 열쇠에서 뺌 (자료마다 생겼다 없어졌다 해서 그림이 새로 만들어졌음: 화살표만 켜고 끔, map.js turnDot)
-  d.bus3d ? [d.bus3d.no, isTrain(d) ? "" : d.bus3d.caption || "", d.bus3d.train ? 1 : 0].join("/") : ""].join("|");
+  // 말풍선(이름표·상태)도 뺌: 겹침을 줄이느라 켜고 끌 때마다 버스가 새로 만들어졌음 (map.js turnDot 이 글자만 바꿈, 2026-12-31)
+  d.bus3d ? [d.bus3d.no, d.bus3d.rail ? 2 : d.bus3d.train ? 1 : 0].join("/") : ""].join("|");
 /** 이번 그리기의 점 열쇠 함수: id 가 처음 나온 점은 위치 뺀 열쇠, id 가 없거나 겹치면 위치까지 (서로 다른 점이 하나로 합쳐지지 않게) */
 export function dotKeys() {
   const seen = new Set();

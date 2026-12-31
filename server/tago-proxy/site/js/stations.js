@@ -88,6 +88,11 @@ export function stationsIn(groups, s, w, n, e) {
 }
 
 const ROW_CITY = { BS: "부산", DG: "대구", DJ: "대전", GJ: "광주" };
+/** 화면에 보일 노선 이름: 국토교통부 답은 어느 도시든 "1호선"이라 역 번호로 도시를 붙임 (시청·교대·중앙로 1호선이 도시마다 있음, 2026-12-31) */
+export function rowLine(s) {
+  const line = String(s?.line || ""), city = ROW_CITY[(/^MTR(BS|DG|DJ|GJ)\d/.exec(s?.id || "") || [])[1]];
+  return city && /^\d호선/.test(line) ? city + " " + line : line;
+}
 /** 역 찾기(국토교통부) 결과에서 [line] 에 맞는 것 (못 찾으면 첫 결과) */
 export function pickSearchRow(rows, name, line) {
   const n = stationNorm(name);

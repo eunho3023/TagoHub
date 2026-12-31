@@ -24,6 +24,8 @@ data class ItsRoadFeature(
     val sideHave: Double? = null,
     /** 실시간 소통을 측정한 때 (ms). 오래되면 지도에서 뺌 ([FlowAge]). null 이면 시각과 상관없는 자료 */
     val at: Long? = null,
+    /** 돌발: 시작한 때 (다른 기관 자료와 같은 일인지 견줄 때) */
+    val from: String? = null,
 )
 
 data class ItsTrafficRow(
@@ -82,7 +84,7 @@ object ItsRoadParser {
                 ),
                 lat = lat,
                 lng = lng,
-            )
+            )?.copy(from = item.text("startDate"))
         }
 
     fun disasters(xml: String): List<ItsRoadFeature> =

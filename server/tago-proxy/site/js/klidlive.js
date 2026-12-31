@@ -107,7 +107,7 @@ export function liveTracker() {
       const o = st.get(key);
       if (!o) return null;
       if (o.born == null) o.born = now;
-      const f = o.fix, raw = { lat: f.lat, lng: f.lng, dir: Number.isFinite(f.dir) ? f.dir : null };
+      const f = o.fix, raw = { lat: f.lat, lng: f.lng, dir: Number.isFinite(f.dir) && f.dir >= 0 ? f.dir : null };
       if (!line) return raw;
       const wk = win && Number.isFinite(win.lo) ? win.lo + ":" + (Number.isFinite(win.hi) ? win.hi : "") : "";
       if (o.line !== line || o.winKey !== wk) {

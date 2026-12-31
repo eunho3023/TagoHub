@@ -1,6 +1,7 @@
 // 버스 자료 (Compose 웹 WebRepo.kt·MetroBus.kt 와 같은 규칙).
 // 정류장 찾기는 서버 이름 조각(/data/names), 도착은 웹 통로(/w/dg/1613000 TAGO, /w/bus/seoul|gg 서울·경기).
 import { cached, getText, getJson, xmlRows, findRows, num, int, str, meters, cacheGet, cachePut, naturalCompare, scheduleDay, seoulNow } from "./core.js";
+import { headingOf, norm360, turnBy } from "./vehicle3d.js";
 import { edgesOf, fitOffset, FIT_DAYS } from "./routerows.js";
 import * as Edits from "./edits.js";
 import { seoulTime, dropOld } from "./busahead.js";
@@ -1490,18 +1491,22 @@ export function headingTracker() {
 }
 /**
  * 지도 버스 이름표 겹침 줄이기: 줌 15 아래는 이름표 없이 번호만, 15부터는 이미 이름표를 단 버스 가까이(가로 70px·세로 26px 안)의 이름표는 숨김.
- * dots 의 bus3d.caption 만 바꾼 새 배열
+ * 상태(출발 대기)도 같은 말풍선이라 함께 셈: 기점에 여러 대가 서 있으면 빨간 말풍선이 서로 덮었음 (상태가 있는 차 먼저).
+ * dots 의 bus3d.caption·state 만 바꾼 새 배열
  */
 export function declutterCaptions(dots, zoom, metersPerPx) {
   const mpp = metersPerPx > 0 ? metersPerPx : 1;
-  if (zoom < 15) return dots.map((d) => (d.bus3d && d.bus3d.caption ? { ...d, bus3d: { ...d.bus3d, caption: null } } : d));
+  // 열차 이름표(KTX 101·성수행)는 topis.js 가 축척마다 따로 정함
+  const own = (d) => d.bus3d && (d.bus3d.train || d.bus3d.rail);
+  if (zoom < 15) dots = dots.map((d) => (d.bus3d && d.bus3d.caption && !own(d) ? { ...d, bus3d: { ...d.bus3d, caption: null } } : d));
   // 어느 버스가 이름표를 달지는 id 순서로 정함: 받은 순서대로 정하면 5초마다 순서가 바뀌어 이름표가 이 버스 저 버스로 옮겨 다녔음
   const kept = [], show = new Set();
-  for (const d of dots.filter((x) => x.bus3d && x.bus3d.caption).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+  const says = (d) => !!d.bus3d && (!!d.bus3d.state || (!!d.bus3d.caption && (zoom >= 15 || !own(d))));
+  for (const d of dots.filter(says).sort((a, b) => !!b.bus3d.state - !!a.bus3d.state || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
     if (kept.some((k) => Math.abs(meters(k.lat, d.lng, k.lat, k.lng)) / mpp < 70 && Math.abs(meters(d.lat, d.lng, k.lat, d.lng)) / mpp < 26)) continue;
     kept.push(d); show.add(d);
   }
-  return dots.map((d) => (!d.bus3d || !d.bus3d.caption || show.has(d) ? d : { ...d, bus3d: { ...d.bus3d, caption: null } }));
+  return dots.map((d) => (!says(d) || show.has(d) ? d : { ...d, bus3d: { ...d.bus3d, caption: null, state: null } }));
 }
 /** 저상버스만 보기 (이 브라우저에 기억, 정류장 도착·지도 버스) */
 export const LowFloor = {
@@ -1976,6 +1981,23 @@ export function busAtStops(stops, buses) {
     at.get(i).push(b);
   }
   return at;
+}
+
+/**
+ * 진행 방향을 모르는 버스가 볼 쪽 (도): 앞 정류장에서 온 방향과 다음 정류장으로 갈 방향을 가까운 정류장 쪽에 더 맞춰 섞음 (끝이면 한쪽만). 모르면 null.
+ * 다음 정류장만 보면 사거리 앞에 선 버스가 옆으로 누웠음: 노선 선과 60도 넘게 어긋난 곳 6.9% → 3.1% (70개 노선 1,140곳, 2026-12-31)
+ * 정류장 자리만 오는 지역(전주 등)은 버스가 옮겨 가기 전까지 모두 위를 보고 서 있었음 (앱 VehicleLook.aheadDir 과 같음)
+ */
+export function aheadDir(stops, bus) {
+  const i = [...busAtStops(stops, [bus]).keys()][0];
+  if (i == null) return null;
+  const ok = (s) => s && s.lat != null && s.lng != null;
+  const a = stops[i], b = stops[i + 1], p = stops[i - 1];
+  const dir = (x, y) => (ok(x) && ok(y) ? headingOf([x.lat, x.lng], [y.lat, y.lng], 15) : null);
+  const go = dir(a, b), came = dir(p, a);
+  if (go == null || came == null) return go ?? came;
+  const turn = turnBy(came, go), dp = meters(p.lat, p.lng, a.lat, a.lng), dn = meters(a.lat, a.lng, b.lat, b.lng);
+  return Math.abs(turn) > 120 ? go : norm360(came + (turn * dp) / (dp + dn));   // 되돌아가는 곳은 갈 쪽
 }
 
 // ── 도착 문구 (ArrivalText.kt) ──

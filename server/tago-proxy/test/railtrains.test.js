@@ -437,3 +437,12 @@ test("열차 지연 고치기 목록: 지금 달리는 열차 먼저, 번호·�
   assert.ok(lateRows(net, clock, { q: "나역" }).length);
   assert.equal(lateRows(net, clock, { q: "없는역이름" }).length, 0);
 });
+
+test("도시철도: 토요일 시각표가 없는 대전 1호선·김해경전철도 토요일에 열차가 있고, 시간표를 받은 때를 알림", async () => {
+  const { madeText } = await import("../site/js/railtrains.js");
+  const d = metroData(asset("metro_trains.tsv"));
+  const at = (iso) => metroPositions(d, { iso, sec: noon });
+  for (const k of d.lines.keys()) for (const iso of [1, 6, 7]) assert.ok(at(iso).filter((p) => p.key === k).length >= 3, `${k} 요일 ${iso}`);
+  for (const k of d.lines.keys()) assert.match(madeText(d, k), /^20\d\d년 \d{1,2}월에 받은 시간표예요$/, k);
+  assert.equal(madeText(metroData(METRO), "DG:1"), "");
+});

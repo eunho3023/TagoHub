@@ -27,6 +27,12 @@ object EventTime {
         return !(Regex("사고|돌발|고장").containsMatchIn(kind.orEmpty()) && now - start > DAY_MS)
     }
 
+    /** 두 기관이 같은 일을 따로 알려 준 것인지: 시작한 날이 같고 80m 안 (종류는 부르는 쪽에서, 웹 dropCopies 와 같음) */
+    fun same(fromA: String?, latA: Double, lngA: Double, fromB: String?, latB: Double, lngB: Double): Boolean {
+        val a = parts(fromA)?.take(3) ?: return false
+        return a == parts(fromB)?.take(3) && kotlin.math.hypot((latA - latB) * 111_000, (lngA - lngB) * 88_000) < 80
+    }
+
     private fun text(s: String): String {
         val p = parts(s) ?: return s
         val day = String.format(Locale.ROOT, "%04d.%02d.%02d", p[0], p[1], p[2])

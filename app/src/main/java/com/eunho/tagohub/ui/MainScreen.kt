@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -160,7 +161,9 @@ fun MainScreen() {
         )
     }
 
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))).clearFocusOnTapOutside()) {
+    // 지도 그림은 자기 칸 밖(시스템 막대 자리)까지 그려져서, 메뉴가 있거나 다른 화면이 덮을 때는 칸 안으로 자르고 바탕색을 깖 (2026-12-31)
+    val clipMap = dest != Dest.Home || (!guiding && !freeDriving)
+    Box(Modifier.fillMaxSize().background(if (dest != Dest.Home && dest != Dest.Transit && dest != Dest.Navi) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background).windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))).clearFocusOnTapOutside()) {
         // 지도 탭: 지도 아래에 하단 탭 (달리는 중에는 숨김)
         // 지도는 하단 탭 위에서 끝나므로, 키보드가 올라올 때 패널을 키보드 높이 전체만큼 올리면 하단 탭 높이만큼 더 떠서
         // 패널과 키보드 사이로 지도가 보였음 → 하단 탭 높이는 이미 쓴 것으로 쳐서 그만큼 덜 올림
@@ -170,6 +173,7 @@ fun MainScreen() {
             Box(
                 Modifier
                     .weight(1f)
+                    .then(if (clipMap) Modifier.clipToBounds() else Modifier)
                     .consumeWindowInsets(androidx.compose.foundation.layout.PaddingValues(bottom = with(density) { bottomNavPx.toDp() })),
             ) {
                 val onFavorite = { f: com.eunho.tagohub.data.Favorite -> mapVm.openFavorite(f); if (f.kind == com.eunho.tagohub.data.Favorite.Kind.Station) openMap(MapMode.Subway) else openBus() }

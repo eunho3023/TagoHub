@@ -6,15 +6,15 @@ import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
 import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
-import { askNames, adjacency, placeTrains, advanceTrain, followTrack, TRAIN_STATUS, edgePath } from "./trainpos.js";
+import { askNames, adjacency, placeTrains, advanceTrain, followTrack, TRAIN_STATUS, edgePath, trainDir } from "./trainpos.js";
 import { parseKric, kricNeighbors, lineNeighbors } from "./neighbors.js";
-import { pickSearchRow, parseStations, lineMatches, stationNorm as groupNorm } from "./stations.js";
+import { pickSearchRow, rowLine, parseStations, lineMatches, stationNorm as groupNorm } from "./stations.js";
 import { hasInitials, choIndexOf } from "./busdata.js";
 import { directions } from "./subwaydirs.js";
 import { parseOfficial } from "./subwayofficial.js";
 import { liveInfo, noticesOf } from "./liveinfo.js";
 import { newStations, withNew, fixEnds, noteOf } from "./subwaynew.js";
-import { clockKST, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
+import { clockKST, madeText, metroData, metroLine, metroLineOf, metroPositions, METRO_COLOR } from "./railtrains.js";
 
 /** 시간표 열차가 있는 운영기관 (역 ID "MTR" 뒤 두 글자): 부산·대구·대전·광주·부산김해경전철·양산선 */
 const METRO_OPS = new Set(["BS", "DG", "DJ", "GJ", "BG", "YS"]);
@@ -184,7 +184,7 @@ const congColor = (p) => (p < 0 ? "#BDBDBD" : p < 60 ? "#2E9E5B" : p < 100 ? "#3
 // ── 찾기 화면 (대중교통 → 지하철) ──
 const search = { q: "" };
 const stLine = (s) => `<button class="row" ${act(() => go("subway", s.id, { name: s.name, line: s.line }))}>
-  <span class="badge" style="background:${subwayColor(s.line)}">${esc(s.line.replace(/^(서울|수도권)\s*/, "").slice(0, 6))}</span><b class="grow">${esc(s.name)}</b></button>`;
+  <span class="badge" style="background:${subwayColor(rowLine(s))}">${esc(rowLine(s).replace(/^(서울|수도권)\s*/, "").slice(0, 6))}</span><b class="grow">${esc(s.name)}</b></button>`;
 
 export function subwaySearch(root, chipsHtml) {
   root.innerHTML = header("타볼까", "지하철 시간표") + chipsHtml +
@@ -225,12 +225,8 @@ export function subwaySearch(root, chipsHtml) {
 let kricP = null;
 const kricTable = () => (kricP ||= Promise.all([cachedText("data/files/kric_subway_station_codes.tsv"), cachedText("data/files/subway_stations.tsv")])
   .then(([a, b]) => parseKric(a, b)).catch((e) => { kricP = null; throw e; }));
-// 띠 색: 서울·수도권은 subwayColor, 부산·대구·광주·대전은 그 도시 노선 색 (역 ID 의 운영기관 글자로)
-const CITY_LINE_COLOR = { BS: { 1: "#F06A00", 2: "#81BF48", 3: "#BB8C00", 4: "#217DCB" }, DG: { 1: "#D93F5C", 2: "#00AA80", 3: "#FFB100" }, GJ: { 1: "#009088" }, DJ: { 1: "#007448" }, YS: { "": METRO_COLOR["YS:Y1"] } };
-function stripColor(s) {
-  const byCity = CITY_LINE_COLOR[s.id.slice(3, 5)], no = (/(\d)호선/.exec(s.line || "") || ["", ""])[1];
-  return (byCity && byCity[no]) || (byCity ? "#4B5563" : subwayColor(s.line) || "#4B5563");
-}
+// 띠 색: 부산·대구·광주·대전은 그 도시 노선 색 (역 번호의 운영기관 글자로)
+const stripColor = (s) => subwayColor(rowLine(s)) || "#4B5563";
 async function neighborsOf(s) {
   const lid = lineIdOf(s);
   if (lid) {
@@ -264,11 +260,7 @@ async function openLine(s, lines, line) {
 }
 
 /** 노선 이름 → 색 (부산·대구·광주·대전은 그 도시 노선 색) */
-const CITY_OP = { 부산: "BS", 대구: "DG", 광주: "GJ", 대전: "DJ" };
-function lineColor(l) {
-  const m = /^(부산|대구|광주|대전)\s*(\d)호선/.exec(String(l || "").trim());
-  return (m && CITY_LINE_COLOR[CITY_OP[m[1]]]?.[m[2]]) || subwayColor(l) || "#4B5563";
-}
+const lineColor = (l) => subwayColor(l) || "#4B5563";
 let groupsP = null;
 const stationGroupsAll = () => (groupsP ||= cachedText("data/files/subway_stations.tsv").then(parseStations).catch((e) => { groupsP = null; throw e; }));
 /** 이 역에 서는 노선들 (역 목록 파일에서 이름이 같고 지금 노선이 든 묶음). 못 찾으면 [] */
@@ -350,7 +342,7 @@ export function stationScreen(root, p) {
   neighborsOf(s).then((v) => { nb = v; if (alive && v) draw(); }).catch(() => {});
   async function draw() {
     if (!alive) return;
-    let h = header(s.name, s.line, { back: true, star: { on: Favorites.hasStation(s), toggle: () => { Favorites.toggleStation(s); draw(); } } }) +
+    let h = header(s.name, rowLine(s), { back: true, star: { on: Favorites.hasStation(s), toggle: () => { Favorites.toggleStation(s); draw(); } } }) +
       alertHtml(alerts) + lineSwitch() + stripHtml() + chips(["시간표", "혼잡도", "시설"].map((l, i) => ({ label: l, on: tab === i, run: () => { tab = i; draw(); } })));
     if (tab === 1) {
       h += segs([["W", "평일"], ["S", "토요일"], ["U", "일요일"]], congDay, (k) => (congDay = k));
@@ -512,7 +504,7 @@ export function lineScreen(root, p, ctx) {
       label: s[0] === focus || z >= 15 ? s[0] : null }));
     // 열차 점 열쇠는 열차 번호 (순서 번호였을 때 목록 순서가 바뀌면 그림이 다른 열차 자리로 뛰었음)
     const mv = moved();
-    mv.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, caption: z >= 13 ? trainText(t) : null } }));
+    mv.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, dir: trainDir(L, t), caption: z >= 13 ? trainText(t) : null } }));
     MapView.dots(dots, (d) => {
       if (d.id.startsWith("s:")) { openStationAt(L, +d.id.slice(2)); return; }
       const i = mv.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
@@ -611,7 +603,7 @@ function metroLineScreen(root, p, ctx) {
     const st = root.querySelector("#status"), list = root.querySelector("#stops");
     if (!st || !list) return;
     st.innerHTML = dataBadge("sched") + `<b>${esc(trains.length ? `운행 중 ${trains.length}대 (시간표 기준)` : "지금 시간표상 운행 중인 열차가 없어요")}</b>` +
-      `<small>${esc(`역 ${L.stations.length}개 · 실시간 위치가 아니라 시간표로 계산한 자리예요 (지연은 반영 안 됨, 공휴일은 휴일 시간표)`)}</small>`;
+      `<small>${esc(`역 ${L.stations.length}개 · 실시간 위치가 아니라 시간표로 계산한 자리예요 (지연은 반영 안 됨, 공휴일은 휴일 시간표)`)}</small>` + (madeText(data, L.key) ? `<small>${esc(madeText(data, L.key))}</small>` : "");
     const by = new Map();
     trains.forEach((t) => { if (!by.has(t.at)) by.set(t.at, []); by.get(t.at).push(t); });
     list.innerHTML = L.stations.map((s, i) => {

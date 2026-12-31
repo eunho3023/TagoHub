@@ -450,7 +450,7 @@ fun MapScreen(
         val mapButtons: @Composable (Modifier) -> Unit = { m ->
             Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (mapFailed) {
-                    SmallFloatingActionButton(onClick = { mapAttempt++ }) {
+                    SmallFloatingActionButton(onClick = { mapAttempt++ }, shape = androidx.compose.foundation.shape.CircleShape, containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
                         Icon(Icons.Filled.Refresh, contentDescription = "지도 다시 시도")
                     }
                 }
@@ -458,12 +458,12 @@ fun MapScreen(
                     if (driving && vm.recenterGuidance()) Unit
                     else if (hasLocationPermission(context)) locate()
                     else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                }) { Icon(Icons.Filled.MyLocation, contentDescription = "내 위치") }
+                }, shape = androidx.compose.foundation.shape.CircleShape, containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) { Icon(Icons.Filled.MyLocation, contentDescription = "내 위치") }
                 // 기차·고속시외·항공·제보·공지사항은 왼쪽 메뉴(☰)로
                 // 지하철 실시간 열차는 늘 표시 (버튼 없앰)
                 // 지도 종류: 기본·위성
                 if (mode == "map") {
-                    SmallFloatingActionButton(onClick = { baseMenu = true }) {
+                    SmallFloatingActionButton(onClick = { baseMenu = true }, shape = androidx.compose.foundation.shape.CircleShape, containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
                         Icon(Icons.Filled.Layers, contentDescription = "지도 종류와 레이어")
                     }
                 }
@@ -698,7 +698,7 @@ private val LAYER_HELP = mapOf(
     "amenity_buslane" to "시작점과 운영 시간",
     "amenity_oneway" to "시작점과 가는 방향",
     "amenity_crosswalk" to "보행자 신호등·음향신호기가 있는지",
-    com.eunho.tagohub.data.CoachAll.LAYER to "평일 시간표로 어림한 자리 (실시간 아님)",
+    com.eunho.tagohub.data.CoachAll.LAYER to "예상 위치 (실시간 아님, 2025년 3월 평일 시간표)",
     "seoul_bike" to "지금 빌릴 수 있는 대수",
     "ferry" to "오늘 출항편이 있는 항구 · 빨강이 통제",
     "warn" to "빨강 경보, 주황 주의보, 회색 예비특보",
@@ -731,7 +731,7 @@ private fun MapLayerSheet(
     fun far(ids: List<String>) = ids.filter { it in overlays }.let { on -> on.isNotEmpty() && on.all { zoom < layerMinZoom(it) } }
     val layers = listOf(
         // 전국에서 지금 달리는 고속·시외버스 (평일 시간표로 어림한 자리, data/CoachAll.kt)
-        MapLayerOption(listOf(com.eunho.tagohub.data.CoachAll.LAYER), "고속·시외버스 (예상 위치)", Icons.Filled.DirectionsBus),
+        MapLayerOption(listOf(com.eunho.tagohub.data.CoachAll.LAYER), "고속·시외버스", Icons.Filled.DirectionsBus),
         MapLayerOption(listOf("its_cctv"), "CCTV", Icons.Filled.Videocam),
         // 신호등: 위치(전국) + 파란 테두리는 눌러서 실시간 신호(서울·울산)나 신호 계획(인천·대구)
         MapLayerOption(listOf("traffic_lights"), "신호등", Icons.Filled.Traffic),
@@ -1718,7 +1718,11 @@ private fun StopTimetable(vm: MapViewModel, state: Load<List<RouteTimes>>, nodeI
     LaunchedEffect(Unit) { sheet?.let { if (it.frac.floatValue < TIMETABLE_SHEET_FRAC) it.frac.floatValue = TIMETABLE_SHEET_FRAC } }
     Column(Modifier.fillMaxSize()) {
         Text(
-            "첫차·막차·배차간격에 정류장 사이 소요시간을 더해 계산한 예상 시간표예요. 실제와 다를 수 있어요.",
+            // 공식 배차표(회차별 출발 시각)가 있는 노선과 배차 간격으로 어림한 노선을 다르게 적음 (2026-12-31)
+            (state as? Load.Ok)?.value?.let { l -> l.firstOrNull { it.routeId == pick } ?: l.firstOrNull() }.let { r ->
+                if (r != null && r.loaded && !r.estimated) "공식 배차표의 출발 시각에 정류장 사이 소요시간을 더한 시간표예요. 실제와 몇 분 다를 수 있어요."
+                else "첫차·막차·배차간격에 정류장 사이 소요시간을 더해 계산한 예상 시간표예요. 실제와 다를 수 있어요."
+            },
             Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 6.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1816,7 +1820,7 @@ private fun StopTimetable(vm: MapViewModel, state: Load<List<RouteTimes>>, nodeI
                 }
                 if (cur.minutes.isEmpty()) {
                     Text(
-                        "이 노선은 시간 정보가 없어요.",
+                        if (cur.failed) "노선 정보를 받지 못했어요. 잠시 뒤 시간표를 다시 열어 주세요." else "이 노선은 시간 정보가 없어요.",
                         Modifier.padding(16.dp),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1847,7 +1851,7 @@ private fun StopTimetable(vm: MapViewModel, state: Load<List<RouteTimes>>, nodeI
                     Column(Modifier.fillMaxSize()) {
                         TimetableRow(
                             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), line, TIMETABLE_ROW,
-                            { TimetableHead("예상 시간표") },
+                            { TimetableHead(if (cur.estimated) "예상 시간표" else "배차표 기준") },
                             { TimetableHead("이전 차와 간격") },
                             { TimetableHead(if (today) "남은 시간" else "순서") },
                         )
@@ -2642,7 +2646,7 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                     lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
                     v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "실시간 위치가 아니라 예상 위치예요. ${com.eunho.tagohub.data.CoachWeekday.SOURCE} 시간표로 계산해서, 지금은 없어지거나 바뀐 편일 수 있어요." +
                         if (com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(if (now >= 86_400) 1 else 0)).value > 5) " 떠난 날이 쉬는 날이라 다니지 않는 편일 수 있어요." else ""
-                    else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요."
+                    else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요." + (t.made?.let { " $it." } ?: "")
                 },
                 Modifier.weight(1f).padding(vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,

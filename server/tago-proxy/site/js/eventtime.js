@@ -19,6 +19,14 @@ export function eventOn(x, now = Date.now()) {
   const from = eventMs(x.from);
   return !(from != null && /사고|돌발|고장/.test(x.kind || "") && now - from > OPEN_MAX_MS);
 }
+/**
+ * 국가교통정보센터와 도시교통정보센터(UTIC)가 같은 일을 따로 알려 준 것은 하나만: 종류와 시작한 날이 같고 80m 안이면 UTIC 것을 뺌
+ * (같은 기관이 준 둘은 다른 일일 수 있어 그대로, 2026-12-31. 앱 EventTime.same 과 같음)
+ */
+export function dropCopies(items, now = Date.now()) {
+  const day = (x) => String(x.from || "").slice(0, 10), its = items.filter((x) => x.src !== "UTIC" && x.from && eventOn(x, now));
+  return items.filter((x) => x.src !== "UTIC" || !its.some((y) => y.kind === x.kind && day(y) === day(x) && Math.hypot((x.lat - y.lat) * 111000, (x.lng - y.lng) * 88000) < 80));
+}
 const text = (s) => String(s).replace(/^(\d{4})-(\d{2})-(\d{2})/, "$1.$2.$3");
 /** "2026.12.23 14:03부터 2026.12.24 18:00까지" (없는 쪽은 뺌) */
 export const eventWhen = (x) => [x.from && text(x.from) + "부터", x.to && text(x.to) + "까지"].filter(Boolean).join(" ");

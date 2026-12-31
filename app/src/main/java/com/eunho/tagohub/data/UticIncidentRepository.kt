@@ -25,7 +25,21 @@ data class UticIncident(
     val endDate: String?,
     val lat: Double,
     val lng: Double,
-)
+    /** 유형 (1 사고, 2 공사, 5 통제) */
+    val type: String? = null,
+    val subType: String? = null,
+) {
+    /** 국가교통정보센터 종류 이름으로 (웹 서버 uticKind 와 같음). 행사 등은 null */
+    private val kind: String? get() = when (type) {
+        "1" -> if (subType == "8" || subType == "9") "기타돌발" else "교통사고"
+        "2" -> "공사"
+        "5" -> "통제"
+        else -> null
+    }
+
+    /** 국가교통정보센터가 준 [f] 와 같은 일인지 (지도에 두 번 찍히지 않게) */
+    fun sameAs(f: ItsRoadFeature) = kind != null && f.title.substringAfter("· ") == kind && EventTime.same(startDate, lat, lng, f.from, f.lat, f.lng)
+}
 
 object UticIncidentParser {
     private val jsonCode = Regex(""""resultCode"\s*:\s*"?([^",}\s]+)""")
@@ -81,6 +95,8 @@ object UticIncidentParser {
                 address = record.text("addressNew") ?: record.text("addressJibun"),
                 startDate = record.text("startDate"),
                 endDate = record.text("endDate"),
+                type = record.text("incidenteTypeCd"),
+                subType = record.text("incidenteSubTypeCd"),
                 lat = lat,
                 lng = lng,
             )

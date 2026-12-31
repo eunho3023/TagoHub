@@ -6,6 +6,8 @@ export const TRAIN_STATUS = { 0: "진입", 1: "도착", 2: "출발", 3: "전역 
 /** 역 이름 맞추기 (subway.js stationNorm·앱 StationName.norm 과 같음): 괄호·빈칸 빼고, 3글자 넘는 'OO역' 은 '역' 뺌 */
 const norm = (s) => { const t = String(s || "").replace(/\(.*?\)/g, "").replace(/ /g, "").trim(); return t.length >= 3 && t.endsWith("역") ? t.slice(0, -1) : t; };
 
+import { headingOf } from "./vehicle3d.js";
+
 /** 노선 이음 → 역마다 이웃 역 목록 */
 /** 서울 실시간 API 역 이름 ↔ 노선 자료(한국철도공단) 이름이 다른 곳 (2026-11 19개 노선 실제 응답으로 찾음) */
 const ALIASES = { 지제: "평택지제", 뚝섬유원지: "자양", 세종왕릉: "세종대왕릉" };
@@ -112,6 +114,16 @@ export function sideOf(t, m) {
   if (!len) return [t.lat, t.lng];
   // 오른쪽 = (n, -e) 방향 (동, 북)
   return [t.lat + ((-e / len) * m) / 110540, t.lng + ((n / len) * m) / (111320 * c)];
+}
+
+/** 열차 [t] 가 보는 쪽 (도): 달리는 중이면 그 자리 선로 방향, 역에 서 있으면 다음 역 쪽. 가는 쪽을 모르면 null */
+export function trainDir(line, t) {
+  const p = t.pos && t.pos[0] !== t.pos[1] ? t.pos : !t.pos && t.seg ? [t.seg[0], t.seg[1], t.f ?? t.seg[2]] : null;
+  if (p) {
+    const pts = edgePath(line, p[0], p[1]), d = headingOf(alongPath(pts, Math.max(0, p[2] - 0.04)), alongPath(pts, Math.min(1, p[2] + 0.04)));
+    if (d != null) return d;
+  }
+  return t.way ? headingOf(t.way[0], t.way[1]) : null;
 }
 
 export function advanceTrain(line, t, sec) {

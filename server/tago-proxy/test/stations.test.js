@@ -80,3 +80,13 @@ test("노선 번호·이름으로 노선 찾기 (지하철 검색)", () => {
   assert.ok(lineMatches("공항철도", "공항철도") && lineMatches("GTX-A", "gtx".toUpperCase()));
   assert.ok(!lineMatches("2호선", "강남") && !lineMatches("2호선", "") && !lineMatches("경의중앙선", "경"));
 });
+
+test("화면에 보일 노선 이름: 어느 도시의 1호선인지", async () => {
+  const { rowLine } = await import("../site/js/stations.js");
+  assert.equal(rowLine({ id: "MTRDJ10011", line: "1호선" }), "대전 1호선");
+  assert.equal(rowLine({ id: "MTRBS10124", line: "1호선" }), "부산 1호선");
+  assert.equal(rowLine({ id: "MTRS11151", line: "1호선" }), "1호선");
+  assert.equal(rowLine({ id: "MTRDG10128", line: "대구 1호선" }), "대구 1호선");
+  assert.equal(rowLine({ id: "MTRYSY1105", line: "양산" }), "양산");
+  assert.equal(rowLine({}), "");
+});

@@ -386,12 +386,16 @@ export function busColor(t) {
   return "#607080";
 }
 
+/** 부산·대구·광주·대전은 그 도시 노선 색 ("부산 1호선") */
+const CITY_LINE = { 부산: { 1: "#F06A00", 2: "#81BF48", 3: "#BB8C00", 4: "#217DCB" }, 대구: { 1: "#D93F5C", 2: "#00AA80", 3: "#FFB100" }, 광주: { 1: "#009088" }, 대전: { 1: "#007448" } };
 /** 지하철 노선 색 (이름으로) */
 export function subwayColor(name) {
   const n = name || "";
   const m = /^(\d)호선/.exec(n.replace(/^(서울|수도권)\s*/, ""));
   const byNo = { 1: "#0052A4", 2: "#00A84D", 3: "#EF7C1C", 4: "#00A5DE", 5: "#996CAC", 6: "#CD7C2F", 7: "#747F00", 8: "#E6186C", 9: "#BDB092" };
   if (m && !/(부산|대구|광주|대전)/.test(n)) return byNo[m[1]];
+  const c = /^(부산|대구|광주|대전)\s*(\d)호선/.exec(n), own = c && CITY_LINE[c[1]][c[2]];
+  if (own) return own;
   if (/인천\s?1/.test(n)) return "#7CA8D5";
   if (/인천\s?2/.test(n)) return "#ED8B00";
   if (n.includes("공항")) return "#0090D2";

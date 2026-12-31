@@ -1,6 +1,7 @@
 // 홈 (폰 앱 홈과 같은 모양): 로고·"어디로 가시나요?"·지도 바로가기, 실시간 도착 카드, 바로가기(집·회사·즐겨찾기·최근), 최근 검색, 즐겨찾기, 내 주변 정류장, 교통방송 주파수(TBN). 공지는 맨 위 로고 줄 오른쪽.
 import { bottomSheet } from "./sheet.js";
 import { dataBadge, liveKind } from "./databadge.js";
+import { rowLine } from "./stations.js";
 import { esc, busColor, subwayColor, meters, distText, livePoll, getText } from "./core.js";
 import { act, icon, note, bindInput, sectionHead, rollText, staggerIn, say } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -356,7 +357,7 @@ export function render(root, _p, ctx) {
             <b class="grow">${esc(s.name)}${s.often ? ` <small class="muted">이 시간 자주</small>` : ""}</b><span class="eta-s ${a && (a.arrSeconds ?? 999) <= 180 ? "soon" : ""}">${esc(right)}</span></button>`;
         }),
         ...favSt.map((s) => `<button class="crow" ${act(() => go("subway", s.id, { name: s.name, line: s.line }))}>
-            <span class="badge" style="background:${subwayColor(s.line)}">${icon("subway", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${esc(s.line)}</span></button>`),
+            <span class="badge" style="background:${subwayColor(rowLine(s))}">${icon("subway", 16)}</span><b class="grow">${esc(s.name)}</b><span class="muted">${esc(rowLine(s))}</span></button>`),
         ...favR.map((r) => `<button class="crow" ${act(() => go("route", r.id, { city: r.city, no: r.no, type: r.type || "" }))}>
             <span class="badge" style="background:${busColor(r.type)}">${esc(r.no)}</span><b class="grow">${esc([r.start, r.end].filter(Boolean).join(" ↔ ") || "버스 노선")}</b></button>`),
       ].join("")}</div>` : `<p class="muted">정류장·역·노선 화면의 ☆ 를 누르면 여기에 모여요.</p>`}</section>

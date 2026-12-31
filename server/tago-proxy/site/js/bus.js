@@ -784,7 +784,7 @@ export function routeScreen(root, p, ctx) {
   /** 정류장 i 와 j 사이 걸리는 분 (목록의 "n분"과 같은 값) */
   const legMin = (i, j) => { let m = 0; for (let k = i; k < j; k++) m += B.segMinutes(r.stops, k); return m; };
   /** 실제 GPS 자리가 오는 버스인지: 속도가 함께 오거나, 정류장 자리에서 25m 넘게 떨어져 있음 (앱 GpsTracker.OFF_STOP_M 과 같음) */
-  const isGps = (b, i) => b.lat != null && !b.atStop && (Number.isFinite(b.spd) || [r.stops[i], r.stops[i + 1]].every((s) => !s || s.lat == null || meters([s.lat, s.lng], [b.lat, b.lng]) > 25));
+  const isGps = (b, i) => b.lat != null && !b.atStop && (Number.isFinite(b.spd) || (i < 0 ? r.stops : [r.stops[i], r.stops[i + 1]]).every((s) => !s || s.lat == null || meters([s.lat, s.lng], [b.lat, b.lng]) > 25));
   /** 이 노선에서 GPS 자리를 한 번이라도 봤는지 (한 대가 마침 정류장에 서 있다고 "정류장 기준"으로 바뀌지 않게) */
   let gpsSeen = false;
   /** GPS 버스가 정류장 i 를 떠나 다음 정류장까지 온 만큼 (분, 정류장 사이 걸리는 시간 중). 모르면 0 → 목록의 "n분"과 지도 자리가 맞음 */
@@ -881,19 +881,21 @@ export function routeScreen(root, p, ctx) {
     // 목록과 같은 정류장 순번 (busAtStops: 오가는 길에 같은 정류장이 두 번 있으면 방향으로 고름)
     const listIdx = new Map();
     for (const [i, list] of B.busAtStops(r.stops, pos?.buses || [])) for (const b of list) if (b.vehicleNo) listIdx.set(b.vehicleNo, i);
+    // 기점에 서 있는 버스만 (실제 GPS 버스는 첫 구간을 달리는 동안에도 첫 정류장으로 셈)
+    const s0 = r.stops[0], atStart = (b) => !!b.atStop || (!(b.spd >= 4) && s0?.lat != null && meters([b.lat, b.lng], [s0.lat, s0.lng]) < 60);
     for (const b of pos?.buses || []) {
       if (b.lat == null) continue;
       const m = busXY(b, listIdx.get(b.vehicleNo) ?? -1);
       if (B.LowFloor.on() && b.kind && b.kind !== "저상") continue;
       // 진행 방향은 노선 선의 방향 (선에 붙였을 때). GPS 두 점으로 구한 방향은 꺾인 뒤에도 한동안 예전 방향이었음
       const hd = heading(b.vehicleNo, b.lat, b.lng);
-      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), dir: m.dir ?? hd } });
+      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
     }
     // 좌표가 없는 지역(경기 등): 버스가 있는 정류장 자리에 (폰 앱과 같음)
     for (const [i, list] of B.busAtStops(r.stops, (pos?.buses || []).filter((b) => b.lat == null))) {
       const xy = at(i);
       if (!xy) continue;
-      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b) } }));
+      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && i === 0 ? "출발 대기" : null, dir: B.aheadDir(r.stops, b) } }));
     }
     MapView.dots(B.declutterCaptions(dots, MapView.zoom(), MapView.metersPerPx()), (d) => {
       // 레이어 점(돌발·자전거·주차장·편의시설·주유소·휴게소·CCTV): 지도 아래 카드 (topis.js card)
@@ -994,8 +996,8 @@ export function routeScreen(root, p, ctx) {
       // 앞뒤 차 사이 빈 구간("A~B 사이엔 버스 없음")은 뜻이 헷갈린다는 의견으로 뺌 (사용자 요청 2026-12-21). 몰림만 알림
       spacing = parts.join(" · ");
     }
-    // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선이면 추정 위치, 아니면 실시간 (받은 때와 함께)
-    const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "est" : liveKind(pos.at) === "live" && !(gpsSeen ||= pos.buses.some((b) => isGps(b, stopIdx(b)))) ? "stop" : liveKind(pos.at)) : null;
+    // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선(경기 등)이면 정류장 기준(앱과 같은 말), 아니면 실시간 (받은 때와 함께)
+    const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "stop" : liveKind(pos.at) === "live" && !(gpsSeen ||= pos.buses.some((b) => isGps(b, stopIdx(b)))) ? "stop" : liveKind(pos.at)) : null;
     root.querySelector("#status").innerHTML = (kind ? dataBadge(kind, pos.at) : "") + `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
       siblings.map((x) => `<button class="link pad" ${act(() => go("route", x.id, { from: p.from, city: x.city, no: x.no, type: x.type || "" }))}>같은 ${esc(x.no)}번 다른 노선${x.first && x.last ? esc(x.first === x.last ? `(${x.first} 출발)` : `(${x.first}~${x.last})`) : ""}에 ${x.n}대 운행 중 ›</button>`).join("") +
       (shapeMissing ? `<small>노선 길 모양을 아직 받지 못해 지도에는 정류장 사이를 곧게 이었어요. 잠시 뒤 다시 받아요</small>` : "");

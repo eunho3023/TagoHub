@@ -1,0 +1,104 @@
+package com.eunho.tagohub.data
+
+import com.eunho.tagohub.core.Geo
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/** 지도 위 달리는 차량의 모양: 버스, 지하철, 기차 */
+enum class VehicleKind(val w: Float, val l: Float, val r: Float, val nose: Float) {
+    Bus(20f, 38f, 4.8f, 0f),
+    Metro(17f, 43f, 5.5f, 0f),
+    Rail(15f, 46f, 5f, 11f),
+}
+
+/**
+ * 차량 그림의 계산 (화면 없음, 웹 site/js/vehicle3d.js 와 같은 값): 도는 방향, 크기, 말풍선 자리.
+ * 그리는 것은 ui/map/VehicleArt.kt.
+ */
+object VehicleLook {
+    /** 바닥에서 지붕까지 층 수 (층마다 위로 1) */
+    const val LAYERS = 9
+    /** 자료의 방향과 이보다 크게 다르게 움직이면(자리를 바로잡느라 미끄러짐) 자료 쪽을 봄 */
+    private const val TRUST_DEG = 75.0
+    private const val TURN_MS = 140.0
+
+    fun norm360(d: Double): Double = ((d % 360) + 360) % 360
+
+    /** a 에서 b 로 가까운 쪽으로 돌 각도 (-180~180) */
+    fun turnBy(a: Double, b: Double): Double = norm360(b - a + 180) - 180
+
+    /** 지금 각도 [deg] 에서 [aim] 으로 [ms] 동안 부드럽게 돈 각도 */
+    fun ease(deg: Double, aim: Double, ms: Long): Double {
+        val gap = turnBy(deg, aim)
+        return if (abs(gap) < 1) aim else norm360(deg + gap * (1 - exp(-ms.coerceIn(0, 100) / TURN_MS)))
+    }
+
+    fun pickDir(told: Double?, move: Double?): Double? =
+        if (move == null) told else if (told != null && abs(turnBy(told, move)) > TRUST_DEG) told else move
+
+    /** 길 위 [frac] 자리의 진행 방향. 길이 너무 짧으면(서 있는 차) null */
+    fun headingAt(path: List<LatLng>, frac: Double): Double? {
+        if (path.size < 2) return null
+        val len = Shapes.length(path)
+        if (len < 3.0) return null
+        val d = (12.0 / len).coerceAtMost(0.5)
+        val a = Shapes.along(path, (frac - d).coerceAtLeast(0.0))
+        val b = Shapes.along(path, (frac + d).coerceAtMost(1.0))
+        return if (Geo.meters(a.lat, a.lng, b.lat, b.lng) < 1.0) null else Geo.bearing(a.lat, a.lng, b.lat, b.lng)
+    }
+
+    /**
+     * 진행 방향을 모르는 버스가 볼 쪽: 앞 정류장에서 온 방향과 다음 정류장으로 갈 방향을 가까운 정류장 쪽에 더 맞춰 섞음 (끝이면 한쪽만). 모르면 null.
+     * 정류장 자리만 오는 지역(전주 등)은 버스가 옮겨 가기 전까지 모두 위를 보고 서 있었음 (웹 busdata.js aheadDir 과 같음)
+     */
+    fun aheadDir(stops: List<RouteStop>, bus: BusLocation): Double? {
+        var i = if (bus.nodeId != null) stops.indexOfFirst { it.ord == bus.ord && it.nodeId == bus.nodeId } else -1
+        if (i < 0 && bus.nodeId != null) i = stops.indexOfFirst { it.nodeId == bus.nodeId }
+        if (i < 0 && bus.ord != null) i = stops.indexOfFirst { it.ord == bus.ord }
+        if (i < 0) return null
+        fun dir(a: RouteStop?, b: RouteStop?): Double? {
+            val la = a?.lat ?: return null
+            val lo = a.lng ?: return null
+            val lb = b?.lat ?: return null
+            val lp = b.lng ?: return null
+            return if (Geo.meters(la, lo, lb, lp) < 15) null else Geo.bearing(la, lo, lb, lp)
+        }
+        val p = stops.getOrNull(i - 1)
+        val b = stops.getOrNull(i + 1)
+        val go = dir(stops[i], b)
+        val came = dir(p, stops[i])
+        if (go == null || came == null) return go ?: came
+        // 다음 정류장만 보면 사거리 앞에 선 버스가 옆으로 누웠음 (2026-12-31)
+        val turn = ((go - came + 540) % 360 + 360) % 360 - 180
+        if (kotlin.math.abs(turn) > 120) return go   // 되돌아가는 곳은 갈 쪽
+        val dp = Geo.meters(p!!.lat!!, p.lng!!, stops[i].lat!!, stops[i].lng!!)
+        val dn = Geo.meters(stops[i].lat!!, stops[i].lng!!, b!!.lat!!, b.lng!!)
+        return ((came + turn * dp / (dp + dn)) % 360 + 360) % 360
+    }
+
+    /** 지붕에 넣기엔 긴 이름(행선지·시각)은 간판처럼 */
+    fun isSign(no: String): Boolean = no.length > 5 || (no.length > 3 && SIGN.containsMatchIn(no))
+    private val SIGN = Regex("[가-힣]{4}|:")
+
+    /** 그 방향으로 놓았을 때 가운데에서 위쪽 끝까지 (말풍선 자리) */
+    fun halfHeight(kind: VehicleKind, deg: Double): Float {
+        val a = Math.toRadians(deg)
+        return ((abs(cos(a)) * kind.l + abs(sin(a)) * kind.w) / 2 + LAYERS / 2.0).toFloat()
+    }
+
+    /** 그림 한 변 (어느 쪽으로 돌아도 다 들어감) */
+    fun boxOf(kind: VehicleKind): Float = 2 * ceil(hypot(kind.w, kind.l) / 2 + LAYERS / 2f + 4)
+
+    /** 축척에 따른 크기: 멀리서 보면 작게 (손가락으로 확대하는 동안 이어서 커짐) */
+    fun scaleAt(zoom: Double): Float {
+        val z = doubleArrayOf(9.0, 11.0, 13.5, 15.5)
+        val k = floatArrayOf(.4f, .52f, .85f, 1.15f)
+        if (zoom <= z[0]) return k[0]
+        for (i in 1 until z.size) if (zoom <= z[i]) return k[i - 1] + (k[i] - k[i - 1]) * ((zoom - z[i - 1]) / (z[i] - z[i - 1])).toFloat()
+        return k.last()
+    }
+}

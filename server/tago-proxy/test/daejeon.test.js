@@ -8,7 +8,7 @@ globalThis.document = { hidden: false, ...noop };
 globalThis.window = noop;
 const realInterval = globalThis.setInterval;
 globalThis.setInterval = (...a) => { const t = realInterval(...a); t.unref?.(); return t; };
-const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, declutterCaptions, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
+const { daejeonArrivalList, daejeonBusList, daejeonRows, busAtStops, klidPick, klidTime, KLID_REGIONS, headingTracker, declutterCaptions, aheadDir, todayDeps, isLowArrival, toMinutes, nextLow, arriveStage, busSpacing, runningNow, allEnded } = await import("../site/js/busdata.js");
 const { slotOf, timeScore, byTime } = await import("../site/js/store.js");
 const { dotKey } = await import("../site/js/mapdiff.js");
 const { klidWebRequest, tsbisWebRequest } = await import("../src/proxy.js");
@@ -67,7 +67,13 @@ test("지도 버스 진행 방향·이름표 솎기·오늘 시간표·저상 �
   const bus = (id, lat, lng, caption) => ({ id, lat, lng, bus3d: { no: "1", caption } });
   const ds = [bus("a", 37.5, 127.0, "저상 · 1"), bus("b", 37.5, 127.0001, "일반 · 2"), bus("c", 37.51, 127.0, "3"), { id: "s", lat: 37.5, lng: 127 }];
   assert.deepEqual(declutterCaptions(ds, 16, 1).map((d) => d.bus3d?.caption ?? null), ["저상 · 1", null, "3", null]);
+  // 기점에 겹쳐 선 버스의 "출발 대기" 도 한 대만 (축척과 관계없이), 상태가 있는 차가 먼저
+  const wait = ["a", "b"].map((id, i) => ({ id, lat: 35.8 + i * 0.00008, lng: 127.1, bus3d: { caption: id, state: i ? "출발 대기" : null } }));
+  assert.deepEqual(declutterCaptions(wait, 16, 1).map((d) => d.bus3d.state || d.bus3d.caption), [null, "출발 대기"]);
+  assert.deepEqual(declutterCaptions(wait.map((d) => ({ ...d, bus3d: { ...d.bus3d, state: "출발 대기" } })), 14, 1).map((d) => d.bus3d.state), ["출발 대기", null]);
   assert.deepEqual(declutterCaptions(ds, 14, 1).map((d) => d.bus3d?.caption ?? null), [null, null, null, null]);
+  // 기차 이름표는 멀리서도 남김 (축척은 topis.js 가 정함)
+  assert.equal(declutterCaptions([{ id: "tr:r:1", lat: 37.5, lng: 127, bus3d: { rail: true, caption: "KTX 101" } }], 11, 40)[0].bus3d.caption, "KTX 101");
   const deps = { weekday: [360], sat: [400], holi: [] };
   assert.deepEqual(todayDeps(deps, 3), [360]);
   assert.deepEqual(todayDeps(deps, 6), [400]);
@@ -186,4 +192,13 @@ test("초정밀 자료가 끊긴 지역은 화면 안 노선마다 묻게", asyn
   assert.equal(klidCovers(jecheon), false);
   noteKlidCars(code);                                         // 받지 못함
   assert.equal(klidCovers(jecheon), false);
+});
+
+test("방향을 모르는 버스는 다음 정류장 쪽을 봄, 끝 정류장이면 오던 쪽", async () => {
+  const S = (seq, lat, lng) => ({ seq, id: "JUB" + seq, lat, lng }), stops = [S(1, 35.8, 127.1), S(2, 35.8, 127.11), S(3, 35.81, 127.11)];
+  assert.ok(Math.abs(aheadDir(stops, { nodeId: "JUB1", ord: 1 }) - 90) < 1);
+  assert.ok(Math.abs(aheadDir(stops, { nodeId: null, ord: 2 }) - 50) < 2);                 // 동쪽으로 와서 북쪽으로 꺾는 곳: 사이 방향
+  assert.ok(Math.abs(aheadDir(stops, { nodeId: "JUB3" })) < 1);
+  assert.equal(aheadDir(stops, { nodeId: "JUB9" }), null);
+  assert.equal(aheadDir([], { ord: 1 }), null);
 });
