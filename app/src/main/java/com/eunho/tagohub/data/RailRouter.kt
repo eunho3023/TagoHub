@@ -6,7 +6,7 @@ import kotlin.math.roundToInt
 /**
  * 대중교통 길찾기에 기차 (KTX·ITX·무궁화 …) 넣기 (2026-12-26). 웹 site/js/railroute.js 와 같은 규칙.
  * 국가교통DB 조각([TransitRouter])에는 버스·지하철만 있어, 역까지 가는 길 + 한국철도공사 열차 시간표 + 역에서 가는 길을 이어 붙임.
- * 배차 어림이 아니라 열차마다 실제 출발·도착 시각 (계획 시각. 지연·매진·임시열차는 모름).
+ * 배차 어림이 아니라 열차마다 실제 출발·도착 시각 (계획 시각. 지연·매진은 모름).
  */
 object RailRouter {
     /** 이보다 가까우면(km) 기차를 찾지 않음 */
@@ -61,15 +61,15 @@ object RailRouter {
         return RailTrains.display(raw).replace(Regex("\\(.*?\\)"), "").trim()
     }
 
-    /** 그날([isoDay] 월 1 … 일 7) 다니는 열차 */
-    fun dayTrains(rail: RailTrains, isoDay: Int): List<Train> {
-        val yday = if (isoDay == 1) 7 else isoDay - 1
+    /** 그날([date]) 다니는 열차 */
+    fun dayTrains(rail: RailTrains, date: java.time.LocalDate): List<Train> {
+        val yday = date.minusDays(1)
         val out = ArrayList<Train>()
         for (r in rail.runs) {
             if (r.kind == RailTrains.IRREGULAR_KIND) continue
             fun add(off: Int) { out += Train(r, IntArray(r.stops.size) { r.stops[it].second * 60 + off }, IntArray(r.stops.size) { r.arrivals[it] * 60 + off }) }
-            if (TrainTable.runsOn(r.remark, isoDay)) add(0)
-            if (r.arrivals.last() > 1440 && TrainTable.runsOn(r.remark, yday)) add(-86400)
+            if (TrainTimetable.runsOn(r.remark, date)) add(0)
+            if (r.arrivals.last() > 1440 && TrainTimetable.runsOn(r.remark, yday)) add(-86400)
         }
         return out
     }

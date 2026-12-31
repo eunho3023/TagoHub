@@ -518,8 +518,8 @@ object TransitRouter {
                 // 기차 (KTX·ITX·무궁화 …): 멀 때만
                 val rail = if (trains && km >= RailRouter.MIN_KM) RailTrains.load() else null
                 if (rail == null) base else {
-                    val dow = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).dayOfWeek.value
-                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, dow), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
+                    val date = java.time.Instant.ofEpochMilli(nowMs).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate()
+                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, date), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
                 }
             }
         }

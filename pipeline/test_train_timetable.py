@@ -129,6 +129,13 @@ class BuildLines(unittest.TestCase):
         out, n = b.end_temp_stops(lines, dt.date(2027, 2, 15))
         self.assertEqual((out, n), (["2007\tITX-청춘\t실적평일\t가평@590;춘천@608\t589;608", lines[1]], 1))
 
+    def test_dated_trains_are_kept_when_days_are_fixed(self):
+        lines = ["101\tKTX\t실적금\t서울@540;대전@600", "4003\tKTX\t날짜20261231\t서울@618;대전@684\t618;682", "4301\t무궁화호\t실적평일\t대전@600;영주@700"]
+        old, dated = b.split_dates(lines)
+        self.assertEqual([l.split("\t")[0] for l in old], ["101", "4301"])
+        self.assertEqual(b.join_dates(old, dated), lines)
+        self.assertEqual(b.join_dates(old, []), old)
+
     def test_fetch_day_reads_every_page_until_the_total(self):
         pages = {1: [{"trn_no": "1"}] * 2, 2: [{"trn_no": "2"}]}
 

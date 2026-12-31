@@ -34,8 +34,10 @@ object TrainTable {
         if (stops.size < 2) null else Train(f[0].trim(), f[1].trim(), f[2].trim(), stops)
     }.toList()
 
-    /** 운행요일 표기("실적평일"·"실적토"·"실적일"·"금토일"·"월화수" …)가 이 요일([isoDay]: 월 1 … 일 7)에 다니는 열차인지 */
-    fun runsOn(remark: String, isoDay: Int): Boolean {
+    /** 운행요일 표기("실적평일"·"실적토"·"실적일"·"금토일"·"월화수" …)가 이 요일([isoDay]: 월 1 … 일 7)에 다니는 열차인지.
+     *  "날짜20261231,20270101"(임시열차, pipeline/build_extra_trains.mjs)은 그 날짜([ymd] "20261231")에만, 날짜를 모르면 안 다니는 것으로 (웹 railtrains.js runsOn 과 같음) */
+    fun runsOn(remark: String, isoDay: Int, ymd: String? = null): Boolean {
+        if (remark.startsWith(DATES)) return ymd != null && ymd in remark.removePrefix(DATES).split(',')
         val weekend = isoDay >= 6
         val r = remark.removePrefix("실적")
         return when {
@@ -47,12 +49,15 @@ object TrainTable {
         }
     }
 
-    /** [dep] → [arr] 그날([isoDay]) 열차, 출발 시각순 (같은 번호·같은 시각은 한 번) */
-    fun between(trains: List<Train>, dep: String, arr: String, isoDay: Int): List<Leg> {
+    /** 정해진 날짜에만 다니는 열차의 운행요일 표기 머리 */
+    const val DATES = "날짜"
+
+    /** [dep] → [arr] 그날([isoDay], [ymd]) 열차, 출발 시각순 (같은 번호·같은 시각은 한 번) */
+    fun between(trains: List<Train>, dep: String, arr: String, isoDay: Int, ymd: String? = null): List<Leg> {
         val dk = norm(dep)
         val ak = norm(arr)
         return trains.mapNotNull { t ->
-            if (!runsOn(t.remark, isoDay)) return@mapNotNull null
+            if (!runsOn(t.remark, isoDay, ymd)) return@mapNotNull null
             val i = t.keys.indexOf(dk)
             val j = t.keys.indexOf(ak)
             if (i < 0 || j <= i) null else Leg(t.no, t.kind, t.stops[i].second, t.stops[j].second)

@@ -32,6 +32,19 @@ class RailTrainsTest {
         assertEquals("390", r.positions(LocalDateTime.of(2026, 12, 23, 9, 40)).single().nos)     // 붙기 전
     }
 
+    /** 임시열차는 적힌 날짜에만, 자정을 넘기면 다음 날까지 (웹 railtrains.js 와 같음) */
+    @Test fun extraTrainsRunOnTheirDatesOnly() {
+        val r = RailTrains(TrainTimetable.parse("4007\tKTX\t날짜20261231,20270102\t가@1430;나@1450\t1430;1450"), coords)
+        fun at(y: Int, mo: Int, d: Int, h: Int, mi: Int) = r.positions(LocalDateTime.of(y, mo, d, h, mi)).map { it.no }
+        assertEquals(listOf("4007"), at(2026, 12, 31, 23, 55))
+        assertEquals(listOf("4007"), at(2027, 1, 1, 0, 5))
+        assertTrue(at(2027, 1, 1, 23, 55).isEmpty() && at(2027, 1, 7, 23, 55).isEmpty())
+        // 매일 열차와 그날 붙어 가면 중련
+        val two = RailTrains(TrainTimetable.parse("366\tKTX-산천\t실적월화수목금토일\t가@600;나@620\n380\tKTX-산천\t날짜20261231\t가@600;나@620"), coords)
+        assertEquals(setOf("366"), two.matesAt("380"))
+        assertEquals("366·380", two.positions(LocalDateTime.of(2026, 12, 31, 10, 10)).single().nos)
+    }
+
     /** 시각이 우연히 같아도 종류가 다른 열차는 중련이 아님 (ITX-마음 1018 · 무궁화호 1286) */
     @Test fun differentKindsAreNotCoupled() {
         val r = RailTrains(TrainTimetable.parse("1018\tITX-마음\t실적평일\t가@600;나@620\n1286\t무궁화호\t실적평일\t가@600;나@620"), coords)
@@ -43,10 +56,11 @@ class RailTrainsTest {
         val ts = TrainTimetable.parse("366\tKTX-산천\t실적월화수목금토일\t가@600;나@620\n390\tKTX-산천\t실적평일\t다@570;가@600;나@620;다@640")
         val r = RailTrains(ts, coords)
         val run = r.runs.first { it.no == "366" }
-        assertEquals(listOf("390 · 다 출발 → 가에서 연결", "390 · 나에서 갈라져 다행"), r.solosOf(run, 3).map { it.title })
-        assertEquals(listOf(listOf(570, 600), listOf(620, 640)), r.solosOf(run, 3).map { s -> s.stops.map { it.planDep } })
-        assertTrue(r.solosOf(run, 6).isEmpty())                                  // 토요일엔 390 이 안 다님
-        assertTrue(r.solosOf(r.runs.first { it.no == "390" }, 3).isEmpty())      // 366 은 내내 붙어 감
+        val wed = java.time.LocalDate.of(2026, 12, 23)
+        assertEquals(listOf("390 · 다 출발 → 가에서 연결", "390 · 나에서 갈라져 다행"), r.solosOf(run, wed).map { it.title })
+        assertEquals(listOf(listOf(570, 600), listOf(620, 640)), r.solosOf(run, wed).map { s -> s.stops.map { it.planDep } })
+        assertTrue(r.solosOf(run, wed.plusDays(3)).isEmpty())                                  // 토요일엔 390 이 안 다님
+        assertTrue(r.solosOf(r.runs.first { it.no == "390" }, wed).isEmpty())      // 366 은 내내 붙어 감
     }
 
     /** 최근 2주 평균 지연과 사람이 고친 오늘 지연 (웹 railtrains.js withDelays·setLates 와 같음, 2026-12-26) */

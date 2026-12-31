@@ -25,6 +25,11 @@ class TrainDelaysTest(unittest.TestCase):
         self.assertEqual(b.key_of("평택지제"), "지제")
         self.assertEqual(b.key_of("서울 "), "서울")
 
+    def test_dated_train_is_compared_with_its_own_row(self):
+        plan = b.read_plans("103\tKTX\t실적토\t서울@700;부산@860\n103\tKTX\t날짜20261231\t서울@760;부산@920\n")
+        acts = {"103": {"서울": (None, 760), "부산": (922, None)}}
+        self.assertEqual(b.day_delays(plan, acts, 4, "20261231"), {"103": {"서울": 0, "부산": 2}})
+
     def test_read_plans_keeps_arrivals(self):
         p = b.read_plans(PLAN)
         self.assertEqual(p["1527"][0][1], [("익산", 1030, 1030), ("전주", 1041, 1039), ("여수EXPO", 1154, 1154)])

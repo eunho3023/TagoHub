@@ -27,7 +27,7 @@ class RailRouterTest {
         "9999\t임시열차\t$all\t가@590;라@600\t590;600",
         "105\tKTX\t$all\t가@1420;라@1480\t1420;1480",
     ).joinToString("\n")), coords)
-    private val trains = RailRouter.dayTrains(rail, 3)
+    private val trains = RailRouter.dayTrains(rail, java.time.LocalDate.of(2026, 12, 23))
     private val a = LatLng(37.5, 127.0)
     private val z = LatLng(36.15, 127.0)
     private fun names(r: TransitPlan.Route) = r.steps.filter { it.type != "WALKING" }.map { it.vehicles[0].name }
@@ -111,7 +111,7 @@ class RailRouterTest {
         for (line in WEB) {
             val (head, want) = line.split("=", limit = 2)
             val (o, d, h, day) = head.split(",")
-            val got = RailRouter.routes(real, RailRouter.dayTrains(real, day.toInt()), spot.getValue(o), spot.getValue(d), h.toInt() * 3600) { p, q, _ ->
+            val got = RailRouter.routes(real, RailRouter.dayTrains(real, java.time.LocalDate.of(2026, 12, 20).plusDays(day.toLong())), spot.getValue(o), spot.getValue(d), h.toInt() * 3600) { p, q, _ ->
                 val m = TransitRouter.meters(p.lat, p.lng, q.lat, q.lng); val s = (m / 5.5).toInt() + 300
                 TransitPlan.Route("BUS", m.toInt(), s, 0, null, listOf(TransitPlan.Step("BUS", null, m.toInt(), s, listOf("a", "b"), listOf(TransitPlan.Vehicle("1", null)), listOf(p, q), waitSec = 0)))
             }

@@ -6,7 +6,7 @@ import { esc, seoulNow, addDays, isoDay, pad2 } from "./core.js";
 import { act, header, note, sectionHead } from "./ui.js";
 import { go } from "./nav.js";
 import * as Edits from "./edits.js";
-import { trainsNow, runsOn, norm } from "./trips.js";
+import { trainsNow, runsOn, trainDay, norm } from "./trips.js";
 import { shiftStops } from "./timecalc.js";
 import { trainDisplay } from "./railtrains.js";
 /** 시간표 파일의 역 이름(수서발 "S수서" 등) → 보이는 이름 */
@@ -14,7 +14,7 @@ const show = (n) => trainDisplay(String(n || ""));
 
 const WEEK = "월화수목금토일";
 const clock = (m) => (m == null ? "" : pad2(Math.floor(m / 60) % 24) + ":" + pad2(m % 60));
-const dayInfo = (day) => { const t = addDays(seoulNow(), +day || 0); return { t, d: isoDay(t), label: `${t.m}.${t.d} (${WEEK[isoDay(t) - 1]})${!+day ? " · 오늘" : +day === 1 ? " · 내일" : ""}` }; };
+const dayInfo = (day) => { const t = addDays(seoulNow(), +day || 0); return { t, d: trainDay(t), label: `${t.m}.${t.d} (${WEEK[isoDay(t) - 1]})${!+day ? " · 오늘" : +day === 1 ? " · 내일" : ""}` }; };
 const nowMin = () => { const t = seoulNow(); return t.h * 60 + t.mi; };
 const dayBar = (day, set) => `<div class="seg">${[0, 1, 2].map((k) => `<button class="${+day === k ? "on" : ""}" ${act(() => set(k))}>${k === 0 ? "오늘" : k === 1 ? "내일" : "모레"}</button>`).join("")}</div>`;
 
@@ -92,7 +92,7 @@ export function trainTrip(root, p) {
     if (!x) { root.innerHTML = header(`열차 ${no}`, "정차역", { back: true }) + note("이 열차는 시간표 파일에 정차역 정보가 없어요 (국토교통부 목록에만 있는 열차)."); return; }
     const runsToday = runsOn(x.remark, d);
     let h = header(`${[x.kind, x.no].filter(Boolean).join(" ")} · ${show(x.stops[x.stops.length - 1][0])}행`, `정차역 · ${label}`, { back: true }) + dayBar(day, (k) => { day = k; draw(); });
-    if (!runsToday) h += note(`이 열차는 ${label.split(" ")[0]} 운행 시간표에 없어요. 다른 요일 시간표를 보여 드려요.`);
+    if (!runsToday) h += note(`이 열차는 ${label.split(" ")[0]} 운행 시간표에 없어요. 다른 날 시간표를 보여 드려요.`);
     if (x.fixed) h += note("✎ 사람들이 고친 시간표예요.");
     if (!editRows) {
       const now = day ? -1 : nowMin();

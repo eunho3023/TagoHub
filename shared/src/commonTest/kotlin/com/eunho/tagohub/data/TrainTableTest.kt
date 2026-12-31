@@ -26,5 +26,8 @@ class TrainTableTest {
         assertTrue(TrainTable.runsOn("실적평일", 1) && !TrainTable.runsOn("실적평일", 6))
         assertTrue(TrainTable.runsOn("월화수", 2) && !TrainTable.runsOn("월화수", 4))
         assertTrue(TrainTable.runsOn("실적일", 7))
+        // 임시열차: 적힌 날짜에만, 날짜를 모르면 안 다님 (웹 railtrains.js runsOn 과 같음)
+        assertTrue(TrainTable.runsOn("날짜20261231,20270102", 6, "20270102"))
+        assertTrue(!TrainTable.runsOn("날짜20261231,20270102", 5, "20270101") && !TrainTable.runsOn("날짜20261231", 4))
     }
 }

@@ -88,7 +88,8 @@ class RailTrains(
         for (r in runs) for (i in 0 until r.stops.lastIndex) seg.getOrPut(segOf(r, i)) { ArrayList() } += r to i
         val out = HashMap<Run, ArrayList<Triple<Int, Run, Int>>>()
         for (list in seg.values) if (list.size > 1) for ((r, i) in list) for ((q, j) in list) {
-            val shareDay = r.remark == q.remark || (1..7).any { TrainTable.runsOn(r.remark, it) && TrainTable.runsOn(q.remark, it) }
+            val shareDay = r.remark == q.remark || (1..7).any { TrainTable.runsOn(r.remark, it) && TrainTable.runsOn(q.remark, it) } ||
+                (TrainTimetable.datesOf(r.remark) + TrainTimetable.datesOf(q.remark)).any { TrainTimetable.runsOn(r.remark, it) && TrainTimetable.runsOn(q.remark, it) }
             // 20량 KTX 끼리는 붙일 수 없고, 종류가 다른 열차끼리도 안 붙음 (ITX-마음 1018 과 무궁화호 1286 은 천안~평택 시각만 같음, 웹 canJoin)
             fun fam(k: String) = if (k.startsWith("KTX") || k.startsWith("SRT")) "KTX" else k
             if (q.no != r.no && shareDay && fam(r.kind) == fam(q.kind) && (r.kind != "KTX" || q.kind != "KTX")) out.getOrPut(r) { ArrayList() } += Triple(i, q, j)
@@ -99,8 +100,8 @@ class RailTrains(
     /** 중련 짝이 혼자 달리는 구간 (붙기 전·갈라진 뒤). [first] 는 처음 역, 마지막 역까지 [stops] */
     class Solo(val title: String, val stops: List<StopLate>)
 
-    /** 요일 [iso] 에 [r] 와 붙어 가는 열차들이 따로 달리는 구간 (웹 railtrains.js coupledGroups 처럼: "390 · 진주 출발 → 동대구에서 연결"). 처음부터 끝까지 같이 가면 빈 목록 */
-    fun solosOf(r: Run, iso: Int): List<Solo> = pairs[r].orEmpty().filter { TrainTable.runsOn(it.second.remark, iso) }.groupBy { it.second }.flatMap { (q, seg) ->
+    /** 그날([date]) [r] 와 붙어 가는 열차들이 따로 달리는 구간 (웹 railtrains.js coupledGroups 처럼: "390 · 진주 출발 → 동대구에서 연결"). 처음부터 끝까지 같이 가면 빈 목록 */
+    fun solosOf(r: Run, date: java.time.LocalDate): List<Solo> = pairs[r].orEmpty().filter { TrainTimetable.runsOn(it.second.remark, date) }.groupBy { it.second }.flatMap { (q, seg) ->
         val all = stopsOf(q)
         val s = q.stopIndex.indexOf(seg.minOf { it.third }); val e = q.stopIndex.indexOf(seg.maxOf { it.third } + 1)
         if (s < 0 || e < 0) emptyList() else listOfNotNull(
@@ -229,15 +230,15 @@ class RailTrains(
 
     /** [now] 에 달리는 열차. 어제 출발해 자정을 넘긴 열차도 셈 */
     fun positions(now: LocalDateTime): List<Planned> {
-        val today = now.dayOfWeek.value
-        val yesterday = now.minusDays(1).dayOfWeek.value
+        val today = now.toLocalDate()
+        val yesterday = today.minusDays(1)
         val m = now.toLocalTime().toSecondOfDay() / 60.0
         val out = ArrayList<Planned>()
         for (r in runs) {
             // 지난 운행 기록에만 있고 앞으로 시간표에 없는 임시·관광열차는 지도에 그리지 않음 (웹 railtrains.js 와 같음)
             if (r.kind == IRREGULAR_KIND) continue
-            if (TrainTable.runsOn(r.remark, today)) at(r, m)?.let { out += it }
-            if (TrainTable.runsOn(r.remark, yesterday)) at(r, m + 1440)?.let { out += it }
+            if (TrainTimetable.runsOn(r.remark, today)) at(r, m)?.let { out += it }
+            if (TrainTimetable.runsOn(r.remark, yesterday)) at(r, m + 1440)?.let { out += it }
         }
         return couple(out.distinctBy { it.no })
     }
@@ -254,21 +255,21 @@ class RailTrains(
 
     /** 지금 달리는 [no] 열차와 그 운행일 기준 지금 분 (어제 출발해 자정을 넘긴 열차는 1440 더함). 열차를 누르면 보이는 정차역 시각표용 */
     fun running(no: String, now: LocalDateTime): Pair<Run, Double>? {
-        val today = now.dayOfWeek.value
-        val yesterday = now.minusDays(1).dayOfWeek.value
+        val today = now.toLocalDate()
+        val yesterday = today.minusDays(1)
         val m = now.toLocalTime().toSecondOfDay() / 60.0
         for (r in runs) {
             if (r.no != no || r.kind == IRREGULAR_KIND) continue
-            if (TrainTable.runsOn(r.remark, today) && at(r, m) != null) return r to m
-            if (TrainTable.runsOn(r.remark, yesterday) && at(r, m + 1440) != null) return r to m + 1440
+            if (TrainTimetable.runsOn(r.remark, today) && at(r, m) != null) return r to m
+            if (TrainTimetable.runsOn(r.remark, yesterday) && at(r, m + 1440) != null) return r to m + 1440
         }
         return null
     }
 
     /** 운행일이 어제([yesterday])인지 오늘인지 정해 둔 [no] 열차 (이미 도착했어도): 열어 둔 열차 창을 다시 그릴 때 */
     fun runOf(no: String, now: LocalDateTime, yesterday: Boolean): Run? {
-        val day = (if (yesterday) now.minusDays(1) else now).dayOfWeek.value
-        return runs.filter { it.no == no && it.kind != IRREGULAR_KIND && TrainTable.runsOn(it.remark, day) }.minByOrNull { r ->
+        val day = (if (yesterday) now.minusDays(1) else now).toLocalDate()
+        return runs.filter { it.no == no && it.kind != IRREGULAR_KIND && TrainTimetable.runsOn(it.remark, day) }.minByOrNull { r ->
             Math.abs((live[r]?.stops ?: r.stops).last().second - now.toLocalTime().toSecondOfDay() / 60 - if (yesterday) 1440 else 0)
         }
     }

@@ -24,6 +24,13 @@ const walkSec = (m) => (m * 1.25) / 1.1;
 const A = [37.5, 127], Z = [36.15, 127];
 const go = (now, opt = {}) => railRoutes(data, trains, opt.from || A, opt.to || Z, now, { reach: opt.reach || (() => null), walkSec, retime: (r) => retime(r, now, new Map()) });
 
+test("기차 길찾기: 임시열차는 적힌 날짜에만", () => {
+  const d = railData(TT + "\n4008\tKTX\t날짜20261231\t가@600;나@630\t600;630", ST), has = (day) => dayTrains(d, day).some((t) => t.no === "4008");
+  assert.equal(has({ iso: 4, ymd: "20261231" }), true);
+  assert.equal(has({ iso: 4, ymd: "20270107" }), false);
+  assert.equal(has(4), false);
+});
+
 test("기차 길찾기: 그날 열차 (임시열차 빼고, 어제 떠나 자정 넘긴 열차는 하루 뺀 시각)", () => {
   assert.ok(!trains.some((t) => t.no === "9999"));
   assert.deepEqual(trains.filter((t) => t.no === "105").map((t) => t.dep[0]), [1420 * 60, 1420 * 60 - 86400]);

@@ -48,7 +48,7 @@ const rows = lines.map((l) => {
   const f = l.split("\t");
   return { f, no: f[0].trim(), day: datesFor(f[2])[0], stops: f[3].split(";").map((s) => { const i = s.lastIndexOf("@"); return [s.slice(0, i), parseInt(s.slice(i + 1), 10)]; }) };
 });
-const skip = (r) => ONLY_NEW && r.f.length > 4;
+const skip = (r) => (ONLY_NEW && r.f.length > 4) || r.f[2].startsWith("날짜");   // 날짜 줄은 이미 계획 시각 (build_extra_trains.mjs)
 
 // 부를 것: (앞 역, 뒤 역, 날짜)
 const want = new Set();

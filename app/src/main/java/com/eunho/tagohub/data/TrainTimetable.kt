@@ -105,8 +105,12 @@ object TrainTimetable {
         }
     }
 
+    /** "날짜20261231,…" 표기의 날짜들 (요일로 다니는 열차는 빈 목록) */
+    fun datesOf(remark: String): List<java.time.LocalDate> = if (!remark.startsWith(TrainTable.DATES)) emptyList() else
+        remark.removePrefix(TrainTable.DATES).split(',').mapNotNull { runCatching { java.time.LocalDate.parse(it, java.time.format.DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull() }
+
     /** 운행요일 표기가 이 날짜에 다니는 열차인지 (공용 코드 [TrainTable.runsOn]) */
-    fun runsOn(remark: String, date: java.time.LocalDate): Boolean = TrainTable.runsOn(remark, date.dayOfWeek.value)
+    fun runsOn(remark: String, date: java.time.LocalDate): Boolean = TrainTable.runsOn(remark, date.dayOfWeek.value, date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE))
 
     /**
      * 한국철도공사 시간표만으로 만든 [depName]→[arrName] 그날 열차 (출발 시각순). 국토교통부(TAGO) 조회가 비는 날(오늘 등)을 채우는 용도라

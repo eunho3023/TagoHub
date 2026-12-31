@@ -8,14 +8,14 @@
 import { scheduleIso } from "./holidays.js";
 
 /**
- * 한국 시각: {iso: 요일(월 1 … 일 7), sec: 0시부터 초(소수점 아래 밀리초까지), ms} (브라우저 시간대와 상관없이).
+ * 한국 시각: {iso: 요일(월 1 … 일 7), ymd: "20261231", sec: 0시부터 초(소수점 아래 밀리초까지), ms} (브라우저 시간대와 상관없이).
  * 초 아래를 버리면 열차 자리가 1초씩 끊겨 계산돼, 다시 그리는 순간이 초 안 어디냐에 따라 KTX 는 최대 80m쯤
  * 앞뒤로 어긋남 → 지도 점이 빨라졌다 느려졌다 떨었음 (사용자 제보 2026-12-20 "새로고침 했는데 아직도 떨림")
  */
 export function clockKST(ms = Date.now()) {
   const d = new Date(ms + 9 * 3600 * 1000);
   const dow = d.getUTCDay();
-  return { iso: dow === 0 ? 7 : dow, sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds() + d.getUTCMilliseconds() / 1000, ms };
+  return { iso: dow === 0 ? 7 : dow, ymd: d.toISOString().slice(0, 10).replace(/-/g, ""), sec: d.getUTCHours() * 3600 + d.getUTCMinutes() * 60 + d.getUTCSeconds() + d.getUTCMilliseconds() / 1000, ms };
 }
 
 const R = Math.PI / 180;
@@ -52,13 +52,22 @@ export const trainNorm = (n) => {
 /** SRT 역은 시간표에 "S수서"처럼 앞에 S */
 export const trainDisplay = (n) => (n.length > 1 && n[0] === "S" && !/[A-Z]/.test(n[1]) ? n.slice(1) : n);
 const WEEK = "월화수목금토일";
-/** 운행요일 표기("실적평일"·"실적토"·"실적일"·"금토일" …)가 이 요일(월 1 … 일 7)에 다니는지 (앱 TrainTable.runsOn 과 같음) */
-export function runsOn(remark, iso) {
-  const r = remark.replace(/^실적/, "");
+/** 운행요일 표기("실적평일"·"실적토"·"실적일"·"금토일" …)가 이 날에 다니는지 (앱 TrainTable.runsOn 과 같음).
+ *  [day]: 요일(월 1 … 일 7) 또는 {iso, ymd}. "날짜20261231,20270101"(임시열차, pipeline/build_extra_trains.mjs)은 그 날짜에만, 날짜를 모르면 안 다니는 것으로 */
+export function runsOn(remark, day) {
+  const r = remark.replace(/^실적/, ""), iso = day?.iso ?? day;
+  if (r.startsWith("날짜")) return !!day?.ymd && r.slice(2).split(",").includes(day.ymd);
   if (r === "평일") return iso < 6;
   if (r === "토") return iso === 6;
   if (r === "일") return iso === 7;
   return !!r && [...r].every((c) => WEEK.includes(c)) && r.includes(WEEK[iso - 1]);
+}
+/** 하루 전 (runsOn 의 day 모양 그대로) */
+export function dayBefore(day) {
+  const iso = day?.iso ?? day, was = iso === 1 ? 7 : iso - 1;
+  if (!day?.ymd) return was;
+  const t = new Date(Date.UTC(+day.ymd.slice(0, 4), +day.ymd.slice(4, 6) - 1, +day.ymd.slice(6, 8) - 1));
+  return { iso: was, ymd: t.toISOString().slice(0, 10).replace(/-/g, "") };
 }
 /** KTX 만 서는 역 (종류를 모를 때 KTX 로 봄) */
 const KTX_STOPS = new Set(["광명", "천안아산", "오송", "김천구미", "신경주", "울산", "공주", "진부", "평창", "둔내", "횡성", "만종"]);
@@ -271,10 +280,10 @@ function lateRun(r, pts) {
 export const IRREGULAR_KIND = "임시열차";
 /** 지금([clock] = clockKST()) 달리는 열차. 어제 출발해 자정을 넘긴 열차도 셈 */
 export function railPositions(net, clock) {
-  const m = clock.sec / 60, yday = clock.iso === 1 ? 7 : clock.iso - 1, out = new Map();
+  const m = clock.sec / 60, yday = dayBefore(clock), out = new Map();
   for (const r of net.runs) {
     if (r.kind === IRREGULAR_KIND) continue;
-    const p = (runsOn(r.remark, clock.iso) && railAt(net, r, m)) || (runsOn(r.remark, yday) && railAt(net, r, m + 1440));
+    const p = (runsOn(r.remark, clock) && railAt(net, r, m)) || (runsOn(r.remark, yday) && railAt(net, r, m + 1440));
     if (p && !out.has(p.no)) out.set(p.no, p);
   }
   return [...out.values()];
@@ -285,10 +294,10 @@ export function railPositions(net, clock) {
  * 고친 시간표로 몇 분 앞이나 뒤가 예전 자리였는지 찾아 그 사이를 이음. 찾지 못하면 [] (2026-12-23 "정시로 바꾸면 기차가 사라졌다가 다시 나오는데")
  */
 export function slidePath(net, no, from, clock, n = 24) {
-  const m0 = clock.sec / 60, yday = clock.iso === 1 ? 7 : clock.iso - 1;
+  const m0 = clock.sec / 60, yday = dayBefore(clock);
   for (const r of (net && net.runs) || []) {
     if (String(r.no) !== String(no)) continue;
-    const base = runsOn(r.remark, clock.iso) && railAt(net, r, m0) ? m0 : runsOn(r.remark, yday) && railAt(net, r, m0 + 1440) ? m0 + 1440 : null;
+    const base = runsOn(r.remark, clock) && railAt(net, r, m0) ? m0 : runsOn(r.remark, yday) && railAt(net, r, m0 + 1440) ? m0 + 1440 : null;
     if (base == null) continue;
     let best = null;
     for (let d = 0; d <= 180; d += 0.25) for (const s of d ? [d, -d] : [0]) {
@@ -308,7 +317,8 @@ export function slidePath(net, no, from, clock, n = 24) {
  * 같은 시각에 달리는 것으로 나타남 (예: KTX-산천 23 부산행 + 209 진주행이 행신~동대구 함께).
  * 함께 다니는 요일이 있고 [역, 계획 출발] → [다음 역, 계획 도착] 이 같은 열차를 짝으로 (요일 글자가 똑같을 때만 묶어 매일 366 + 평일 390 이 따로 갔음, 2026-12-24): r.mates = Map(구간 i → [다른 열차 번호…]). 한 번만 계산
  */
-const shareDay = (a, b) => a === b || [1, 2, 3, 4, 5, 6, 7].some((d) => runsOn(a, d) && runsOn(b, d));
+const datesOf = (r) => (r.startsWith("날짜") ? r.slice(2).split(",") : []).map((ymd) => ({ ymd, iso: new Date(Date.UTC(+ymd.slice(0, 4), +ymd.slice(4, 6) - 1, +ymd.slice(6, 8))).getUTCDay() || 7 }));
+const shareDay = (a, b) => a === b || [1, 2, 3, 4, 5, 6, 7, ...datesOf(a), ...datesOf(b)].some((d) => runsOn(a, d) && runsOn(b, d));
 /** 20량 KTX 끼리는 붙일 수 없음 (번호 56·58 은 한 구간 시각만 우연히 같음). 한쪽이라도 산천·청룡 등이면 됨 */
 // 종류가 다른 열차끼리도 안 붙음 (ITX-마음 1018 과 무궁화호 1286 은 천안~평택 시각만 같음)
 const joinKind = (k) => (/^(KTX|SRT)/.test(k) ? "KTX" : k);
@@ -431,13 +441,13 @@ export function setLates(net, map) {
   if (net) syncCoupled(net);
   return net;
 }
-/** 요일 [iso] 에 다니는 열차 (비정기 임시열차 빼고) */
-export const dayRuns = (net, iso) => { coupleIndex(net); return net.runs.filter((r) => r.kind !== IRREGULAR_KIND && runsOn(r.remark, iso)); };
+/** 그날([day] = runsOn 의 day)에 다니는 열차 (다니는 날을 모르는 임시열차 빼고) */
+export const dayRuns = (net, day) => { coupleIndex(net); return net.runs.filter((r) => r.kind !== IRREGULAR_KIND && runsOn(r.remark, day)); };
 const flat = (s) => String(s || "").replace(/\s/g, "").toLowerCase();
 /** 「열차 지연 고치기」 화면(trainlateui.js)에 보일 열차 [{r, pos, state, at}] (출발 순). state: run | before | end, at = 기본으로 고칠 역 차례 */
 export function lateRows(net, clock, { q = "", all = false } = {}) {
   const pos = new Map(railPositions(net, clock).map((p) => [p.run, p])), now = clock.sec / 60, key = flat(q).replace(/역$/, "");
-  const runs = new Set([...pos.keys(), ...dayRuns(net, clock.iso)]);
+  const runs = new Set([...pos.keys(), ...dayRuns(net, clock)]);
   return [...runs].map((r) => {
     const p = pos.get(r), s = r.stops, state = p ? "run" : now < s[0][1] ? "before" : "end";
     return { r, pos: p || null, state, at: p ? Math.min(p.nextIdx, s.length - 1) : 0 };
@@ -451,9 +461,9 @@ function sharedSpan(r, nos) {
   return at.length ? [Math.min(...at), Math.max(...at) + 1] : null;
 }
 /** 다른 열차와 붙어 가는 구간 글: "익산부터 530(진주 출발)과 함께" (없으면 null) */
-export function joinText(r, iso = 0) { // iso: 이 요일에 다니는 짝만 (0 이면 모두)
+export function joinText(r, day = 0) { // day: 이 날(runsOn 의 day)에 다니는 짝만 (0 이면 모두)
   const plan = r.plan || r.stops, by = new Map();
-  for (const [, q] of r.pairs || []) if (!iso || runsOn(q.remark, iso)) by.set(String(q.no), q);
+  for (const [, q] of r.pairs || []) if (!day || runsOn(q.remark, day)) by.set(String(q.no), q);
   return [...by].map(([no, q]) => {
     const [s, e] = sharedSpan(r, [no]), qp = q.plan || q.stops;
     return `중련 · ${plan[s][0]}~${plan[e][0]} ${no}(${qp[0][0]}→${qp[qp.length - 1][0]})와 함께`;

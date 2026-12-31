@@ -2421,7 +2421,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         fun timed(it: com.eunho.tagohub.data.RailTrains.StopLate) = TimedStop(it.name, it.arr * 60, it.dep * 60, it.planArr * 60, it.planDep * 60, it.late, it.key)
         val stops = rail.stopsOf(run).map(::timed)
         val day = java.time.LocalDate.now().minusDays(if (shift > 0) 1 else 0)
-        val solos = rail.solosOf(run, day.dayOfWeek.value).map { it.title to it.stops.map(::timed) }
+        val solos = rail.solosOf(run, day).map { it.title to it.stops.map(::timed) }
         val live = rail.liveOf(run)
         val late = com.eunho.tagohub.data.TrainLate.let { TimedLate(no, live?.avg == true, live?.user == true, it.from(no), it.canReset(no), com.eunho.tagohub.data.MapEdits.admin.value) }
         return TrainView(
