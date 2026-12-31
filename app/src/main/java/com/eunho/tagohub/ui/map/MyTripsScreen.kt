@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,7 +41,10 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -63,10 +68,14 @@ import com.eunho.tagohub.data.IdAccount
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.MyTrips
 import com.eunho.tagohub.data.NavText
+import com.eunho.tagohub.data.TripCompare
+import com.eunho.tagohub.data.TripStats
 import com.eunho.tagohub.data.TripPlan
 import com.eunho.tagohub.ui.theme.LocalDarkTheme
 import com.eunho.tagohub.ui.theme.subwayLineColor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -88,6 +97,8 @@ private const val BUS = 0xFF2E9E5B.toInt()
 private const val WALK = 0xFF9E9E9E.toInt()
 /** 실제로 지나간 길 */
 private const val REAL = 0xFFE8590C.toInt()
+/** 고른 경로에서 벗어난 곳 */
+private const val OFF = 0xFFB5179E.toInt()
 private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(KST).toLocalDate()
 private fun clock(ms: Long) = Instant.ofEpochMilli(ms).atZone(KST).let { "%02d:%02d".format(it.hour, it.minute) }
 
@@ -158,14 +169,26 @@ private fun MyTripsDialog(trip: TripController, start: Long?, onClose: () -> Uni
     val items by MyTrips.items.collectAsStateWithLifecycle()
     var picked by rememberSaveable { mutableStateOf(start) }
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(dayOf(items.firstOrNull { it.id == start }?.atMs ?: System.currentTimeMillis())).toString()) }
+    /** "month" 달마다, "year" 1년, "all" 전체 */
+    var mode by rememberSaveable { mutableStateOf("month") }
+    var hot by rememberSaveable { mutableStateOf(false) }
+    var play by remember { mutableStateOf<List<MyTrips.Trip>?>(null) }
     var asking by remember { mutableStateOf<MyTrips.Trip?>(null) }
     var askAll by remember { mutableStateOf(false) }
     val failed by MyTrips.saveFailed.collectAsStateWithLifecycle()
     val month = YearMonth.parse(monthText)
     val now = remember(items, monthText, picked) { System.currentTimeMillis() }
-    val here = remember(items, monthText) { items.filter { YearMonth.from(dayOf(it.atMs)) == month } }
-    val one = here.firstOrNull { it.id == picked }
+    // 1년 보기에서는 monthText 가 마지막 달
+    val from = when (mode) { "month" -> month; "year" -> month.minusMonths(11); else -> null }
+    val here = remember(items, monthText, mode) { items.filter { val m = YearMonth.from(dayOf(it.atMs)); mode == "all" && it.atMs <= now || mode != "all" && m >= from!! && m <= month && (mode == "month" || it.atMs <= now) } }
+    val one = if (mode == "month") here.firstOrNull { it.id == picked } else null
+    val book by produceState<TripStats.Usage?>(null, here) { value = withContext(Dispatchers.Default) { TripStats.usage(here, now) } }
+    val heat by produceState<List<TripStats.Hot>>(emptyList(), here, hot, one) { value = if (hot && one == null) withContext(Dispatchers.Default) { TripStats.heat(here.filter { it.atMs <= now }) } else emptyList() }
+    // 지나간 길은 수천 점일 수 있어 뒤에서 셈
+    val diff by produceState<Pair<MyTrips.Trip, TripCompare.Result?>?>(null, one) { value = one?.let { t -> t to withContext(Dispatchers.Default) { TripCompare.of(t) } } }
+    val compared = diff?.takeIf { it.first.id == one?.id }?.second
     val sum = remember(here, now) { MyTrips.summary(here, now) }
+    val byMonth = remember(here, mode) { if (mode == "month") emptyList() else here.groupBy { YearMonth.from(dayOf(it.atMs)) }.map { (m, l) -> m to MyTrips.summary(l, now) } }
     val days = remember(here) { here.groupBy { dayOf(it.atMs) }.toList() }
 
     TripsWindow(onClose) {
@@ -180,7 +203,7 @@ private fun MyTripsDialog(trip: TripController, start: Long?, onClose: () -> Uni
         TripDraft.editing?.let { e ->
             val t = items.firstOrNull { it.id == e }
             // 새로 남긴 것이 다른 달이면 그 달을 펴서 보여 줌
-            if (e == 0L || t != null) key(e) { TripEditDialog(t, trip, { TripDraft.close() }) { id -> TripDraft.close(); picked = id; MyTrips.items.value.firstOrNull { it.id == id }?.let { monthText = YearMonth.from(dayOf(it.atMs)).toString() } } }
+            if (e == 0L || t != null) key(e) { TripEditDialog(t, trip, { TripDraft.close() }) { id -> TripDraft.close(); mode = "month"; play = null; picked = id; MyTrips.items.value.firstOrNull { it.id == id }?.let { monthText = YearMonth.from(dayOf(it.atMs)).toString() } } }
         }
         if (failed) Text("저장 공간이 없어 방금 남긴 기록은 앱을 끄면 사라질 수 있어요.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
         if (items.isEmpty()) {
@@ -189,38 +212,152 @@ private fun MyTripsDialog(trip: TripController, start: Long?, onClose: () -> Uni
             return@TripsWindow
         }
         val months = items.map { YearMonth.from(dayOf(it.atMs)) }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            IconButton(enabled = months.any { it < month }, onClick = { monthText = month.minusMonths(1).toString(); picked = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "이전 달") }
-            Text("${month.year}년 ${month.monthValue}월", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            IconButton(enabled = month < YearMonth.from(dayOf(now)) || months.any { it > month }, onClick = { monthText = month.plusMonths(1).toString(); picked = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "다음 달") }
+        val thisMonth = YearMonth.from(dayOf(now))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("month" to "달마다", "year" to "1년", "all" to "전체").forEach { (m, label) ->
+                FilterChip(selected = mode == m, onClick = {
+                    if (mode != m) { if (m == "year") monthText = TripStats.yearEnd(month, thisMonth).toString(); mode = m; picked = null; play = null }
+                }, label = { Text(label) })
+            }
         }
-        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) { TripsMap(if (one != null) listOf(one) else here.filter { it.atMs <= now }, one != null) }
+        if (mode != "all") Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            val step = if (mode == "year") 12L else 1L
+            IconButton(enabled = months.any { it < from!! }, onClick = { monthText = month.minusMonths(step).toString(); picked = null; play = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = if (mode == "year") "앞의 1년" else "이전 달") }
+            Text((if (mode == "year") "${ym(from!!)} ~ " else "") + ym(month), Modifier.padding(horizontal = 12.dp).weight(1f, false), style = if (mode == "year") MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            IconButton(enabled = month < thisMonth || mode == "month" && months.any { it > month }, onClick = { monthText = month.plusMonths(step).toString(); picked = null; play = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = if (mode == "year") "다음 1년" else "다음 달") }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) { TripsMap(play ?: if (one != null) listOf(one) else remember(here) { here.filter { it.atMs <= now } }, one != null, compared?.off.orEmpty(), heat, play, mode == "month") { play = null } }
         LazyColumn(Modifier.fillMaxWidth().weight(1.2f)) {
             item { Stats(sum) }
-            if (one != null) item { TextButton(onClick = { picked = null }, Modifier.padding(horizontal = 8.dp)) { Text("‹ 이 달 모두 보기") } }
+            if (one != null) item { TextButton(onClick = { picked = null; play = null }, Modifier.padding(horizontal = 8.dp)) { Text("‹ 이 달 모두 보기") } }
+            if (one == null && here.isNotEmpty()) item {
+                TextButton(onClick = { hot = !hot; play = null }, Modifier.padding(horizontal = 8.dp)) { Text(if (hot) "교통수단 색으로 보기" else "많이 다닌 길 보기") }
+                if (hot) HeatLegend()
+                book?.takeIf { it.n > 0 }?.let { TripBook(it, mode != "month") }
+            }
             item { if (one == null) OutlinedButton(onClick = { TripDraft.open(0L) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text("＋ 직접 넣기") } }
-            if (here.isEmpty()) item { Text("이 달에 남긴 이동이 없어요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            days.forEach { (day, list) ->
+            if (here.isEmpty()) item { Text(if (mode == "month") "이 달에 남긴 이동이 없어요." else "이때 남긴 이동이 없어요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            // 1년·전체의 목록은 달마다 한 줄, 누르면 그 달
+            if (mode != "month") byMonth.forEach { (m, s) ->
+                item(key = "m$m") {
+                    Row(Modifier.fillMaxWidth().clickable { mode = "month"; monthText = m.toString(); play = null }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ym(m), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+                            Text("${s.count}번 · ${NavText.short(s.meters.toDouble())}" + if (s.sec > 0) " · ${Fmt.minutes((s.sec / 60).toInt())}" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+            if (mode == "month") days.forEach { (day, list) ->
                 item(key = day.toString()) {
-                    Text("${day.monthValue}월 ${day.dayOfMonth}일 (${"월화수목금토일"[day.dayOfWeek.value - 1]})", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                    val went = remember(list) { list.filter { it.atMs <= now && it.lines.isNotEmpty() }.reversed() }
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(dayText(day), Modifier.weight(1f).padding(vertical = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
+                        if (went.size > 1) PlayButton(play == went, "이 날 재생") { picked = null; play = if (play == went) null else went }
+                    }
                 }
                 items(list.size, key = { list[it].id }) { i ->
-                    TripRow(list[i], list[i].id == picked, now, onClick = { picked = if (picked == list[i].id) null else list[i].id }, onEdit = { TripDraft.open(list[i].id) }, onDelete = { asking = list[i] })
+                    TripRow(list[i], list[i].id == picked, now, compared.takeIf { list[i].id == one?.id }, items, play?.size == 1 && play?.first()?.id == list[i].id, onPlay = { play = if (play != null) null else listOf(list[i]) }, onClick = { play = null; picked = if (picked == list[i].id) null else list[i].id }, onEdit = { TripDraft.open(list[i].id) }, onDelete = { asking = list[i] })
                 }
             }
             item {
                 Column(Modifier.padding(16.dp)) {
-                    Text("거리와 시간은 고른 경로 기준이라 실제와 다를 수 있어요. 도착 시각을 적지 않고 직접 넣은 이동은 시간 합계에 들어가지 않아요. 주황 선은 하차 알림을 켠 동안 실제로 지나간 길이에요. 기록은 이 휴대폰에만 있고 서버로 보내지 않아요. 최근 ${MyTrips.KEEP}번까지 남고, 앱을 지우면 함께 지워져요.",
+                    Text("거리와 시간은 고른 경로 기준이라 실제와 다를 수 있어요. 도착 시각을 적지 않고 직접 넣은 이동은 시간 합계에 들어가지 않아요. 주황 선은 하차 알림을 켠 동안 실제로 지나간 길이고, 기록을 누르면 고른 경로와 견줘 보여 줘요. 기록은 이 휴대폰에만 있고 서버로 보내지 않아요. 최근 ${MyTrips.KEEP}번까지 남고, 앱을 지우면 함께 지워져요.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = { askAll = true }) { Text("기록 모두 지우기", color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
         asking?.let { t ->
-            Confirm("이 기록을 지울까요?", "${t.from} → ${t.to}", { asking = null }) { MyTrips.remove(t.id); if (picked == t.id) picked = null }
+            Confirm("이 기록을 지울까요?", "${t.from} → ${t.to}", { asking = null }) { play = null; MyTrips.remove(t.id); if (picked == t.id) picked = null }
         }
-        if (askAll) Confirm("기록 ${items.size}개를 모두 지울까요?", "지우면 되돌릴 수 없어요.", { askAll = false }) { MyTrips.clear(); picked = null }
+        if (askAll) Confirm("기록 ${items.size}개를 모두 지울까요?", "지우면 되돌릴 수 없어요.", { askAll = false }) { play = null; MyTrips.clear(); picked = null }
     }
+}
+
+private fun ym(m: YearMonth) = "${m.year}년 ${m.monthValue}월"
+private fun dayText(d: LocalDate) = "${d.monthValue}월 ${d.dayOfMonth}일 (${"월화수목금토일"[d.dayOfWeek.value - 1]})"
+
+@Composable
+private fun PlayButton(on: Boolean, label: String, onClick: () -> Unit) = TextButton(onClick = onClick) { Text(if (on) "■ 멈춤" else "▶ $label") }
+
+@Composable
+private fun RideChip(kind: MyTrips.Kind, no: String) =
+    Text(no.ifBlank { kind.label }, Modifier.background(Color(tripColor(kind, no)), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HeatLegend() = FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    TripStats.HEAT.forEach { (_, c, l) ->
+        Row(verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(12.dp).background(Color(c), RoundedCornerShape(6.dp))); Text(l, Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+/** 이 기간의 결산과 도감 (탄 노선, 타고 내린 곳) */
+@Composable
+private fun TripBook(u: TripStats.Usage, whole: Boolean) {
+    var open by rememberSaveable { mutableStateOf(0) }
+    @Composable
+    fun head(n: Int, title: String) = Row(Modifier.fillMaxWidth().clickable { open = if (open == n) 0 else n }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
+        Text(if (open == n) "접기" else "보기", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+    }
+    @Composable
+    fun row(l: String, v: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) { Text(l, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium); Text(v, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold) }
+    @Composable
+    fun more(size: Int) { if (size > SHOWN) Text("많은 차례로 ${SHOWN}개까지 보여요 (모두 ${size}개)", Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Column(Modifier.fillMaxWidth()) {
+        head(1, "결산")
+        if (open == 1) {
+            row("다닌 날", "${u.days}일"); row("환승", "${u.transfers}번")
+            u.routes.firstOrNull()?.let { row("가장 많이 탄 노선", "${it.name.ifBlank { it.kind.label }} · ${it.n}번") }
+            u.stops.firstOrNull()?.let { row("가장 많이 들른 곳", "${it.name} · ${it.n}번") }
+            if (whole) u.month?.let { row("가장 많이 다닌 달", "${ym(it.first)} · ${it.second}번") }
+        }
+        head(2, "탄 노선 ${u.routes.size}개")
+        if (open == 2) { u.routes.take(SHOWN).forEach {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { RideChip(it.kind, it.name); Text("${it.n}번 · ${NavText.short(it.meters.toDouble())} · 마지막 ${dayText(dayOf(it.lastMs))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }; more(u.routes.size) }
+        head(3, "타고 내린 정류장·역 ${u.stops.size}곳")
+        if (open == 3) { u.stops.take(SHOWN).forEach {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { Text(it.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold); Text("${it.kind.label} · ${it.n}번 · 마지막 ${dayText(dayOf(it.lastMs))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }; more(u.stops.size) }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+private const val SHOWN = 100
+
+/** 고른 기록의 시간 차례 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TripTimeline(t: MyTrips.Trip) = Column(Modifier.padding(top = 8.dp)) {
+    TripStats.timeline(t).forEach { s ->
+        Row(Modifier.padding(vertical = 2.dp)) {
+            Text(s.atMs?.let(::clock) ?: "–", Modifier.widthIn(min = 48.dp).padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (s.what == TripStats.What.On && s.ride != null) RideChip(s.ride.kind, s.ride.no)
+                Text("${s.name} ${s.what.label}", style = MaterialTheme.typography.bodySmall)
+                if (s.atMs != null && !s.sure) Text("예상", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** 같은 곳을 오간 다른 이동과 견줌 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SameWay(s: TripStats.Same) = Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text("같은 구간 ${s.n}번 비교", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.ExtraBold)
+    s.ways.forEach { w ->
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            w.rides.forEachIndexed { i, r -> if (i > 0) Text("→", fontSize = 12.sp); RideChip(r.kind, r.no) }
+            Text("${w.n}번 · 평균 ${Fmt.minutes(w.avgSec / 60)}" + (if (w.n > 1) " · 가장 빠름 ${Fmt.minutes(w.bestSec / 60)}" else "") + if (w.mine) " · 이번" else "", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    Text(if (s.real == s.n) "직접 적은 도착 시각으로 견줬어요." else if (s.real > 0) "${s.n}번 가운데 ${s.real}번만 실제 도착 시각이 있고, 나머지는 길찾기의 예상 시간이에요." else "길찾기의 예상 시간으로 견줬어요. 고치기에서 도착 시각을 적으면 실제로 걸린 시간으로 견줘요.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
@@ -252,7 +389,7 @@ private fun Stats(s: MyTrips.Sum) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TripRow(t: MyTrips.Trip, on: Boolean, now: Long, onClick: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun TripRow(t: MyTrips.Trip, on: Boolean, now: Long, compared: TripCompare.Result?, all: List<MyTrips.Trip>, playing: Boolean, onPlay: () -> Unit, onClick: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(if (on) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface).clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -265,8 +402,17 @@ private fun TripRow(t: MyTrips.Trip, on: Boolean, now: Long, onClick: () -> Unit
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 t.rides.forEachIndexed { i, r ->
                     if (i > 0) Text("→", fontSize = 12.sp)
-                    Text(r.no.ifBlank { r.kind.label }, Modifier.background(Color(tripColor(r.kind, r.no)), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    RideChip(r.kind, r.no)
                 }
+            }
+            if (on) {
+                if (t.lines.isNotEmpty()) PlayButton(playing, "재생", onPlay)
+                TripTimeline(t)
+                remember(all, t, now) { TripStats.sameWay(all, t, now) }?.let { SameWay(it) }
+            }
+            if (on && compared != null) Column(Modifier.padding(top = 8.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surface, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("고른 경로와 비교", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.ExtraBold)
+                TripCompare.texts(t, compared, System.currentTimeMillis()).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
             // 고른 기록은 탄 것마다 어디서 어디까지 몇 정거장인지와 지난 정류장
             if (on && t.places.size > 2) Text("경유 " + t.places.drop(1).dropLast(1).joinToString(", ") { it.name }, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
@@ -313,16 +459,17 @@ internal fun newTripMap(ctx: android.content.Context, layers: List<org.osmdroid.
 
 /** 이 화면만의 작은 지도 (고속버스 지도 CoachMap 과 같은 꼴) */
 @Composable
-private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean) {
+private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean, off: List<TripCompare.Off>, heat: List<TripStats.Hot>, play: List<MyTrips.Trip>?, tracks: Boolean, onPlayed: () -> Unit) {
     val ctx = LocalContext.current
     val density = ctx.resources.displayMetrics.density
     val icons = remember { MarkerBitmaps(density) }
     val lineLayer = remember { FolderOverlay() }
     val endLayer = remember { FolderOverlay() }
-    val map = remember { newTripMap(ctx, listOf(lineLayer, endLayer)) }
+    val playLayer = remember { FolderOverlay() }
+    val map = remember { newTripMap(ctx, listOf(lineLayer, endLayer, playLayer)) }
     DisposableEffect(Unit) { map.onResume(); onDispose { map.onPause(); map.onDetach() } }
     var fitted by remember { mutableStateOf<List<Long>?>(null) }
-    LaunchedEffect(trips, single) {
+    LaunchedEffect(trips, single, off, heat, tracks) {
         lineLayer.items.clear(); endLayer.items.clear()
         val seen = ArrayList<GeoPoint>()
         fun line(pts: List<GeoPoint>, color: Int, width: Float, dash: Boolean) {
@@ -339,13 +486,17 @@ private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean) {
             })
         }
         fun geo(l: List<LatLng>) = l.map { GeoPoint(it.lat, it.lng) }
-        trips.forEach { t ->
-            t.lines.forEach { l ->
+        if (heat.isNotEmpty() && !single && play == null) heat.forEach { line(geo(it.points), TripStats.heatColor(it.n), 5f, false) }
+        else trips.flatMap { t -> t.lines.map { l -> l to t.rides.getOrNull(l.ride)?.no } }.let { all ->
+            // 날마다 다닌 같은 길은 한 번만
+            (if (single) all else all.distinctBy { it.first.kind to it.first.points }).forEach { (l, no) ->
                 val walk = l.kind == MyTrips.Kind.Walk
-                line(geo(l.points), tripColor(l.kind, t.rides.getOrNull(l.ride)?.no), if (walk) 4f else if (single) 7f else 5f, walk)
+                line(geo(l.points), tripColor(l.kind, no), if (walk) 4f else if (single) 7f else 5f, walk)
             }
         }
-        trips.forEach { t -> t.tracks.filter { it.size > 1 }.forEach { s -> line(s.map { GeoPoint(it.lat, it.lng) }, REAL, 3f, false) } }
+        // 지나간 길은 이동마다 달라 여러 달을 겹칠 때는 고른 경로만
+        if (tracks && heat.isEmpty()) trips.forEach { t -> t.tracks.filter { it.size > 1 }.forEach { s -> line(s.map { GeoPoint(it.lat, it.lng) }, REAL, 3f, false) } }
+        off.forEach { line(geo(it.points), OFF, 6f, false) }
         if (single) trips.firstOrNull()?.lines?.filter { it.kind != MyTrips.Kind.Walk }?.let { rides ->
             fun end(at: LatLng, label: String) = endLayer.add(Marker(map).apply {
                 position = GeoPoint(at.lat, at.lng)
@@ -366,6 +517,33 @@ private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean) {
             if (map.width > 0) fit() else map.addOnFirstLayoutListener { _, _, _, _, _ -> fit() }
         }
         map.invalidate()
+    }
+    // 재생: 다닌 차례로 점이 길을 따라감
+    val done by rememberUpdatedState(onPlayed)
+    LaunchedEffect(play) {
+        playLayer.items.clear(); map.invalidate()
+        val l = play ?: return@LaunchedEffect
+        val ms = TripStats.replayMs(l.size)
+        for (t in l) {
+            val at = withContext(Dispatchers.Default) { TripStats.replayPath(t) } ?: continue
+            val mark = Marker(map).apply {
+                setIcon(BitmapDrawable(ctx.resources, icons.callout("${clock(t.atMs)} · ${t.rides.firstOrNull()?.no.orEmpty()} ${t.to}".replace("  ", " "), 4f, arrow = false)))
+                setAnchor(0.5f, 1f); setInfoWindow(null)
+                setOnMarkerClickListener { _, _ -> true }
+            }
+            var t0 = 0L
+            while (true) {
+                val f = withFrameMillis { n -> if (t0 == 0L) t0 = n; (n - t0).toDouble() / ms }
+                val p = at(f)
+                mark.position = GeoPoint(p.lat, p.lng)
+                if (playLayer.items.isEmpty()) playLayer.add(mark)
+                map.invalidate()
+                if (f >= 1) break
+            }
+            playLayer.items.clear()
+        }
+        map.invalidate()
+        done()
     }
     AndroidView(factory = { map }, modifier = Modifier.fillMaxSize())
 }

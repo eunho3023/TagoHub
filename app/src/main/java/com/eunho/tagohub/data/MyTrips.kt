@@ -19,7 +19,9 @@ object MyTrips {
     enum class Kind(val label: String) { Bus("버스"), Subway("지하철"), Train("기차"), Walk("걷기") }
     data class Ride(val kind: Kind, val no: String, val board: String, val alight: String, val meters: Int,
         /** 버스 노선 번호표(TAGO)와 도시, 지난 정류장·역 이름들 (고치기에서 다시 찾음). 모르면 비움 */
-        val routeId: String? = null, val city: String? = null, val stops: List<String> = emptyList())
+        val routeId: String? = null, val city: String? = null, val stops: List<String> = emptyList(),
+        /** 누를 때 예상한 타는 때·내리는 때(밀리초). 모르면 null */
+        val boardMs: Long? = null, val alightMs: Long? = null)
     /** 고른 경로의 선. [ride] 는 몇 번째 탈것인지 (걷기는 -1) */
     data class Line(val kind: Kind, val ride: Int, val points: List<LatLng>)
     data class Place(val name: String, val lat: Double, val lng: Double)
@@ -33,11 +35,14 @@ object MyTrips {
         val hand: Boolean = false, val edited: Boolean = false, val real: Boolean = false,
         /** 직접 고른 [출발지, 경유지…, 목적지]. 길찾기에서 남긴 것은 비어 있음 */
         val places: List<Place> = emptyList(),
+        /** 누를 때 예상한, 마지막에 내리는 곳에 닿을 때(밀리초). 실제와 견줌 ([TripCompare]). 1.21 까지의 기록은 null */
+        val dueMs: Long? = null,
     ) {
         val trackMeters: Double get() = tracks.sumOf { t -> t.zipWithNext { a, b -> Geo.meters(a.lat, a.lng, b.lat, b.lng) }.sum() }
     }
 
-    const val KEEP = 300
+    /** 1년치를 다 볼 수 있게 (2027-01-01 사용자 요청, 전에는 300. 웹 MAX_TRIPS 와 같음) */
+    const val KEEP = 1000
     private const val SAME_MS = 30 * 60_000L
     private const val EXACT_MS = 5 * 60_000L
     /** 이보다 흐린 위치는 남기지 않음 */
@@ -203,13 +208,17 @@ object MyTrips {
     fun of(p: TripPlan, fromName: String?, toName: String?, now: Long, drawn: Drawn? = null): Trip {
         val d = drawn?.takeIf { it.key == lineKey(p) && it.legs.size == p.legs.size }
         fun near(name: String?, stop: String?) = name?.takeIf { it != "내 위치" } ?: if (stop.isNullOrBlank()) "내 위치" else "내 위치 ($stop 근처)"
-        val rides = p.legs.map { Ride(if (it.train) Kind.Train else if (it.subway) Kind.Subway else Kind.Bus, it.routeNo, it.boardName, it.alightName, it.meters.toInt(),
-            it.liveRouteId.takeIf { _ -> !it.subway && !it.train }, null, it.pathNames) }
+        // 찾아 두고 한참 뒤에 누르면 그때 예상한 차는 떠났을 수 있어 예상 시각을 남기지 않음
+        val fresh = p.leaveAt != null || p.t0 == null || abs(now - p.t0) < 3 * 60_000L
+        val clocks = if (fresh) TransitLive.clocks(p) else null
+        val rides = p.legs.mapIndexed { i, it -> Ride(if (it.train) Kind.Train else if (it.subway) Kind.Subway else Kind.Bus, it.routeNo, it.boardName, it.alightName, it.meters.toInt(),
+            it.liveRouteId.takeIf { _ -> !it.subway && !it.train }, null, it.pathNames, clocks?.getOrNull(i)?.first, clocks?.getOrNull(i)?.second) }
         val walks = (d?.walks ?: p.walkPaths.orEmpty()).filter { it.size >= 2 }.map { Line(Kind.Walk, -1, thin(it)) }
         val lines = p.legs.mapIndexedNotNull { i, l -> (d?.legs?.get(i) ?: l.path)?.takeIf { it.size >= 2 }?.let { Line(rides[i].kind, i, thin(it)) } }
         val at = p.leaveAt ?: now
         return Trip(at, at, near(fromName, p.legs.firstOrNull()?.boardName ?: p.origin.name), toName?.let { near(it, p.legs.lastOrNull()?.alightName) } ?: p.dest.name,
-            (p.rideMeters + p.walkStartM + p.walkEndM + p.transferWalkM).toInt(), p.minutes * 60, rides, walks + lines)
+            (p.rideMeters + p.walkStartM + p.walkEndM + p.transferWalkM).toInt(), p.minutes * 60, rides, walks + lines,
+            dueMs = if (fresh) (p.leaveAt ?: p.t0 ?: now) + p.minutes * 60_000L - (p.walkEndM / TripPlanner.WALK_M_PER_MIN * 60_000).toLong() else null)
     }
 
     /** 곧은 곳의 점을 덜어 냄 (Douglas-Peucker, 웹 thin 과 같음) */
@@ -244,9 +253,9 @@ object MyTrips {
     private fun n(v: Double) = String.format(java.util.Locale.US, "%.5f", v)
 
     fun encode(t: Trip): String = buildString {
-        append(listOf("S", t.id, t.atMs, clean(t.from), clean(t.to), t.meters, t.sec, listOfNotNull("h".takeIf { t.hand }, "e".takeIf { t.edited }, "r".takeIf { t.real }).joinToString("")).joinToString("\t")).append('\n')
+        append(listOf("S", t.id, t.atMs, clean(t.from), clean(t.to), t.meters, t.sec, listOfNotNull("h".takeIf { t.hand }, "e".takeIf { t.edited }, "r".takeIf { t.real }).joinToString(""), t.dueMs ?: "").joinToString("\t")).append('\n')
         t.places.forEach { append("P\t${clean(it.name)}\t${n(it.lat)}\t${n(it.lng)}\n") }
-        t.rides.forEach { append(listOf("R", it.kind.name, clean(it.no), clean(it.board), clean(it.alight), it.meters, it.routeId.orEmpty(), it.city.orEmpty(), it.stops.joinToString(SEP) { s -> clean(s) }).joinToString("\t")).append('\n') }
+        t.rides.forEach { append(listOf("R", it.kind.name, clean(it.no), clean(it.board), clean(it.alight), it.meters, it.routeId.orEmpty(), it.city.orEmpty(), it.stops.joinToString(SEP) { s -> clean(s) }, it.boardMs ?: "", it.alightMs ?: "").joinToString("\t")).append('\n') }
         t.lines.forEach { l -> append("L\t${l.kind.name}\t${l.ride}\t").append(l.points.joinToString(" ") { "${n(it.lat)},${n(it.lng)}" }).append('\n') }
         t.tracks.forEach { s -> append("T\t").append(s.joinToString(" ") { "${n(it.lat)},${n(it.lng)},${it.atMs}" }).append('\n') }
     }
@@ -261,7 +270,7 @@ object MyTrips {
             h[1].toLongOrNull() ?: return null, h[2].toLongOrNull() ?: return null, h[3], h[4], h[5].toIntOrNull() ?: 0, h[6].toIntOrNull() ?: 0,
             rows.filter { it[0] == "R" && it.size >= 6 }.mapNotNull { r ->
                 fun opt(i: Int) = r.getOrNull(i)?.ifEmpty { null }
-                kind(r[1])?.let { Ride(it, r[2], r[3], r[4], r[5].toIntOrNull() ?: 0, opt(6), opt(7), opt(8)?.split(SEP).orEmpty()) }
+                kind(r[1])?.let { Ride(it, r[2], r[3], r[4], r[5].toIntOrNull() ?: 0, opt(6), opt(7), opt(8)?.split(SEP).orEmpty(), opt(9)?.toLongOrNull(), opt(10)?.toLongOrNull()) }
             },
             rows.filter { it[0] == "L" && it.size == 4 }.mapNotNull { r ->
                 val pts = nums(r[3], 2).mapNotNull { (a, b) -> LatLng(a.toDoubleOrNull() ?: return@mapNotNull null, b.toDoubleOrNull() ?: return@mapNotNull null) }
@@ -272,10 +281,14 @@ object MyTrips {
             }.filter { it.isNotEmpty() },
             hand = 'h' in h.getOrElse(7) { "" }, edited = 'e' in h.getOrElse(7) { "" }, real = 'r' in h.getOrElse(7) { "" },
             places = rows.filter { it[0] == "P" && it.size == 4 }.mapNotNull { r -> Place(r[1], r[2].toDoubleOrNull() ?: return@mapNotNull null, r[3].toDoubleOrNull() ?: return@mapNotNull null) },
+            dueMs = h.getOrNull(8)?.toLongOrNull(),
         )
     }
 
     // ── 직접 넣기·고치기 (TripEdit.kt, 웹 mytrips.js 와 같은 규칙) ──
+
+    /** 예상한 타고 내리는 때를 뺌: 직접 넣는 이동은 고른 뒤에 출발 시각을 바꿀 수 있어 맞지 않음 (웹도 같음) */
+    fun untimed(t: Trip) = t.copy(rides = t.rides.map { it.copy(boardMs = null, alightMs = null) }, dueMs = null)
 
     /** 탄 것 하나와 그 선 (모르면 null) */
     data class Leg(val ride: Ride, val line: List<LatLng>?)

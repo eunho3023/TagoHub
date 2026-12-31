@@ -39,7 +39,10 @@ class MyTripsTest {
         val t = trip(from = null)
         assertEquals("내 위치 (가 근처)", t.from)
         assertEquals(5100, t.meters); assertEquals(1800, t.sec)
+        assertEquals(t0 + 1_710_000L, t.dueMs)   // 30분에서 내려 걷는 1분 30초를 뺌
         assertEquals(listOf(MyTrips.Ride(MyTrips.Kind.Bus, "61", "가", "다", 4800)), t.rides)
+        // 찾아 두고 20분 뒤에 누르면 예상을 남기지 않음
+        assertNull(MyTrips.of(plan().copy(t0 = t0 - 20 * 60_000L), "가", "나", t0).dueMs); assertNotNull(MyTrips.of(plan().copy(t0 = t0 - 60_000L), "가", "나", t0).rides[0].alightMs)
         assertEquals(listOf(MyTrips.Kind.Walk, MyTrips.Kind.Bus), t.lines.map { it.kind })
         assertEquals(t0 + 5, MyTrips.of(plan(t0 + 5), "가", "나", t0).atMs)   // 고른 시각이면 그때
     }
@@ -56,6 +59,7 @@ class MyTripsTest {
         val hand = t.copy(from = "가", hand = true, real = true, tracks = emptyList(), rides = listOf(t.rides[0].copy(routeId = "JUB1", city = "35010", stops = listOf("가", "나|나", "다"))))
         assertEquals(hand, MyTrips.decode(MyTrips.encode(hand)))
         // 뒤 칸이 없는 글도 읽음
+        assertNull(MyTrips.decode("S\t1\t2\t가\t나\t3\t4\t")!!.dueMs)
         assertEquals("가", MyTrips.decode("S\t1\t2\t가\t나\t3\t4\nR\tBus\t61\t가\t나\t5\n")!!.rides.single().board)
     }
 

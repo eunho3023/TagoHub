@@ -249,7 +249,7 @@ internal class TripForm(was: MyTrips.Trip?) {
     fun points(): List<PlanPoint>? = from?.let { a -> to?.let { b -> listOf(a) + vias + b } }
     fun moved() { placed = true; choosing = true }
     fun choose(p: TripPlan, pts: List<PlanPoint>) {
-        base = MyTrips.of(p, pts.first().name, pts.last().name, p.leaveAt ?: 0L)
+        base = MyTrips.untimed(MyTrips.of(p, pts.first().name, pts.last().name, p.leaveAt ?: 0L))
         path = p; picks++; choosing = false; placed = true
     }
 }

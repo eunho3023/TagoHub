@@ -775,7 +775,9 @@ export function directionsScreen(root, p, ctx) {
     if (enteredList !== dir.routes) { enteredList = dir.routes; staggerIn(root.querySelector(".list:last-of-type")); }
   }
   /** 나의 이동 지도에 남길 기록 (고른 시각이 있으면 그때 떠나는 것으로) */
-  const tripNow = (r, at = r.leaveAt ?? r.t0 ?? Date.now()) => tripOf(r, dir.from.name, dir.to.name, at);
+  const tripNow = (r, at = r.leaveAt ?? r.t0 ?? Date.now()) => tripOf(r, dir.from.name, dir.to.name, at, at,
+    // 찾아 두고 한참 뒤에 누르면 그때의 예상 시각은 맞지 않음
+    r.leaveAt != null || Math.abs(at - (r.t0 ?? 0)) < 3 * 60_000 ? clocksOf(r) : null);
   /** 「이 경로로 이동」: 누를 때만 이 브라우저에 남김 */
   function tripHtml(r) {
     if (!tripsOpen(isAdmin())) return "";
