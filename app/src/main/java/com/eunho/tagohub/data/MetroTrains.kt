@@ -27,6 +27,8 @@ object MetroTrains {
         val trains: Map<String, List<Train>>,
         /** "운영기관:노선:역코드A\t역코드B" → 역 사이 선로 모양 [(위도, 경도)…] (metro_paths.tsv, A→B 차례) */
         val tracks: Map<String, List<Pair<Double, Double>>> = emptyMap(),
+        /** 운영기관 → 시간표를 받은 날 "20261207" */
+        val made: Map<String, String> = emptyMap(),
     ) {
         /** "운영기관:노선" → 그 노선의 역 */
         val lines: Map<String, List<Station>> = stations.values.groupBy { it.lineKey }
@@ -105,9 +107,11 @@ object MetroTrains {
     fun parse(text: String, pathsText: String = ""): Data {
         val stations = HashMap<String, Station>()
         val trains = HashMap<String, ArrayList<Train>>()
+        val made = HashMap<String, String>()
         for (raw in text.lineSequence()) {
             val p = raw.trimEnd('\r').split('\t')
             when (p[0]) {
+                "V" -> if (p.size >= 3) made[p[1]] = p[2]
                 "P" -> if (p.size >= 8) {
                     val lat = p[6].toDoubleOrNull() ?: continue
                     val lng = p[7].toDoubleOrNull() ?: continue
@@ -125,8 +129,16 @@ object MetroTrains {
                 }
             }
         }
-        return Data(stations, trains, parseTracks(pathsText))
+        // 토요일 시각표가 따로 없는 노선(대전 1호선·부산김해경전철)은 휴일 시각표로: 토요일마다 지도에서 열차가 사라졌음 (2026-12-31, 웹 metroData 와 같음)
+        val sat = trains["7"].orEmpty().map { it.lineKey }.toSet()
+        val rest = trains["9"].orEmpty().filter { it.lineKey !in sat }
+        if (rest.isNotEmpty()) trains.getOrPut("7") { ArrayList() } += rest
+        return Data(stations, trains, parseTracks(pathsText), made)
     }
+
+    /** 노선의 시간표를 언제 받았는지: "2026년 12월에 받은 시간표예요" (모르면 null, 웹 madeText 와 같음) */
+    fun madeText(data: Data, lineKey: String): String? = data.made[lineKey.substringBefore(':')]?.takeIf { it.length >= 6 && it.all(Char::isDigit) }
+        ?.let { "${it.take(4)}년 ${it.substring(4, 6).toInt()}월에 받은 시간표예요" }
 
     /**
      * [day] 요일 시각표에서 운행일 [sec] 초에 달리고 있는 열차들. [lines] 가 있으면 그 노선("운영기관:노선")만.

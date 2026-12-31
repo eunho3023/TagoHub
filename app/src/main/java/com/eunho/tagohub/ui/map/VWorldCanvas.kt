@@ -20,6 +20,8 @@ import com.eunho.tagohub.core.Geo
 import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.PathMath
 import com.eunho.tagohub.data.Shapes
+import com.eunho.tagohub.data.VehicleKind
+import com.eunho.tagohub.data.VehicleLook
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
@@ -129,7 +131,8 @@ class VWorldCanvas(
     private val tripMarkLayer = FolderOverlay()
     private val markLayer = FolderOverlay()     // 신호등·돌발·CCTV·도로 정보
     private val placeLayer = FolderOverlay()    // 분류 단추(음식점·카페 …) 결과
-    private val vehicleLayer = FolderOverlay()
+    private val vehicleLayer = VehicleLayer()
+    private val vehicleArt = VehicleArt(density)
     private val pinLayer = FolderOverlay()
     private val calloutLayer = FolderOverlay()
     /**
@@ -149,9 +152,23 @@ class VWorldCanvas(
 
     /** 움직이는 차량 (버스·열차) */
     private class Mover(
-        val marker: Marker, var path: List<LatLng>, var startFrac: Double, var endFrac: Double, var durMs: Long,
-        var glideFrom: LatLng?, var glideMs: Long, var t0: Long, var styleKey: String,
-    )
+        val marker: VehicleMarker, var path: List<LatLng>, var startFrac: Double, var endFrac: Double, var durMs: Long,
+        var glideFrom: LatLng?, var glideMs: Long, var t0: Long, var told: Double?,
+    ) {
+        private var headPath: List<LatLng>? = null
+        private var headLen = 0.0
+        private var headFrac = 0.0
+        private var head: Double? = null
+
+        /** 길 위 [frac] 자리의 방향. 길이 길면(고속버스) 계산이 커서 4m 넘게 갔을 때만 다시 셈 */
+        fun heading(frac: Double): Double? {
+            if (headPath === path && kotlin.math.abs(frac - headFrac) * headLen < 4.0) return head
+            if (headPath !== path) { headPath = path; headLen = if (path.size < 2) 0.0 else Shapes.length(path) }
+            headFrac = frac
+            head = VehicleLook.headingAt(path, frac)
+            return head
+        }
+    }
     private val buses = HashMap<String, Mover>()
     private val klidBuses = HashMap<String, Mover>()
     private val trains = HashMap<String, Mover>()
@@ -232,15 +249,20 @@ class VWorldCanvas(
     private val bitmapCache = HashMap<String, BitmapDrawable>()
     private fun drawable(key: String, make: () -> Bitmap): BitmapDrawable = bitmapCache.getOrPut(key) { BitmapDrawable(res, make()) }
 
+    private var tickAt = 0L
     private val ticker = object : Runnable {
         override fun run() {
             val now = System.currentTimeMillis()
+            val since = now - tickAt
+            tickAt = now
             var moving = false
             for (m in buses.values + klidBuses.values + trains.values + coaches.values) {
                 val elapsed = now - m.t0
                 val p = PathMath.vehicleAt(m.path, m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed)
-                m.marker.position = GeoPoint(p.lat, p.lng)
-                if (elapsed < m.glideMs + m.durMs) moving = true
+                m.marker.moveTo(p.lat, p.lng)
+                // 차 머리를 길을 따라 돌림
+                m.marker.steer(VehicleLook.pickDir(m.told, m.heading(PathMath.fracAt(m.startFrac, m.endFrac, m.durMs, m.glideFrom, m.glideMs, elapsed))))
+                if (m.marker.step(now, since) || elapsed < m.glideMs + m.durMs) moving = true
             }
             mapView.invalidate()
             if (moving) main.postDelayed(this, FRAME_MS)
@@ -886,6 +908,12 @@ class VWorldCanvas(
     override fun setTrains(list: List<VehiclePin>) { trainPins = list; drawVehicles(list, trains, true, selectedTrain) }
     override fun selectTrain(id: String?) { selectedTrain = id; drawVehicles(trainPins, trains, true, id) }
 
+    private fun VehicleMarker.look(v: VehiclePin, sel: Boolean) {
+        kind = v.kind; color = v.color; no = v.routeNo?.takeIf { it.isNotBlank() }; caption = v.caption; state = v.state; selected = sel
+        // 기차 이름표는 축척을 따로 정해 보냄 (TRAIN_LABEL_ZOOM)
+        bubbleZoom = if (v.kind == VehicleKind.Rail) 0.0 else 14.0
+    }
+
     private fun drawVehicles(list: List<VehiclePin>, movers: HashMap<String, Mover>, isTrain: Boolean, selected: String?) {
         val want = list.associateBy { it.id }
         movers.keys.filter { it !in want }.forEach { id -> movers.remove(id)?.let { vehicleLayer.remove(it.marker); it.marker.onDetach(mapView) } }
@@ -893,24 +921,20 @@ class VWorldCanvas(
         for (v in list) {
             if (v.path.isEmpty()) continue
             val sel = v.id == selected
-            val bus3d = !isTrain && v.routeNo != null
-            val key = if (bus3d) "b3${v.color}|${v.routeNo}|${v.caption}|$sel" else "${if (isTrain) "t" else "v"}${v.color}${v.glyph}$sel|${v.label}"
-            val d = drawable(key) {
-                if (bus3d) icons.bus3d(v.color, v.routeNo!!, v.caption, sel)
-                else {
-                    val b = if (isTrain) icons.train(v.color, v.glyph, sel) else icons.vehicle(v.color, v.glyph, sel)
-                    if (v.label.isNotBlank()) withName(b, v.label, 10f).first else b
-                }
-            }
             val start = Shapes.along(v.path, v.startFrac)
             val m = movers[v.id]
             if (m == null) {
-                val mk = marker(start, d, 0.5f, 0.5f, tapOr(start) { if (isTrain) vm.onTrainClick(v.id) else if (v.id.startsWith("c:")) vm.onCoachClick(v.id) else vm.onBusPinClick(v.id) })
+                val mk = VehicleMarker(mapView, vehicleArt, vehicleLayer, density).apply {
+                    position = GeoPoint(start.lat, start.lng)
+                    val tap = tapOr(start) { if (isTrain) vm.onTrainClick(v.id) else if (v.id.startsWith("c:")) vm.onCoachClick(v.id) else vm.onBusPinClick(v.id) }
+                    setOnMarkerClickListener { _, _ -> main.post(tap); true }
+                    look(v, sel)
+                }
                 vehicleLayer.add(mk)
-                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, key)
+                movers[v.id] = Mover(mk, v.path, v.startFrac, v.endFrac, v.durationMs, null, 0, now, v.dir)
                 continue
             }
-            if (m.styleKey != key) { m.marker.icon = d; m.styleKey = key }
+            m.marker.look(v, sel)
             // 지금 보이는 자리에서 이어서 (뒤로 순간이동 없음)
             val shown = LatLng(m.marker.position.latitude, m.marker.position.longitude)
             var startFrac = v.startFrac
@@ -924,7 +948,10 @@ class VWorldCanvas(
                     dur = if (span <= 0 || f >= end) 0L else (v.durationMs * (end - f) / span).toLong()
                     startFrac = minOf(f, end)
                 } else glide = shown
+                // 방향을 안 주는 자료: 옮겨 간 쪽 (GPS 흔들림은 뺌)
+                if (v.dir == null && v.path.size < 2 && Geo.meters(shown.lat, shown.lng, start.lat, start.lng) >= 15.0) m.told = Geo.bearing(shown.lat, shown.lng, start.lat, start.lng)
             }
+            if (v.dir != null) m.told = v.dir
             m.path = v.path
             m.startFrac = startFrac
             m.endFrac = maxOf(v.endFrac, startFrac)

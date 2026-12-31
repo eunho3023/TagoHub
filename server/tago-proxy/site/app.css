@@ -51,10 +51,16 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 #splash { margin: auto; text-align: center; color: var(--muted); }
 #splash b { display: block; font-size: calc(22px * var(--fs)); color: var(--text); margin-bottom: 6px; }
 
-#nav { display: flex; height: 64px; background: var(--surface); border-top: 1px solid var(--line); flex: none; padding-bottom: env(safe-area-inset-bottom); }
-.nav-b { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--muted); }
-.nav-b .pill { width: 54px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; }
-.nav-b.on { color: var(--primary); }
+/* 아래 메뉴: 떠 있는 둥근 막대, 고른 탭은 회색 알약 (2026-12-31) */
+#nav { display: flex; gap: 2px; height: 60px; margin: 6px 12px calc(8px + env(safe-area-inset-bottom)); padding: 4px; background: var(--surface); border-radius: 30px; box-shadow: 0 2px 14px rgba(0,0,0,.16), 0 0 0 1px rgba(0,0,0,.04); flex: none; }
+[data-theme="dark"] #nav { background: #2A2A2D; box-shadow: 0 2px 16px rgba(0,0,0,.6), 0 0 0 1px rgba(255,255,255,.08); }
+.nav-b { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; font-size: calc(12px * var(--fs)); font-weight: 600; color: var(--muted); border-radius: 26px; transition: background .2s, transform .12s; }
+.nav-b:active { transform: scale(.95); }
+.nav-b .pill { width: 54px; height: 28px; border-radius: 15px; display: flex; align-items: center; justify-content: center; }
+.nav-b.on { color: var(--primary); background: var(--sv); font-weight: 800; }
+.nav-b.on .pill svg { animation: navpop .3s ease-out; }
+@keyframes navpop { from { transform: scale(.7); } 60% { transform: scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .nav-b, .nav-b.on .pill svg, .mveh.in { animation: none; transition: none; } }
 .nav-b.on .pill { background: none; }
 
 #alight, #arrive { display: flex; align-items: center; gap: 12px; background: #1b7f4b; color: #fff; padding: 8px 16px; flex: none; }
@@ -157,23 +163,28 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .nr-st { position: absolute; transform: translate(-50%, 8px); white-space: nowrap; font-weight: 700; line-height: 1; font-size: calc(11px * var(--fs)); color: #1f3a4a; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff; }
 /* 버스 정류장: 파란 둥근 네모 + 흰 버스 */
 .mdot.mbus { border-radius: 28%; border-width: 1.5px; display: flex; align-items: center; justify-content: center; }
-/* 지도 입체 버스 (map.js d.bus3d): 몸통 가운데가 점 자리 */
-.mbus3d { position: absolute; transform: translate(-50%, -10px); display: flex; flex-direction: column; align-items: center; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.35)); }
-.mbus3d .body { position: relative; z-index: 0; min-width: 30px; height: 19px; padding: 0 5px; box-sizing: border-box; border-radius: 4px; background: var(--c); border: 1.4px solid #fff;
-  box-shadow: 1px 1px 0 color-mix(in srgb, var(--c) 62%, #000), 2px 2px 0 color-mix(in srgb, var(--c) 62%, #000), 3px 3px 0 color-mix(in srgb, var(--c) 62%, #000);
-  background-image: linear-gradient(rgba(255,255,255,.28), rgba(255,255,255,0) 40%); display: flex; align-items: flex-end; justify-content: center; }
-.mbus3d .win { position: absolute; left: 3px; right: 3px; top: 2px; height: 3px; border-radius: 1px; background: repeating-linear-gradient(90deg, rgba(255,255,255,.45) 0 5px, transparent 5px 7px); }
-.mbus3d b { font: 800 11px/13px var(--font); color: #fff; white-space: nowrap; }
-.mbus3d .wh { position: absolute; z-index: -1; top: 17px; width: 6px; height: 6px; border-radius: 50%; background: #282828; }
-.mbus3d .wh.l { left: calc(50% - 9px); } .mbus3d .wh.r { left: calc(50% + 5px); }
-.mbus3d .cap { margin-top: 6px; background: #fff; color: #222; font: 500 9px/13px var(--font); padding: 0 4px; border-radius: 7px; border: .8px solid rgba(0,0,0,.35); white-space: nowrap; }
-/* 지하철 열차: 버스 모양에서 앞뒤를 둥글게, 바퀴 대신 바닥 줄 */
-.mtrain3d .body { border-radius: 9px; min-width: 36px; }
-.mtrain3d .rail { position: absolute; z-index: -1; top: 18px; left: calc(50% - 12px); width: 24px; height: 3px; border-radius: 2px; background: #282828; }
-.mtrain3d .cap { margin-top: 5px; }
+/* 달리는 버스·열차 (vehicle3d.js): 가운데가 점 자리. 멀리서 보면(data-vz) 차만 작게, 글자는 그대로 */
+.mveh { --k: 1.15; position: absolute; width: 0; height: 0; }
+.mveh canvas { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--k)); transition: transform .25s ease; pointer-events: none; }
+/* Leaflet 이 지도 안 canvas 를 z-index 100 으로 올려 번호가 차 뒤로 숨음 */
+.mdot-wrap .mveh canvas { z-index: 0; }
+.mveh::before { content: ""; position: absolute; width: 38px; height: 38px; transform: translate(-50%, -50%); border-radius: 50%; }
+.map[data-vz="far"] .mveh { --k: .4; } .map[data-vz="mid"] .mveh { --k: .52; } .map[data-vz="near"] .mveh { --k: .85; }
+.map[data-vz="far"] .mveh b, .map[data-vz="mid"] .mveh b { font-size: calc(10px * var(--fs)); }
+.map[data-vz="far"] .mveh::before, .map[data-vz="mid"] .mveh::before { width: 28px; height: 28px; }
+.mveh b, .mveh .cap { z-index: 1; }
+.mveh b { position: absolute; left: 0; top: -4px; transform: translate(-50%, -50%); font: 800 calc(12px * var(--fs))/1 var(--font); letter-spacing: -.2px; color: #fff; white-space: nowrap;
+  text-shadow: 0 0 2px rgba(0,0,0,.75), 0 1px 1px rgba(0,0,0,.7), 0 -1px 1px rgba(0,0,0,.5), 1px 0 1px rgba(0,0,0,.6), -1px 0 1px rgba(0,0,0,.6); }
+.mveh.metro b { color: color-mix(in srgb, var(--c) 82%, #000); text-shadow: 0 0 2px #fff, 0 1px 1px #fff, 0 -1px 1px #fff, 1px 0 1px #fff, -1px 0 1px #fff, 0 0 3px #fff; }
+.mveh b.sign { top: 0; padding: 3px 6px; border-radius: 9px; border: 1.2px solid #fff; background: var(--c); text-shadow: none; font-size: calc(11px * var(--fs)); }
+.map[data-vz="far"] .mveh.metro b, .map[data-vz="mid"] .mveh.metro b { display: none; }
+.mveh .cap { position: absolute; left: 0; bottom: calc(var(--up, 24px) * var(--k) + 5px); transform: translateX(-50%); display: flex; gap: 4px; padding: 3px 7px; border-radius: 7px; background: #fff; color: #222; font: 600 calc(11px * var(--fs))/1.25 var(--font); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.mveh .cap::after { content: ""; position: absolute; left: 50%; bottom: -4px; margin-left: -4px; border: 4px solid transparent; border-top-color: #fff; border-bottom: 0; }
+.mveh .cap strong { color: #D7262E; font-weight: 800; }
+.mveh.in { animation: vehin .3s ease-out; }
+@keyframes vehin { from { opacity: 0; transform: scale(.7); } }
 /* 지하철역: 동그라미 대신 둥근 네모 + 열차 그림 */
 .mdot.mstation { border-radius: 5px; display: flex; align-items: center; justify-content: center; }
-.mbus3d .dir { position: absolute; top: -8px; right: -8px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); display: flex; align-items: center; justify-content: center; }
 .lowbtn.on { background: var(--accent, #2F7CF6); color: #fff; border-radius: 12px; }
 /* 정류장 화면: 실시간 표시·새로고침·정류장 시간표·저상버스만 한 줄 (2026-12-21) */
 .sacts { display: flex; align-items: center; gap: 4px 10px; padding: 8px 12px; background: var(--surface); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
@@ -378,9 +389,12 @@ textarea:focus { border-color: var(--primary); }
 .btn[disabled] { opacity: .6; }
 
 /* 내 위치 */
-.locbtn { position: absolute; right: 10px; top: 10px; z-index: 600; width: 44px; height: 44px; border-radius: 8px; background: var(--surface); color: var(--text);
-  border: 1px solid var(--line); box-shadow: var(--shadow); display: flex; align-items: center; justify-content: center; }
+.locbtn { position: absolute; right: 10px; top: 10px; z-index: 600; width: 44px; height: 44px; border-radius: 50%; background: var(--surface); color: var(--text);
+  border: 0; box-shadow: 0 2px 10px rgba(0,0,0,.2), 0 0 0 1px rgba(0,0,0,.04); transition: transform .12s; display: flex; align-items: center; justify-content: center; }
+.locbtn:active { transform: scale(.92); }
 .locbtn.on { color: var(--primary); }
+.map .leaflet-control-zoom { border: 0; border-radius: 20px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.2), 0 0 0 1px rgba(0,0,0,.04); }
+[data-theme="dark"] .map .leaflet-control-zoom a { background: var(--surface); color: var(--text); border-color: var(--line); }
 /* 서울 실시간 교통 켜기 (내 위치 버튼 아래) */
 .trafficbtn { top: 62px; }
 /* 지도 위 분류 단추 줄 (chips.js): 확대 단추와 내 위치 단추 사이, 넘치면 옆으로 밀어 봄 */
@@ -655,8 +669,8 @@ small.way { color: var(--text); line-height: 1.5; }
 .homemap .home-map .flowlate { top: calc(118px + var(--newsh, 0px) + env(safe-area-inset-top)); }
 .homemap .home-map .trafficbtn, .homemap .home-map .layermenu { top: calc(122px + var(--newsh, 0px) + env(safe-area-inset-top)); }
 .homemap .home-map .leaflet-bottom { bottom: 180px; }
-.homemap .locbtn { border: 0; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
-.homemap .home-map .leaflet-control-zoom { border: 0; border-radius: 12px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
+.homemap .locbtn { border: 0; border-radius: 50%; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
+.homemap .home-map .leaflet-control-zoom { border: 0; border-radius: 20px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.16), 0 1px 2px rgba(0,0,0,.1); }
 /* 시트 */
 .hsheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 670; display: flex; flex-direction: column; background: var(--bg);
   border-radius: 20px 20px 0 0; box-shadow: 0 -2px 16px rgba(0,0,0,.12), 0 -1px 3px rgba(0,0,0,.06); will-change: transform;

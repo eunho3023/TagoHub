@@ -511,7 +511,7 @@ export const METRO_COLOR = { "BS:1": "#F06A00", "BS:2": "#81BF48", "BS:3": "#BB8
  * [pathsText] (metro_paths.tsv: 노선 \t 역코드A \t 역코드B \t 위도,경도;…) 가 있으면 역 사이를 그 선로 모양으로 (없는 구간은 직선)
  */
 export function metroData(text, pathsText = "") {
-  const stations = new Map(), lines = new Map(), trains = {}, tracks = new Map();
+  const stations = new Map(), lines = new Map(), trains = {}, tracks = new Map(), made = new Map();
   for (const l of (pathsText || "").split("\n")) {
     const f = l.replace(/\r$/, "").split("\t");
     if (f.length < 4) continue;
@@ -520,7 +520,8 @@ export function metroData(text, pathsText = "") {
   }
   for (const l of text.split("\n")) {
     const p = l.replace(/\r$/, "").split("\t");
-    if (p[0] === "P" && p.length >= 8) {
+    if (p[0] === "V" && /^\d{6}/.test(p[2] || "")) made.set(p[1], p[2]);   // 시간표를 받은 날
+    else if (p[0] === "P" && p.length >= 8) {
       const lat = parseFloat(p[6]), lng = parseFloat(p[7]);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
       const key = p[1] + ":" + p[2], s = { code: p[4], name: p[5], lat, lng };
@@ -533,7 +534,16 @@ export function metroData(text, pathsText = "") {
       if (stops.length >= 2) (trains[p[3]] ||= []).push({ key: p[1] + ":" + p[2], no: p[4], stops });
     }
   }
-  return { stations, lines, trains, tracks };
+  // 토요일 시각표가 따로 없는 노선(대전 1호선·부산김해경전철)은 휴일 시각표로: 토요일마다 지도에서 열차가 사라졌음 (2026-12-31, 역 시간표 화면과 같음)
+  const sat = new Set((trains["7"] || []).map((t) => t.key));
+  const rest = (trains["9"] || []).filter((t) => !sat.has(t.key));
+  if (rest.length) trains["7"] = [...(trains["7"] || []), ...rest];
+  return { stations, lines, trains, tracks, made };
+}
+/** 노선 [key] 의 시간표를 언제 받았는지: "2026년 12월에 받은 시간표예요" (모르면 "") */
+export function madeText(data, key) {
+  const m = /^(\d{4})(\d{2})/.exec(data?.made?.get(String(key).split(":")[0]) || "");
+  return m ? `${m[1]}년 ${+m[2]}월에 받은 시간표예요` : "";
 }
 
 /** 노선 [key] 역 [a] → [b] 선로 모양 (없으면 두 역 직선) */

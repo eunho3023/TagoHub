@@ -4,6 +4,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.History
@@ -109,25 +110,29 @@ const val NAV_HEIGHT_DP = 70
 
 @Composable
 fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier = Modifier) {
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+    // 떠 있는 둥근 막대, 고른 탭은 회색 알약 (웹 #nav 와 같음, 2026-12-31)
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
         Column {
             // 광고: 메뉴와 같은 너비, 높이는 메뉴 높이(70dp)까지. 메뉴를 가리지 않고 그 위 칸에 (메뉴는 그대로 눌림)
             com.eunho.tagohub.ui.common.AdBanner(maxHeightDp = NAV_HEIGHT_DP)
             val big = com.eunho.tagohub.ui.common.isBigText()
-            Row(Modifier.fillMaxWidth().height(NAV_HEIGHT_DP.dp)) {
+            val pill = RoundedCornerShape(50)
+            Row(
+                Modifier.fillMaxWidth().height(NAV_HEIGHT_DP.dp).padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp)
+                    .shadow(6.dp, pill).background(MaterialTheme.colorScheme.surface, pill).padding(4.dp),
+            ) {
                 AppTab.entries.forEach { tab ->
                     val on = tab == active
                     val tint = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    val back by androidx.compose.animation.animateColorAsState(if (on) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent, label = "tab")
                     Column(
-                        Modifier.weight(1f).fillMaxSize().selectable(selected = on, role = Role.Tab) { onSelect(tab) },
+                        Modifier.weight(1f).fillMaxSize().clip(pill).background(back).selectable(selected = on, role = Role.Tab) { onSelect(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        // 고른 탭은 아이콘 뒤에 옅은 파란 알약
                         Box(
                             Modifier
-                                .size(width = 54.dp, height = if (big) 24.dp else 30.dp)
-                                .background(Color.Transparent, RoundedCornerShape(8.dp)),
+                                .size(width = 54.dp, height = if (big) 22.dp else 24.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -137,7 +142,6 @@ fun AppBottomNav(active: AppTab, onSelect: (AppTab) -> Unit, modifier: Modifier 
                                 modifier = Modifier.size(21.dp),
                             )
                         }
-                        if (!big) Spacer(Modifier.height(3.dp))
                         // 글자 크기 설정이 커져도 탭 이름이 잘리지 않게 최대 두 줄로 표시
                         Text(
                             tab.label,

@@ -91,4 +91,13 @@ class MetroTrainsTest {
         assertTrue("선로 모양 ${t.size}곳", t.size >= 140)
         assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1", "YS:Y1"), t.keys.map { it.substringBeforeLast(':') }.toSet())
     }
+
+    /** 토요일 시각표가 없는 대전 1호선·김해경전철은 휴일 것으로 (토요일마다 지도에서 사라졌음, 2026-12-31) */
+    @Test fun linesWithoutSaturdayUseHoliday() {
+        val f = listOf("src/main/assets/metro_trains.tsv", "app/src/main/assets/metro_trains.tsv").map(::File).first { it.exists() }
+        val d = MetroTrains.parse(f.readText())
+        for (k in d.lines.keys) for (day in listOf("8", "7", "9")) assertTrue("$k $day", MetroTrains.positions(d, day, noon, setOf(k)).size >= 3)
+        assertEquals("2026년 12월에 받은 시간표예요", MetroTrains.madeText(d, "DJ:1"))
+        assertEquals(null, MetroTrains.madeText(sample, "DG:1"))
+    }
 }

@@ -142,6 +142,11 @@ async function main() {
       }
     }
   }
+  // 시간표를 받은 날 (화면에 "○○년 ○월에 받은 시간표"): 저장해 둔 응답의 날짜
+  for (const op of new Set(codes.map((c) => c[0]))) {
+    const at = fs.readdirSync(CACHE).filter((f) => f.startsWith(op + "_")).map((f) => fs.statSync(path.join(CACHE, f)).mtimeMs);
+    if (at.length) out.push(`V\t${op}\t${new Date(Math.min(...at) + 9 * 3600000).toISOString().slice(0, 10).replaceAll("-", "")}`);
+  }
   for (const c of codes) {
     const ll = pos.get(`${c[0]}:${c[2]}:${c[4]}`);
     if (ll) out.push(["P", c[0], c[2], c[3], c[4], c[5], ll[0], ll[1]].join("\t"));

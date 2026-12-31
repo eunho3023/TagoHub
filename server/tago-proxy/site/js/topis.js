@@ -2,7 +2,7 @@
 // 더 확대하면 주차장(전국주차장정보표준데이터, parking.js), 화장실·전동휠체어 충전기·졸음쉼터·교통약자 이동지원센터·환승센터(amenity.js).
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText, meters, scheduleDay, addDays, seoulNow } from "./core.js";
-import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf } from "./trainpos.js";
+import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf, trainDir } from "./trainpos.js";
 import { clockKST, dayBefore, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
 import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError } from "./trainlate.js";
 import { placeFix } from "./edits.js";
@@ -15,7 +15,7 @@ import { decodePolyline } from "./busdata.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
 import { dataBadge, liveKind, layerNote, DROP_MS } from "./databadge.js";
-import { eventOn, eventWhen } from "./eventtime.js";
+import { dropCopies, eventOn, eventWhen } from "./eventtime.js";
 import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
 import { PLACE_KINDS, PLACE_NAMES, CARD_ONLY, placeDots, placesIn } from "./amenity.js";
 import { CHIP_KEYS, chipsHtml, chipZoom, chipName, ChipResults, CHIP_LIST_MAX, CHIP_LABEL_MAX } from "./chips.js";
@@ -408,7 +408,7 @@ export function trafficLayer(onChange) {
     // 공사·사고·통제(국가교통정보센터, 서버 5분 저장): 전국을 한 번에 받아 화면 안만 그림. 못 받으면 1분 뒤 다시
     if (L("event") && MapView.zoom() >= EVENT_ZOOM && now - eventAt > 300000) {
       eventAt = now;
-      getJson("w/its/event").then((v) => { if (!(v && v.items && v.items.length)) throw new Error("empty"); events = v.items; mark("event", true); if (alive) onChange(); })
+      getJson("w/its/event").then((v) => { if (!(v && v.items && v.items.length)) throw new Error("empty"); events = dropCopies(v.items); mark("event", true); if (alive) onChange(); })
         .catch(() => { eventAt = now - 240000; mark("event", false, () => { events = []; }); });
     }
     // 도로 위험 예보(UTIC, 서버 30분 저장): 전국을 한 번에. 못 받으면(집 노트북 중계가 꺼짐 등) 2분 뒤 다시
@@ -756,7 +756,7 @@ export function trafficLayer(onChange) {
       trainShown.set(id, railInfo(p));
       const sl = slides.get(id);
       if (sl && Date.now() - sl.key > SLIDE_KEEP_MS) slides.delete(id);
-      out.push({ id, at: clock.ms, slide: slides.get(id), lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, dir: p.dir, label: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null });
+      out.push({ id, at: clock.ms, slide: slides.get(id), lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, bus3d: { rail: true, no: "", dir: p.dir, caption: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null } });
     }
     if (metro && z >= METRO_ZOOM) {
       for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {
@@ -789,9 +789,9 @@ export function trafficLayer(onChange) {
             stopsNote: route.length > 1 ? `행선지까지 남은 역${t.express ? " (급행은 일부 역만 서요)" : ""} · 출발역은 실시간 자료에 없어요` : null,
             stops: route.length > 1 ? () => route.map((i, k) => ({ name: l.stations[i][0], time: "", past: k < gone, next: k === gone })) : null });
           // 상·하행이 같은 역에 서면 겹쳐서 가는 쪽 오른쪽으로 화면 7px 비킴
-          const [la, ln] = sideOf(t, MapView.metersPerPx() * 7);
+          const [la, ln] = sideOf(t, Math.min(80, MapView.metersPerPx() * 7));   // 멀리서 270m 까지 비켜서 확대한 뒤 선로 밖에 보였음
           out.push({ id, at: clock.ms, lat: la, lng: ln, color: l.color, ring: "#fff", r: 8,
-            bus3d: { train: true, no: l.name, caption: z >= 14 ? [t.dest && `${t.dest}행`, t.express && "급행", t.last && "막차"].filter(Boolean).join(" · ") || null : null } });
+            bus3d: { train: true, no: l.name, dir: trainDir(l, t), state: z >= 14 && t.last ? "막차" : null, caption: z >= 14 ? [t.dest && `${t.dest}행`, t.express && "급행"].filter(Boolean).join(" · ") || null : null } });
         }
       }
     }

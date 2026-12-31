@@ -56,6 +56,9 @@ import com.eunho.tagohub.data.LatLng
 import com.eunho.tagohub.data.Place
 import com.eunho.tagohub.data.Trip
 import com.eunho.tagohub.ui.map.MarkerBitmaps
+import com.eunho.tagohub.ui.map.VehicleArt
+import com.eunho.tagohub.ui.map.VehicleLayer
+import com.eunho.tagohub.ui.map.VehicleMarker
 import com.eunho.tagohub.ui.map.VWorldTiles
 import com.eunho.tagohub.ui.theme.LocalDarkTheme
 import kotlinx.coroutines.Dispatchers
@@ -312,7 +315,8 @@ private fun CoachMapView(leg: CoachLeg, lines: List<CoachPos.Line>?, both: Boole
     val icons = remember { MarkerBitmaps(density) }
     val lineLayer = remember { FolderOverlay() }
     val endLayer = remember { FolderOverlay() }
-    val busLayer = remember { FolderOverlay() }
+    val busLayer = remember { VehicleLayer() }
+    val art = remember { VehicleArt(density) }
     val map = remember {
         VWorldTiles.configure(ctx)
         MapView(ctx).apply {
@@ -370,7 +374,17 @@ private fun CoachMapView(leg: CoachLeg, lines: List<CoachPos.Line>?, both: Boole
         // 고른 버스는 맨 위에
         buses.sortedBy { it.first == selected }.forEach { (id, p) ->
             val sel = id == selected
-            busLayer.add(marker(p.at, icons.bus3d(if (p.how == CoachPos.How.Plan) PLAN else LIVE, CoachPos.clock(p.bus.dep), if (sel) CoachPos.where(p, snap) else null, sel), 0.5f) { onPick(id) })
+            busLayer.add(VehicleMarker(map, art, busLayer, density).apply {
+                position = GeoPoint(p.at.lat, p.at.lng)
+                color = if (p.how == CoachPos.How.Plan) PLAN else LIVE
+                no = CoachPos.clock(p.bus.dep)
+                caption = if (sel) CoachPos.where(p, snap) else null
+                this.selected = sel
+                appear = false
+                val line = lines?.getOrNull(p.way)
+                if (line != null && line.len > 0) steer(com.eunho.tagohub.data.VehicleLook.headingAt(line.pts, CoachPos.nearestOn(line, p.at).at / line.len))
+                setOnMarkerClickListener { _, _ -> onPick(id); true }
+            })
         }
         map.invalidate()
     }

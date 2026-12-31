@@ -12,6 +12,7 @@ SubwayInfo)를 이어 붙인다. 역별 시간표에는 열차 번호가 없지�
 """
 import argparse
 import collections
+import datetime
 import pathlib
 import re
 import statistics
@@ -229,9 +230,12 @@ def main(argv=None):
     p, t, made = p + yp, t + yt, {"BS", "YS"} if yt else {"BS"}      # 새 시간표에 양산선이 빠졌으면 지난 것 그대로
     rows = [l for l in now if l and l.split("\t")[1] not in made]
     rows = [l for l in rows if l[0] == "P"] + p + [l for l in rows if l[0] == "T"] + t
-    if a.out != ASSETS / "metro_trains.tsv" and rows == [l for l in now if l]:
+    if a.out != ASSETS / "metro_trains.tsv" and rows == [l for l in now if l and l[0] != "V"]:
         print("부산 열차 시각표가 앱 안 파일과 같음")
         return 0
+    # 시간표를 받은 날 (화면에 "○○년 ○월에 받은 시간표")
+    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=9))).strftime("%Y%m%d")
+    rows = [l for l in now if l[:1] == "V" and l.split("\t")[1] not in made] + [f"V\t{op}\t{today}" for op in sorted(made)] + rows
     out = a.out
     out.write_bytes(("\n".join(rows) + "\n").encode("utf-8"))
     print(f"부산 역 {len(p)}개, 열차 {len(t)}편 → {out.name} ({out.stat().st_size // 1024}KB)")

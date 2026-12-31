@@ -122,3 +122,14 @@ test("UTIC 도로위험 예보: 좌표·등급·날씨, 같은 id 는 하나", (
   assert.deepEqual(uticRisks(JSON.stringify({ resultCode: "01", resultMsg: "데이터가 존재하지 않습니다" })), []);
   assert.equal(uticRisks("<html>"), null);
 });
+
+test("같은 공사를 두 기관이 알려 주면 하나만, 같은 기관의 두 일과 끝난 일은 그대로", async () => {
+  const { dropCopies } = await import("../site/js/eventtime.js");
+  const now = Date.UTC(2026, 11, 31, 3), a = { kind: "공사", lat: 37.5, lng: 127, from: "2026-11-07 00:00", to: "2027-01-06 00:00" }, u = { ...a, from: "2026-11-07 09:00", src: "UTIC" };
+  assert.deepEqual(dropCopies([a, u], now), [a]);
+  assert.equal(dropCopies([a, { ...a, msg: "다른 일" }], now).length, 2);
+  assert.equal(dropCopies([a, { ...u, kind: "교통사고" }], now).length, 2);
+  assert.equal(dropCopies([a, { ...u, from: "2026-11-08 09:00" }], now).length, 2);
+  assert.equal(dropCopies([a, { ...u, lat: 37.501 }], now).length, 2);
+  assert.equal(dropCopies([{ ...a, to: "2026-12-31 00:00" }, u], now).length, 2);   // 앞의 것이 끝났으면 남은 것을 보임
+});

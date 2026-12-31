@@ -15,7 +15,7 @@ import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace, routeEngine } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
-import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, declutterCaptions, LowFloor } from "./busdata.js";
+import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, aheadDir, declutterCaptions, LowFloor } from "./busdata.js";
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
@@ -259,6 +259,26 @@ export function stopsMap(host, focus) {
    * 화면 안 정류장(가운데부터)에 서는 노선들의 버스 위치 → 지도 점. 노선마다 답이 오는 대로 [onRoute](노선 id, 그 노선 점들)
    * (전엔 40개 노선 답을 모두 기다렸다 한꺼번에 그려 가장 늦은 답만큼 늦었음). 물은 노선 id 들을 돌려줌
    */
+  const stopsMemo = new Map();
+  // 한 번에 4개 노선씩만 받음: 버스 위치·도착 정보를 받는 것을 막지 않게
+  let aimBusy = 0, aimDraw = 0;
+  const aimWait = [];
+  const aimTurn = (job) => new Promise((ok, no) => {
+    aimWait.push(() => job().then(ok, no).finally(() => { aimBusy--; aimNext(); }));
+    aimNext();
+  });
+  const aimNext = () => { while (alive && aimBusy < 4 && aimWait.length) { aimBusy++; aimWait.shift()(); } };
+  /** 방향을 모르는 버스들 [items] = [{d: 지도 점, x: 받은 위치}] 을 다음 정류장 쪽으로 돌려 놓음 (노선 정류장 자료는 한 번만 받음) */
+  const aim = (id, city, items) => {
+    const need = items.filter((o) => o.d.bus3d.dir == null);
+    if (!need.length) return;
+    if (!stopsMemo.has(id)) stopsMemo.set(id, aimTurn(() => routeInfo(id, city)).then((r) => r?.stops || []).catch(() => { stopsMemo.delete(id); return []; }));
+    stopsMemo.get(id).then((list) => {
+      let any = false;
+      for (const { d, x } of need) { const g = aheadDir(list, x); if (g != null) { d.bus3d.dir = g; any = true; } }
+      if (any && !aimDraw) aimDraw = setTimeout(() => { aimDraw = 0; if (alive) draw(); }, 120);
+    });
+  };
   const viewBuses = async (b, onRoute) => {
     const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, ids = [], city = new Map();
     for (const s of [...stops].sort((x, y) => Math.hypot(x.lat - cla, x.lng - clo) - Math.hypot(y.lat - cla, y.lng - clo))) {
@@ -269,7 +289,7 @@ export function stopsMap(host, focus) {
     if (!ids.length) return ids;
     const sums = await routeSums(ids).catch(() => ({}));
     await Promise.all(ids.map((id) => routePos(id, city.get(id)).then((r) => {
-      const out = [], s = sums[id] || {};
+      const out = [], turn = [], s = sums[id] || {};
       if (r && r.state === "ok") for (const x of r.buses) {
         if (x.lat == null || x.lng == null || x.lat < b.s || x.lat > b.n || x.lng < b.w || x.lng > b.e) continue;
         if (LowFloor.on() && x.kind && x.kind !== "저상") continue;
@@ -277,8 +297,10 @@ export function stopsMap(host, focus) {
         out.push({ id: "vb:" + key, lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8,
           bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: heading(key, x.lat, x.lng) },
           go: { id, city: city.get(id), no: s.no, type: s.type } });
+        turn.push({ d: out[out.length - 1], x });
       }
       onRoute(id, out);
+      aim(id, city.get(id), turn);
     })));
     return ids;
   };
@@ -292,6 +314,7 @@ export function stopsMap(host, focus) {
         const got = await Promise.all(sums.filter((s) => s.id).map((s) => positions({ id: s.id, city: s.city || p0.city }).then((r) => ({ s, r })).catch(() => null)));
         for (const g of got) {
           if (!g || g.r.state !== "ok") continue;
+          const turn = [];
           for (const x of g.r.buses) {
             if (x.lat == null || x.lng == null) continue;
             // 저상버스만 보기: 차 종류를 아는 지역만 거름 (모르는 지역은 그대로)
@@ -300,7 +323,9 @@ export function stopsMap(host, focus) {
             out.push({ id: "sb:" + key, lat: x.lat, lng: x.lng, color: busColor(g.s.type), ring: "#fff", r: 8,
               bus3d: { no: g.s.no, caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: heading(key, x.lat, x.lng) },
               go: { id: g.s.id, city: g.s.city || p0.city, no: g.s.no, type: g.s.type, from: p0.id } });
+            turn.push({ d: out[out.length - 1], x });
           }
+          aim(g.s.id, g.s.city || p0.city, turn);
         }
       } else if (b && z >= 13) {
         const ks = await klidBuses(b);

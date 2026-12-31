@@ -126,8 +126,14 @@ object PathMath {
             return LatLng(glideFrom.lat + (start.lat - glideFrom.lat) * t, glideFrom.lng + (start.lng - glideFrom.lng) * t)
         }
         if (durMs <= 0 || path.size < 2) return Shapes.along(path, endFrac)
+        return Shapes.along(path, fracAt(startFrac, endFrac, durMs, glideFrom, glideMs, elapsed))
+    }
+
+    /** [vehicleAt] 의 길 위 비율 (미끄러지는 동안은 새 시작점) */
+    fun fracAt(startFrac: Double, endFrac: Double, durMs: Long, glideFrom: LatLng?, glideMs: Long, elapsed: Long): Double {
+        if (durMs <= 0) return endFrac
         val k = ((elapsed - (if (glideFrom != null) glideMs else 0)).toDouble() / durMs).coerceIn(0.0, 1.0)
-        return Shapes.along(path, startFrac + (endFrac - startFrac) * k)
+        return startFrac + (endFrac - startFrac) * k
     }
 
     /** 화면 가로 픽셀과 그 양 끝의 실제 거리로 m/px (선 띄우는 거리 계산) */

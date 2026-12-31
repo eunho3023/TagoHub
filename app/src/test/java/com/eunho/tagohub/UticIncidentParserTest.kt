@@ -55,4 +55,15 @@ class UticIncidentParserTest {
         }
         throw AssertionError("UTIC API error should be reported")
     }
+
+    /** 국가교통정보센터와 같은 공사는 한 번만 */
+    @Test fun sameWorkFromTwoAgencies() {
+        val u = com.eunho.tagohub.data.UticIncident("1", "도로공사", null, "2026년 11월 07일 09시 00분", null, 37.5, 127.0, "2")
+        val f = com.eunho.tagohub.data.ItsRoadFeature("its_events:1", "its_events", "돌발 · 공사", "", 37.5, 127.0, from = "20261107000000")
+        org.junit.Assert.assertTrue(u.sameAs(f))
+        org.junit.Assert.assertFalse(u.sameAs(f.copy(from = "20261108000000")))
+        org.junit.Assert.assertFalse(u.sameAs(f.copy(title = "돌발 · 교통사고")))
+        org.junit.Assert.assertFalse(u.sameAs(f.copy(lat = 37.501)))
+        org.junit.Assert.assertFalse(u.sameAs(f.copy(from = null)))
+    }
 }

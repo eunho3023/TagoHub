@@ -47,6 +47,8 @@ data class RouteTimes(
     val cityCode: String? = null,
     /** 정류장 사이 실측 통행시간(지난 운행에서 잰 값)을 반영했는지 */
     val measured: Boolean = false,
+    /** 노선 정보를 받지 못해 계산하지 못했는지 ("시간 정보가 없는 노선"과 다르게 알림) */
+    val failed: Boolean = false,
 )
 
 /**
