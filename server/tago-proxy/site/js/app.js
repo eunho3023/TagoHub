@@ -15,7 +15,7 @@ import { restAll, restCard } from "./roadlayers.js";
 import { pickPlace, routeEngine } from "./places.js";
 import { parseStations, stationsIn, pickSearchRow, stationPos } from "./stations.js";
 import { applyTheme } from "./store.js";
-import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, aheadDir, declutterCaptions, LowFloor } from "./busdata.js";
+import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape, klidBuses, klidCovers, inSeoulView, routeIdByNo, routeSums, headingTracker, onwardTracker, placeBus, declutterCaptions, LowFloor } from "./busdata.js";
 /** 버스 정류장 아이콘 바탕색 (파란 둥근 네모, 폰 앱 정류장 아이콘과 같게) */
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
@@ -207,7 +207,7 @@ export function stopsMap(host, focus) {
    * 아니면 지도 범위 버스(초정밀 버스, 울산). 누르면 그 노선 화면 (정류장에서 노선 번호를 누른 것처럼)
    */
   let busDots = [], busSeq = 0;
-  const heading = headingTracker();
+  const heading = headingTracker(), onward = onwardTracker();
   // 초정밀 버스: 1분마다 오는 위치를 노선 선 따라 매초 앞으로 (klidlive.js). 노선 선은 처음 보일 때 한 번 받음 (한 번에 4개씩)
   const live = liveTracker(), liveLines = new Map(), lineWait = [], linePending = new Set();
   let lineBusy = 0;
@@ -261,7 +261,7 @@ export function stopsMap(host, focus) {
    * 화면 안 정류장(가운데부터)에 서는 노선들의 버스 위치 → 지도 점. 노선마다 답이 오는 대로 [onRoute](노선 id, 그 노선 점들)
    * (전엔 40개 노선 답을 모두 기다렸다 한꺼번에 그려 가장 늦은 답만큼 늦었음). 물은 노선 id 들을 돌려줌
    */
-  const stopsMemo = new Map();
+  const stopsMemo = new Map(), stopsGot = new Map();
   // 한 번에 4개 노선씩만 받음: 버스 위치·도착 정보를 받는 것을 막지 않게
   let aimBusy = 0, aimDraw = 0;
   const aimWait = [];
@@ -270,15 +270,17 @@ export function stopsMap(host, focus) {
     aimNext();
   });
   const aimNext = () => { while (alive && aimBusy < 4 && aimWait.length) { aimBusy++; aimWait.shift()(); } };
-  /** 방향을 모르는 버스들 [items] = [{d: 지도 점, x: 받은 위치}] 을 다음 정류장 쪽으로 돌려 놓음 (노선 정류장 자료는 한 번만 받음) */
+  /** 버스들 [items] = [{d: 지도 점, x: 받은 위치, key}] 의 자리와 볼 쪽을 노선 차례에 맞춤 (busdata.js placeBus. 노선 정류장 자료는 한 번만 받음) */
   const aim = (id, city, items) => {
-    const need = items.filter((o) => o.d.bus3d.dir == null);
-    if (!need.length) return;
-    if (!stopsMemo.has(id)) stopsMemo.set(id, aimTurn(() => routeInfo(id, city)).then((r) => r?.stops || []).catch(() => { stopsMemo.delete(id); return []; }));
+    if (!items.length) return;
+    const put = (list) => {
+      for (const { d, x, key } of items) { const p = placeBus(list, x, key, onward, (b) => heading(key, b.lat, b.lng)); d.lat = p.bus.lat; d.lng = p.bus.lng; d.bus3d.dir = p.dir; }
+    };
+    if (stopsGot.has(id)) return put(stopsGot.get(id));
+    if (!stopsMemo.has(id)) stopsMemo.set(id, aimTurn(() => routeInfo(id, city)).then((r) => { const l = r?.stops || []; if (l.length) stopsGot.set(id, l); return l; }).catch(() => { stopsMemo.delete(id); return []; }));
     stopsMemo.get(id).then((list) => {
-      let any = false;
-      for (const { d, x } of need) { const g = aheadDir(list, x); if (g != null) { d.bus3d.dir = g; any = true; } }
-      if (any && !aimDraw) aimDraw = setTimeout(() => { aimDraw = 0; if (alive) draw(); }, 120);
+      put(list);
+      if (!aimDraw) aimDraw = setTimeout(() => { aimDraw = 0; if (alive) draw(); }, 120);
     });
   };
   const viewBuses = async (b, onRoute) => {
@@ -297,12 +299,12 @@ export function stopsMap(host, focus) {
         if (LowFloor.on() && x.kind && x.kind !== "저상") continue;
         const key = id + "|" + (x.vehicleNo || out.length);
         out.push({ id: "vb:" + key, lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8,
-          bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: heading(key, x.lat, x.lng) },
+          bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: null },
           go: { id, city: city.get(id), no: s.no, type: s.type } });
-        turn.push({ d: out[out.length - 1], x });
+        turn.push({ d: out[out.length - 1], x, key });
       }
-      onRoute(id, out);
       aim(id, city.get(id), turn);
+      onRoute(id, out);
     })));
     return ids;
   };
@@ -323,9 +325,9 @@ export function stopsMap(host, focus) {
             if (LowFloor.on() && x.kind && x.kind !== "저상") continue;
             const key = g.s.id + "|" + (x.vehicleNo || out.length);
             out.push({ id: "sb:" + key, lat: x.lat, lng: x.lng, color: busColor(g.s.type), ring: "#fff", r: 8,
-              bus3d: { no: g.s.no, caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: heading(key, x.lat, x.lng) },
+              bus3d: { no: g.s.no, caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: null },
               go: { id: g.s.id, city: g.s.city || p0.city, no: g.s.no, type: g.s.type, from: p0.id } });
-            turn.push({ d: out[out.length - 1], x });
+            turn.push({ d: out[out.length - 1], x, key });
           }
           aim(g.s.id, g.s.city || p0.city, turn);
         }

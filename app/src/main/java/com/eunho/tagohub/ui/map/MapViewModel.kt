@@ -2300,8 +2300,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     val got = viewBusGate.withPermit { com.eunho.tagohub.ui.bus.routeBuses(repo, c, r.routeId, emptyList()) }
                     // 못 받으면 직전 위치 유지
                     if (got is TagoResult.Success) {
-                        val shown = got.data.filter { it.lat != null && it.lng != null }
-                        val line = if (shown.isEmpty()) emptyList() else withContext(Dispatchers.IO) { stopDb?.routeStops(r.routeId).orEmpty() }
+                        val raw = got.data.filter { it.lat != null && it.lng != null }
+                        val line = if (raw.isEmpty()) emptyList() else withContext(Dispatchers.IO) { stopDb?.routeStops(r.routeId).orEmpty() }
+                        val shown = raw.map { onward.of(r.routeId, line, it) }
                         val dirs = shown.mapNotNull { b -> com.eunho.tagohub.data.VehicleLook.aheadDir(line, b)?.let { b to it } }.toMap()
                         viewBuses[r.routeId] = ViewBuses(BusDest.Route(c, r.routeId, r.routeNo, r.routeType, null), shown, dirs)
                     }
@@ -2355,6 +2356,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private val onward = com.eunho.tagohub.data.VehicleLook.Onward()
+
     private suspend fun stopRouteBuses(d: BusDest.Stop, r: StopRouteRow, dests: HashMap<String, BusDest.Route>): List<StopBus> {
         val rd = dests.getOrPut(r.routeId) { BusDest.Route(r.cityCode ?: d.stop.cityCode, r.routeId, r.routeNo, r.routeType, d.stop.nodeId).also { it.background = true } }
         if (rd.stops.value is Load.Loading) {
@@ -2370,7 +2373,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (runs && r.arrivals.all { it.estimated }) {
             d.posArrivals[r.routeId] = System.currentTimeMillis() to com.eunho.tagohub.ui.bus.arrivalsAt(rd, d.stop.nodeId, r, maxStops = Int.MAX_VALUE)
         } else d.posArrivals.remove(r.routeId)
-        return rd.buses.value.filter { it.lat != null && it.lng != null }.map { StopBus(r, it, com.eunho.tagohub.data.VehicleLook.aheadDir(stops, it)) }
+        return rd.buses.value.filter { it.lat != null && it.lng != null }.map { onward.of(r.routeId, stops, it) }.map { StopBus(r, it, com.eunho.tagohub.data.VehicleLook.aheadDir(stops, it)) }
     }
 
     /** 지도 버스를 누름: 정류장에서 노선 번호를 누른 것처럼 그 노선 선형을 띄움 */

@@ -109,6 +109,13 @@ export function ways(L, a, b) {
   return [one.idx, ...(two ? [two.idx] : [])];
 }
 /** 역 차례 → 선로를 따라가는 점들 */
+/** 길찾기 자료의 노선 이름이 다른 곳 */
+const ALIAS = { 우이신설경전철: "우이신설선", 김포도시철도: "김포골드라인", 용인경전철: "에버라인" };
+/** 기록에 적힌 노선 이름으로 찾기 ("서울2호선"·"인천1호선"·"서울3호선<하행>"도) */
+export function lineByName(all, name) {
+  const n = (s) => { const t = String(s).split("<")[0].replace(/ /g, "").replace(/^서울/, ""); return ALIAS[t] || t; };
+  return all.find((l) => n(l.name) === n(name));
+}
 export const wayPath = (L, idx) => idx.slice(1).flatMap((j, k) => { const p = edgePath(L, idx[k], j); return k ? p.slice(1) : p; });
 
 let P = null;

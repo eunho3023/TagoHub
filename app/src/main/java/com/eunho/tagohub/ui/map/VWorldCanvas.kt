@@ -911,6 +911,7 @@ class VWorldCanvas(
 
     private fun VehicleMarker.look(v: VehiclePin, sel: Boolean) {
         kind = v.kind; color = v.color; no = v.routeNo?.takeIf { it.isNotBlank() }; caption = v.caption; state = v.state; faint = v.faint; selected = sel
+        if (VehicleLook.isNewYear()) wish = VehicleLook.wish(v.id)
         // 기차 이름표는 축척을 따로 정해 보냄 (TRAIN_LABEL_ZOOM)
         bubbleZoom = if (v.kind == VehicleKind.Rail) 0.0 else 14.0
     }

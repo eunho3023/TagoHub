@@ -52,6 +52,11 @@ class MyTripsTest {
         assertNull(MyTrips.decode("")); assertNull(MyTrips.decode("S\tx")); assertNull(MyTrips.decode("엉뚱한 글"))
         val broken = MyTrips.decode(MyTrips.encode(t) + "L\tBus\t0\t1,2\nT\t깨짐\nR\tPlane\ta\tb\tc\t1\n")!!
         assertEquals(back, broken)
+        // 직접 넣은 것·고친 것의 표시와 노선·정류장 이름
+        val hand = t.copy(from = "가", hand = true, real = true, tracks = emptyList(), rides = listOf(t.rides[0].copy(routeId = "JUB1", city = "35010", stops = listOf("가", "나|나", "다"))))
+        assertEquals(hand, MyTrips.decode(MyTrips.encode(hand)))
+        // 뒤 칸이 없는 글도 읽음
+        assertEquals("가", MyTrips.decode("S\t1\t2\t가\t나\t3\t4\nR\tBus\t61\t가\t나\t5\n")!!.rides.single().board)
     }
 
     @Test
@@ -106,6 +111,77 @@ class MyTripsTest {
         assertEquals(listOf(2, 1), s.map { it.size })
         s = MyTrips.append(s, fix(21, t0 + 1_201_000), true)!!          // 알림을 다시 켬: 나눔
         assertEquals(listOf(2, 1, 1), s.map { it.size })
+    }
+
+    private fun st(name: String, i: Double, id: String = "S$name", ud: String? = null) = com.eunho.tagohub.data.RouteStop(id, name, null, 0, ud, 35.8 + i * 0.01, 127.1)
+
+    @Test
+    fun cutsAndFindsTheRiddenPart() {
+        val line = listOf("가", "나", "다", "라").mapIndexed { i, n -> st(n, i.toDouble()) }
+        assertEquals(listOf(1, 2, 3), MyTrips.cut(line, 1, 3)); assertNull(MyTrips.cut(line, 3, 1)); assertNull(MyTrips.cut(line, 2, 2))
+        val loop = line + st("가", 0.0)
+        assertNull(MyTrips.cut(loop, 4, 0)); assertEquals(listOf(3, 4, 1), MyTrips.cut(loop, 3, 1)); assertEquals(3 to 1, MyTrips.findCut(loop, listOf("라", "가", "나")))
+        val back = listOf(st("가", 0.0, "S0", "0"), st("나", 1.0, "S1", "0"), st("다", 2.0, "S2", "0"), st("나", 1.001, "S3", "1"), st("가", 0.001, "S4", "1"))
+        assertEquals(3 to 4, MyTrips.findCut(back, listOf("나", "가"))); assertEquals(0 to 1, MyTrips.findCut(back, listOf("가", "나")))
+        assertNull(MyTrips.findCut(back, listOf("나", "없음")))
+        assertEquals(3 to 4, MyTrips.sameCut(back, back[3], back[4]))
+        assertEquals(listOf("다", "다", "다", "가", "가"), MyTrips.headings(back))
+    }
+
+    @Test
+    fun editingKeepsWhatDidNotChange() {
+        val t = trip(from = "회사", to = "집")
+        val ride = t.rides[0]; val l = listOf(LatLng(35.8, 127.1), LatLng(35.81, 127.1))
+        val e = MyTrips.withRides(t, listOf(MyTrips.Leg(ride, l), MyTrips.Leg(ride.copy(board = "라", alight = "마", meters = 1000), null)))
+        assertEquals("회사", e.from); assertEquals("마", e.to); assertEquals(5800, e.meters)
+        assertEquals(listOf(MyTrips.Kind.Bus), e.lines.map { it.kind })   // 걷는 선은 빠짐
+        assertEquals(listOf(l, null), MyTrips.legs(e).map { it.line })
+        val sub = t.copy(rides = listOf(MyTrips.Ride(MyTrips.Kind.Subway, "서울2호선", "시청(2호선)", "강남", 9000)))
+        assertEquals("회사", MyTrips.withRides(sub, listOf(MyTrips.Leg(MyTrips.Ride(MyTrips.Kind.Subway, "2호선", "시청", "역삼", 9900), null))).from)
+        val day = java.time.LocalDate.of(2026, 12, 30); val at = MyTrips.whenOf(day, 23 * 60 + 40)
+        assertEquals(java.time.OffsetDateTime.parse("2026-12-30T23:40:00+09:00").toInstant().toEpochMilli(), at)
+        assertEquals(2700, MyTrips.spentSec(at + 5000, day, 25))
+        // 직접 넣은 이동에는 지나간 길을 남기지 않음
+        assertNull(MyTrips.going(listOf(t.copy(hand = true)), "다", t0))
+    }
+
+    @Test
+    fun storeKeepsOthersAndSaysWhenFull() {
+        try {
+            MyTrips.clear()
+            val a = trip()
+            assertEquals(a.id, MyTrips.store(a, true)); assertEquals(a.id + 1, MyTrips.store(a.copy(to = "학교"), true))
+            assertEquals(a.id, MyTrips.store(a.copy(sec = 60, edited = true), false)); assertEquals(2, MyTrips.items.value.size)
+            MyTrips.refresh(a.id, a.copy(lines = listOf(MyTrips.Line(MyTrips.Kind.Bus, 0, List(50) { LatLng(35.8 + it, 127.1) }))))
+            assertEquals(a.lines, MyTrips.items.value.first { it.id == a.id }.lines)
+            repeat(MyTrips.KEEP - 2) { MyTrips.store(a.copy(id = a.id + 100 + it, atMs = a.atMs + 100 + it), true) }
+            assertNull(MyTrips.store(a.copy(id = 5, atMs = 5), true)); assertEquals(MyTrips.KEEP, MyTrips.items.value.size)
+        } finally { MyTrips.clear() }
+    }
+
+    @Test
+    fun subwayLinesAreConnected() {
+        fun asset(f: String) = java.io.File("src/main/assets/$f").readText()
+        val all = com.eunho.tagohub.data.RideLines.build(asset("subway_lines.json"), com.eunho.tagohub.data.MetroTrains.parse(asset("metro_trains.tsv"), asset("metro_paths.tsv")), asset("subway_stations.tsv"),
+            com.eunho.tagohub.data.SubRide.parse(asset("transit_sub.json"))!!.tracks.values)
+        fun line(n: String) = all.first { it.name == n }
+        fun ways(n: String, a: String, b: String): List<List<String>> {
+            val l = line(n)
+            fun at(x: String): Int = l.stations.indexOfFirst { it.name == x }.also { check(it >= 0) { x } }
+            return com.eunho.tagohub.data.RideLines.ways(l, at(a), at(b)).map { w -> w.map { l.stations[it].name } }
+        }
+        for (n in listOf("1호선", "9호선", "인천 1호선", "인천 2호선", "부산 1호선", "대구 3호선", "대전 1호선", "광주 1호선", "양산선", "부산김해경전철", "의정부경전철", "에버라인", "김포골드라인", "대경선", "동해선")) line(n)
+        for (l in all) if (l.name != "GTX-A") {
+            val seen = hashSetOf(0); val todo = arrayListOf(0)
+            while (todo.isNotEmpty()) { val u = todo.removeAt(0); l.edges.forEach { (i, j) -> if (i == u && seen.add(j)) todo += j; if (j == u && seen.add(i)) todo += i } }
+            assertEquals(l.name, l.stations.size, seen.size)
+        }
+        assertEquals(2, ways("2호선", "시청", "강남").size); assertEquals(2, ways("2호선", "용답", "강남").size)
+        assertEquals(listOf(listOf("독바위", "연신내", "구산", "응암", "새절")), ways("6호선", "독바위", "새절"))
+        assertEquals(15, ways("의정부경전철", "발곡", "탑석").single().size)
+        ways("동해선", "부전", "태화강").single().let { assertTrue(it.indexOf("교대") < it.indexOf("동래") && it.indexOf("동래") < it.indexOf("안락")) }
+        for ((a, b) in listOf("우이신설경전철" to "우이신설선", "김포도시철도" to "김포골드라인", "용인경전철" to "에버라인", "서울3호선<하행>" to "3호선")) assertEquals(b, com.eunho.tagohub.data.RideLines.byName(all, a)?.name)
+        assertEquals("2호선", com.eunho.tagohub.data.RideLines.byName(all, "서울2호선")?.name); assertEquals("인천 1호선", com.eunho.tagohub.data.RideLines.byName(all, "인천1호선")?.name)
     }
 
     @Test

@@ -21,7 +21,17 @@ import kotlin.math.abs
 /** 차량 층: 한 번 그릴 때마다 말풍선 자리를 새로 셈 (겹치는 말풍선은 먼저 그린 차 것만) */
 class VehicleLayer : FolderOverlay() {
     internal val bubbles = ArrayList<RectF>()
-    override fun draw(canvas: Canvas, pj: Projection) { bubbles.clear(); super.draw(canvas, pj) }
+    /** 새해 글: 차와 말풍선을 다 그린 뒤 맨 위에 (말풍선 자리를 뺏거나 다음 차에 덮이지 않게) */
+    internal val after = ArrayList<(Canvas) -> Unit>()
+
+    // 지도는 MapView 를 받는 쪽을 부름. Projection 쪽만 고쳐 두어 자리 목록이 안 비워졌고, 첫 화면 뒤로 말풍선이 모두 사라졌음 (1.18~1.19)
+    override fun draw(canvas: Canvas, osmv: MapView, shadow: Boolean) { if (!shadow) fresh(canvas) { super.draw(canvas, osmv, false) } }
+    override fun draw(canvas: Canvas, pj: Projection) = fresh(canvas) { super.draw(canvas, pj) }
+    private inline fun fresh(canvas: Canvas, all: () -> Unit) {
+        bubbles.clear(); after.clear()
+        all()
+        after.forEach { it(canvas) }
+    }
 }
 
 /**
@@ -38,6 +48,8 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     /** 연하게 (GPS 가 아니라 정류장 자리, 오래된 위치) */
     var faint = false
     var selected = false
+    /** 새해 첫날 차 아래에 보일 글 */
+    var wish = ""
     /** 이 축척부터 말풍선 (고른 차는 언제나) */
     var bubbleZoom = 14.0
     /** 새로 생길 때 서서히 나타남. 계속 다시 그리지 않는 지도(고속버스 위치)에서는 끔: 흐린 채로 멈춰 안 보였음 */
@@ -94,6 +106,25 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         if (seen < 1f) return
         no?.let { number(canvas, it, x, y, zoom, k) }
         if (selected || zoom >= bubbleZoom) bubble(canvas, x, y - VehicleLook.halfHeight(kind, deg) * k * density - 5 * density, k)
+        if (wish.isNotEmpty() && (selected || zoom >= 12.5) && VehicleLook.isNewYear()) {
+            val top = y + VehicleLook.halfHeight(kind, deg) * k * density + 5 * density
+            layer.after += { greet(it, x, top, k) }
+        }
+    }
+
+    /** 차 아래 새해 인사 (위쪽 [top]). 겹치면 먼저 그린 차 것만 */
+    private fun greet(c: Canvas, x: Float, top: Float, k: Float) {
+        val u = density * k.coerceIn(.8f, 1.1f)
+        CAP.textSize = 11 * u
+        CAP.isFakeBoldText = true
+        val w = CAP.measureText(wish) / 2 + 8 * u
+        val r = RectF(x - w, top, x + w, top + 19 * u)
+        if (!selected && layer.bubbles.any { RectF.intersects(it, r) }) return
+        layer.bubbles += r
+        FILL.color = 0xFFB3261E.toInt()
+        c.drawRoundRect(r, 10 * u, 10 * u, FILL)
+        CAP.color = Color.WHITE
+        c.drawText(wish, r.left + 8 * u, r.centerY() - (CAP.ascent() + CAP.descent()) / 2, CAP)
     }
 
     private fun number(c: Canvas, text: String, x: Float, y: Float, zoom: Double, k: Float) {

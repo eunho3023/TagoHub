@@ -14,6 +14,20 @@ import org.junit.Test
 /** 지도 위 달리는 차량 그림의 계산 (웹 test/vehicle3d.test.js 와 같은 값) */
 class VehicleLookTest {
     @Test
+    fun wishesDifferByVehicle() {
+        assertEquals(VehicleLook.WISHES.size, VehicleLook.WISHES.toSet().size)
+        val first = VehicleLook.WISHES.indices.map { VehicleLook.wish("v$it") }
+        assertEquals(first.size, first.toSet().size)
+        assertEquals(first[3], VehicleLook.wish("v3"))
+    }
+
+    @Test
+    fun newYearGreetingIsOneDayInKorea() {
+        fun at(t: String) = VehicleLook.isNewYear(java.time.OffsetDateTime.parse(t + "+09:00").toInstant().toEpochMilli())
+        assertEquals(listOf(false, true, true, false), listOf("2026-12-31T23:59:59", "2027-01-01T00:00:00", "2027-01-01T23:59:59", "2027-01-02T00:00:00").map(::at))
+    }
+
+    @Test
     fun turnsTheShortWay() {
         assertEquals(20.0, VehicleLook.turnBy(350.0, 10.0), 1e-9)
         assertEquals(-20.0, VehicleLook.turnBy(10.0, 350.0), 1e-9)
@@ -48,6 +62,15 @@ class VehicleLookTest {
         assertEquals(0.0, VehicleLook.aheadDir(stops, bus("JUB3", null))!!, 1.0)
         assertNull(VehicleLook.aheadDir(stops, bus("JUB9", null)))
         assertNull(VehicleLook.aheadDir(emptyList(), bus(null, 1)))
+    }
+
+    @Test
+    fun lateDataDoesNotMoveBusBack() {
+        val stops = (1..9).map { RouteStop("JUB$it", "$it", null, it, null, 35.8 + it * 0.003, 127.1) }
+        fun bus(i: Int) = BusLocation("JUB$i", null, i, "1762", stops[i - 1].lat, 127.1)
+        val on = VehicleLook.Onward()
+        // 한 정류장 뒤는 앞 위치 그대로, 45초 넘게 이어지면 받아들임, 많이 줄면(새 운행) 바로
+        assertEquals(listOf(5, 6, 6, 6, 5, 1), listOf(5 to 0L, 6 to 15_000L, 5 to 30_000L, 6 to 45_000L, 5 to 95_000L, 1 to 96_000L).map { (i, t) -> on.of("r", stops, bus(i), t).ord })
     }
 
     @Test

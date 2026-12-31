@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +37,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -88,7 +91,7 @@ private const val REAL = 0xFFE8590C.toInt()
 private fun dayOf(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(KST).toLocalDate()
 private fun clock(ms: Long) = Instant.ofEpochMilli(ms).atZone(KST).let { "%02d:%02d".format(it.hour, it.minute) }
 
-private fun colorOf(kind: MyTrips.Kind, no: String?): Int = when (kind) {
+internal fun tripColor(kind: MyTrips.Kind, no: String?): Int = when (kind) {
     MyTrips.Kind.Bus -> BUS
     MyTrips.Kind.Subway -> subwayLineColor(no.orEmpty()).toArgb()
     MyTrips.Kind.Train -> TripController.RAIL_COLOR
@@ -157,6 +160,7 @@ private fun MyTripsDialog(start: Long?, onClose: () -> Unit) {
     var monthText by rememberSaveable { mutableStateOf(YearMonth.from(dayOf(items.firstOrNull { it.id == start }?.atMs ?: System.currentTimeMillis())).toString()) }
     var asking by remember { mutableStateOf<MyTrips.Trip?>(null) }
     var askAll by remember { mutableStateOf(false) }
+    val failed by MyTrips.saveFailed.collectAsStateWithLifecycle()
     val month = YearMonth.parse(monthText)
     val now = remember(items, monthText, picked) { System.currentTimeMillis() }
     val here = remember(items, monthText) { items.filter { YearMonth.from(dayOf(it.atMs)) == month } }
@@ -164,51 +168,51 @@ private fun MyTripsDialog(start: Long?, onClose: () -> Unit) {
     val sum = remember(here, now) { MyTrips.summary(here, now) }
     val days = remember(here) { here.groupBy { dayOf(it.atMs) }.toList() }
 
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val dark = LocalDarkTheme.current
-        val view = LocalView.current
-        SideEffect {
-            (view.parent as? DialogWindowProvider)?.window?.let { w -> WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
+    TripsWindow(onClose) {
+        Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+            Column(Modifier.weight(1f)) {
+                Text("나의 이동 지도", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                Text("이 휴대폰에만 저장돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-                Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-                    Column(Modifier.weight(1f)) {
-                        Text("나의 이동 지도", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
-                        Text("이 휴대폰에만 저장돼요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+        // 기록이 하나도 없을 때도 떠야 해서 목록보다 먼저
+        TripDraft.editing?.let { e ->
+            val t = items.firstOrNull { it.id == e }
+            // 새로 남긴 것이 다른 달이면 그 달을 펴서 보여 줌
+            if (e == 0L || t != null) key(e) { TripEditDialog(t, { TripDraft.close() }) { id -> TripDraft.close(); picked = id; MyTrips.items.value.firstOrNull { it.id == id }?.let { monthText = YearMonth.from(dayOf(it.atMs)).toString() } } }
+        }
+        if (failed) Text("저장 공간이 없어 방금 남긴 기록은 앱을 끄면 사라질 수 있어요.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        if (items.isEmpty()) {
+            Text("아직 남긴 이동이 없어요. 길찾기에서 대중교통 경로를 고르고 「이 경로로 이동」을 누르면 여기에 모여요. 다녀온 이동을 직접 넣을 수도 있어요.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = { TripDraft.open(0L) }, Modifier.padding(horizontal = 16.dp)) { Text("＋ 직접 넣기") }
+            return@TripsWindow
+        }
+        val months = items.map { YearMonth.from(dayOf(it.atMs)) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            IconButton(enabled = months.any { it < month }, onClick = { monthText = month.minusMonths(1).toString(); picked = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "이전 달") }
+            Text("${month.year}년 ${month.monthValue}월", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            IconButton(enabled = month < YearMonth.from(dayOf(now)) || months.any { it > month }, onClick = { monthText = month.plusMonths(1).toString(); picked = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "다음 달") }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) { TripsMap(if (one != null) listOf(one) else here.filter { it.atMs <= now }, one != null) }
+        LazyColumn(Modifier.fillMaxWidth().weight(1.2f)) {
+            item { Stats(sum) }
+            if (one != null) item { TextButton(onClick = { picked = null }, Modifier.padding(horizontal = 8.dp)) { Text("‹ 이 달 모두 보기") } }
+            item { if (one == null) OutlinedButton(onClick = { TripDraft.open(0L) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { Text("＋ 직접 넣기") } }
+            if (here.isEmpty()) item { Text("이 달에 남긴 이동이 없어요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            days.forEach { (day, list) ->
+                item(key = day.toString()) {
+                    Text("${day.monthValue}월 ${day.dayOfMonth}일 (${"월화수목금토일"[day.dayOfWeek.value - 1]})", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
                 }
-                if (items.isEmpty()) {
-                    Text("아직 남긴 이동이 없어요. 길찾기에서 대중교통 경로를 고르고 「이 경로로 이동」을 누르면 여기에 모여요.", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    return@Column
+                items(list.size, key = { list[it].id }) { i ->
+                    TripRow(list[i], list[i].id == picked, now, onClick = { picked = if (picked == list[i].id) null else list[i].id }, onEdit = { TripDraft.open(list[i].id) }, onDelete = { asking = list[i] })
                 }
-                val months = items.map { YearMonth.from(dayOf(it.atMs)) }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    IconButton(enabled = months.any { it < month }, onClick = { monthText = month.minusMonths(1).toString(); picked = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "이전 달") }
-                    Text("${month.year}년 ${month.monthValue}월", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    IconButton(enabled = month < YearMonth.from(dayOf(now)) || months.any { it > month }, onClick = { monthText = month.plusMonths(1).toString(); picked = null }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "다음 달") }
-                }
-                Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) { TripsMap(if (one != null) listOf(one) else here.filter { it.atMs <= now }, one != null) }
-                LazyColumn(Modifier.fillMaxWidth().weight(1.2f)) {
-                    item { Stats(sum) }
-                    if (one != null) item { TextButton(onClick = { picked = null }, Modifier.padding(horizontal = 8.dp)) { Text("‹ 이 달 모두 보기") } }
-                    if (here.isEmpty()) item { Text("이 달에 남긴 이동이 없어요.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    days.forEach { (day, list) ->
-                        item(key = day.toString()) {
-                            Text("${day.monthValue}월 ${day.dayOfMonth}일 (${"월화수목금토일"[day.dayOfWeek.value - 1]})", Modifier.padding(start = 16.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold)
-                        }
-                        items(list.size, key = { list[it].id }) { i ->
-                            TripRow(list[i], list[i].id == picked, now, onClick = { picked = if (picked == list[i].id) null else list[i].id }, onDelete = { asking = list[i] })
-                        }
-                    }
-                    item {
-                        Column(Modifier.padding(16.dp)) {
-                            Text("거리와 시간은 고른 경로 기준이라 실제와 다를 수 있어요. 주황 선은 하차 알림을 켠 동안 실제로 지나간 길이에요. 기록은 이 휴대폰에만 있고 서버로 보내지 않아요. 최근 ${MyTrips.KEEP}번까지 남고, 앱을 지우면 함께 지워져요.",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            TextButton(onClick = { askAll = true }) { Text("기록 모두 지우기", color = MaterialTheme.colorScheme.error) }
-                        }
-                    }
+            }
+            item {
+                Column(Modifier.padding(16.dp)) {
+                    Text("거리와 시간은 고른 경로 기준이라 실제와 다를 수 있어요. 도착 시각을 적지 않고 직접 넣은 이동은 시간 합계에 들어가지 않아요. 주황 선은 하차 알림을 켠 동안 실제로 지나간 길이에요. 기록은 이 휴대폰에만 있고 서버로 보내지 않아요. 최근 ${MyTrips.KEEP}번까지 남고, 앱을 지우면 함께 지워져요.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = { askAll = true }) { Text("기록 모두 지우기", color = MaterialTheme.colorScheme.error) }
                 }
             }
         }
@@ -232,7 +236,7 @@ private fun Confirm(title: String, text: String, onClose: () -> Unit, onYes: () 
 private fun Stats(s: MyTrips.Sum) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth()) {
-            listOf("${s.count}번" to "이동", NavText.short(s.meters.toDouble()) to "거리", Fmt.minutes((s.sec / 60).toInt()) to "예상 시간").forEach { (v, l) ->
+            listOf("${s.count}번" to "이동", NavText.short(s.meters.toDouble()) to "거리", (if (s.sec > 0) Fmt.minutes((s.sec / 60).toInt()) else "–") to "시간").forEach { (v, l) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(v, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     Text(l, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -248,25 +252,60 @@ private fun Stats(s: MyTrips.Sum) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TripRow(t: MyTrips.Trip, on: Boolean, now: Long, onClick: () -> Unit, onDelete: () -> Unit) {
+private fun TripRow(t: MyTrips.Trip, on: Boolean, now: Long, onClick: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(if (on) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface).clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
             Text("${t.from} → ${t.to}", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
-            Text((if (t.atMs > now) "예정 · " else "") + "${clock(t.atMs)} 출발 · 약 ${Fmt.minutes(t.sec / 60)} · ${NavText.short(t.meters.toDouble())}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text((if (t.atMs > now) "예정 · " else "") + "${clock(t.atMs)} 출발 · " + (if (t.sec > 0) "${if (t.real) "" else "약 "}${Fmt.minutes(t.sec / 60)} · " else "") + NavText.short(t.meters.toDouble()) + (if (t.hand) " · 직접 넣음" else if (t.edited) " · 고침" else ""), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             val first = t.tracks.firstOrNull()?.firstOrNull()
             if (first != null) Text("실제로 지나간 길 ${NavText.short(t.trackMeters)} (${clock(first.atMs)}~${clock(t.tracks.last().last().atMs)})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 t.rides.forEach { r ->
-                    Text(r.no.ifBlank { r.kind.label }, Modifier.background(Color(colorOf(r.kind, r.no)), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(r.no.ifBlank { r.kind.label }, Modifier.background(Color(tripColor(r.kind, r.no)), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
             }
+            // 고른 기록은 탄 것마다 어디서 어디까지 몇 정거장인지와 지난 정류장
+            if (on) t.rides.forEach { r ->
+                Text(listOf(r.no.ifBlank { r.kind.label }, "${r.board} → ${r.alight}", rideText(r)).filter { it.isNotEmpty() }.joinToString(" · "), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                if (r.stops.size > 2) Text(r.stops.joinToString(" → "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
+        if (on) TextButton(onClick = onEdit) { Text("고치기") }
         IconButton(onClick = onDelete) { Icon(Icons.Filled.Close, contentDescription = "${t.from}에서 ${t.to} 기록 지우기", modifier = Modifier.size(20.dp)) }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+/** 전체 화면 창. 뒤로 가기는 [onBack] */
+@Composable
+internal fun TripsWindow(onBack: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    val dark = LocalDarkTheme.current
+    val view = LocalView.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.let { w -> WindowCompat.getInsetsController(w, view).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark } }
+    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Column(Modifier.fillMaxSize().safeDrawingPadding(), content = content) }
+}
+
+internal fun newTripMap(ctx: android.content.Context, layers: List<org.osmdroid.views.overlay.Overlay>): MapView {
+    VWorldTiles.configure(ctx)
+    return MapView(ctx).apply {
+        setMultiTouchControls(true)
+        zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+        isTilesScaledToDpi = true
+        minZoomLevel = VWorldTiles.MIN_ZOOM
+        maxZoomLevel = VWorldTiles.MAX_ZOOM
+        isHorizontalMapRepetitionEnabled = false
+        isVerticalMapRepetitionEnabled = false
+        setTileSource(VWorldTiles.base())
+        controller.setZoom(7.0)
+        controller.setCenter(GeoPoint(36.3, 127.8))
+        overlays.addAll(layers)
+        overlays.add(CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
+    }
 }
 
 /** 이 화면만의 작은 지도 (고속버스 지도 CoachMap 과 같은 꼴) */
@@ -277,23 +316,7 @@ private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean) {
     val icons = remember { MarkerBitmaps(density) }
     val lineLayer = remember { FolderOverlay() }
     val endLayer = remember { FolderOverlay() }
-    val map = remember {
-        VWorldTiles.configure(ctx)
-        MapView(ctx).apply {
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            isTilesScaledToDpi = true
-            minZoomLevel = VWorldTiles.MIN_ZOOM
-            maxZoomLevel = VWorldTiles.MAX_ZOOM
-            isHorizontalMapRepetitionEnabled = false
-            isVerticalMapRepetitionEnabled = false
-            setTileSource(VWorldTiles.base())
-            controller.setZoom(7.0)
-            controller.setCenter(GeoPoint(36.3, 127.8))
-            overlays.add(lineLayer); overlays.add(endLayer)
-            overlays.add(CopyrightOverlay(ctx).apply { setAlignRight(true); setTextSize(9) })
-        }
-    }
+    val map = remember { newTripMap(ctx, listOf(lineLayer, endLayer)) }
     DisposableEffect(Unit) { map.onResume(); onDispose { map.onPause(); map.onDetach() } }
     var fitted by remember { mutableStateOf<List<Long>?>(null) }
     LaunchedEffect(trips, single) {
@@ -316,7 +339,7 @@ private fun TripsMap(trips: List<MyTrips.Trip>, single: Boolean) {
         trips.forEach { t ->
             t.lines.forEach { l ->
                 val walk = l.kind == MyTrips.Kind.Walk
-                line(geo(l.points), colorOf(l.kind, t.rides.getOrNull(l.ride)?.no), if (walk) 4f else if (single) 7f else 5f, walk)
+                line(geo(l.points), tripColor(l.kind, t.rides.getOrNull(l.ride)?.no), if (walk) 4f else if (single) 7f else 5f, walk)
             }
         }
         trips.forEach { t -> t.tracks.filter { it.size > 1 }.forEach { s -> line(s.map { GeoPoint(it.lat, it.lng) }, REAL, 3f, false) } }

@@ -185,10 +185,12 @@ export function rideLines(t) {
 /** 탄 것이 바뀐 기록: 걷는 선은 맞지 않게 되므로 빼고, 거리는 탄 거리의 합. rides 는 선을 p 로 함께 가짐 */
 export function withRides(t, rides) {
   const was = t.rides, a = rides[0], z = rides[rides.length - 1];
+  // 길찾기가 남긴 지하철역 이름은 "시청(2호선)" 이라 노선 이름을 떼고 견줌
+  const bare = (s) => String(s).replace(/\(.*?\)/g, "").trim(), same = (x, y, k) => x[k] === y[k] || (x.k === "SUBWAY" && y.k === "SUBWAY" && bare(x[k]) === bare(y[k]));
   return {
     ...t, m: rides.reduce((s, r) => s + r.m, 0),
     // 처음 탄 곳·마지막에 내린 곳이 그대로면 적어 둔 출발지·도착지도 그대로
-    from: was.length && was[0].a === a.a ? t.from : a.a, to: was.length && was[was.length - 1].b === z.b ? t.to : z.b,
+    from: was.length && same(was[0], a, "a") ? t.from : a.a, to: was.length && same(was[was.length - 1], z, "b") ? t.to : z.b,
     rides: rides.map(({ p, ...r }) => r), lines: rides.flatMap((r, i) => (r.p ? [{ k: r.k, r: i, p: r.p }] : [])),
   };
 }
