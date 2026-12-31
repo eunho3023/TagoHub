@@ -4,9 +4,9 @@ import { storeGet, storeSet } from "./core.js";
 
 const KEY = "myTrips";
 /** 이만큼까지 남기고, 넘으면 오래된 것부터 지움 */
-export const MAX_TRIPS = 300;
+export const MAX_TRIPS = 1000;   // 1년치를 다 볼 수 있게 (2027-01-01 사용자 요청, 전에는 300)
 /** 브라우저 저장 칸(약 5MB)을 다 쓰지 않게 */
-export const MAX_CHARS = 1_500_000;
+export const MAX_CHARS = 2_500_000;
 /** 선을 줄일 때 벗어나도 되는 거리 */
 const SLACK_M = 8;
 /** 같은 경로를 다시 열어도 새 이동으로 보지 않는 시간 */
@@ -51,15 +51,15 @@ export function decodeLine(s) {
   return out;
 }
 
-/** 길찾기 결과 하나 → 남길 기록. at: 떠나는 때(고른 시각이면 그때) */
-export function tripOf(r, from, to, at, id = at) {
+/** 길찾기 결과 하나 → 남길 기록. at: 떠나는 때(고른 시각이면 그때), clocks: 단계마다 예상 [시작, 끝] (타임라인에 씀) */
+export function tripOf(r, from, to, at, id = at, clocks = null) {
   const rides = r.steps.filter((s) => TRIP_COLORS[s.type] && s.type !== "WALKING");
   // 내 위치에서 떠났으면 나중에 봐도 어디였는지 알게 처음 탄 곳을 덧붙임
   const near = (name, stop) => (name === "내 위치" && stop ? `내 위치 (${stop} 근처)` : name);
   const first = rides[0]?.stops[0], last = rides[rides.length - 1]?.stops.at(-1);
   return {
     id, at, from: near(from, first), to: near(to, last), m: Math.round(r.totalDistance || 0), sec: Math.round(r.totalTime || 0),
-    rides: rides.map((s) => ({ k: s.type, no: String(s.vehicles?.[0] || s.guidance || ""), a: s.stops[0] || "", b: s.stops[s.stops.length - 1] || "", m: Math.round(s.distance || 0), s: s.stops, ...(s.type === "BUS" && s.routeId ? { id: s.routeId } : {}) })),
+    rides: rides.map((s) => ({ k: s.type, no: String(s.vehicles?.[0] || s.guidance || ""), a: s.stops[0] || "", b: s.stops[s.stops.length - 1] || "", m: Math.round(s.distance || 0), s: s.stops, ...(s.type === "BUS" && s.routeId ? { id: s.routeId } : {}), ...(clocks?.[r.steps.indexOf(s)] ? { t: clocks[r.steps.indexOf(s)].map(Math.round) } : {}) })),
     lines: r.steps.filter((s) => TRIP_COLORS[s.type] && s.points?.length >= 2).map((s) => ({ k: s.type, ...(s.type === "WALKING" ? {} : { r: rides.indexOf(s) }), p: encodeLine(thin(s.points)) })),
   };
 }
@@ -126,6 +126,13 @@ const kst = (ms) => new Date(ms + 9 * 3600e3);
 export const monthOf = (ms) => kst(ms).toISOString().slice(0, 7);
 export const dayOf = (ms) => kst(ms).toISOString().slice(0, 10);
 export function addMonth(ym, n) { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); }
+/** 1년 보기의 마지막 달: 이번 달까지 열두 달. 보던 달이 그보다 앞이면 그 달이 든 열두 달 (앱 yearEnd 와 같음) */
+export function yearEnd(month, now) { let e = now; while (month < addMonth(e, -11)) e = addMonth(e, -12); return e; }
+/** 여러 이동의 선에서 겹치는 것은 하나만: 날마다 다닌 길을 수백 번 그리지 않게 */
+export function uniqueLines(list) {
+  const seen = new Set();
+  return list.flatMap((t) => t.lines).filter((l) => { const k = l.k + "|" + l.p; return !seen.has(k) && seen.add(k); });
+}
 /** 횟수·거리·시간. 아직 떠나지 않은 것(예정)은 세지 않음 */
 export function summary(list, now = Date.now()) {
   const went = list.filter((t) => t.at <= now), kinds = {};

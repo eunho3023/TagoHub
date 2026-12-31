@@ -959,18 +959,26 @@ a.mini { display: inline-flex; align-items: center; }
   .pick-card .pickbody { flex: 1 0 100%; }
 }
 /* 나의 이동 지도 (mytripsui.js) */
-.tripgo { display: flex; align-items: center; gap: 8px; padding: 10px 16px; }
+.tripgo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px; }
 .tripgo .btn { flex: none; }
 .tripmonth { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 8px 16px; }
 .tripmonth .mini { min-width: 44px; min-height: 40px; font-size: calc(18px * var(--fs)); }
 .tripmonth .mini:disabled { opacity: .35; }
 .tripmonth b { min-width: 7em; text-align: center; font-size: calc(17px * var(--fs)); }
+.tripmonth.wide b { min-width: 0; font-size: calc(15px * var(--fs)); }
 .tripstat { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 16px 8px; }
 .tripstat span { flex: 1 1 90px; text-align: center; }
 .tripstat b, .tripstat small { display: block; }
 .tripstat b { font-size: calc(18px * var(--fs)); }
 .tripkinds { margin: 0; padding: 0 16px 10px; text-align: center; font-size: calc(13px * var(--fs)); }
 .tripkinds i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--c); margin: 0 4px 0 8px; }
+.tripbook { background: var(--surface); border-top: 1px solid var(--line); }
+.tripbook > summary { padding: 14px 16px; font-weight: 700; cursor: pointer; }
+.triptime { list-style: none; margin: 0; padding: 6px 16px 10px; background: var(--surface); }
+.triptime li { display: flex; gap: 12px; padding: 5px 0; }
+.triptime time { flex: none; min-width: 3.2em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.triptime em { display: inline-block; font-style: normal; font-weight: 700; color: #fff; background: var(--c); border-radius: 6px; padding: 0 6px; }
+.triptime small { display: inline; color: var(--muted); }
 .triprow.on { background: var(--pcont); }
 .triprow em { display: inline-block; font-style: normal; font-weight: 700; color: #fff; background: var(--c); border-radius: 6px; padding: 1px 6px; margin-top: 4px; }
 .triprow small { display: block; }

@@ -11,7 +11,7 @@ globalThis.localStorage = {
   removeItem: (k) => box.delete(k),
 };
 globalThis.location ??= { hash: "", href: "http://localhost/", origin: "http://localhost", search: "", pathname: "/" };
-const { MyTrips, tripOf, thin, encodeLine, decodeLine, findSame, summary, monthOf, dayOf, addMonth, MAX_TRIPS } = await import("../site/js/mytrips.js");
+const { MyTrips, tripOf, thin, encodeLine, decodeLine, findSame, summary, monthOf, dayOf, addMonth, yearEnd, uniqueLines, MAX_TRIPS } = await import("../site/js/mytrips.js");
 const { TRIPS_FROM, tripsOpen } = await import("../site/js/newpolicy.js");
 const read = (p) => readFileSync(new URL(p, import.meta.url), "utf-8");
 const T = Date.parse("2027-01-10T08:00:00+09:00");
@@ -79,7 +79,14 @@ test("하나 지우기·모두 지우기, 깨진 저장 값은 빈 목록", () =
   for (const bad of ["{", "null", "[1,null,{}]", '{"a":1}']) { box.set("tagohub.myTrips", bad); assert.deepEqual(MyTrips.all(), []); }
 });
 
-test("300번까지만 남기고 오래된 것부터 지움", () => {
+test("1년 보기: 이번 달까지 열두 달, 예전 달을 보고 있었으면 그 달이 든 열두 달", () => {
+  assert.equal(yearEnd("2027-01", "2027-01"), "2027-01");
+  assert.equal(yearEnd("2026-02", "2027-01"), "2027-01"); assert.equal(yearEnd("2026-01", "2027-01"), "2026-01");
+  const a = tripOf(route(), "가", "나", T), b = tripOf(route(), "가", "나", T + 86400e3);
+  assert.equal(uniqueLines([a, b]).length, a.lines.length);
+});
+
+test("정한 횟수까지만 남기고 오래된 것부터 지움", () => {
   box.set("tagohub.myTrips", JSON.stringify(Array.from({ length: MAX_TRIPS }, (_, i) => tripOf(route(), "가" + i, "나", T - i * 3600e3))));
   MyTrips.add(tripOf(route(), "새", "곳", T + 3600e3));
   const l = MyTrips.all();
