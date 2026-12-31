@@ -22,7 +22,7 @@ import zipfile
 import os
 import pickle
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -106,7 +106,7 @@ def parse():
             offs = p["off"]
             med = [sorted(o[i] for o in offs)[len(offs) // 2] for i in range(len(key))]
             heads, firsts, lasts = [], [], []
-            for i in range(len(key) - 1):
+            for i in once_legs(key):
                 n, a, b = edges[(lk, key[i], key[i + 1])]
                 if n > 1:
                     heads.append((b - a) / (n - 1))
@@ -114,10 +114,13 @@ def parse():
                 lasts.append(b - med[i])
             heads.sort()
             first, last = min(firsts), max(lasts)
+            ends = {}      # 중간에서 떠나는 차가 첫차·막차인 묶음: 정류장마다의 값도 (ride_times 가 시간을 고칠 때 씀)
             if last - first > 22 * 3600:
                 first, last = night_window(p["dep"], first, last)
+            elif firsts[0] - first > 60 or last - lasts[0] > 60:
+                ends = {"ends": (once_legs(key), firsts, lasts)}
             out.append({"route": rid, "line": lk, "info": routes.get(rid), "stops": list(key), "off": med, "n": p["n"],
-                        "head": round(heads[len(heads) // 2]) if heads else 0, "first": first, "last": last})
+                        "head": round(heads[len(heads) // 2]) if heads else 0, "first": first, "last": last, **ends})
     out = drop_contained(out)
     stops = {}
     with open(os.path.join(GTFS, "stops.txt"), encoding="utf-8-sig") as f:
@@ -129,6 +132,14 @@ def parse():
     with gzip.open(os.path.join(OUT, "patterns.pkl.gz"), "wb") as f:
         pickle.dump({"patterns": out, "stops": stops}, f)
     print(f"묶음 {len(out):,} · 노선 {len(pats):,} · 정류장 {len(stops):,}")
+
+
+def once_legs(stops):
+    """첫차·막차를 볼 구간 번호들: 한 바퀴에 두 번 지나는 구간은 뺌. 앞쪽에 뒤쪽 통과 시각이 섞여 막차가 몇 시간 늦게 나왔음 (37-1번 17:40 → 22:31).
+    모두 두 번 지나면 다 씀"""
+    legs = list(zip(stops, stops[1:]))
+    seen = Counter(legs)
+    return [i for i, leg in enumerate(legs) if seen[leg] == 1] or list(range(len(legs)))
 
 
 def night_window(deps, first, last):
@@ -490,6 +501,75 @@ def refresh(ps, st, now, cates):
     return out, st, cates, {"뺀 노선": len(dropped), "바꾼 GTFS 노선": len(replaced), "새 노선": len(new), "정류장이 바뀐 노선": len(moved), "번호가 바뀐 노선": len(renamed), "운행 시각을 고친 노선": len(hours)}
 
 
+# 시내버스 정류장 사이 시간 (2026-12-31): GTFS 값이 실제보다 짧은 곳이 많음 (전주역→시청 530번 3.7km 를 4분 35초, 전주는 실제의 0.43배).
+# 버스 자취 1,371개(16개 시, 2026-12-22 저녁·24 낮)로 재서, 거리 어림과 섞으면 나아진 지역(RIDE_FIX)의 간격 800m 안 구간에만 씀.
+# 부산·창원·세종·춘천·청주·제주는 GTFS 가 비슷하거나 더 맞고(제주는 공식 시간표와도 4% 차이), 800m 넘는 구간도 GTFS 가 더 맞아 그대로.
+# 군 지역(TSB)은 2026-12-31 아침 자취 41개에서 GTFS 오차 0.16, 섞으면 0.63 이라 그대로. 재지 않은 지역도 그대로. 도구: 사용자 PC arrival-fit/gtfs_cmp2.mjs · gap_rule.mjs
+RIDE_K, RIDE_EST, RIDE_MAX_M = 1.05, 0.6, 800
+RIDE_FIX = {"SEB", "GGB", "DGB", "KJB", "DJB", "USB", "CAB", "JUB", "MPB", "PHB"}
+PASS_ONLY = re.compile(r"^\((가상|미정차|무정차)\)|\((가상|미정차|무정차)\)$")      # 서지 않고 지나는 지점 (transitroute.js passOnly 와 같음)
+COACH_TIMES = os.path.join(HERE, "coach_times.tsv")
+
+
+def bus_gap(sec, m):
+    """GTFS 의 정류장 사이 초와 직선거리 m → 보정한 초. 어림 = 멈춤 18초 + 초속 5m. 먼 구간은 그대로"""
+    return max(1, round(RIDE_K * (RIDE_EST * (18 + m / 5) + (1 - RIDE_EST) * max(0, sec)))) if m < RIDE_MAX_M else max(1, sec)
+
+
+def bus_off(off, spots):
+    """걸리는 시간 목록을 보정. spots: [(이름, 위도, 경도)…]. 지나기만 하는 지점은 앞뒤 정류장 사이 한 구간으로 보고 나눔"""
+    real = [i for i, s in enumerate(spots) if i in (0, len(spots) - 1) or not PASS_ONLY.search(s[0] or "")]
+    new = [0] * len(off)
+    for a, b in zip(real, real[1:]):
+        sec, m = off[b] - off[a], sum(metres(spots[j - 1][1:], spots[j][1:]) for j in range(a + 1, b + 1))
+        want = bus_gap(sec, m)
+        for j in range(a + 1, b + 1):
+            new[j] = new[a] + round(want * ((off[j] - off[a]) / sec if sec > 0 else (j - a) / (b - a)))
+    return new
+
+
+def coach_times(path=COACH_TIMES):
+    """고속버스 걸리는 시간 (국토교통부 시각표): (출발 정류장, 도착 정류장) → 초. 줄 = 출발 \t 도착 \t 분"""
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        rows = [ln.rstrip("\r\n").split("\t") for ln in f if ln.strip() and not ln.startswith("#")]
+    return {(r[0], r[1]): int(r[2]) * 60 for r in rows}
+
+
+def with_off(p, new):
+    """걸리는 시간을 new 로 바꾼 묶음. GTFS 첫차·막차는 중간에서 떠나는 차를 기점까지 거꾸로 셈한 값이라, 시간이 늘면 그 정류장의
+    첫차·막차가 늘어난 만큼 밀림 (330번 금정역 막차 23:23 → 24:01): 정류장마다의 값(ends)으로 다시 셈. 지금 노선표로 고친 시각은 그대로"""
+    q, off = {**p, "off": new}, p["off"]
+    if not p.get("ends"):
+        return q
+    legs, firsts, lasts = p["ends"]
+    move = [0, *(off[i] - new[i] for i in legs[1:])]      # 맨 앞 값은 기점을 떠나는 시각
+    if p["first"] == min(firsts):
+        i = next(k for k, v in enumerate(firsts) if v <= p["first"] + 300)      # 처음 이르게 나온 정류장 = 그 차가 떠나는 곳
+        q["first"] = min(firsts[0], firsts[i] + move[i]) if i else p["first"]
+    if p["last"] == max(lasts):
+        q["last"] = max(v + m for v, m in zip(lasts, move))
+    return q
+
+
+def ride_times(ps, st, coach):
+    """묶음마다 걸리는 시간(off)을 보정한 새 목록 → (묶음들, 센 것). 지하철·공항버스와 RIDE_FIX 아닌 지역은 그대로"""
+    out, n = [], {"시내버스 시간 보정": 0, "고속버스 공식 시간": 0}
+    for p in ps:
+        kind, off, ids = kind_of(p["route"], p["info"]), p["off"], p["stops"]
+        if kind == KIND_BUS and live_route(p["route"])[:3] in RIDE_FIX:
+            p = with_off(p, bus_off(off, [st[i] for i in ids]))
+            n["시내버스 시간 보정"] += 1
+        elif kind == KIND_EXPRESS and "<고속>" in (p["info"][0] or ""):      # 중간에 서는 시외버스(광주-목포)에는 고속버스 시간을 쓰지 않음
+            want, had = coach.get((stop_key(ids[0]), stop_key(ids[-1]))), off[-1] - off[0]
+            if want and had > 0 and 0.5 <= want / had <= 2:
+                p = with_off(p, [round((x - off[0]) * want / had) for x in off])
+                n["고속버스 공식 시간"] += 1
+        out.append(p)
+    return out, n
+
+
 def tile_of(lat, lng):
     return (math.floor(lat / TILE), math.floor(lng / TILE))
 
@@ -509,6 +589,9 @@ def write():
             ps, st, cates, n = refresh(ps, st, json.load(f), cates)
         source += " + 국토교통부 TAGO 지금 노선"
         print(" · ".join(f"{k} {v:,}" for k, v in n.items()))
+    ps, n = ride_times(ps, st, coach_times())
+    source += " + 버스 시간 보정"
+    print(" · ".join(f"{k} {v:,}" for k, v in n.items()))
     before = ps
     ps, st = openings.transit(ps, st)      # 새로 연 역·옮긴 터미널 (켠 것만, openings.json)
     tiles = {}

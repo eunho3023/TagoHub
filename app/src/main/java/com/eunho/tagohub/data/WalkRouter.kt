@@ -31,6 +31,10 @@ object WalkRouter {
     private const val SNAP_M = 300.0
     /** 그 안에 서로 이어지는 길이 없으면 여기까지 (섬 선착장·넓은 부지) */
     private const val SNAP_FAR_M = 1000.0
+    private const val ALT_FROM_M = 25.0
+    private const val ALT_MORE_M = 120.0
+    private const val ALT_MAX = 40
+    private const val STATION_M = 100.0
     private const val KX = 88000.0
     private const val KY = 111000.0
 
@@ -228,46 +232,85 @@ object WalkRouter {
         return null
     }
 
+    /**
+     * 기차역은 조금 더 먼 길에도 붙여 봄: 역 좌표가 승강장 쪽이라 가장 가까운 길이 선로 건너편이면
+     * 역 뒤로 나가 0.9km 돌아갔음 (전주역 → 첫마중길 정류장, 2026-12-31). 웹 walkroute.js others 와 같음.
+     * 역에서만: 다른 곳에도 쓰면 선로·하천을 가로지르는 없는 지름길이 생김
+     */
+    private fun others(net: Net, p: LatLng, base: Snap, mode: Mode, road: Boolean): List<Snap> {
+        if (base.d < ALT_FROM_M) return emptyList()
+        val g = net.group(base.li, false); val best = HashMap<Int, Snap>()
+        val maxM = base.d + ALT_MORE_M
+        val padY = maxM / KY + 0.0003; val padX = maxM / KX + 0.0006
+        for (l in 0 until net.size) if (l != base.li && net.group(l, false) == g && costOf(net.flag(l), mode) < Double.POSITIVE_INFINITY && !(road && net.flag(l) and (PATH or OVERPASS) != 0)) for (i in 0 until net.count(l) - 1) {
+            val la = net.lat(l, i); val lb = net.lat(l, i + 1)
+            if (min(la, lb) - p.lat > padY || p.lat - max(la, lb) > padY) continue
+            val na = net.lng(l, i); val nb = net.lng(l, i + 1)
+            if (min(na, nb) - p.lng > padX || p.lng - max(na, nb) > padX) continue
+            val (d, at) = project(p, LatLng(la, na), LatLng(lb, nb))
+            val old = best[l]
+            if (d <= maxM && (old == null || d < old.d)) best[l] = Snap(l, i, d, at)
+        }
+        return best.values.sortedWith(compareBy({ it.d }, { it.li })).take(ALT_MAX)
+    }
+    /** 기차역 자리인지 (역 좌표 100m 안. 더 넓히면 역 옆 집에서 선로를 가로지름) */
+    internal fun nearStation(p: LatLng, stations: List<LatLng>) = stations.any { dist(p, it) <= STATION_M }
+
     /** 출발·도착 점과 가장 가까운 길을 잇는 조각 */
-    private class Edge(val from: Int, val to: Int, val cost: Double, val len: Double, val pts: List<LatLng>, val flag: Int)
+    private class Edge(val from: Int, val to: Int, val cost: Double, val len: Double, val pts: List<LatLng>, val flag: Int, val snap: Snap? = null)
     private class Item(val f: Double, val n: Int)
 
     private fun length(pts: List<LatLng>) = pts.zipWithNext().sumOf { (p, q) -> dist(p, q) }
 
     /** 도로망에서 a → b 가장 짧은 길 (A*), 못 찾으면 null */
-    fun route(net: Net, a: LatLng, b: LatLng, mode: Mode): Ride? {
-        val near = routeFrom(net, a, b, mode, false) ?: return null
+    fun route(net: Net, a: LatLng, b: LatLng, mode: Mode, stationA: Boolean = false, stationB: Boolean = false): Ride? {
+        val near = routeFrom(net, a, b, mode, false, stationA, stationB) ?: return null
         if (mode == Mode.Car || !near.onPath) return near.ride
         // 강가 자전거길에 붙었으면 그 옆 큰길에서도 찾아 보고 덜 드는 쪽 (제방 아래 길에 붙어 0.6km 돌아갔음, 대전 갑천 2026-12-22)
-        val road = routeFrom(net, a, b, mode, true)
+        val road = routeFrom(net, a, b, mode, true, stationA, stationB)
         return if (road != null && road.cost < near.cost) road.ride else near.ride
     }
 
     private class Found(val ride: Ride, val cost: Double, val onPath: Boolean)
 
     /** [road]: 출발·도착을 자전거·보행자 길과 육교 말고 도로에 붙임 */
-    private fun routeFrom(net: Net, a: LatLng, b: LatLng, mode: Mode, road: Boolean): Found? {
+    private fun routeFrom(net: Net, a: LatLng, b: LatLng, mode: Mode, road: Boolean, stationA: Boolean, stationB: Boolean): Found? {
         val (sa, sb) = snapPair(net, a, b, mode, road) ?: return null
         fun lf(l: Int) = costOf(net.flag(l), mode)
         val s = net.nodeCount; val t = s + 1
+        // 붙일 곳 후보: 가장 가까운 길(s·t)과 역 둘레의 조금 더 먼 길들. 더 먼 만큼은 두 배로 셈
+        val more = listOf(if (mode == Mode.Walk && stationA) others(net, a, sa, mode, road) else emptyList(), if (mode == Mode.Walk && stationB) others(net, b, sb, mode, road) else emptyList())
+        val total = t + 1 + more[0].size + more[1].size
+        val starts = listOf(sa to s) + more[0].mapIndexed { k, x -> x to t + 1 + k }
+        val goals = listOf(sb to t) + more[1].mapIndexed { k, x -> x to t + 1 + more[0].size + k }
+        val slack = more[1].maxOfOrNull { dist(it.at, sb.at) } ?: 0.0
         val ends = ArrayList<Edge>(5)
         fun edge(u: Int, v: Int, pts: List<LatLng>, l: Int) { val len = length(pts); ends += Edge(u, v, len * lf(l), len, pts, net.flag(l)) }
-        val la = sa.li; val lb = sb.li
-        val pa = net.line(la); val pb = net.line(lb)
-        edge(s, net.from(la * 2), listOf(sa.at) + pa.subList(0, sa.i + 1).asReversed(), la)
-        edge(s, net.to(la * 2), listOf(sa.at) + pa.subList(sa.i + 1, pa.size), la)
-        edge(net.from(lb * 2), t, pb.subList(0, sb.i + 1) + sb.at, lb)
-        edge(net.to(lb * 2), t, pb.subList(sb.i + 1, pb.size).asReversed() + sb.at, lb)
-        if (la == lb) {
-            val fwd = sa.i < sb.i || (sa.i == sb.i && dist(pa[sa.i], sa.at) <= dist(pa[sa.i], sb.at))
-            val mid = if (fwd) pa.subList(sa.i + 1, sb.i + 1) else pa.subList(sb.i + 1, sa.i + 1).asReversed()
-            edge(s, t, listOf(sa.at) + mid + sb.at, la)
+        for ((x, n) in starts.drop(1)) ends += Edge(s, n, 2 * (x.d - sa.d), 0.0, emptyList(), 0, x)
+        for ((x, n) in goals.drop(1)) ends += Edge(n, t, 2 * (x.d - sb.d), 0.0, emptyList(), 0, x)
+        for ((x, n) in starts) {
+            val p = net.line(x.li)
+            edge(n, net.from(x.li * 2), listOf(x.at) + p.subList(0, x.i + 1).asReversed(), x.li)
+            edge(n, net.to(x.li * 2), listOf(x.at) + p.subList(x.i + 1, p.size), x.li)
         }
-        fun h(n: Int) = if (n == t) 0.0 else dist(if (n == s) sa.at else net.nodeAt(n), sb.at)
-        val g = DoubleArray(t + 1) { Double.POSITIVE_INFINITY }
+        for ((x, n) in goals) {
+            val p = net.line(x.li)
+            edge(net.from(x.li * 2), n, p.subList(0, x.i + 1) + x.at, x.li)
+            edge(net.to(x.li * 2), n, p.subList(x.i + 1, p.size).asReversed() + x.at, x.li)
+        }
+        for ((x, n) in starts) for ((y, k) in goals) if (x.li == y.li) {
+            val p = net.line(x.li)
+            val fwd = x.i < y.i || (x.i == y.i && dist(p[x.i], x.at) <= dist(p[x.i], y.at))
+            val mid = if (fwd) p.subList(x.i + 1, y.i + 1) else p.subList(y.i + 1, x.i + 1).asReversed()
+            edge(n, k, listOf(x.at) + mid + y.at, x.li)
+        }
+        val byNode = ends.indices.groupBy { ends[it].from }
+        val where = HashMap<Int, LatLng>().apply { starts.forEach { (x, n) -> put(n, x.at) }; goals.forEach { (x, n) -> put(n, x.at) } }
+        fun h(n: Int) = if (n == t) 0.0 else maxOf(0.0, dist(if (n < s) net.nodeAt(n) else where.getValue(n), sb.at) - slack)
+        val g = DoubleArray(total) { Double.POSITIVE_INFINITY }
         // 어디로 왔는지: 0 이상이면 방향 있는 길, -2 - k 면 ends[k]
-        val prev = IntArray(t + 1) { -1 }
-        val done = BooleanArray(t + 1)
+        val prev = IntArray(total) { -1 }
+        val done = BooleanArray(total)
         val heap = PriorityQueue<Item>(11) { x, y -> x.f.compareTo(y.f) }
         g[s] = 0.0; heap.add(Item(h(s), s))
         while (heap.isNotEmpty()) {
@@ -280,7 +323,7 @@ object WalkRouter {
                 if (ng < g[to]) { g[to] = ng; prev[to] = by; heap.add(Item(ng + h(to), to)) }
             }
             if (u < s) for (k in net.outAt[u] until net.outAt[u + 1]) { val e = net.out[k]; relax(net.to(e), net.len[e / 2] * lf(e / 2), e) }
-            ends.forEachIndexed { k, e -> if (e.from == u) relax(e.to, e.cost, -2 - k) }
+            byNode[u]?.forEach { k -> relax(ends[k].to, ends[k].cost, -2 - k) }
         }
         if (!done[t]) return null
         val chain = ArrayList<Edge>()
@@ -294,11 +337,13 @@ object WalkRouter {
             chain.add(e); n = e.from
         }
         chain.reverse()
-        val pts = arrayListOf(sa.at)
-        var m = dist(a, sa.at); var side = 0.0; var bike = 0.0; var over = 0; var tunnel = 0; var inside = false
+        val za = chain.first().takeIf { it.from == s }?.snap ?: sa; val zb = chain.last().takeIf { it.to == t }?.snap ?: sb
+        val pts = arrayListOf(za.at)
+        var m = dist(a, za.at); var side = 0.0; var bike = 0.0; var over = 0; var tunnel = 0; var inside = false
         val good = if (mode == Mode.Bicycle) BIKE or PATH else SIDEWALK or PATH
         val spans = ArrayList<Triple<SpanKind, ArrayList<LatLng>, Double>>()
         for (e in chain) {
+            if (e.snap != null) continue
             m += e.len
             if (e.len > 0 && e.pts.size > 1) {
                 val kind = if (e.flag and TUNNEL != 0) SpanKind.Tunnel else if (e.flag and good != 0) SpanKind.Good else SpanKind.Road
@@ -313,12 +358,12 @@ object WalkRouter {
             if (e.len >= 5) { if (e.flag and TUNNEL != 0 && !inside) tunnel++; inside = e.flag and TUNNEL != 0 }
             for (p in e.pts) if (pts.last() != p) pts.add(p)
         }
-        m += dist(sb.at, b)
-        if (pts.last() != sb.at) pts.add(sb.at)
+        m += dist(zb.at, b)
+        if (pts.last() != zb.at) pts.add(zb.at)
         val ride = Ride(pts, m.roundToInt(), (m / (if (mode == Mode.Walk) WALK_MPS else BIKE_MPS)).roundToInt(),
-            offStart = a.takeIf { dist(it, sa.at) >= 1.0 }, offEnd = b.takeIf { dist(sb.at, it) >= 1.0 },
+            offStart = a.takeIf { dist(it, za.at) >= 1.0 }, offEnd = b.takeIf { dist(zb.at, it) >= 1.0 },
             side = side.roundToInt(), bike = bike.roundToInt(), over = over, tunnel = tunnel, spans = spans.map { (k, p, l) -> Span(k, p, l) })
-        return Found(ride, g[t] + 2 * (dist(a, sa.at) + dist(sb.at, b)), (net.flag(la) or net.flag(lb)) and (PATH or OVERPASS) != 0)
+        return Found(ride, g[t] + 2 * (dist(a, sa.at) + dist(sb.at, b)), (net.flag(sa.li) or net.flag(sb.li) or net.flag(za.li) or net.flag(zb.li)) and (PATH or OVERPASS) != 0)
     }
 
     private val client: OkHttpClient by lazy { Http.builder().connectTimeout(6, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
@@ -366,13 +411,14 @@ object WalkRouter {
         // 넓힌 띠가 너무 크면 그만 (도로망을 만들다 메모리가 모자라 앱이 꺼지지 않게)
         if (got.isEmpty() || (wide > 1 && got.sumOf { it.bytes.size } > CACHE_BYTES)) return null
         val key = got.joinToString { "${it.ty}_${it.tx}" }
+        val stations = if (mode == Mode.Walk) withContext(Dispatchers.IO) { runCatching { TrainStationGeo.stations().filter { it.served }.mapNotNull { s -> s.point?.let { LatLng(it.lat, it.lng) } } }.getOrDefault(emptyList()) } else emptyList()
         return RouteWork.lock.withLock {
             withContext(Dispatchers.Default) {
                 val net = lastNet?.takeIf { it.first == key }?.second?.get() ?: run {
                     lastNet = null
                     buildNet(got).also { lastNet = key to SoftReference(it) }
                 }
-                route(net, a, b, mode)
+                route(net, a, b, mode, nearStation(a, stations), nearStation(b, stations))
             }
         }
     }
