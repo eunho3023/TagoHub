@@ -596,6 +596,30 @@ export function itsEventRequest(key) {
 }
 /** 지도에 보일 돌발 종류: 공사·사고·통제·재난(땅꺼짐·적설 등)·고장 차량. 기상(빗길 주의)·행사 홍보는 뺌 */
 const ITS_EVENT_KINDS = new Set(["공사", "교통사고", "통제", "재난", "기타돌발"]);
+/**
+ * 행사 가운데 차를 막는 것인지 (2026-12-31 "이건 왜 안 떠": 제야 타종·카운트다운 전면통제가 행사로 와서 모두 빠져 있었음).
+ * 행사를 알리기만 하는 것(홍보)은 그대로 뺌
+ */
+const closesRoad = (msg, lane) => /통제|차단|통행\s*금지|전체차로/.test(`${msg} ${lane || ""}`) && !/통제\s*(없음|해제|종료)/.test(msg);
+/**
+ * 전주시처럼 두 기관 자료에 없는 큰 행사 통제: 지자체 발표를 보고 손으로 넣음. [show] 부터 [to] 까지만 보임 (한국 시각, 지난 것은 지워도 됨).
+ * 전주제야축제: 전주시 발표 2026-12-24 https://www.crs-news.com/sub_read.html?uid=66519 (끝나는 때는 "행사 종료 시까지", 주차장 개방은 오전 1시까지)
+ */
+const PLANNED_CLOSURES = [
+  { road: "전주시청 앞 노송광장 일대", kind: "통제", detail: "행사", lat: 35.82418, lng: 127.14805, msg: "2026 전주제야축제로 노송광장 일대 도로를 차례로 통제해요. 끝나는 시각은 행사에 따라 달라질 수 있어요.",
+    from: "2026-12-31 13:00", to: "2027-01-01 01:00", lanes: null, src: "전주시 발표" },
+];
+const kstMin = (s) => Date.parse(s.replace(" ", "T") + ":00+09:00");
+/** 지금 막고 있는 손으로 넣은 통제 */
+export const plannedClosures = (now) => PLANNED_CLOSURES.filter((x) => now >= kstMin(x.from) && now < kstMin(x.to));
+/**
+ * 두 기관 목록 합치기. 같은 행사 통제는 UTIC 것만: 국가교통정보센터 것은 날짜만 있어(0시부터 0시까지)
+ * 저녁에 시작하는 통제가 아침부터로 보이고 자정에 사라짐
+ */
+export function mergeEvents(its, utic, now) {
+  const day = (x) => String(x.from || "").slice(0, 10), shows = utic.filter((x) => x.kind === "통제" && x.detail === "행사");
+  return [...its.filter((x) => !(x.detail === "행사" && shows.some((y) => day(y) === day(x) && Math.hypot((x.lat - y.lat) * 111000, (x.lng - y.lng) * 88000) < 80))), ...utic, ...plannedClosures(now)];
+}
 /** "20261209181437" → "2026-12-09 18:14" (못 읽으면 null) */
 const itsTime = (s) => { const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(String(s || "").trim()); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : null; };
 /**
@@ -610,7 +634,8 @@ export function itsEvents(text) {
   const s = (v) => (v == null ? "" : String(v).replace(/\s+/g, " ").trim());
   const out = [], seen = new Set();
   for (const x of items) {
-    const kind = s(x.eventType);
+    const show = s(x.eventType) === "기타" && /^"?<행사>/.test(s(x.message)) && closesRoad(s(x.message), x.lanesBlocked);
+    const kind = show ? "통제" : s(x.eventType);
     if (!ITS_EVENT_KINDS.has(kind)) continue;
     const lat = parseFloat(x.coordY), lng = parseFloat(x.coordX);
     if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
@@ -620,7 +645,7 @@ export function itsEvents(text) {
     const k = `${lat.toFixed(4)},${lng.toFixed(4)}|${road}|${msg}`;
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push({ road, kind, detail: s(x.eventDetailType) || null, lat: +lat.toFixed(6), lng: +lng.toFixed(6), msg: msg || null,
+    out.push({ road, kind, detail: show ? "행사" : s(x.eventDetailType) || null, lat: +lat.toFixed(6), lng: +lng.toFixed(6), msg: msg || null,
       from: itsTime(x.startDate), to: itsTime(x.endDate), lanes: s(x.lanesBlocked) || null });
   }
   return out;
@@ -650,7 +675,8 @@ export function uticEvents(xml) {
   for (const m of text.matchAll(/<record>([\s\S]*?)<\/record>/g)) {
     const r = m[1];
     if (tag(r, "sourceCode") === "H000") continue;
-    const kind = uticKind(tag(r, "incidenteTypeCd"), tag(r, "incidenteSubTypeCd"));
+    const show = tag(r, "incidenteTypeCd") === "3" && closesRoad(tag(r, "incidentTitle"), tag(r, "lane"));
+    const kind = show ? "통제" : uticKind(tag(r, "incidenteTypeCd"), tag(r, "incidenteSubTypeCd"));
     if (!kind) continue;
     const lat = parseFloat(tag(r, "locationDataY")), lng = parseFloat(tag(r, "locationDataX"));
     if (!(lat > 32 && lat < 39.5 && lng > 124 && lng < 132)) continue;
@@ -660,7 +686,7 @@ export function uticEvents(xml) {
     if (seen.has(k)) continue;
     seen.add(k);
     const lane = tag(r, "lane");
-    out.push({ road: tag(r, "roadName") || null, kind, detail: null, lat: +lat.toFixed(6), lng: +lng.toFixed(6), msg: msg || null,
+    out.push({ road: tag(r, "roadName") || null, kind, detail: show ? "행사" : null, lat: +lat.toFixed(6), lng: +lng.toFixed(6), msg: msg || null,
       from: uticTime(tag(r, "startDate")), to: uticTime(tag(r, "endDate")), lanes: /차로/.test(lane) ? lane : null, src: "UTIC" });
   }
   return out;

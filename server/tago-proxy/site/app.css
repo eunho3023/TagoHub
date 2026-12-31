@@ -180,6 +180,8 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .mveh b.sign { top: 0; padding: 3px 6px; border-radius: 9px; border: 1.2px solid #fff; background: var(--c); text-shadow: none; font-size: calc(11px * var(--fs)); }
 .map[data-vz="far"] .mveh.metro b, .map[data-vz="mid"] .mveh.metro b, .map[data-vz="far"] .mveh.bus b:not(.sign) { display: none; }
 .mveh .cap { position: absolute; left: 0; bottom: calc(var(--up, 24px) * var(--k) + 5px); transform: translateX(-50%) scale(clamp(.8, var(--k), 1.1)); transform-origin: 50% 100%; transition: transform .25s cubic-bezier(0,0,.25,1); display: flex; gap: 4px; padding: 3px 7px; border-radius: 7px; background: #fff; color: #222; font: 600 calc(11px * var(--fs))/1.25 var(--font); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.map[data-ny] .mveh[data-wish]::after { content: attr(data-wish); position: absolute; z-index: 1; left: 0; top: calc(var(--up, 24px) * var(--k) + 5px); transform: translateX(-50%) scale(clamp(.8, var(--k), 1.1)); transform-origin: 50% 0; padding: 3px 8px; border-radius: 99px; background: #B3261E; color: #fff; font: 700 calc(11px * var(--fs))/1.25 var(--font); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); pointer-events: none; }
+.map[data-ny][data-vz="far"] .mveh[data-wish]::after, .map[data-ny][data-vz="mid"] .mveh[data-wish]::after { display: none; }
 .mveh .cap::after { content: ""; position: absolute; left: 50%; bottom: -4px; margin-left: -4px; border: 4px solid transparent; border-top-color: #fff; border-bottom: 0; }
 .mveh .cap strong { color: #D7262E; font-weight: 800; }
 .mveh.in { animation: vehin .3s ease-out; }

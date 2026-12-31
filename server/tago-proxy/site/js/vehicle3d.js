@@ -119,11 +119,28 @@ export function vehicleText(el, b) {
   if (b.caption) { const s = document.createElement("span"); s.textContent = b.caption; t.appendChild(s); }
 }
 
+/** 새해 첫날 달리는 차마다 하나씩 (2026-12-31 사용자 "각각 다른 글을": 새해 인사·응원·좋은 글). 앱 VehicleLook.WISHES 와 같은 글 */
+export const WISHES = [
+  "새해 복 많이 받으세요", "올해도 응원할게요", "당신의 하루가 빛나길", "천천히 가도 괜찮아요", "2027년도 잘 부탁해요", "오늘도 수고했어요",
+  "좋은 일이 오고 있어요", "건강이 최고예요", "잘하고 있어요", "웃는 날이 더 많기를", "꿈꾸던 일 이루세요", "당신은 소중한 사람",
+  "새 출발을 응원해요", "행복이 곧 도착해요", "걱정은 내려놓고 가요", "작은 걸음도 앞으로", "가족 모두 건강하세요", "포기하지 않은 당신, 멋져요",
+  "따뜻한 한 해 되세요", "오늘이 가장 좋은 날", "하는 일마다 술술", "당신 편이 여기 있어요", "늦어도 꽃은 피어요", "올해는 더 행복하기",
+  "안전하게 모실게요", "힘내요, 할 수 있어요", "고마운 마음 전해요", "쉬어 가도 좋아요", "소원 꼭 이루세요", "내일은 더 좋을 거예요",
+  "함께라서 든든해요", "새해엔 좋은 소식만", "당신의 길을 믿어요", "웃으면 복이 와요", "지금 그대로 충분해요", "시작이 반이에요",
+  "행운이 함께 타요", "오늘도 좋은 여행을", "마음까지 따뜻하게", "2027년, 당신의 해",
+];
+const wishOf = new Map();
+/** 차 [id] 의 글: 처음 본 차례대로 나눠 줘서 서로 다르고, 같은 차는 지도를 움직여도 그대로 */
+export function wish(id) {
+  if (!wishOf.has(id)) wishOf.set(id, wishOf.size % WISHES.length);
+  return WISHES[wishOf.get(id)];
+}
 /** 지도 점 d ({color, bus3d}) → 차량 요소. 가운데가 점 자리 */
 export function vehicleEl(d) {
   const b = d.bus3d, el = document.createElement("div"), kind = kindOf(b), cv = document.createElement("canvas");
   el.className = "mveh " + kind + (b.faint ? " faint" : "");
   el.style.setProperty("--c", d.color);
+  if (Date.now() < NEW_YEAR[1]) el.dataset.wish = wish(d.id);
   el._v = { kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: "|" };
   el.appendChild(cv);
   if (b.no) { const n = document.createElement("b"); n.textContent = b.no; if (kind === "bus" && isSign(b.no)) n.className = "sign"; el.appendChild(n); }
@@ -176,6 +193,16 @@ export function vehicleScale(z) {
     if (z <= z1) return k0 + ((k1 - k0) * (z - z0)) / (z1 - z0);
   }
   return SCALE[SCALE.length - 1][1];
+}
+/** 새해 인사: 2027년 1월 1일 0시(한국 시각)부터 그날 하루 동안 달리는 차 아래에 (2026-12-31 사용자. 글은 WISHES, 모양은 app.css .map[data-ny]) */
+export const NEW_YEAR = [Date.UTC(2026, 11, 31, 15), Date.UTC(2027, 0, 1, 15)];
+export const isNewYear = (now = Date.now()) => now >= NEW_YEAR[0] && now < NEW_YEAR[1];
+/** 지도 [el] 에 새해 표시를 켜고 끔. 지도를 켜 둔 채 0시가 되어도 그 순간 바뀌게 그때 다시 부름 */
+export function newYear(el, now = Date.now()) {
+  if (isNewYear(now)) el.dataset.ny = "1"; else delete el.dataset.ny;
+  const next = NEW_YEAR.find((t) => t > now);
+  clearTimeout(el._ny);
+  if (next && next - now < 2 ** 31) el._ny = setTimeout(() => newYear(el), next - now + 20);
 }
 /** 번호를 숨길지 정하는 묶음 (app.css .map[data-vz]) */
 export const zoomBand = (z) => (z < 9.5 ? "far" : z < 12.5 ? "mid" : z < 15 ? "near" : "close");

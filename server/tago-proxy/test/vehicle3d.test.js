@@ -1,8 +1,29 @@
 // 지도 위 달리는 차량 그림의 계산 (site/js/vehicle3d.js): 방향·크기·색
 import test from "node:test";
 import assert from "node:assert/strict";
-import { norm360, turnBy, shade, halfHeight, headingOf, pickDir, zoomBand, vehicleScale, isSign, kindOf, boxOf, SPEC, drawVehicle } from "../site/js/vehicle3d.js";
+import { norm360, turnBy, shade, halfHeight, headingOf, pickDir, zoomBand, vehicleScale, isSign, kindOf, boxOf, SPEC, drawVehicle, isNewYear, newYear, wish, WISHES } from "../site/js/vehicle3d.js";
 import { adjacency, placeTrain, trainDir, followTrack } from "../site/js/trainpos.js";
+
+test("새해 인사: 한국 시각 1월 1일 0시부터 하루만, 켜 둔 지도도 그 순간에", (t) => {
+  const at = (s) => Date.parse(s + "+09:00");
+  assert.deepEqual(["2026-12-31T23:59:59", "2027-01-01T00:00:00", "2027-01-01T23:59:59", "2027-01-02T00:00:00"].map((s) => isNewYear(at(s))), [false, true, true, false]);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: at("2026-12-31T23:59:00") });
+  const el = { dataset: {} };
+  newYear(el);
+  assert.equal(el.dataset.ny, undefined);
+  t.mock.timers.tick(60100);
+  assert.equal(el.dataset.ny, "1");
+  t.mock.timers.tick(86400000);
+  assert.equal(el.dataset.ny, undefined);
+});
+
+test("새해 글: 차마다 다르고 같은 차는 그대로, 짧게", () => {
+  assert.equal(new Set(WISHES).size, WISHES.length);
+  assert.ok(WISHES.every((w) => w.length <= 16));
+  const first = WISHES.map((_, i) => wish("v" + i));
+  assert.equal(new Set(first).size, WISHES.length);
+  assert.equal(wish("v3"), first[3]);
+});
 
 test("차 머리는 가까운 쪽으로 돎", () => {
   assert.equal(norm360(-10), 350);
