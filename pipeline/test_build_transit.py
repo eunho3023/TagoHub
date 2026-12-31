@@ -77,6 +77,12 @@ def main():
         assert fixed[0]["off"] == [0, 4500, 9000] and coach["off"][-1] == 10000
         assert fixed[1]["off"][0] == 0 and fixed[1]["off"][1] == bt.bus_gap(city["off"][1] - city["off"][0], bt.metres(ST[city["stops"][0]][1:], ST[city["stops"][1]][1:]))
         assert fixed[2] is keep and fixed[3] is rail and cnt == {"시내버스 시간 보정": 1, "고속버스 공식 시간": 1}
+        assert bt.once_legs("ABCABD") == [1, 2, 4] and bt.once_legs("ABAB") == [1] and bt.once_legs("ABCABC") == [2]
+        # 중간(둘째 정류장)에서 떠나는 차가 첫차·막차: 그 정류장의 시각은 시간을 늘려도 그대로
+        mid = {"off": [0, 100, 200, 300], "first": 900, "last": 9900, "ends": ([0, 1, 2], [2000, 900, 900], [8000, 9900, 9900])}
+        got = bt.with_off(mid, [0, 400, 800, 1200])
+        assert got["first"] + 400 == 1000 and got["last"] + 400 == 10000
+        assert bt.with_off({**mid, "first": 1500, "last": 9000}, [0, 400, 800, 1200])["last"] == 9000      # 노선표 시각은 그대로
         assert bt.ride_times([coach], S2, {("BS_ACC3_1", "BS_ACC3_3"): 90000})[0][0] is coach        # 두 배 넘게 다르면 안 씀
         slow = {**coach, "info": ("가-다", "", 3)}
         assert bt.ride_times([slow], S2, {("BS_ACC3_1", "BS_ACC3_3"): 9000})[0][0] is slow                 # 시외버스는 그대로
