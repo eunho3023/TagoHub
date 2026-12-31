@@ -103,6 +103,14 @@ export function coachInfo(net, i, min, off = false) {
       !w ? "도착했어요" : w.stopped ? `${name(t.s[w.k])} 정차 중 · 약 ${inMin(left)} 뒤 출발` : `다음 ${name(t.s[next])} 약 ${inMin(left)} 뒤`,
       "실시간 위치가 아니라 예상 위치예요. " + `${WEEKDAY_SOURCE} 시간표로 계산해서, 지금은 없어지거나 바뀐 편일 수 있어요` + (off ? ". 떠난 날이 쉬는 날이라 다니지 않는 편일 수 있어요" : "")] };
 }
+/**
+ * 지도 버스 그림에 쓸 글 { no: 간판, caption: 말풍선(14 축척부터) }. 실시간 버스로 보이지 않게 간판이 늘 "예상"으로 시작.
+ * off: 떠난 날이 쉬는 날이면 평일 시간표라고 함께 적음 (앱 CoachAll.mark 와 같음)
+ */
+export function coachMark(net, i, zoom, off = false) {
+  const t = net.trips[i], name = (n) => net.spots.get(n)?.name || "", to = name(t.s[t.s.length - 1]).slice(0, 6);
+  return { no: "예상" + (to ? ` · ${to}` : ""), caption: zoom >= 14 ? `${name(t.s[0])} 출발${off ? " · 평일 시간표" : ""}` : null };
+}
 /** 멀리 볼 때 겹치는 점은 하나만 (화면 [px] 칸마다 하나). mpp: 1px 이 몇 m 인지 */
 export function thin(list, mpp, px = 5) {
   if (!mpp) return list;

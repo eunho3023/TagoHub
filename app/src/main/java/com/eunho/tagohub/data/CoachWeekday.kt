@@ -26,6 +26,14 @@ object CoachWeekday {
             (if (day > 5) "이 날은 ${if (day == 6) "토요일" else "일요일·공휴일"}이라 평일과 더 많이 다를 수 있어요. " else "") + "타기 전에 터미널에 꼭 확인하세요."
     }
 
+    /**
+     * 국토교통부에도 평일 기준표에도 편이 없을 때의 말. [ahead]: 며칠 뒤인지. 국토교통부는 시외는 당일만, 고속은 3일 안팎만 줌
+     * (웹 coachweekday.js emptyNote 와 같음)
+     */
+    fun emptyNote(dep: String, arr: String, ahead: Int, suburb: Boolean): String =
+        if (ahead > (if (suburb) 0 else 3)) "$dep → $arr 이 날 시간표는 아직 공개되지 않았어요. 터미널에 확인하세요."
+        else "$dep → $arr 공개된 시간표에서 버스를 찾지 못했어요. 터미널에 확인하세요."
+
     data class Spot(val at: LatLng, val rest: Boolean)
     data class Db(val term: Map<String, Set<Int>>, val trips: List<Pair<String, String>>, val spots: Map<Int, Spot> = emptyMap(), val links: Map<String, Set<String>> = emptyMap())
     data class Run(val depMin: Int, val arrMin: Int?, val route: String)

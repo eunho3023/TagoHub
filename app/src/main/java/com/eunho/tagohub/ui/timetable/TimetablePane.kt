@@ -102,8 +102,12 @@ fun TimetablePane(
     mapLabel: String? = null,
     canMap: (com.eunho.tagohub.data.Place?, com.eunho.tagohub.data.Place?) -> Boolean = { _, _ -> false },
     onMap: (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place) -> Unit = { _, _ -> },
-    /** 운행편이 없을 때 보일 다른 글 (시간표가 공개되지 않은 터미널), null 이면 "운행편이 없어요" */
-    emptyNote: suspend (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place) -> String? = { _, _ -> null },
+    /** 운행편이 없을 때 보일 다른 글 (시간표가 공개되지 않은 터미널·날), null 이면 "운행편이 없어요" */
+    emptyNote: suspend (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place, java.time.LocalDate) -> String? = { _, _, _ -> null },
+    /** 목록 위에 늘 보이는 한 줄 (목록을 새로 받을 때마다 다시 물음), null 이면 없음 */
+    topNote: (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place, java.time.LocalDate) -> String? = { _, _, _ -> null },
+    /** 목록 맨 아래 한 줄: 어디서 언제 받았는지 */
+    endNote: (com.eunho.tagohub.data.Place, com.eunho.tagohub.data.Place, java.time.LocalDate) -> String? = { _, _, _ -> null },
 ) {
     val dep by c.dep.collectAsStateWithLifecycle()
     val arr by c.arr.collectAsStateWithLifecycle()
@@ -115,8 +119,8 @@ fun TimetablePane(
     val historyMap by c.history.collectAsStateWithLifecycle()
     val notes by c.delayNotes.collectAsStateWithLifecycle()
     var picking by remember { mutableStateOf<Boolean?>(null) } // true 출발, false 도착
-    var emptyText by remember(dep, arr) { mutableStateOf<String?>(null) }
-    LaunchedEffect(dep, arr) { val d = dep; val a = arr; if (d != null && a != null) emptyText = emptyNote(d, a) }
+    var emptyText by remember(dep, arr, date) { mutableStateOf<String?>(null) }
+    LaunchedEffect(dep, arr, date) { val d = dep; val a = arr; if (d != null && a != null) emptyText = emptyNote(d, a, date) }
 
     var searched by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(TripSort.Dep) }
@@ -269,6 +273,10 @@ fun TimetablePane(
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { TransferFooter(c, accent) }
             } else {
                 val shown = (trips as? Load.Ok)?.let { Load.Ok(sort.apply(it.value)) } ?: trips
+                val listed = from != null && to != null && (trips as? Load.Ok)?.value?.isNotEmpty() == true
+                val top = remember(trips, from, to, date) { if (listed && from != null && to != null) topNote(from, to, date) else null }
+                val end = remember(trips, from, to, date) { if (listed && from != null && to != null) endNote(from, to, date) else null }
+                if (top != null) Text(top, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
                 TripList(
                     shown, accent, idleText, onRetry = c::search,
                     stops = stopsMap,
@@ -279,6 +287,7 @@ fun TimetablePane(
                     notes = notes,
                     emptyText = if (grade != null) "고른 등급의 운행편이 없어요. 등급을 전체로 바꿔 보세요." else emptyText,
                     footer = if (c.supportsTransfer) ({ TransferFooter(c, accent) }) else null,
+                    endNote = end,
                 )
             }
         }
@@ -351,6 +360,8 @@ fun TripList(
     emptyText: String? = null,
     /** 기차: 목록 아래에 붙는 환승 경로. 있으면 운행편이 하나도 없어도 목록 화면을 보여줌 */
     footer: (@Composable () -> Unit)? = null,
+    /** 목록 맨 아래 출처와 받은 때 */
+    endNote: String? = null,
 ) {
     LoadView(
         state,
@@ -381,6 +392,7 @@ fun TripList(
                     if (onHistory != null) HistorySection(history[stopsKey(t)], accent) { onHistory(t) }
                 }
             }
+            if (endNote != null) item { Text(endNote, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (footer != null) item { footer() }
         }
     }
@@ -435,24 +447,29 @@ private fun SortSheet(current: TripSort, onPick: (TripSort) -> Unit, onDismiss: 
 fun TripRow(t: Trip, accent: Color, past: Boolean, next: Boolean) {
     val variant = MaterialTheme.colorScheme.onSurfaceVariant
     val kc = kindColor(t.kind, accent)
+    val about = t.note != null || t.about
     val dayShift = if (t.dep != null && t.arr != null) ChronoUnit.DAYS.between(t.dep.toLocalDate(), t.arr.toLocalDate()) else 0
     // 카드 골격은 common.RideCard — 기차와 항공(국내·국제)이 같은 카드를 쓴다
     com.eunho.tagohub.ui.common.RideCard(
         accent = kc,
         depText = t.dep?.let(TagoTime::hm) ?: "--:--",
-        arrText = (if (t.note != null && t.arr != null) "약 " else "") + (t.arr?.let(TagoTime::hm) ?: "--:--") + if (dayShift > 0) " +${dayShift}일" else "",
+        arrText = (if (about && t.arr != null) "약 " else "") + (t.arr?.let(TagoTime::hm) ?: "--:--") + if (dayShift > 0) " +${dayShift}일" else "",
         depLabel = t.depName,
         arrLabel = t.arrName,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         badge = t.kind,
-        badgeColor = kc,
+        // 지연·결항·통제는 웹처럼 빨강으로
+        badgeColor = if (ALERT.containsMatchIn(t.kind)) MaterialTheme.colorScheme.error else kc,
         code = t.number,
-        duration = Fmt.duration(t.dep, t.arr)?.let { if (t.note != null) "약 $it" else it },
+        // 출발만 바뀐 시각이면 시간표 도착까지는 걸리는 시간이 아님
+        duration = if (t.planArr) null else Fmt.duration(t.dep, t.arr)?.let { if (about) "약 $it" else it },
         dimmed = past,
         emphasized = next && t.banner == null,
         // 평일 기준표의 편은 정말 다니는지 몰라 "다음 출발"이라고 하지 않음
         headNote = if (next && t.banner == null) "다음 출발" else null,
     ) {
+        if (t.extra) Text("정해진 날에만 다니는 임시열차예요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+        if (t.planArr) Text("도착은 시간표 시각이에요", style = MaterialTheme.typography.bodySmall, color = variant)
         if (t.note != null) {
             Text(t.note, style = MaterialTheme.typography.bodySmall, color = variant)
         } else if (t.prices.isEmpty()) {
@@ -714,6 +731,9 @@ private object RecentRoutes {
         return next
     }
 }
+
+/** 편 이름표에서 바뀐 것·안 가는 것 ("예정 06:00" 은 바뀌기 전 시각) */
+private val ALERT = Regex("지연|결항|통제|안 함|예정 \\d")
 
 /** 차종별 배지·선 색: 수단 색은 배지와 선에만 쓴다 */
 @Composable

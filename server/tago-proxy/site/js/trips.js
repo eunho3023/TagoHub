@@ -11,10 +11,10 @@ import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
 import { go } from "./nav.js";
 import { norm } from "./trainfare.js";
-import { runsOn } from "./railtrains.js";
+import { runsOn, isExtra, extraNos, IRREGULAR_KIND } from "./railtrains.js";
 export { runsOn };
 import * as Edits from "./edits.js";
-import { parseWeekday, weekdayTrips, weekdayNote, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable } from "./coachweekday.js";
+import { parseWeekday, weekdayTrips, weekdayNote, WEEKDAY_SOURCE, groupTerminals, idsOf, codePairs, inTago, mergeTrips, reachable, weekdayVias, noTimetable, emptyNote } from "./coachweekday.js";
 
 export const duration = (min) => (min >= 60 ? `${Math.floor(min / 60)}시간${min % 60 ? " " + (min % 60) + "분" : ""}` : min + "분");
 const won = (n) => n.toLocaleString("ko-KR") + "원";
@@ -234,13 +234,13 @@ export async function trainApi(depId, arrId, day) {
 }
 /** 날짜 → 그날 다니는 열차를 고르는 값 (railtrains.js runsOn 의 day) */
 export const trainDay = (t) => ({ iso: isoDay(t), ymd: ymd(t) });
-/** from 에서 to 로 가는 그날([d] = trainDay) 직통 열차 (출발 순) */
-function directTrips(all, d, from, to) {
+/** from 에서 to 로 가는 그날([d] = trainDay) 직통 열차 (출발 순). 지난 기록에만 있는 열차(IRREGULAR_KIND)는 지도·길찾기처럼 뺌 */
+export function directTrips(all, d, from, to) {
   const fk = norm(from), tk = norm(to), seen = new Set();
   return all.map((x) => {
-    if (!runsOn(x.remark, d)) return null;
+    if (x.kind === IRREGULAR_KIND || !runsOn(x.remark, d)) return null;
     const i = x.keys.indexOf(fk), j = x.keys.indexOf(tk);
-    return i < 0 || j <= i ? null : { no: x.no, kind: x.kind || null, depMin: x.stops[i][1], arrMin: x.stops[j][2], fare: null };
+    return i < 0 || j <= i ? null : { no: x.no, kind: x.kind || null, depMin: x.stops[i][1], arrMin: x.stops[j][2], fare: null, extra: isExtra(x.remark) };
   }).filter((x) => x && !seen.has(x.no + "|" + x.depMin) && seen.add(x.no + "|" + x.depMin)).sort((a, b) => a.depMin - b.depMin);
 }
 /** 환승역 후보 (앱 TrainTransfers.HUBS 와 같음): 노선이 갈라지는 큰 역 */
@@ -287,6 +287,8 @@ export function trainTransfers(all, d, dep, arr) {
   return Array.from({ length: 20 }, (_, i) => kept[Math.floor(i * step)]);
 }
 
+/** 기차 시간표 목록에 붙이는 말 (앱 TrainScreen 과 같음) */
+const NO_TODAY_NOTE = "당일 지연·운휴는 공개되지 않아요. 타기 전에 코레일에서 확인하세요.";
 const train = blank();
 /** 기차 화면 안 탭: time 시간표 · late 열차 지연 고치기 */
 let trainTab = "time";
@@ -325,7 +327,8 @@ export function trainScreen(root, chipsHtml) {
       if (!api?.length) return;
       if (api.length > trips.length) {
         // 시간표 파일보다 국토교통부가 더 많으면 그쪽 (주말 등). 직통이 생겼으면 환승은 버튼으로
-        trips = api;
+        const extra = extraNos(all, d);
+        trips = api.map((x) => ({ ...x, extra: extra.has(x.no) }));
         if (showTransfers && trips.length) { showTransfers = false; transfers = null; }
       } else {
         const info = new Map(api.map((x) => [x.no, x]));
@@ -359,7 +362,7 @@ export function trainScreen(root, chipsHtml) {
     if (!showTransfers) return trips.length ? `<button class="link pad" ${act(async () => { showTransfers = true; transfers = trainTransfers(await trainsNow(), trainDay(dayOf(train)), train.dep, train.arr); draw(); })}>환승해서 가는 방법도 보기</button>` : "";
     if (!transfers) return note("환승 경로를 찾는 중...");
     if (!transfers.length) return note("환승 1회로 갈 수 있는 열차를 찾지 못했어요. 2회 이상 환승이 필요하거나 그날 운행이 없을 수 있어요.");
-    const now = nowMin(train), leg = (x) => `${[x.kind, x.no].filter(Boolean).join(" ")} ${clock(x.depMin)}→${clock(x.arrMin)}`;
+    const now = nowMin(train), leg = (x) => `${[x.kind, x.no, x.extra && "(임시)"].filter(Boolean).join(" ")} ${clock(x.depMin)}→${clock(x.arrMin)}`;
     return sectionHead("환승해서 가기 · 1회 환승") + `<div class="list">${transfers.map((x) => `<div class="row ${x.depMin < now ? "gone" : ""}"><span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b>
       <small>${duration(x.arrMin - x.depMin)} · ${x.to ? `${esc(x.hub)}역에서 내려 ${esc(x.to)}역으로 옮겨 타기 (${x.wait}분)` : `${esc(x.hub)} 환승 (${x.wait}분 기다림)`}</small><small>${esc(leg(x.legs[0]))} · ${esc(leg(x.legs[1]))}</small></span>
       ${x.legs.every((l) => l.kind) ? `<span class="right"><b class="sm">${esc(x.legs.map((l) => l.kind).join(" → "))}</b></span>` : ""}</div>`).join("")}</div>`;
@@ -399,8 +402,9 @@ export function trainScreen(root, chipsHtml) {
     const dd = train.day || 0;
     const stLinks = `<div class="flexrow"><button class="link pad" ${act(() => go("trainstation", train.dep, { day: dd }))}>${esc(train.dep)}역 시간표</button><button class="link pad" ${act(() => go("trainstation", train.arr, { day: dd }))}>${esc(train.arr)}역 시간표</button></div>`;
     const r = tripList(root, trips, nowMin(train), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}  →  ${clock(x.arrMin)}</b><small>${duration(x.arrMin - x.depMin)} · <button class="link" ${act(() => go("traintrip", x.no, { day: dd }))}>정차역 ›</button></small></span>
-      <span class="right"><b class="sm">${esc([x.kind, x.no].filter(Boolean).join(" "))}</b>${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
-    done(stLinks + r.html + apiNote() + transferHtml());
+      <span class="right"><b class="sm">${esc([x.kind, x.no].filter(Boolean).join(" "))}</b>${x.extra ? "<small>임시열차</small>" : ""}${x.fare ? `<small>${won(x.fare)}</small>` : ""}</span>`);
+    // 지연·운휴는 당일 공개 자료가 없음 (한국철도공사 운행 기록은 어제까지). 앱 TrainScreen 과 같은 말
+    done(stLinks + r.html + `<p class="note pinned">${NO_TODAY_NOTE}</p>` + apiNote() + transferHtml());
     if (!showTransfers && !pickedTrain()) r.after();
   }
   if (pickedTrain()) trainTab = "time";
@@ -547,7 +551,7 @@ export function coachScreen(root, chipsHtml) {
     if (!trips) return done(note("시간표를 불러오는 중..."));
     if (!trips.length) {
       const none = wkDb && [coach.dep, coach.arr].find((x) => noTimetable(wkDb, idsOf(x, list)));
-      return done(note(none ? `${none.name}은(는) 공개된 시간표가 없어요. 버스가 다니는지, 몇 시에 있는지 터미널에 확인하세요.` : `${coach.dep.name} → ${coach.arr.name} 그날 버스가 없어요`));
+      return done(note(none ? `${none.name}은(는) 공개된 시간표가 없어요. 버스가 다니는지, 몇 시에 있는지 터미널에 확인하세요.` : emptyNote(coach.dep.name, coach.arr.name, coach.day || 0, !express(coach.dep))));
     }
     const wk = trips[0].weekday;
     // 오늘 것만: 지금 어디쯤인지 (coachmap.js). 자리를 아는 터미널끼리만

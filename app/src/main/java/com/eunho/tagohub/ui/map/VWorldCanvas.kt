@@ -96,18 +96,19 @@ class VWorldCanvas(
     private val routeLineLayer = FolderOverlay()
     private val coachDotLayer = object : org.osmdroid.views.overlay.Overlay() {
         var dots: List<ManyDot> = emptyList()
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+        // 예상 위치라 속을 비움 (웹 manydots.js hollow 와 같음)
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val pt = android.graphics.Point()
         private val geo = GeoPoint(0.0, 0.0)
         // 하나씩 Marker 로 올리면 전국 2,800대에 지도가 멈춤
         override fun draw(c: Canvas, p: org.osmdroid.views.Projection) {
             if (dots.isEmpty()) return
             val r = px(if (p.zoomLevel < 9) 2.5f else 4f)
-            ring.strokeWidth = px(0.8f)
+            ring.strokeWidth = px(1.6f)
             for (d in dots) {
                 geo.setCoords(d.at.lat, d.at.lng); p.toPixels(geo, pt)
-                fill.color = d.color
+                ring.color = d.color
                 c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), r, fill)
                 c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), r, ring)
             }

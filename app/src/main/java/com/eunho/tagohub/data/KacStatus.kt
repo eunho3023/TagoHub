@@ -78,6 +78,7 @@ object KacStatus {
             t.copy(
                 kind = (listOfNotNull(t.kind.takeIf { it.isNotEmpty() }) + parts).joinToString(" · "),
                 dep = d?.estimated ?: t.dep, arr = a?.estimated ?: t.arr,
+                planArr = t.arr != null && a?.estimated == null && d?.estimated != null && d.estimated != d.scheduled,
             )
         }
     }
@@ -102,6 +103,12 @@ object KacStatusClient {
     private const val CACHE_MS = 60_000L
     private val client = Http.builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
     private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<KacStatus.Row>>>()
+
+    /** "출발|도착|날짜" → 운항 상태를 받은 때, 못 받았으면 0 */
+    private val last = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** 마지막 조회에서 [dep]→[arr] 운항 상태를 받은 때 (0 이면 못 받음, null 이면 묻지 않음) */
+    fun gotAt(dep: String, arr: String, date: LocalDate): Long? = last["$dep|$arr|$date"]
 
     /** [base] 공항의 [date] 하루치(출발·도착 모두). 같은 공항·날짜는 1분간 다시 받지 않음 */
     private suspend fun day(base: String, date: LocalDate): List<KacStatus.Row> {
@@ -136,12 +143,13 @@ object KacStatusClient {
         val depOk = KacStatus.supports(dep)
         val arrOk = KacStatus.supports(arr)
         if (!depOk && !arrOk) return trips
+        val key = "$dep|$arr|$date"
         return runCatching {
             coroutineScope {
                 val d = if (depOk) async { KacStatus.route(day(dep, date), departure = true, other = arr) } else null
                 val a = if (arrOk) async { KacStatus.route(day(arr, date), departure = false, other = dep) } else null
                 KacStatus.overlay(trips, d?.await(), a?.await())
-            }
-        }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else trips }
+            }.also { last[key] = listOfNotNull(dep.takeIf { depOk }, arr.takeIf { arrOk }).mapNotNull { cache["$it|$date"]?.first }.minOrNull() ?: System.currentTimeMillis() }
+        }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else { last[key] = 0L; trips } }
     }
 }

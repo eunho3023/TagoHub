@@ -3,6 +3,7 @@
 import { getText, esc, ymd, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note } from "./ui.js";
 import { clock } from "./subway.js";
+import { gotText } from "./airlive.js";
 import { liveInfo, withForecast } from "./liveinfo.js";
 import { tripList, duration, RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, pickTop, drawPicker, nameHit, nameStarts, bindDate, fullSido, sidoMatch, pickRows, sortBar, pickSub } from "./trips.js";
 
@@ -44,7 +45,9 @@ async function sailings(day) {
       kind: m.nvg_se_nm || "", state: m.nvg_stts_nm || "", reason: [m.cntrl_rsn_nm, m.nnavi_rsn_nm, m.cnls_etc_rsn].find((v) => v && v !== "null") || null,
     }));
   });
-  sailMemo.set(day, { at: Date.now(), p });
+  const memo = { at: Date.now(), p, got: 0 };
+  sailMemo.set(day, memo);
+  p.then(() => { memo.got = Date.now(); }, () => {});
   p.catch(() => sailMemo.delete(day));
   return p;
 }
@@ -84,11 +87,12 @@ export async function ferryPorts() {
   return [...by.values()];
 }
 /** "통제(풍랑주의보)" / "운항 안 함" / "운항 완료" / "통제 예보(기상악화)" / null (앱 Ferry.status) */
-function status(s) {
+export function status(s) {
   if (s.kind === "통제") return "통제" + (s.reason ? `(${s.reason})` : "");
   if (s.kind === "비운") return "운항 안 함" + (s.reason ? `(${s.reason})` : "");
   if (s.state === "완료") return "운항 완료";
-  if (s.state === "출항중") return "운항 중";
+  // 2026-12-31 자료는 "운항중" (예전 문서는 "출항중")
+  if (s.state === "운항중" || s.state === "출항중") return "운항 중";
   return s.forecast || (s.kind === "증회" || s.kind === "증선" ? s.kind : null);
 }
 /** dep 에서 출항해 arr 에 들르는 그날 운항 (도착 시각은 arr 이 종착이고 소요 시간을 알 때만) */
@@ -157,10 +161,11 @@ export function ferryScreen(root, chipsHtml) {
     if (failed) return done(note("운항 정보를 받지 못했어요. " + tryLater()));
     if (!list) return done(note("운항 정보를 불러오는 중..."));
     if (!list.length) return done(note(`${ferry.dep.name} → ${ferry.arr.name} 그날 운항이 없어요`));
-    const r = tripList(root, list, nowMin(ferry), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  " + clock(x.arrMin) : ""}</b>
-      <small>${esc([x.arrMin != null ? duration(x.arrMin - x.depMin) : null, x.via > 0 ? `경유 ${x.via}곳` : null, x.route].filter(Boolean).join(" · "))}</small></span>
+    const r = tripList(root, list, nowMin(ferry), (x) => `<span class="grow"><b class="trip">${clock(x.depMin)}${x.arrMin != null ? "  →  약 " + clock(x.arrMin) : ""}</b>
+      <small>${esc([x.arrMin != null ? "약 " + duration(x.arrMin - x.depMin) : null, x.via > 0 ? `경유 ${x.via}곳` : null, x.route].filter(Boolean).join(" · "))}</small></span>
       <span class="right"><b class="sm">${esc(x.ship)}</b>${x.status ? `<small class="${/통제|안 함/.test(x.status) ? "red" : ""}">${esc(x.status)}</small>` : ""}</span>`);
-    done(r.html + note("한국해양교통안전공단 운항 정보예요. 날씨에 따라 바뀔 수 있으니 출항 전 선사에 확인해 주세요."));
+    const got = sailMemo.get(ymd(dayOf(ferry)))?.got;
+    done(r.html + note((got ? gotText(got, "한국해양교통안전공단") + ". " : "한국해양교통안전공단 운항 정보예요. ") + (list.some((x) => x.arrMin != null) ? "걸리는 시간은 항로 표준 시간이에요. " : "") + "날씨에 따라 바뀔 수 있으니 출항 전 선사에 확인해 주세요."));
     r.after();
   }
   draw();

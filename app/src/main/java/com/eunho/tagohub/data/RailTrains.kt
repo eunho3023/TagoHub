@@ -309,6 +309,19 @@ class RailTrains(
         /** pipeline/fill_train_kinds.mjs 가 다음 3주 시간표에서 찾지 못한 열차에 적는 종류 */
         const val IRREGULAR_KIND = "임시열차"
 
+        /** 평균 지연을 부를 이름과 기록 기간 [span] (없으면 null) */
+        data class AvgLabel(val name: String, val span: String?)
+
+        /** 파일이 멈춰 마지막 기록([to], "20261230")이 7일보다 오래됐으면 "최근 2주"라고 하지 않음 (웹 railtrains.js avgLabel 과 같음) */
+        fun avgLabel(from: String?, to: String?, today: java.time.LocalDate): AvgLabel {
+            fun day(v: String?) = v?.let { runCatching { java.time.LocalDate.parse(it, java.time.format.DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull() }
+            val a = day(from)
+            val b = day(to)
+            if (a == null || b == null) return AvgLabel("최근 2주 평균", null)
+            val span = "${a.monthValue}.${a.dayOfMonth}~${b.monthValue}.${b.dayOfMonth}"
+            return if (java.time.temporal.ChronoUnit.DAYS.between(b, today) > 7) AvgLabel("$span 평균", null) else AvgLabel("최근 2주 평균", "$span 운행 기록")
+        }
+
         /** KTX 만 서는 역 (종류를 모를 때 KTX 로 봄) */
         private val KTX_STOPS = setOf("광명", "천안아산", "오송", "김천구미", "신경주", "울산", "공주", "진부", "평창", "둔내", "횡성", "만종")
 

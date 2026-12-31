@@ -304,6 +304,7 @@ class TagoRepository(private val api: TagoApi) {
         TrainKinds.learn(tago)
         merged.sortedBy { it.dep ?: LocalDateTime.MAX }
             .also { if (tago.isNotEmpty()) TripCache.put(TripCache.key(dep, arr, date, grade), it) }   // 다음에 같은 조회를 하면 받는 동안 먼저 보여줌
+            .let { list -> val extra = TrainTimetable.extraNos(date); if (extra.isEmpty()) list else list.map { if (it.number in extra) it.copy(extra = true) else it } }
     }
 
     private suspend fun localTrainTrips(dep: String, arr: String, date: LocalDate): List<Trip> {
@@ -381,8 +382,8 @@ class TagoRepository(private val api: TagoApi) {
      * 한 열차의 정차역 (출발역~도착역, 시각순). 한국철도공사 열차시간표·운행기록(assets)에서 바로 찾으므로 인터넷이 필요 없고 빠르다.
      * 시간표에 없는 열차만 못 찾음.
      */
-    suspend fun trainStops(trip: Trip, @Suppress("UNUSED_PARAMETER") date: LocalDate): TagoResult<List<StopTime>> = run {
-        TrainTimetable.stopsFor(trip) ?: error("이 열차의 정차역을 시간표에서 찾지 못했습니다.")
+    suspend fun trainStops(trip: Trip, date: LocalDate): TagoResult<List<StopTime>> = run {
+        TrainTimetable.stopsFor(trip, date) ?: error("이 열차의 정차역을 시간표에서 찾지 못했습니다.")
     }
 
     /**

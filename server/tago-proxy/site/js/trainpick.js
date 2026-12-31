@@ -5,7 +5,7 @@ import { dataBadge } from "./databadge.js";
 
 let picked = null;
 /**
- * get(): 지금 이 열차 카드 내용 {title, lines, stops?, stopsNote?, live?, avgLate?} (운행이 끝났거나 지도에 없으면 null)
+ * get(): 지금 이 열차 카드 내용 {title, lines, stops?, stopsNote?, live?, avgLate?, avg?: {name, span}} (운행이 끝났거나 지도에 없으면 null)
  * snap: 누른 때의 내용 (get 이 null 이면 이것을 보여 줌)
  */
 export function pickTrain(get, snap) {
@@ -29,7 +29,7 @@ export function trainCardHtml(x, act = null) {
   const src = x.live ? "서울 열린데이터광장 실시간 위치예요 (30초마다 받고, 사이엔 달리는 쪽으로 옮겨 그려요)"
     : x.lateAll ? "실시간이 아니에요. 계획 시각에 운영자가 고친 오늘 지연을 더한 자리예요 (오늘 하루)."
     : x.userLate ? "실시간이 아니에요. 계획 시각에 직접 고친 오늘 지연을 더한 자리예요 (이 기기에만, 오늘 하루)."
-    : x.avgLate ? "실시간이 아니에요. 계획 시각에 이 열차의 최근 2주 평균 지연을 더한 자리예요 (오늘 늦거나 빠르면 아래에서 고칠 수 있어요)."
+    : x.avgLate ? `실시간이 아니에요. 계획 시각에 이 열차의 ${esc(x.avg?.name || "최근 2주 평균")} 지연${x.avg?.span ? `(${esc(x.avg.span)})` : ""}을 더한 자리예요 (오늘 늦거나 빠르면 아래에서 고칠 수 있어요).`
     : "시간표 기준 위치예요. 실시간이 아니라 지연은 반영되지 않아요.";
   return `<div><b>${esc(x.title)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}${c ? lateCtlHtml(c, sel, act) : ""}${list}<small>${dataBadge(x.live ? "live" : x.userLate || x.avgLate ? "est" : "sched")} ${src}</small></div>`;
 }
@@ -48,7 +48,7 @@ function picking(c) {
 function lateCtlHtml(c, { t, i }, act) {
   const name = t.names[i], min = t.late[i] || 0, put = (v) => c.set(t.no, name, Math.max(0, v));
   const btn = (label, fn, cls = "") => `<button class="pillbtn${cls}" ${act(fn)}>${esc(label)}</button>`;
-  return `<div class="latectl"><small>오늘 지연 고치기 · ${c.trains.length > 1 ? `${esc(t.no)} ` : ""}<b>${esc(name)}</b>부터 ${min > 0 ? `${min}분 늦음` : "정시"}${t.user ? "" : t.avg ? " (최근 2주 평균)" : ""}</small>` +
+  return `<div class="latectl"><small>오늘 지연 고치기 · ${c.trains.length > 1 ? `${esc(t.no)} ` : ""}<b>${esc(name)}</b>부터 ${min > 0 ? `${min}분 늦음` : "정시"}${t.user ? "" : t.avg ? ` (${esc(c.avgName || "최근 2주 평균")})` : ""}</small>` +
     `<div class="flexrow">${btn("−", () => put(min - 1))}<span class="latemin">${min}분</span>${btn("+", () => put(min + 1))}` +
     `${btn("정시", () => put(0), t.user && min === 0 ? " on" : "")}${t.user && t.reset !== false ? btn(t.avg ? "평균대로" : "되돌리기", () => c.reset(t.no)) : ""}</div>` +
     `<small>아래 정차역을 누르면 그 역부터 고쳐요${c.forAll ? ". 고치면 웹과 앱의 모든 사용자에게 오늘 하루 보여요" : ""}</small>${c.error ? `<small class="err" role="alert">${esc(c.error)}</small>` : ""}</div>`;

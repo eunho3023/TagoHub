@@ -3,7 +3,7 @@ import { getText, cached, esc, seoulNow, addDays, ymd, isoDay, scheduleDay, pad2
 import { act, header, note, sectionHead, chips } from "./ui.js";
 import { go } from "./nav.js";
 import { clock } from "./subway.js";
-import { ICN, S, normNo, status, live } from "./airlive.js";
+import { ICN, S, normNo, status, live, hasStatus, gotText, flightSource, changedDep, NO_STATUS } from "./airlive.js";
 import { liveInfo, gateWait, nextBuses, allBuses } from "./liveinfo.js";
 import { RecentRoutes, blank, dayOf, nowMin, searchForm, resultTop, bindDate, pickRows, sortBar, pickSub } from "./trips.js";
 
@@ -73,17 +73,20 @@ const AIRPORT_POS = { GMP: [37.5583, 126.7906], CJU: [33.5113, 126.4930], PUS: [
 const air = blank();
 export function airScreen(root, chipsHtml) {
   const MAX = 30;
-  let alive = true, data = null, failed = false, liveMap = new Map();
+  let alive = true, data = null, failed = false, liveMap = new Map(), liveAt = null;   // liveAt: 실시간 운항을 받은 때(ms), 못 받았으면 "fail", 해당 없으면 null
   const name = (c) => { const n = data?.airports[c] || KR_AIRPORTS[c]; return n ? (n.endsWith("공항") ? n : n + "공항") : c; };
   /** 고르기 목록 묶음: 국내 공항 먼저, 해외는 지역(일본·중국·아시아·미주…) */
   const areaOf = (c) => { const a = data?.areas?.[c]; return KR_AIRPORTS[c] || a === "한국" ? "국내 공항" : a || "해외"; };
   const loadLive = async () => {
-    liveMap = new Map();
+    liveMap = new Map(); liveAt = null;
     // 실시간 운항은 오늘만
-    if (air.day || !air.searched || !air.dep) return;
+    if (air.day || !air.searched || !air.dep || !hasStatus(air.dep)) return;
     const want = air.dep;
-    const st = await status(air.dep, ymd()).catch(() => []);
-    if (want !== air.dep) return;
+    const st = await status(air.dep, ymd()).catch(() => null);
+    if (want !== air.dep || air.day) return;
+    // 못 받은 것을 "모두 정상"처럼 두지 않고 알림
+    liveAt = st ? Date.now() : "fail";
+    if (!st) { if (alive) draw(); return; }
     liveMap = new Map(st.filter((s) => s.departure && s.other).map((s) => [normNo(s.flight), s]));
     if (alive) draw();
   };
@@ -127,14 +130,16 @@ export function airScreen(root, chipsHtml) {
     const now = nowMin(air);
     // 국제선은 출발·도착이 각 공항 현지 시각이라 걸리는 시간을 빼서 보이지 않음
     const intl = areaOf(air.dep) !== "국내 공항" || areaOf(air.arr) !== "국내 공항";
-    const next = Math.max(0, r.list.findIndex((f) => f.depMin >= now));
-    h += `<p class="note">${r.list.length}편${air.day ? "" : ` · 남은 편 ${r.list.filter((f) => f.depMin >= now).length}`}${r.projected ? " · 시간표 기간이 지나 지난주 운항으로 예상" : ""}</p>
+    const moved = new Map(r.list.map((f) => [f, changedDep(f.depMin, liveMap.get(normNo(f.flight)))])), depOf = (f) => moved.get(f)?.min ?? f.depMin;
+    const next = Math.max(0, r.list.findIndex((f) => depOf(f) >= now));
+    h += `<p class="note">${r.list.length}편${air.day ? "" : ` · 남은 편 ${r.list.filter((f) => depOf(f) >= now).length}`}${r.projected ? " · 시간표 기간이 지나 지난주 운항으로 예상" : ""}</p>
       <div class="list">${r.list.map((f, i) => {
         const s = liveMap.get(normNo(f.flight));
-        const tt = s ? [s.remark, s.estimated && s.estimated !== s.scheduled ? "변경 " + s.estimated : null, s.gate ? "탑승구 " + s.gate : null].filter(Boolean).join(" · ") : "";
-        return `<div class="row ${f.depMin < now ? "gone" : ""}" data-i="${i}"><span class="grow"><b class="trip">${clock(f.depMin)}  →  ${clock(f.arrMin)}</b><small>${intl ? "현지 시각" : duration(f.arrMin - f.depMin)}</small></span>
-          <span class="right"><b class="sm">${esc(data.airlines[f.airline] || f.airline)}</b><small>${esc(f.flight)}</small>${tt ? `<small class="${/지연|결항|변경/.test(tt) ? "red" : "blue"}">${esc(tt)}</small>` : ""}</span></div>`;
-      }).join("")}</div>`;
+        const mv = moved.get(f);
+        const tt = s ? [s.remark, s.gate ? "탑승구 " + s.gate : null].filter(Boolean).join(" · ") : "";
+        return `<div class="row ${depOf(f) < now ? "gone" : ""}" data-i="${i}"><span class="grow"><b class="trip">${mv ? `<span class="red">${esc(mv.text)}</span><small class="inl"> 예정 ${esc(mv.plan)}</small>` : clock(f.depMin)}  →  ${clock(f.arrMin)}</b><small>${[intl ? "현지 시각" : duration(f.arrMin - f.depMin), mv ? "도착은 시간표 시각" : null].filter(Boolean).join(" · ")}</small></span>
+          <span class="right"><b class="sm">${esc(data.airlines[f.airline] || f.airline)}</b><small>${esc(f.flight)}</small>${tt ? `<small class="${/지연|결항/.test(tt) ? "red" : "blue"}">${esc(tt)}</small>` : ""}</span></div>`;
+      }).join("")}</div>` + (typeof liveAt === "number" ? note(gotText(liveAt, flightSource(air.dep))) : liveAt === "fail" ? `<p class="note err pinned" role="alert">${NO_STATUS}</p>` : "");
     const y = root.scrollTop;
     root.innerHTML = h;
     bindDate(root, air, MAX, redraw);
@@ -145,7 +150,7 @@ export function airScreen(root, chipsHtml) {
   loadLive();
   draw();
   // 못 받은 채로 다른 앱에 갔다 돌아오거나 인터넷이 다시 켜지면 다시 받음 (onReturn)
-  const offReturn = onReturn(() => { if (alive && failed) { loadAll(); draw(); } });
+  const offReturn = onReturn(() => { if (alive && failed) { loadAll(); draw(); } else if (alive && liveAt === "fail") loadLive(); });
   return () => { alive = false; offReturn(); };
 }
 
@@ -154,7 +159,7 @@ export function airScreen(root, chipsHtml) {
 const waitColor = (min) => levelColor(min >= 40 ? 4 : min >= 20 ? 3 : 1);
 export function airportScreen(root, p) {
   const code = p.id, icn = code === ICN;
-  let alive = true, tab = icn ? 1 : 0, info, lv, fl, il, ib, area = "서울", bq = "";
+  let alive = true, tab = icn ? 1 : 0, info, lv, fl, flAt = 0, il, ib, area = "서울", bq = "";
   const today = ymd();
   function draw() {
     if (!alive) return;
@@ -166,8 +171,8 @@ export function airportScreen(root, p) {
       if (!il || (!il.gates.length && !il.lots.length)) { root.innerHTML = h + note("실시간 정보를 받지 못했어요. " + tryLater()); return; }
       for (const t of ["T1", "T2"]) {
         const g = il.gates.filter((x) => x.t === t), l = il.lots.filter((x) => x.name.startsWith(t));
-        if (g.length) h += sectionHead(`제${t[1]}터미널 출국장 대기`) + `<div class="list">${g.map((x) => `<div class="row"><span class="grow"><b>${x.gate}번 출국장</b><small>${esc(`${x.people.toLocaleString()}명 대기 · 운영 ${x.hours}`)}</small></span><b style="color:${waitColor(x.max)}">${gateWait(x)}</b></div>`).join("")}</div>`;
-        if (l.length) h += sectionHead(`제${t[1]}터미널 주차 빈자리`) + `<div class="list">${l.map((x) => line(x.name.slice(3), x.free ? x.free.toLocaleString() + "대" : "만차", x.free ? null : levelColor(4))).join("")}</div>`;
+        if (g.length) h += sectionHead(`제${t[1]}터미널 출국장 대기${il.at?.[t] ? ` · ${il.at[t]} 기준` : ""}`) + `<div class="list">${g.map((x) => `<div class="row"><span class="grow"><b>${x.gate}번 출국장</b><small>${esc(`${x.people.toLocaleString()}명 대기 · 운영 ${x.hours}`)}</small></span><b style="color:${waitColor(x.max)}">${gateWait(x)}</b></div>`).join("")}</div>`;
+        if (l.length) h += sectionHead(`제${t[1]}터미널 주차 빈자리${il.at?.lots ? ` · ${il.at.lots} 기준` : ""}`) + `<div class="list">${l.map((x) => line(x.name.slice(3), x.free ? x.free.toLocaleString() + "대" : "만차", x.free ? null : levelColor(4))).join("")}</div>`;
       }
       root.innerHTML = h + note("인천국제공항공사 실시간 자료예요. 운영하지 않는 출국장은 빼고 보여요.");
       return;
@@ -226,7 +231,7 @@ export function airportScreen(root, p) {
       return `<div class="row" data-i="${i}"><span class="grow"><b class="trip ${changed ? "red" : ""}">${esc(changed ? f.estimated : f.scheduled || "")}${changed ? `<small class="inl"> 예정 ${esc(f.scheduled)}</small>` : ""}</b>
         <small>${esc([(dep ? "→ " : "← ") + f.other, f.airline, f.flight].join("  ·  "))}</small></span>
         <span class="right">${f.remark ? `<b class="sm ${/지연|결항/.test(f.remark) ? "red" : "blue"}">${esc(f.remark)}</b>` : ""}${dep && f.gate ? `<small>탑승구 ${esc(f.gate)}</small>` : ""}</span></div>`;
-    }).join("")}</div>`;
+    }).join("")}</div>` + note(gotText(flAt, flightSource(code)));
     root.querySelector(`[data-i="${next}"]`)?.scrollIntoView({ block: "start" });
   }
   if (!icn) {
@@ -239,7 +244,7 @@ export function airportScreen(root, p) {
   }
   function liveLoad() { live(code).then((x) => { lv = x; if (tab === 0) draw(); }); }
   // 못 받은 것(null)과 오늘 편이 없는 것(빈 목록)을 가림
-  function flLoad() { status(code, today).then((x) => { fl = x; if (tab === 1 || tab === 2) draw(); }).catch(() => { fl = null; if (tab === 1 || tab === 2) draw(); }); }
+  function flLoad() { status(code, today).then((x) => { fl = x; flAt = Date.now(); if (tab === 1 || tab === 2) draw(); }).catch(() => { fl = null; if (tab === 1 || tab === 2) draw(); }); }
   flLoad();
   const offReturn = onReturn(() => { if (!alive) return; if (fl === null) flLoad(); if (lv?.failed) liveLoad(); });
   draw();

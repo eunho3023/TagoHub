@@ -87,3 +87,10 @@ test("공항 실시간: 못 받은 것과 정보가 없는 공항을 가림", as
     assert.deepEqual([some.failed, some.all, some.processSec], [false, 2, null]);
   } finally { globalThis.fetch = old; }
 });
+test("인천공항 답에 잰 때(at): 가장 새 것, 없으면 칸도 없음", () => {
+  const body = (items) => JSON.stringify({ response: { body: { items } } });
+  const g = (t) => ({ gateId: "DG2_E", waitTime: "5", waitLength: "10", operatingTime: "06:00~19:00", occurtime: t });
+  const a = shapeLive("icn", { t1: body([g("20261227082500"), g("20261227083000")]), t2: body([g("20261227070000")]), lots: body([{ floor: "T1 단기주차장지상층", parking: "1", parkingarea: "9", datetm: "20261227083100.000" }]) }, now);
+  assert.deepEqual(a.at, { T1: "08:30", lots: "08:31" });
+  assert.equal("at" in shapeLive("icn", { t1: body([]), t2: body([]), lots: body([]) }, now), false);
+});

@@ -3,13 +3,13 @@
 // 도로 링크 모양은 seoul/links.json (pipeline/build_seoul_links.py), 실시간 값은 서버 /w/topis/… (src/seoultraffic.js)
 import { getJson, getText, esc, onReturn, cachedText, meters, scheduleDay, addDays, seoulNow } from "./core.js";
 import { adjacency, placeTrains, advanceTrain, followTrack, routeAhead, sideOf, trainDir } from "./trainpos.js";
-import { clockKST, dayBefore, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
-import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError } from "./trainlate.js";
+import { clockKST, dayBefore, railPositions, slidePath, coupleTrains, coupledText, coupledGroups, joinText, isExtra, railColor, metroData, metroPositions, metroLinesIn } from "./railtrains.js";
+import { rail, railNow, loadRail, onRail, putLate, clearLate, lateFrom, canReset, lateForAll, lateError, avgName } from "./trainlate.js";
 import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { act } from "./ui.js";
-import { coachNet, coachesNow, coachDir, coachInfo, coachOff, thin } from "./coachall.js";
+import { coachNet, coachesNow, coachDir, coachInfo, coachMark, coachOff, thin } from "./coachall.js";
 import { go } from "./nav.js";
 import { decodePolyline } from "./busdata.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
@@ -42,7 +42,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   // 국도·지방도도 같은 레이어로 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"). 열쇠는 저장된 켜짐을 살리려고 그대로 exflow
   ["exflow", "도로 소통", "고속도로·국도·지방도·광역시 큰길 구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체 · 국도·지방도는 더 확대하면"],
   ["train", "열차", "KTX·일반열차와 부산·양산·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간 (인천 1·2호선·김포골드라인·용인·의정부경전철은 열차 위치가 없어요)"],
-  ["coach", "고속·시외버스", "지금 달릴 것으로 보이는 버스 · 예상 위치 (실시간 아님, 2025년 3월 평일 시간표)"],
+  ["coach", "고속·시외버스", "지금 달릴 것으로 보이는 버스 · 예상 위치 (실시간 아님, 2025년 3월 평일 시간표) · 속이 빈 점도 예상"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
   ["bike", "공영자전거", "빌릴 수 있는 대수"], ["park", "주차장", ""],
@@ -286,7 +286,7 @@ export function trafficLayer(onChange) {
     const type = MapView.mapType();
     menu.innerHTML = `<b>지도 종류</b><div class="seg">${[["normal", "일반"], ["sky", "위성"]].map(([t, l]) =>
       `<button type="button" data-type="${t}" class="${type === t ? "on" : ""}">${l}</button>`).join("")}</div>` +
-      groupLayers(list).map(([g, rows]) => `<b>${g}</b>` + rows.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}<small class="zhint" data-far="${k}">${farHint(k)}</small><small class="lgot" data-got="${k}"></small></span></label>`).join("")).join("");
+      groupLayers(list.map((r) => (r[0] === "coach" && scheduleDay() > 5 ? [r[0], r[1], r[2] + " · 오늘은 쉬는 날인데 평일 시간표라 안 다니는 편도 있어요"] : r))).map(([g, rows]) => `<b>${g}</b>` + rows.map(([k, l, sub]) => `<label class="layerrow"><input type="checkbox" data-layer="${k}" ${L(k) ? "checked" : ""}><span>${esc(l)}${sub ? `<small>${esc(sub)}</small>` : ""}<small class="zhint" data-far="${k}">${farHint(k)}</small><small class="lgot" data-got="${k}"></small></span></label>`).join("")).join("");
   };
   for (const ev of ["pointerdown", "mousedown", "touchstart", "dblclick", "wheel"]) { btn.addEventListener(ev, (e) => e.stopPropagation()); menu.addEventListener(ev, (e) => e.stopPropagation()); }
   btn.addEventListener("click", (e) => {
@@ -647,13 +647,14 @@ export function trafficLayer(onChange) {
     const clock = clockKST(), min = clock.sec / 60, z = MapView.zoom(), dLat = (b.n - b.s) * 0.1, dLng = (b.e - b.w) * 0.1;
     const list = coachesNow(coach, min, { s: b.s - dLat, n: b.n + dLat, w: b.w - dLng, e: b.e + dLng });
     if (z < COACH_ZOOM || list.length > COACH_MAX) {
-      MapView.many(thin(list, MapView.metersPerPx()).map((x) => ({ id: x.id, lat: x.lat, lng: x.lng, color: COACH_COLOR, r: z < 9 ? 3 : 4.5 })));
+      MapView.many(thin(list, MapView.metersPerPx()).map((x) => ({ id: x.id, lat: x.lat, lng: x.lng, color: COACH_COLOR, hollow: true, r: z < 9 ? 3 : 4.5 })));
       return [];
     }
     MapView.many([]);
+    const days = [0, 1].map((back) => scheduleDay(addDays(seoulNow(), -back)));
     return list.map((x) => {
-      const t = coach.trips[x.i], name = (n) => coach.spots.get(n)?.name || "";
-      return { id: x.id, at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { no: name(t.s[t.s.length - 1]).slice(0, 7), dir: coachDir(coach, x, min), caption: z >= 14 ? `${name(t.s[0])} 출발 · 예상` : null } };
+      const mark = coachMark(coach, x.i, z, coachOff(coach, x.i, min, (back) => days[back]));
+      return { id: x.id, at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { ...mark, dir: coachDir(coach, x, min) } };
     });
   }
   function coachCard(id) {
@@ -721,11 +722,11 @@ export function trafficLayer(onChange) {
   /** 열차가 떠난 날의 요일 (자정을 넘겨 달리는 열차는 어제) */
   const runDay = (p) => { const c = clockKST(); return c.sec / 60 < p.plan[0][1] - 60 && p.plan[p.plan.length - 1][2] > 1440 ? dayBefore(c) : c; };
   function railInfo(p) {
-    // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음"
+    // 카드·정차역 시각은 계획 시각 (p.plan). 평균 지연이 있으면 "계획 17:46 · 최근 2주 평균 3분 늦음" (이름은 trainlate.js avgName)
     const last = p.plan.length - 1, pn = p.plan[p.nextIdx], late = p.late ? p.late[p.nextIdx] : null;
     const user = p.lateSrc === "user", byAll = lateFrom(p.no) === "all", by = byAll ? "운영자가 고침" : "직접 고침";
-    const cp = coupledText(p), all = [p, ...(p.coupled || [])];
-    const lateTxt = late == null ? "" : user ? (late > 0 ? ` · 오늘 ${late}분 늦음 (${by})` : ` · 오늘 정시 (${by})`) : late > 0 ? ` · 최근 2주 평균 ${late}분 늦음` : " · 최근 2주 평균 정시";
+    const cp = coupledText(p), all = [p, ...(p.coupled || [])], avg = avgName();
+    const lateTxt = late == null ? "" : user ? (late > 0 ? ` · 오늘 ${late}분 늦음 (${by})` : ` · 오늘 정시 (${by})`) : late > 0 ? ` · ${avg.name} ${late}분 늦음` : ` · ${avg.name} 정시`;
     // 시각: 첫 역 출발, 끝 역 도착, 중간 역은 도착 (출발이 다르면 "도착–출발"), 지연이 있으면 뒤에 "+3분"
     const stopRow = (t, k, how) => {
       const [name, d, a] = t.plan[k];
@@ -736,10 +737,11 @@ export function trafficLayer(onChange) {
     const groups = cp ? coupledGroups(p) : null, join = cp ? null : joinText(p.run, runDay(p));
     const ends = (t) => { const x = t.plan[0], y = t.plan[t.plan.length - 1]; return `${cp ? t.no + " · " : ""}${x[0]} ${hhmm(x[1] % 1440)} 출발 → ${y[0]} ${hhmm(y[2] % 1440)} 도착`; };
     return { title: cp ? cp.title : `${p.kind} ${p.no} · ${p.dest}행`, lines: [...(cp ? [cp.line] : []), ...all.map(ends), ...(join ? [join] : []),
+      ...all.filter((t) => t.run && isExtra(t.run.remark)).map((t) => `${cp ? t.no + " · " : ""}정해진 날에만 다니는 임시열차예요`),
       (p.stopped ? `${p.next} 정차 중 · 계획 ${hhmm(pn[1] % 1440)} 출발` : `다음 정차 ${p.next} 계획 ${hhmm(pn[2] % 1440)} 도착`) + lateTxt + ` (약 ${mins(p.sec)}분 뒤)`],
-      avgLate: !!p.late && !user, userLate: user, lateAll: user && byAll,
+      avgLate: !!p.late && !user, avg, userLate: user, lateAll: user && byAll,
       // 오늘 지연 고치기 (열차 카드 단추, trainpick.js): 열차마다 역 이름·지금 더한 분·고쳤는지
-      lateCtl: { trains: all.map((t) => ({ no: t.no, names: t.plan.map((x) => x[0]), late: t.late || t.plan.map(() => 0), avg: !!t.avgLate, user: t.lateSrc === "user", reset: canReset(t.no), nextIdx: Math.min(t.nextIdx, t.plan.length - 1) })), set: putLate, reset: clearLate, forAll: lateForAll(), error: lateError() },
+      lateCtl: { trains: all.map((t) => ({ no: t.no, names: t.plan.map((x) => x[0]), late: t.late || t.plan.map(() => 0), avg: !!t.avgLate, user: t.lateSrc === "user", reset: canReset(t.no), nextIdx: Math.min(t.nextIdx, t.plan.length - 1) })), set: putLate, reset: clearLate, forAll: lateForAll(), error: lateError(), avgName: avg.name },
       groups: () => (groups ? groups.map((g) => { const t = all.find((x) => x.no === g.no); return { title: g.title, rows: g.rows.map((r) => stopRow(t, r.i, r.time)) }; })
         : [{ title: null, rows: p.plan.map((_, k) => stopRow(p, k, k === 0 ? "dep" : k === last ? "arr" : "both")) }]) };
   }

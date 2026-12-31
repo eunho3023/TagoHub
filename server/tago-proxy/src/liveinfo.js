@@ -86,6 +86,9 @@ export function icnGates(rows, t, now) {
 export const icnLots = (rows, now) => rows.filter((r) => n(r.parkingarea) > 0 && n(r.parking) != null && fresh(r.datetm, now, 30))
   .map((r) => ({ name: s(r.floor).replace(/주차장(지|M)/, "주차장 $1"), free: Math.max(0, n(r.parkingarea) - n(r.parking)), total: n(r.parkingarea) }));
 
+/** 지금 보이는 값들 가운데 가장 새로 잰 때 "HH:MM" (30분 넘은 것·앞선 시각은 뺌, 없으면 null) */
+const newest = (rows, key, now) => { const t = rows.map((r) => s(r[key])).filter((v) => fresh(v, now, 30)).sort((a, b) => kstMs(b) - kstMs(a))[0]; return t ? new Date(kstMs(t) + 9 * 3600e3).toISOString().slice(11, 16) : null; };
+
 const AREA = { 1: "서울", 2: "경기", 3: "인천", 4: "강원", 5: "충청", 6: "경상", 7: "전라" };
 const times = (v) => (s(v).match(/\b\d{3,4}\b/g) || []).map((x) => x.padStart(4, "0")).filter((x) => +x.slice(2) < 60 && +x.slice(0, 2) < 25);
 /** 공항버스 [{area, name, fare, cls, co, route, t1: [평일, 주말], t2: [평일, 주말], p1, p2(타는 곳)}]. 이름과 가는 곳이 둘 다 없는 줄은 뺌 */
@@ -121,7 +124,8 @@ export function shapeLive(name, got, now = Date.now()) {
   if (Object.values(got).every((v) => v == null)) return null;
   switch (name) {
     case "metro": return { list: metroNotices(r("list"), now) };
-    case "icn": return { gates: [...icnGates(r("t1") || [], "T1", now), ...icnGates(r("t2") || [], "T2", now)], lots: icnLots(r("lots") || [], now) };
+    // at: 잰 때 {T1, T2, lots} (없던 칸이라 예전 웹·앱은 모르고 지나감)
+    case "icn": { const at = Object.fromEntries([["T1", "t1", "occurtime"], ["T2", "t2", "occurtime"], ["lots", "lots", "datetm"]].map(([k, name, key]) => [k, newest(r(name) || [], key, now)]).filter(([, v]) => v)); return { ...(Object.keys(at).length ? { at } : {}), gates: [...icnGates(r("t1") || [], "T1", now), ...icnGates(r("t2") || [], "T2", now)], lots: icnLots(r("lots") || [], now) }; }
     case "icnbus": return { list: icnBuses(r("list")) };
     case "calltaxi": return r("use") && r("centers") ? { list: callTaxis(r("use"), r("centers"), now) } : null;
     case "ferry": return { day: kst(now, 1), list: ferryStops(r("list")) };

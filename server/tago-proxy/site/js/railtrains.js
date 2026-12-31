@@ -62,6 +62,13 @@ export function runsOn(remark, day) {
   if (r === "일") return iso === 7;
   return !!r && [...r].every((c) => WEEK.includes(c)) && r.includes(WEEK[iso - 1]);
 }
+/** 정해진 날짜에만 다니는 임시열차 줄인지 (앱 TrainTimetable.isExtra 와 같음) */
+export const isExtra = (remark) => String(remark || "").replace(/^실적/, "").startsWith("날짜");
+/** 그날([day] = {iso, ymd}) 임시로 다니는 열차 번호들. 같은 번호가 요일 시간표로도 그날 다니면 뺌 (앱 TrainTimetable.extraNos) */
+export function extraNos(all, day) {
+  const on = all.filter((x) => runsOn(x.remark, day)), plain = new Set(on.filter((x) => !isExtra(x.remark)).map((x) => x.no));
+  return new Set(on.filter((x) => isExtra(x.remark) && !plain.has(x.no)).map((x) => x.no));
+}
 /** 하루 전 (runsOn 의 day 모양 그대로) */
 export function dayBefore(day) {
   const iso = day?.iso ?? day, was = iso === 1 ? 7 : iso - 1;
@@ -209,6 +216,17 @@ export function applyTrainFixes(net, fixes) {
     n++;
   }
   return n;
+}
+
+/**
+ * 평균 지연 파일을 부를 이름과 기록 기간 → { name: "최근 2주 평균", span: "12.17~12.30 운행 기록" | null }.
+ * 파일이 멈춰 마지막 기록이 7일보다 오래됐으면 "최근 2주"라고 하지 않고 "12.3~12.16 평균". [today]: "20261231" (앱 RailTrains.avgLabel 과 같음)
+ */
+export function avgLabel(d, today) {
+  const ok = (v) => /^\d{8}$/.test(String(v || "")), md = (v) => +String(v).slice(4, 6) + "." + +String(v).slice(6, 8);
+  if (!d || !ok(d.from) || !ok(d.to)) return { name: "최근 2주 평균", span: null };
+  const ms = (v) => Date.UTC(+String(v).slice(0, 4), +String(v).slice(4, 6) - 1, +String(v).slice(6, 8)), span = `${md(d.from)}~${md(d.to)}`;
+  return (ms(today) - ms(d.to)) / 86400e3 > 7 ? { name: `${span} 평균`, span: null } : { name: "최근 2주 평균", span: `${span} 운행 기록` };
 }
 
 /** 계획 정차역에 역마다 늦은 분을 더함 (늦춘 뒤에도 도착 ≤ 출발, 앞 역 출발 ≤ 뒤 역 도착) */

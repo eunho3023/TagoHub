@@ -30,7 +30,12 @@ object LiveInfo {
     }
 
     data class Lot(val name: String, val free: Int)
-    data class Icn(val gates: List<Gate>, val lots: List<Lot>)
+    /** [at]: 잰 때 "T1"·"T2"(출국장)·"lots"(주차) → "08:30" (예전 서버 답에는 없음) */
+    data class Icn(val gates: List<Gate>, val lots: List<Lot>, val at: Map<String, String> = emptyMap())
+
+    /** "14:05 받음 · 한국공항공사" (한국 시각, 웹 airlive.js gotText 와 같음) */
+    fun gotText(ms: Long, source: String): String =
+        Instant.ofEpochMilli(ms).atZone(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm")) + " 받음 · " + source
 
     /** [t1]·[t2]: 터미널에서 떠나는 시각 "0540" (평일, 주말) */
     data class AirBus(
@@ -61,6 +66,7 @@ object LiveInfo {
         Icn(
             rows(r["gates"]).mapNotNull { m -> Gate(m["t"].str(), m["gate"].int() ?: return@mapNotNull null, m["min"].int() ?: 0, m["max"].int() ?: 0, m["people"].int() ?: 0, m["hours"].str()) },
             rows(r["lots"]).map { m -> Lot(m["name"].str(), m["free"].int() ?: 0) },
+            (r["at"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.str() to v.str() }?.filterValues { it.isNotEmpty() } ?: emptyMap(),
         )
     }
 
