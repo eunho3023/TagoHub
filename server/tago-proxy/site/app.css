@@ -154,6 +154,7 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .nr-ic { font-size: calc(11px * var(--fs)); color: #5a3b06; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff; }
 .nr-ic::before { content: "IC"; display: block; width: fit-content; margin: 0 auto 2px; padding: 2px 3px; font-size: calc(9px * var(--fs)); text-align: center; text-shadow: none; color: #fff; background: #e39a2d; border-radius: 3px; }
 .nr-ic.jc::before { content: "JC"; background: #c8502d; }
+.nr-st { position: absolute; transform: translate(-50%, 8px); white-space: nowrap; font-weight: 700; line-height: 1; font-size: calc(11px * var(--fs)); color: #1f3a4a; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff; }
 /* 버스 정류장: 파란 둥근 네모 + 흰 버스 */
 .mdot.mbus { border-radius: 28%; border-width: 1.5px; display: flex; align-items: center; justify-content: center; }
 /* 지도 입체 버스 (map.js d.bus3d): 몸통 가운데가 점 자리 */

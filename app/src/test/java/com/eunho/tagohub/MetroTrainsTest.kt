@@ -61,7 +61,7 @@ class MetroTrainsTest {
     @Test fun assetHasTrainsOnEveryLineAtWeekdayNoon() {
         val f = listOf("src/main/assets/metro_trains.tsv", "app/src/main/assets/metro_trains.tsv").map(::File).first { it.exists() }
         val data = MetroTrains.parse(f.readText())
-        assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), data.lines.keys)
+        assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1", "YS:Y1"), data.lines.keys)
         val running = MetroTrains.positions(data, "8", noon).groupBy { it.lineKey }
         data.lines.keys.forEach { assertTrue("$it 낮에 열차 없음", (running[it]?.size ?: 0) >= 3) }
         data.trains.values.flatten().forEach { t ->
@@ -89,6 +89,6 @@ class MetroTrainsTest {
         val f = listOf("src/main/assets/metro_paths.tsv", "app/src/main/assets/metro_paths.tsv").map(::File).first { it.exists() }
         val t = MetroTrains.parseTracks(f.readText())
         assertTrue("선로 모양 ${t.size}곳", t.size >= 140)
-        assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1"), t.keys.map { it.substringBeforeLast(':') }.toSet())
+        assertEquals(setOf("BG:B1", "BS:1", "BS:2", "BS:3", "BS:4", "DG:1", "DG:2", "DG:3", "DJ:1", "GJ:1", "YS:Y1"), t.keys.map { it.substringBeforeLast(':') }.toSet())
     }
 }

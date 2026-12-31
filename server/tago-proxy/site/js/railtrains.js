@@ -3,7 +3,7 @@
 //  - KTX·일반열차: data/files/train_timetable.tsv (열차별 종류·"역@분;…") + train_stations.tsv (역 좌표)
 //    + rail_paths.tsv (역 사이 선로 모양: pipeline/build_rail_paths.mjs 가 타볼까 지도 그림의 철도 선을 따라 만듦)
 //    SR 은 2026-09-01 한국철도공사에 합쳐져 수서발 열차도 KTX
-//  - 부산·대구·대전·광주 지하철, 부산김해경전철: data/files/metro_trains.tsv (부산 1~4호선은 pipeline/build_busan_trains.py, 나머지는 pipeline/build_metro_trains.mjs, KRIC 역별 시각표를 열차별로 묶음)
+//  - 부산·대구·대전·광주 지하철, 부산김해경전철, 양산선: data/files/metro_trains.tsv (부산 1~4호선과 양산선은 pipeline/build_busan_trains.py, 나머지는 pipeline/build_metro_trains.mjs, KRIC 역별 시각표를 열차별로 묶음)
 
 import { scheduleIso } from "./holidays.js";
 
@@ -494,7 +494,7 @@ export function railColor(kind) {
 const SERVICE_START_SEC = 4 * 3600;
 const CITY = { BS: "부산", DG: "대구", DJ: "대전", GJ: "광주" };
 /** 노선 색 (subway.js CITY_LINE_COLOR 와 같음, 김해경전철은 앱 색) */
-export const METRO_COLOR = { "BS:1": "#F06A00", "BS:2": "#81BF48", "BS:3": "#BB8C00", "BS:4": "#217DCB", "DG:1": "#D93F5C", "DG:2": "#00AA80", "DG:3": "#FFB100", "DJ:1": "#007448", "GJ:1": "#009088", "BG:B1": "#8652A1" };
+export const METRO_COLOR = { "BS:1": "#F06A00", "BS:2": "#81BF48", "BS:3": "#BB8C00", "BS:4": "#217DCB", "DG:1": "#D93F5C", "DG:2": "#00AA80", "DG:3": "#FFB100", "DJ:1": "#007448", "GJ:1": "#009088", "BG:B1": "#8652A1", "YS:Y1": "#59C3B8" };
 
 /**
  * metro_trains.tsv 글자 → {stations: Map("운영기관:노선:역코드" → 역), lines: Map("운영기관:노선" → {key, name, color, stations: [역…]}), trains: {요일코드: [열차…]}, tracks}.
@@ -590,8 +590,8 @@ export function metroLinesIn(data, b) {
 /** 지하철 역 화면의 역(TAGO id "MTRDG1…", 노선 이름) → 시간표 노선 열쇠 (없으면 null) */
 export function metroLineOf(data, s) {
   const op = String(s.id || "").slice(3, 5);
-  const ln = String(s.line || "").replace(/\s+/g, "");
-  for (const [k, L] of data.lines) if (L.op === op && (L.lineName.replace(/\s+/g, "") === ln || ln.endsWith(L.lineName.replace(/\s+/g, "")))) return k;
+  const bare = (x) => String(x || "").replace(/\s+/g, "").replace(/선$/, ""), ln = bare(s.line);   // 역 목록에는 "양산", 시간표에는 "양산선"
+  for (const [k, L] of data.lines) if (L.op === op && ln.endsWith(bare(L.lineName))) return k;
   return null;
 }
 

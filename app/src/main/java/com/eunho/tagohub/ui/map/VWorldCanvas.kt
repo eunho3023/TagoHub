@@ -477,6 +477,7 @@ class VWorldCanvas(
     }
 
     private var newRoads: List<com.eunho.tagohub.data.NewRoads.Road>? = null
+    private var newRails: List<com.eunho.tagohub.data.NewRoads.Rail> = emptyList()
     private var newRoadsAsked = false
 
     /** 배경 지도 그림에 아직 없는 새 도로 (웹 newroads.js 와 같은 색·굵기). 아직 못 받았으면 받고 나서 다시 그림 */
@@ -486,6 +487,7 @@ class VWorldCanvas(
             if (newRoadsAsked) return
             newRoadsAsked = true
             vm.viewModelScope.launch {
+                newRails = com.eunho.tagohub.data.NewRoads.loadRails().orEmpty()
                 newRoads = com.eunho.tagohub.data.NewRoads.load()
                 newRoadsAsked = false
                 if (newRoads != null) drawNewRoads()
@@ -504,6 +506,16 @@ class VWorldCanvas(
             if (z >= com.eunho.tagohub.data.NewRoads.NAME_ZOOM) r.ics.forEach { ic ->
                 val (b, ay) = nameCache.getOrPut(ic.name) { withName(icons.letterBadge(if (ic.name.endsWith("JC")) NEW_ROAD_JC else NEW_ROAD_IC, if (ic.name.endsWith("JC")) "JC" else "IC"), ic.name.removeSuffix("IC").removeSuffix("JC")) }
                 newRoadLayer.add(marker(ic.at, BitmapDrawable(res, b), 0.5f, ay))
+            }
+        }
+        // 새로 개통한 도시철도 (양산선): 노선 색 선, 13단계부터 역
+        newRails.forEach { r ->
+            val w = com.eunho.tagohub.data.NewRoads.railWidth(z)
+            if (z >= 9.5) r.main.forEach { line(it, Color.WHITE, w + 2f, casing = null).forEach(newRoadLayer::add) }
+            r.main.forEach { line(it, r.color, w, casing = null).forEach(newRoadLayer::add) }
+            if (z >= com.eunho.tagohub.data.NewRoads.STATION_ZOOM) r.stations.forEach { s ->
+                val (b, ay) = nameCache.getOrPut("역:${s.name}") { withName(icons.station(r.color, 0.7f, false), s.name) }
+                newRoadLayer.add(marker(s.at, BitmapDrawable(res, b), 0.5f, ay))
             }
         }
         mapView.invalidate()
