@@ -4,6 +4,7 @@ import { agedArrivals, kst } from "./subride.js";
 import { BASE, getText, xmlRows, esc, seoulNow, isoDay, serviceDay, pad2, subwayColor, livePoll, onReturn, cachedText, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, chips } from "./ui.js";
 import { go, isWide } from "./nav.js";
+import { metroCar } from "./vehicle3d.js";
 import { Favorites, Recent } from "./store.js";
 import { MapView } from "./map.js";
 import { askNames, adjacency, placeTrains, advanceTrain, followTrack, TRAIN_STATUS, edgePath, trainDir } from "./trainpos.js";
@@ -509,7 +510,7 @@ export function lineScreen(root, p, ctx) {
       label: s[0] === focus || z >= 15 ? s[0] : null }));
     // 열차 점 열쇠는 열차 번호 (순서 번호였을 때 목록 순서가 바뀌면 그림이 다른 열차 자리로 뛰었음)
     const mv = moved();
-    mv.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, dir: trainDir(L, t), caption: z >= 13 ? trainText(t) : null } }));
+    mv.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), car: metroCar(L.id, t.no, L.name), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.name, dir: trainDir(L, t), caption: z >= 13 ? trainText(t) : null } }));
     MapView.dots(dots, (d) => {
       if (d.id.startsWith("s:")) { openStationAt(L, +d.id.slice(2)); return; }
       const i = mv.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;
@@ -592,7 +593,7 @@ function metroLineScreen(root, p, ctx) {
     const z = MapView.zoom();
     const dots = L.stations.map((s, i) => ({ id: "s:" + i, lat: s[1], lng: s[2], color: stationNorm(s[0]) === focus ? "#D7262E" : "#fff", ring: L.color, r: stationNorm(s[0]) === focus ? 7 : 4,
       labelColor: stationNorm(s[0]) === focus ? "#D7262E" : L.color, label: stationNorm(s[0]) === focus || z >= 15 ? s[0] : null }));
-    trains.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.lineName || L.name, caption: z >= 13 ? trainText(t) + " · 시간표" : null, dir: t.dir } }));
+    trains.forEach((t, k) => dots.push({ id: "t:" + (t.no || "k" + k), car: metroCar(String(p.id).slice(2), t.no, L.lineName || L.name), lat: t.lat, lng: t.lng, color: L.color, ring: "#fff", r: 8, bus3d: { train: true, no: L.lineName || L.name, caption: z >= 13 ? trainText(t) + " · 시간표" : null, dir: t.dir } }));
     MapView.dots(dots, (d) => {
       if (d.id.startsWith("s:")) { openStationAt(L, +d.id.slice(2)); return; }
       const i = trains.find((t, k) => d.id === "t:" + (t.no || "k" + k))?.at;

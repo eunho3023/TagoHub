@@ -9,7 +9,7 @@ import { hasInitials, choIndexOf } from "./busdata.js";
 import { pickedTrain, clearTrain, trainCardHtml } from "./trainpick.js";
 import { lateScreen } from "./trainlateui.js";
 import { onRail } from "./trainlate.js";
-import { go } from "./nav.js";
+import { go, unfold } from "./nav.js";
 import { norm } from "./trainfare.js";
 import { runsOn, isExtra, extraNos, IRREGULAR_KIND } from "./railtrains.js";
 export { runsOn };
@@ -296,6 +296,7 @@ let trainTab = "time";
 export function trainFrom(name) {
   clearTrain(); trainTab = "time";
   Object.assign(train, { dep: name, arr: train.arr === name ? null : train.arr, searched: false, editing: null, q: "" });
+  unfold();
   if (location.hash === "#/transit/train") window.dispatchEvent(new Event("trainpick")); else go("transit", "train");
 }
 export function trainScreen(root, chipsHtml) {

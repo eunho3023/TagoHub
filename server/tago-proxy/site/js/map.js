@@ -9,13 +9,14 @@ import { manyDots } from "./manydots.js";
 import { newRoads } from "./newroads.js";
 import { offsetRight, flowSide } from "./sideline.js";
 import { reconcile, dotKeys, lineKey, glidePath } from "./mapdiff.js";
-import { vehicleEl, vehicleText, steer, headingOf, pickDir, zoomBand, vehicleScale, phraseTick, TAG_ZOOM } from "./vehicle3d.js";
+import { leftCover } from "./nav.js";
+import { vehicleEl, vehicleText, vehicleCar, steer, headingOf, pickDir, zoomBand, vehicleScale, phraseTick, TAG_ZOOM } from "./vehicle3d.js";
 import { startPhrases } from "./phrases.js";
 
 const el = document.createElement("div");
 el.className = "map";
 let impl = null;           // { view, fit, lines, dots, bounds, zoom, relayout }
-let idleCbs = [], tapCb = null, dotCb = null;
+let idleCbs = [], tapCb = null, dotCb = null, carCb = null;
 // 지도 오른쪽 클릭(PC)·꾹 누르기(폰·태블릿): 출발·도착·경유 고르기 (app.js 가 한 번 정함, 화면이 바뀌어도 그대로)
 let ctxCb = null, ctxAt = 0, soonCb = null;
 const fireCtx = (ll) => { if (!ll || !ctxCb || Date.now() - ctxAt < 700) return; ctxAt = Date.now(); ctxCb(ll); };
@@ -232,7 +233,10 @@ function dotEl(d) {
     const moved = Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]);
     down = null;
     e.stopPropagation();
-    if (moved >= 8 || !dotCb) return;
+    if (moved >= 8) return;
+    // 관리자가 문구를 붙일 차를 고르는 중: 그 차의 화면을 여는 대신 고름 (phraseui.js)
+    if (carCb && d.bus3d) { carCb((wrap._d || d).car || null); return; }
+    if (!dotCb) return;
     // 차 밑에 정류장·주차장·CCTV 점이 있으면 그 점을 누른 것으로: 차가 정류장 위에 서 있어도 정류장이 눌리게 (2026-11-30 제보)
     const under = d.bus3d ? document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest(".mdot-wrap")).find((x) => x && !x._veh && x._d0) : null;
     const w = under || wrap;
@@ -247,7 +251,7 @@ function turnDot(el, d, gliding = false) {
   if (!el || typeof el !== "object") return;
   el._d = d;
   // 움직이는 동안의 방향은 glide·trainTrail 이 길을 따라 돌림
-  if (d.bus3d) { if (el._veh) { vehicleText(el._veh, d.bus3d); el._veh._told = d.bus3d.dir; if (!gliding) steer(el._veh, d.bus3d.dir); } return; }
+  if (d.bus3d) { if (el._veh) { vehicleText(el._veh, d.bus3d); vehicleCar(el._veh, d.car); el._veh._told = d.bus3d.dir; if (!gliding) steer(el._veh, d.bus3d.dir); } return; }
   const a = el.querySelector(".mdot > svg");
   if (a && d.dir != null && Number.isFinite(d.dir)) a.style.transform = `rotate(${Math.round(d.dir)}deg)`;
 }
@@ -359,7 +363,7 @@ async function leafletImpl() {
   // tapHold: 폰·태블릿에서 꾹 누르면 contextmenu (출발·도착·경유 고르기). 안드로이드 크롬은 브라우저도 contextmenu 를 내서 fireCtx 가 한 번만 받음
   const map = L.map(el, { zoomControl: true, renderer: L.svg({ padding: 1 }), tapHold: true }).setView([START[0], START[1]], START_ZOOM);
   // 넓은 화면에서 처음 열면 전국의 왼쪽 절반이 목록(440px) 뒤에 있었음 → 보이는 자리 가운데로 (2026-12-23)
-  if (START_ZOOM === 7 && el.closest("#side") && matchMedia("(min-width: 860px)").matches) map.panBy([-220, 0], { animate: false });
+  if (START_ZOOM === 7 && el.closest("#side") && leftCover()) map.panBy([-leftCover() / 2, 0], { animate: false });
   const tiles = tileSet(L);
   let base = null, type = "normal", paintNew = null;
   /** 지금 지도 종류·밝기에 맞는 그림 층 (브이월드 그림이 안 오면 OpenStreetMap 으로 바꿈) */
@@ -434,10 +438,10 @@ async function leafletImpl() {
       map.setView(map.unproject(map.project([lat, lng], z).add([0, off]), z), z);
     },
     // 위는 분류 단추 줄·「현 지도에서 검색」, 오른쪽은 점 이름표 자리만큼 더 비움
-    // 넓은 화면은 왼쪽 칸(420px)이 지도를 덮고 있어 그만큼 더
+    // 넓은 화면은 왼쪽 칸(420px, 접으면 0)이 지도를 덮고 있어 그만큼 더
     fit(pts) {
       if (!pts.length) return;
-      const covered = el.closest("#side") && matchMedia("(min-width: 860px)").matches ? 440 : 0;
+      const covered = el.closest("#side") ? leftCover() : 0;
       // 폰 노선 화면은 아래 절반을 시트가 덮음 → 그만큼 위쪽에 맞춤
       const sheet = el.closest(".routemap") ? Math.round(el.clientHeight * 0.5) : 0;
       map.fitBounds(pts, { paddingTopLeft: [40 + covered, 100], paddingBottomRight: [110, 30 + sheet] });
@@ -532,7 +536,7 @@ const ready = (async () => {
   if (!editingMap() || editMapPref() === "vworld") impl = await leafletImpl();
   else try { impl = await kakaoImpl(); engine = "kakao"; } catch (e) { el.innerHTML = ""; impl = await leafletImpl(); }
   new ResizeObserver(() => impl.relayout()).observe(el);
-  el.appendChild(locBtn);
+  el.append(clock, locBtn);
   if (mapType !== "normal") impl.setType(mapType);
   if (myPos) impl.me(myPos);
   if (pendingView) { const v = pendingView; pendingView = null; v(); }
@@ -544,6 +548,20 @@ const ready = (async () => {
 
 // ── 내 위치 (브라우저 GPS, 켜 두면 계속 따라 움직임) ──
 let watchId = null, myPos = null, firstFix = false;
+// 내 위치 단추 옆 지금 시각, 한국 시각 (2027-01-01 사용자 "현 위치 옆에 현재시간도 나오게")
+const clock = document.createElement("time");
+clock.className = "mapclock";
+clock.title = "지금 시각";
+let clockT = 0;
+function tickClock() {
+  clearTimeout(clockT);
+  const now = Date.now();
+  clock.textContent = new Date(now + 9 * 3600000).toISOString().slice(11, 16);
+  clockT = setTimeout(tickClock, 60000 - (now % 60000) + 20);
+}
+tickClock();
+// 잠든 휴대폰·숨은 탭에서는 늦게 깨므로 다시 볼 때 바로
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tickClock(); });
 const locBtn = document.createElement("button");
 locBtn.className = "locbtn";
 locBtn.title = "내 위치";
@@ -619,6 +637,8 @@ export const MapView = {
   many(ds) { impl?.many?.(ds); },
   clear() { dotCb = null; tapCb = null; pendLines = []; pendDots = []; pendFlow = []; impl?.many?.([]); paintSoon(); },
   onTap(f) { tapCb = f; },
+  /** 지도의 차를 누르면 그 차(vehicle3d.js busCar 등, 모르면 null)를 f 로. null 이면 그만 */
+  onCar(f) { carCb = f; },
   /** 지금 그리는 지도 (kakao · leaflet) */
   engine() { return engine; },
   /** 지도 고치기 때 쓸 지도 고르기 (kakao · vworld): 지도를 새로 만들려고 페이지를 다시 읽음 (지금 보던 자리는 back 주소로) */

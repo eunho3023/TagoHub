@@ -2,7 +2,7 @@
 // 지도 탭은 없음: 홈에 지도가 바로 보임 (좁으면 홈 안, 넓으면 오른쪽)
 import { MapView } from "./map.js";
 import { thinDots } from "./mapdiff.js";
-import { go, isWide, wideQ } from "./nav.js";
+import { unfold, go, isWide, startFold, wideQ } from "./nav.js";
 import { resetActs, icon, act, esc } from "./ui.js";
 import { cachedText, subwayColor, getText, busColor, livePoll } from "./core.js";
 import { hereStores, shopsHtml, GO_CARDS, cardName } from "./stores.js";
@@ -21,7 +21,7 @@ export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
 import { ChipResults, SearchPins } from "./chips.js";
 import { liveTracker, lineOf, project, follow, pointAt, noseAt, cornersBetween } from "./klidlive.js";
-import { turnBy, norm360 } from "./vehicle3d.js";
+import { busCar, turnBy, norm360 } from "./vehicle3d.js";
 import * as home from "./home.js";
 import * as bus from "./bus.js";
 import * as more from "./more.js";
@@ -95,6 +95,7 @@ const app = document.getElementById("app");
 const panel = document.getElementById("panel");
 const side = document.getElementById("side");
 const nav = document.getElementById("nav");
+startFold();
 
 /** 지금 주소: #/stop/ID?lat=… → {name, id, params} */
 function parse() {
@@ -338,7 +339,7 @@ export function stopsMap(host, focus) {
       const s = sums[id] || {};
       r.items = got.buses.filter((x) => x.lat != null && x.lng != null).map((x, i) => {
         const key = id + "|" + (x.vehicleNo || i);
-        return { x, key, d: { id: "vb:" + (x.vehicleNo && s.no ? city + "|" + s.no + "|" + x.vehicleNo : key), lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8, slow: true,
+        return { x, key, d: { car: busCar(id, s.no, x.vehicleNo), id: "vb:" + (x.vehicleNo && s.no ? city + "|" + s.no + "|" + x.vehicleNo : key), lat: x.lat, lng: x.lng, color: busColor(s.type), ring: "#fff", r: 8, slow: true,
           bus3d: { no: s.no || "버스", caption: [x.kind, x.vehicleNo].filter(Boolean).join(" · ") || null, dir: null }, go: { id, city, no: s.no, type: s.type } } };
       });
       r.at = Date.now(); r.live = r.items.length > 0;
@@ -364,7 +365,7 @@ export function stopsMap(host, focus) {
         if (ks) {
           for (const k of ks) live.update(k.key, { lat: k.lat, lng: k.lng, at: k.at || Date.now(), spd: k.spd, dir: k.dir });
           live.keep(new Set(ks.map((k) => k.key)));
-          klidDots = ks.map((k) => ({ id: "kb:" + k.key, lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
+          klidDots = ks.map((k) => ({ id: "kb:" + k.key, car: busCar(k.routeId, k.no, k.key.slice(k.key.indexOf(":") + 1)), lat: k.lat, lng: k.lng, color: busColor(k.type), ring: "#fff", r: 8,
             bus3d: { no: k.no || "버스", caption: null, dir: k.dir != null && k.dir >= 0 ? k.dir : heading(k.key, k.lat, k.lng) }, go: { id: k.routeId, city: k.city, no: k.no, type: k.type },
             live: { key: k.key, routeId: k.routeId, city: k.city, no: k.no } }));
         }
@@ -714,6 +715,7 @@ MapView.onContext((ll) => placeCard(ll), (ll) => askWhere(+ll[0].toFixed(6), +ll
 // 다른 화면으로 가면 고르기 카드는 닫음
 window.addEventListener("hashchange", () => { pickSeq++; pickCard.style.display = "none"; });
 
+window.addEventListener("hashchange", unfold);
 window.addEventListener("hashchange", show);
 wideQ.addEventListener("change", show);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
