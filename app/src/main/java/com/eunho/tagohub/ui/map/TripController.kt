@@ -514,6 +514,38 @@ class TripController(
         }
     }
 
+    // ── 나의 이동 지도에 직접 넣기 (TripEdit.kt, 웹 places.js findTrips·shapeTrip 과 같음). 길찾기 화면의 상태는 건드리지 않음 ──
+
+    /** [pts] = 출발, 경유…, 도착. 그날 그 시각의 시간표로 갈 수 있는 경로 → (못 찾은 까닭, 경로들) */
+    suspend fun findTrips(pts: List<PlanPoint>, at: Long): Pair<String?, List<TripPlan>> {
+        val (statuses, list) = if (pts.size > 2) chain(pts, at).let { it.first to it.second } else tracked {
+            val (st, found) = com.eunho.tagohub.data.TransitSearch.find(pts[0].lat, pts[0].lng, pts[1].lat, pts[1].lng, at)
+            val tt = com.eunho.tagohub.data.TransitRouter.lastTrains
+            listOf(st) to realWalks(found.sortedBy { it.minutes }.take(8)).mapNotNull { com.eunho.tagohub.data.TransitLive.retime(it, com.eunho.tagohub.data.TransitRouter.kstDaySec(at), { null }, tt) }
+        }
+        val why = if (list.isNotEmpty()) null else if (statuses.all { it == "OK" }) "그 시각에 탈 수 있는 경로가 없어요. 시각을 바꾸거나 노선을 직접 골라 주세요." else routeFailure(*statuses.toTypedArray())
+        return why to list.sortedBy { it.minutes + 5 * (it.legs.size - 1) }.map { it.copy(leaveAt = at) }
+    }
+
+    /** 고른 경로의 선을 도로·선로 모양으로 */
+    suspend fun linesOf(p: TripPlan): com.eunho.tagohub.data.MyTrips.Drawn {
+        val db = StopDb.peek()
+        return com.eunho.tagohub.data.MyTrips.Drawn(com.eunho.tagohub.data.MyTrips.lineKey(p), p.walkPaths.orEmpty(), p.legs.map { busRoad(it) ?: coachRoad(it) ?: legPath(it, db) })
+    }
+
+    /** 장소 찾기: 고른 곳([near])에서 가까운 순. 서버에는 뭉뚱그린 자리만 보냄 */
+    suspend fun findPlaces(q: String, near: PlanPoint?): Result<List<PlanPoint>> {
+        val k = q.trim(); val view = center()
+        val base = com.eunho.tagohub.data.RoughSpot.base(me(), view, com.eunho.tagohub.data.SearchBase.map.value)
+        val here = near?.let { LatLng(it.lat, it.lng) } ?: base?.let { LatLng(it.lat, it.lng) }
+        fun List<com.eunho.tagohub.data.Place2>.points() = map { PlanPoint(it.name, it.address, it.lat, it.lng) }
+        if (com.eunho.tagohub.core.Chosung.hasInitials(k)) return Result.success(byInitials(k, here).points())
+        val addr = if (com.eunho.tagohub.data.GeoLookup.addressLike(k)) com.eunho.tagohub.data.GeoLookup.address(k) else emptyList()
+        val found = PlaceSearch.searchResult(k, com.eunho.tagohub.data.SearchBase.ask(base, view)).map { com.eunho.tagohub.data.RoughSpot.sortPlaces(it, k, here) }
+        val all = addr + (found.getOrNull() ?: byInitials(k, here))
+        return if (all.isEmpty() && found.isFailure) Result.failure(found.exceptionOrNull()!!) else Result.success(all.points())
+    }
+
     /** 경유: 앞 경로 + 뒤 경로 (경유지에서 내려 다시 타는 걷기와 3분 여유 포함) */
     private fun joinVia(a: TripPlan, b: TripPlan): TripPlan = a.copy(
         dest = b.dest,

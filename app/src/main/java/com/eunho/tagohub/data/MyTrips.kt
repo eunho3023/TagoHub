@@ -22,6 +22,7 @@ object MyTrips {
         val routeId: String? = null, val city: String? = null, val stops: List<String> = emptyList())
     /** 고른 경로의 선. [ride] 는 몇 번째 탈것인지 (걷기는 -1) */
     data class Line(val kind: Kind, val ride: Int, val points: List<LatLng>)
+    data class Place(val name: String, val lat: Double, val lng: Double)
     data class Fix(val lat: Double, val lng: Double, val atMs: Long)
     data class Trip(
         val id: Long, val atMs: Long, val from: String, val to: String, val meters: Int, val sec: Int,
@@ -30,6 +31,8 @@ object MyTrips {
         val tracks: List<List<Fix>> = emptyList(),
         /** 직접 넣은 것, 손으로 고친 것, 도착 시각을 적은 것 */
         val hand: Boolean = false, val edited: Boolean = false, val real: Boolean = false,
+        /** 직접 고른 [출발지, 경유지…, 목적지]. 길찾기에서 남긴 것은 비어 있음 */
+        val places: List<Place> = emptyList(),
     ) {
         val trackMeters: Double get() = tracks.sumOf { t -> t.zipWithNext { a, b -> Geo.meters(a.lat, a.lng, b.lat, b.lng) }.sum() }
     }
@@ -242,6 +245,7 @@ object MyTrips {
 
     fun encode(t: Trip): String = buildString {
         append(listOf("S", t.id, t.atMs, clean(t.from), clean(t.to), t.meters, t.sec, listOfNotNull("h".takeIf { t.hand }, "e".takeIf { t.edited }, "r".takeIf { t.real }).joinToString("")).joinToString("\t")).append('\n')
+        t.places.forEach { append("P\t${clean(it.name)}\t${n(it.lat)}\t${n(it.lng)}\n") }
         t.rides.forEach { append(listOf("R", it.kind.name, clean(it.no), clean(it.board), clean(it.alight), it.meters, it.routeId.orEmpty(), it.city.orEmpty(), it.stops.joinToString(SEP) { s -> clean(s) }).joinToString("\t")).append('\n') }
         t.lines.forEach { l -> append("L\t${l.kind.name}\t${l.ride}\t").append(l.points.joinToString(" ") { "${n(it.lat)},${n(it.lng)}" }).append('\n') }
         t.tracks.forEach { s -> append("T\t").append(s.joinToString(" ") { "${n(it.lat)},${n(it.lng)},${it.atMs}" }).append('\n') }
@@ -267,6 +271,7 @@ object MyTrips {
                 nums(r[1], 3).mapNotNull { (a, b, c) -> Fix(a.toDoubleOrNull() ?: return@mapNotNull null, b.toDoubleOrNull() ?: return@mapNotNull null, c.toLongOrNull() ?: return@mapNotNull null) }
             }.filter { it.isNotEmpty() },
             hand = 'h' in h.getOrElse(7) { "" }, edited = 'e' in h.getOrElse(7) { "" }, real = 'r' in h.getOrElse(7) { "" },
+            places = rows.filter { it[0] == "P" && it.size == 4 }.mapNotNull { r -> Place(r[1], r[2].toDoubleOrNull() ?: return@mapNotNull null, r[3].toDoubleOrNull() ?: return@mapNotNull null) },
         )
     }
 
@@ -282,11 +287,25 @@ object MyTrips {
         val was = t.rides.firstOrNull(); val end = t.rides.lastOrNull()
         // 길찾기가 남긴 지하철역 이름은 "시청(2호선)" 이라 노선 이름을 떼고 견줌
         fun same(x: Ride?, y: Ride, n: (Ride) -> String) = x != null && (n(x) == n(y) || (x.kind == Kind.Subway && y.kind == Kind.Subway && StationName.norm(n(x)) == StationName.norm(n(y))))
+        // 타고 내린 곳은 그대로고 노선만 바꿨으면 걷는 길도 그대로 맞음 (웹과 같음)
+        if (legs.size == t.rides.size && legs.indices.all { same(t.rides[it], legs[it].ride, Ride::board) && same(t.rides[it], legs[it].ride, Ride::alight) }) {
+            val walks = t.lines.filter { it.kind == Kind.Walk }
+            return t.copy(meters = (t.meters + legs.sumOf { it.ride.meters } - t.rides.sumOf { it.meters }).coerceAtLeast(0), rides = legs.map { it.ride },
+                lines = walks + legs.mapIndexedNotNull { i, l -> l.line?.takeIf { it.size >= 2 }?.let { Line(l.ride.kind, i, it) } })
+        }
         return t.copy(
             meters = legs.sumOf { it.ride.meters }, from = if (same(was, legs.first().ride, Ride::board)) t.from else a, to = if (same(end, legs.last().ride, Ride::alight)) t.to else z,
             rides = legs.map { it.ride }, lines = legs.mapIndexedNotNull { i, l -> l.line?.takeIf { it.size >= 2 }?.let { Line(l.ride.kind, i, it) } },
         )
     }
+
+    /** 갈아탄 곳 한 줄: 같은 정류장이면 이름만, 걸어서 옮겼으면 두 곳 */
+    fun transferText(a: Ride, b: Ride): String {
+        fun bare(s: String) = s.replace(Regex("\\(.*?\\)"), "").trim()
+        return if (bare(a.alight) == bare(b.board)) "환승 · ${b.board}" else "환승 · ${a.alight} → ${b.board}"
+    }
+    /** 지도에서 탈 때마다 보일 글: "1. 79 · 전북대학교" */
+    fun rideLabel(rides: List<Ride>, i: Int) = (if (rides.size > 1) "${i + 1}. " else "") + rides[i].no.ifBlank { rides[i].kind.label } + " · " + rides[i].board
 
     private val KST = java.time.ZoneId.of("Asia/Seoul")
     fun whenOf(day: java.time.LocalDate, minute: Int): Long = day.atStartOfDay(KST).toInstant().toEpochMilli() + minute * 60_000L

@@ -66,6 +66,22 @@ class VehicleLookTest {
     }
 
     @Test
+    fun busStaysOnItsSideOfTheRoad() {
+        // 동쪽 5km 갔다가 같은 길로 돌아옴
+        val e = 5000 / (111320 * Math.cos(Math.toRadians(35.8)))
+        val line = KlidLive.Line(listOf(LatLng(35.8, 127.1), LatLng(35.8, 127.1 + e), LatLng(35.80005, 127.1 + e), LatLng(35.80005, 127.1)))
+        fun at(m: Double) = LatLng(35.80003, 127.1 + e * m / 5000)
+        val r = KlidLive.Runner()
+        r.run("k", line, at(4000.0), 90.0, 7_000, 0)
+        val back = r.run("k", line, at(3800.0), 90.0, 7_000, 7_000)!!          // 200m 뒤로 고쳐짐: 종점을 돌아오지 않음
+        assertEquals(1, back.path.size)
+        assertEquals(at(3800.0).lng, back.path[0].lng, 1e-6)
+        assertEquals(90.0, back.dir!!, 1.0)
+        assertEquals(200.0, KlidLive.follow(line, at(200.0), 90.0, 9_900.0)!!, 5.0)   // 종점에서 새로 떠난 차
+        assertEquals(1, r.run("k", line, at(4900.0), 90.0, 7_000, 120_000)!!.path.size)   // 한참 뒤 다시 보면 그 자리에
+    }
+
+    @Test
     fun turnsTheShortWay() {
         assertEquals(20.0, VehicleLook.turnBy(350.0, 10.0), 1e-9)
         assertEquals(-20.0, VehicleLook.turnBy(10.0, 350.0), 1e-9)

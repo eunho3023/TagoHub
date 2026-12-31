@@ -2224,13 +2224,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             canvas?.setKlidBuses(sb.second.asSequence()
                 .filter { inView(it.lat, it.lng) }
                 // 같은 버스가 형제 노선(같은 번호, 다른 노선 id) 답에 함께 들어 있음: 한 대로
-                .distinctBy { it.bus.vehicleNo?.let { v -> it.row.routeNo + "|" + v } ?: it }
+                .toList().let { l -> oneEach(l, { it.bus.vehicleNo?.let { v -> it.row.routeNo + "|" + v } }, { it.row.routeId }, { true }) }
                 .sortedBy { Geo.meters(centerLat, centerLng, it.lat, it.lng) }
                 .take(MAX_KLID_BUS_PINS)
                 .mapIndexed { n, it ->
                     onRoad(VehiclePin("sb:${it.row.routeId}|${it.bus.vehicleNo ?: n}", listOf(LatLng(it.lat, it.lng)), 1.0, 1.0, 0L,
                         busRouteColor(it.row.routeType).toArgb(), it.row.routeNo, busCaption(it.bus), guess = it.dir), it.row.routeId, it.bus.vehicleNo != null, MAP_BUS_REFRESH_MS + 2_000)
-                }.toList())
+                })
             return
         }
         val now = System.currentTimeMillis()
@@ -2239,7 +2239,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val asked = viewBuses.values.filter { it.buses.isNotEmpty() && now - it.at <= VIEW_KEEP_MS }
         val askedNos = asked.mapTo(HashSet()) { plainRouteNo(it.route.routeNo) }
         val viewPins = if (route.value != null) emptyList() else asked.flatMap { vb -> vb.buses.mapIndexed { n, b -> Triple(vb, b, n) } }
-            .distinctBy { (vb, b, _) -> b.vehicleNo?.let { vb.route.routeNo + "|" + it } ?: b }
+            .let { l -> oneEach(l, { (vb, b, _) -> b.vehicleNo?.let { vb.route.routeNo + "|" + it } }, { it.first.route.routeId }, { now - it.first.at < VIEW_FRESH_MS }) }
             .filter { (_, b, _) -> inView(b.lat!!, b.lng!!) }
             .take(MAX_KLID_BUS_PINS)
             .map { (vb, b, n) ->
@@ -2278,6 +2278,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .toList()
         klidLive.keep(pins.mapTo(HashSet()) { it.id.removePrefix("klid:") })
         canvas?.setKlidBuses(pins + viewPins)
+    }
+
+    /** 같은 버스([car])를 한 대로: 새로 받은 답 먼저, 그다음 앞서 보이던 노선 것 (그릴 때마다 노선이 바뀌면 버스가 사라졌다 다른 자리에 나타남) */
+    private val shownBy = HashMap<String, String>()
+    private fun <T> oneEach(list: List<T>, car: (T) -> String?, route: (T) -> String, fresh: (T) -> Boolean): List<T> {
+        if (shownBy.size > 2000) shownBy.clear()
+        return list.groupBy { car(it) ?: it }.map { (k, same) ->
+            val no = k as? String
+            val one = if (same.size == 1) same[0] else same.maxBy { (if (fresh(it)) 2 else 0) + (if (no != null && shownBy[no] == route(it)) 1 else 0) }
+            if (no != null) shownBy[no] = route(one)
+            one
+        }
     }
 
     /** 노선 선이 있으면 선 위에서 앞 자리부터 이어 가고 길 방향을 봄, 없으면 가까운 도로에 */
@@ -4755,6 +4767,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val VIEW_STOPS = 24
         /** 한 번 받은 버스를 새 답 없이 보여 두는 시간 (웹 app.js BUS_KEEP_MS) */
         const val VIEW_KEEP_MS = 75_000L
+        /** 이보다 새 답이면 같은 버스의 다른 답보다 먼저 */
+        private const val VIEW_FRESH_MS = 30_000L
         const val VIEW_ROUTES = 20
         const val KLID_BUS_COLOR = 0xFF008577.toInt()
         const val MAX_STOPS = 400
