@@ -1,7 +1,7 @@
 // 지도 위 달리는 차량 그림의 계산 (site/js/vehicle3d.js): 방향·크기·색
 import test from "node:test";
 import assert from "node:assert/strict";
-import { norm360, turnBy, shade, halfHeight, headingOf, pickDir, zoomBand, vehicleScale, isSign, kindOf, boxOf, SPEC, drawVehicle, phraseNow, phraseTick, setPhrases, turnStep, wish, WISHES } from "../site/js/vehicle3d.js";
+import { norm360, turnBy, shade, halfHeight, headingOf, pickDir, zoomBand, vehicleScale, isSign, kindOf, boxOf, SPEC, drawVehicle, phraseNow, phraseTick, setPhrases, busCar, metroCar, railCar, coachCar, carTarget, vehicleCar, turnStep, wish, WISHES } from "../site/js/vehicle3d.js";
 import { adjacency, placeTrain, trainDir, followTrack } from "../site/js/trainpos.js";
 
 const at = (s) => Date.parse(s + "+09:00");
@@ -17,6 +17,36 @@ test("새해 글: 한국 시각 1월 1일 0시부터 하루만, 켜 둔 지도�
   assert.ok(WISHES.includes(cars[0].dataset.wish) && cars[0].dataset.wish !== cars[1].dataset.wish);
   t.mock.timers.tick(86400000);
   assert.equal(cars[0].dataset.wish, undefined);
+});
+
+test("차 열쇠: 어느 화면에서 골라도 같은 차, 번호를 모르면 없음", () => {
+  assert.deepEqual(busCar("JUB305001753", "110", "전북70자 1234"), { keys: ["bus|전북70자1234", "bus|305001753|1234"], name: "110번 버스 전북70자1234" });
+  // 초정밀 자료의 내부 번호는 끝 4자리가 번호판과 같음: 지도와 노선 화면이 이어짐
+  assert.ok(busCar("MPB324000012", "1", "전남70아1265").keys.includes(busCar("MPB324000012", "1", "324031265").keys[0]));
+  assert.deepEqual(busCar(null, "7-5", "1021").keys, ["bus|7-5|1021"]);
+  for (const v of [null, "", "undefined"]) assert.equal(busCar("JUB1", "110", v), null);
+  assert.deepEqual(metroCar("1002", "02345", "2호선"), { keys: ["metro|1002|2345"], name: "2호선 02345 열차" });
+  assert.equal(metroCar("1002", "", "2호선"), null);
+  assert.deepEqual(railCar(["00388", "398"], "KTX"), { keys: ["rail|388", "rail|398"], name: "KTX 388·398" });
+  assert.deepEqual(coachCar(3, 9, 600, 840, "서울 → 부산 10:00 버스").keys, ["coach|3|9|600|840"]);
+  assert.deepEqual(carTarget("car:rail|388#KTX 388"), { keys: ["rail|388"], name: "KTX 388" });
+  for (const t of ["bus", null, "car:rail|388", "car:#x"]) assert.equal(carTarget(t), null);
+});
+
+test("고른 차에만: 다른 예약보다 먼저, 붙어 가는 열차도, 차가 바뀌면 글도. 처음부터 든 글을 지우면 안 나옴", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: at("2027-01-01T10:00:00") });
+  const a = car("a", "rail"), b = car("b", "rail"), el = { querySelectorAll: () => [a, b] };
+  a._v.car = railCar(["388", "398"], "KTX"); b._v.car = railCar(["101"], "KTX");
+  phraseTick(el);
+  const day = { start: at("2027-01-01T09:00:00"), end: at("2027-01-01T12:00:00") };
+  setPhrases([{ id: 1, ...day, target: "car:rail|397,rail|398#KTX 397·398", texts: ["생일 축하해요"] }, { id: 2, start: day.start + 60000, end: day.end, target: "rail", texts: ["모두에게"] }]);
+  assert.deepEqual([a.dataset.wish, b.dataset.wish], ["생일 축하해요", "모두에게"]);
+  vehicleCar(a, railCar(["388"], "KTX"));
+  assert.equal(a.dataset.wish, "모두에게");
+  setPhrases([{ id: 3, ...day, target: "off", texts: ["지움"] }]);
+  assert.deepEqual([a.dataset.wish, b.dataset.wish], [undefined, undefined]);
+  setPhrases([]);
+  assert.ok(WISHES.includes(b.dataset.wish));
 });
 
 test("예약한 문구: 대상만, 켜 둔 지도에 바로, 새해 글보다 먼저, 겹치면 늦게 시작한 것", (t) => {

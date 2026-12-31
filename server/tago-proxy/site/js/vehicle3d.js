@@ -140,23 +140,56 @@ export function wish(id, texts = WISHES) {
 /** 새해 인사: 2027년 1월 1일 0시(한국 시각)부터 그날 하루 (2026-12-31 사용자). 앱 VehiclePhrases.NEW_YEAR 와 같음 */
 export const NEW_YEAR_PHRASE = { id: 0, start: Date.UTC(2026, 11, 31, 15), end: Date.UTC(2027, 0, 1, 15), target: "all", texts: WISHES };
 let plans = [NEW_YEAR_PHRASE];
+/** 예약 대상 "car:<열쇠,열쇠…>#<이름>" → {keys, name}. 고른 차가 아니면 null */
+export function carTarget(target) {
+  const m = /^car:([^#]+)#(.+)$/.exec(target || "");
+  return m ? { keys: m[1].split(","), name: m[2] } : null;
+}
+// 차 하나를 가리키는 열쇠 {keys, name}: 지도·노선 화면, 웹·앱에서 같은 차는 같은 열쇠 (앱 VehiclePhrases 의 busCar 등과 같게). 차를 가릴 수 없으면 null
+const plain = (v) => String(v ?? "").replace(/[\s#|<>]+/g, "");
+const trainNo = (v) => plain(v).replace(/^0+(?=.)/, "");
+const carOf = (keys, name) => ({ keys, name: name.replace(/[#<>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40) });
+/**
+ * 버스: 번호판(노선을 바꿔 달려도 그 차)과 "노선 id 숫자|끝 4자리".
+ * 초정밀 자료(지도)는 번호판 대신 내부 번호(324031265)를 주고 끝 4자리만 번호판(전남70아1265)과 같아, 노선 화면과 이어지게 둘 다 넣음
+ */
+export function busCar(routeId, no, vehicleNo) {
+  const v = plain(vehicleNo), n = plain(no), id = String(routeId ?? "").replace(/\D/g, "");
+  if (!v || v === "undefined" || v === "null") return null;
+  return carOf([...(/[가-힣]\d{4}$/.test(v) ? ["bus|" + v] : []), id ? `bus|${id}|${v.slice(-4)}` : `bus|${n}|${v}`], `${n && n !== "버스" ? n + "번 " : ""}버스 ${v}`);
+}
+/** 지하철: 노선(1002, BS:1)과 열차 번호 */
+export const metroCar = (line, no, name) => (plain(no) ? carOf([`metro|${plain(line)}|${trainNo(no)}`], `${name} ${plain(no)} 열차`) : null);
+/** 기차: 열차 번호. 붙어 가는 열차는 어느 번호로 골랐어도 */
+export const railCar = (nos, kind) => { const l = nos.map(trainNo).filter(Boolean); return l.length ? carOf(l.map((n) => "rail|" + n), `${kind} ${l.join("·")}`) : null; };
+/** 고속·시외버스: 떠나는 곳·가는 곳 정류장 번호와 떠나는·닿는 분 (들르는 곳만 다른 편이 있어 닿는 분까지) */
+export const coachCar = (from, to, dep, arr, name) => carOf([`coach|${from}|${to}|${dep}|${arr}`], name);
 const maps = new Set();
 /** 관리자가 예약한 문구 (서버 /w/phrases, phrases.js 가 받음). 켜 둔 지도에도 바로 */
 export function setPhrases(list) {
-  plans = [NEW_YEAR_PHRASE, ...(Array.isArray(list) ? list : []).filter((p) => p && p.id > 0 && p.start < p.end && Array.isArray(p.texts) && p.texts.length)];
+  const got = (Array.isArray(list) ? list : []).filter((p) => p && p.id > 0 && p.start < p.end && Array.isArray(p.texts) && p.texts.length);
+  // 관리자가 처음부터 들어 있는 글을 지웠으면(off) 뺌
+  plans = [...(got.some((p) => p.target === "off") ? [] : [NEW_YEAR_PHRASE]), ...got.filter((p) => p.target !== "off").map((p) => ({ ...p, cars: carTarget(p.target)?.keys }))];
   for (const el of maps) phraseTick(el);
 }
-/** 지금 [kind](bus·metro·rail) 차에 나올 예약: 관리자 것 먼저, 겹치면 늦게 시작한 것. 없으면 null */
-export function phraseNow(kind, now = Date.now()) {
+/** 지금 [kind](bus·metro·rail) 차에 나올 예약: 그 차([keys])를 고른 것 먼저, 그다음 관리자 것, 겹치면 늦게 시작한 것. 없으면 null */
+export function phraseNow(kind, now = Date.now(), keys = []) {
+  const rank = (p) => (p.cars ? 2 : p.id ? 1 : 0);
   let best = null;
   for (const p of plans) {
-    if (now < p.start || now >= p.end || (p.target !== "all" && p.target !== kind)) continue;
-    if (!best || !!p.id - !!best.id > 0 || (!!p.id === !!best.id && (p.start - best.start || p.id - best.id) > 0)) best = p;
+    if (now < p.start || now >= p.end || (p.cars ? !p.cars.some((k) => keys.includes(k)) : p.target !== "all" && p.target !== kind)) continue;
+    if (!best || (rank(p) - rank(best) || p.start - best.start || p.id - best.id) > 0) best = p;
   }
   return best;
 }
+/** 옮겨 쓰는 그림의 차가 달라졌으면 (중련이 붙거나 갈라짐) 글도 다시 */
+export function vehicleCar(el, car) {
+  const v = el._v;
+  if ((v.car?.keys || []).join() === (car?.keys || []).join()) return;
+  v.car = car; say(el, Date.now());
+}
 function say(el, now) {
-  const p = phraseNow(el._v.kind, now), t = p ? wish(el._v.id, p.texts) : "";
+  const p = phraseNow(el._v.kind, now, el._v.car?.keys), t = p ? wish(el._v.id, p.texts) : "";
   if (t) { if (el.dataset.wish !== t) el.dataset.wish = t; } else delete el.dataset.wish;
 }
 /** 지도 [el] 의 차마다 지금 나올 글을 맞추고, 다음에 바뀔 시각에 다시. 지도를 켜 둔 채 그때가 되어도 그 순간 바뀜 */
@@ -172,7 +205,7 @@ export function vehicleEl(d) {
   const b = d.bus3d, el = document.createElement("div"), kind = kindOf(b), cv = document.createElement("canvas");
   el.className = "mveh " + kind + (b.faint ? " faint" : "");
   el.style.setProperty("--c", d.color);
-  el._v = { id: d.id, kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: null };
+  el._v = { id: d.id, car: d.car, kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: null };
   el.appendChild(cv);
   if (b.no) { const n = document.createElement("b"); n.textContent = b.no; if (kind === "bus" && isSign(b.no)) n.className = "sign"; el.appendChild(n); }
   vehicleText(el, b);

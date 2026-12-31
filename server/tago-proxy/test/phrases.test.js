@@ -12,6 +12,14 @@ test("문구 검사: 시각·길이·대상, 빈 줄·같은 줄 빼기, 줄바�
     { ...ok, texts: ["가".repeat(MAX_LEN + 1)] }, { ...ok, texts: Array.from({ length: 61 }, (_, i) => "글" + i) }]) assert.equal(typeof cleanPhrase(bad), "string", JSON.stringify(bad)?.slice(0, 60));
 });
 
+test("고른 차 한 대: 열쇠와 이름이 맞을 때만, 한 줄만. 처음부터 든 글을 지운 표시", () => {
+  const target = "car:bus|전북70자1234#110번 버스 전북70자1234";
+  assert.equal(cleanPhrase({ ...ok, target }).target, target);
+  assert.equal(cleanPhrase({ ...ok, target: "off" }).target, "off");
+  assert.match(cleanPhrase({ ...ok, target, texts: ["하나", "둘"] }), /한 줄/);
+  for (const bad of ["car:", "car:bus|1", "car:ship|1#배", "car:bus|1#<b>", "car:bus|1#a#b", "car:bus|1#" + "가".repeat(41), ["car:bus|1#a"], 5]) assert.equal(typeof cleanPhrase({ ...ok, target: bad }), "string", String(bad));
+});
+
 function fakeDb() {
   const rows = [];
   let seq = 0;

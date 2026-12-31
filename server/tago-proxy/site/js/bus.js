@@ -3,6 +3,7 @@ import { dataBadge, liveKind, dataTime, vehicleNote } from "./databadge.js";
 import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn, STAR } from "./ui.js";
 import { go, isWide } from "./nav.js";
+import { busCar } from "./vehicle3d.js";
 import { MapView } from "./map.js";
 import { Favorites, Recent, Usage } from "./store.js";
 import * as B from "./busdata.js";
@@ -894,13 +895,13 @@ export function routeScreen(root, p, ctx) {
       const hd = heading(b.vehicleNo, b.lat, b.lng);
       // GPS 자리로 오해하지 않게: 정류장 자리뿐인 버스·1분 넘게 지난 위치는 연하게 그리고 이름표에 알림
       const note = vehicleNote(!!b.atStop || !gpsRoute(), b.dataAt);
-      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, back: m.back, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [note, busCaption(b)].filter(Boolean).join(" · ") || null, faint: !!note, state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
+      dots.push({ id: "b:" + b.vehicleNo, car: busCar(p.id, r.no !== "노선" ? r.no : p.no || "", b.vehicleNo), lat: m.xy[0], lng: m.xy[1], via: m.via, back: m.back, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [note, busCaption(b)].filter(Boolean).join(" · ") || null, faint: !!note, state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
     }
     // 좌표가 없는 지역(경기 등): 버스가 있는 정류장 자리에 (폰 앱과 같음)
     for (const [i, list] of B.busAtStops(r.stops, (pos?.buses || []).filter((b) => b.lat == null))) {
       const xy = at(i);
       if (!xy) continue;
-      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [vehicleNote(true), busCaption(b)].filter(Boolean).join(" · "), faint: true, state: z >= 14 && i === 0 ? "출발 대기" : null, dir: B.aheadDir(r.stops, b) } }));
+      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, car: busCar(p.id, r.no !== "노선" ? r.no : p.no || "", b.vehicleNo), lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [vehicleNote(true), busCaption(b)].filter(Boolean).join(" · "), faint: true, state: z >= 14 && i === 0 ? "출발 대기" : null, dir: B.aheadDir(r.stops, b) } }));
     }
     MapView.dots(B.declutterCaptions(dots, MapView.zoom(), MapView.metersPerPx()), (d) => {
       // 레이어 점(돌발·자전거·주차장·편의시설·주유소·휴게소·CCTV): 지도 아래 카드 (topis.js card)

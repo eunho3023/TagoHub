@@ -6,6 +6,7 @@
 import { decodePath } from "./trainpos.js";
 import { measure, pointAt } from "./coachpos.js";
 import { WEEKDAY_SOURCE } from "./coachweekday.js";
+import { coachCar } from "./vehicle3d.js";
 
 const DAY = 1440;
 /** "서울경부[서울]"·"전주<고속>[전주]" → "서울경부"·"전주" */
@@ -110,6 +111,11 @@ export function coachInfo(net, i, min, off = false) {
 export function coachMark(net, i, zoom, off = false) {
   const t = net.trips[i], name = (n) => net.spots.get(n)?.name || "", to = name(t.s[t.s.length - 1]).slice(0, 6);
   return { no: "예상" + (to ? ` · ${to}` : ""), caption: zoom >= 14 ? `${name(t.s[0])} 출발${off ? " · 평일 시간표" : ""}` : null };
+}
+/** 문구를 붙일 차 (vehicle3d.js coachCar) */
+export function coachCarOf(net, i) {
+  const t = net.trips[i], n = t.s.length - 1, name = (k) => (net.spots.get(k)?.name || "").slice(0, 10);
+  return coachCar(t.s[0], t.s[n], t.d[0], t.a[n], `${name(t.s[0])} → ${name(t.s[n])} ${hm(t.d[0])} 버스`);
 }
 /** 멀리 볼 때 겹치는 점은 하나만 (화면 [px] 칸마다 하나). mpp: 1px 이 몇 m 인지 */
 export function thin(list, mpp, px = 5) {

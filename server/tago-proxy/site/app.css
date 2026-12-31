@@ -36,17 +36,27 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 #app { height: 100%; display: flex; }
 #left { display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--bg); }
 #panel { flex: 1; overflow-y: auto; overflow-x: hidden; display: flex; flex-direction: column; }
+#fold { display: none; }
 #side { display: none; position: relative; flex: 1; border-left: 1px solid var(--line); }
 @media (min-width: 860px) {
-  #app { position: relative; }
+  #app { position: relative; overflow: hidden; --lw: 420px; }
+  #app.folded { --lw: 0px; }
   #side { display: block; position: absolute; inset: 0; border-left: 0; }
   #left { width: 420px; flex: none; position: relative; z-index: 700; height: 100%;
     overflow: hidden; background: var(--bg); border-right: 1px solid var(--line); }
+  /* 왼쪽 창 접기 화살표: 접으면 창이 왼쪽으로 빠지고 지도가 화면을 다 씀 */
+  #app.folded #left { transform: translateX(-100%); visibility: hidden; }
+  #app.foldfx #left { transition: transform .25s, visibility .25s; }
+  #fold { display: flex; align-items: center; justify-content: center; position: absolute; left: var(--lw); top: 50%; width: 26px; height: 56px; margin-top: -28px; padding: 0; z-index: 701; border: 1px solid var(--line); border-left: 0; border-radius: 0 12px 12px 0; background: var(--surface); color: var(--text); box-shadow: 3px 0 8px rgba(0,0,0,.14); cursor: pointer; }
+  #app.foldfx #fold { transition: left .25s; }
+  #app.folded #fold svg { transform: rotate(180deg); }
+  #fold:hover { color: var(--primary); }
   .map-slot { display: none !important; }
-  #side .side-card { left: 436px; }
-  #side .editbanner { left: 476px; transform: none; max-width: calc(100% - 540px); }
-  #side .leaflet-left { left: 428px; }
-  #side .chipbar { left: 482px; }
+  #side .side-card { left: calc(var(--lw) + 16px); }
+  #app.folded #side .side-card { left: 36px; }
+  #side .editbanner { left: calc(var(--lw) + 56px); transform: none; max-width: calc(100% - var(--lw) - 190px); }
+  #side .leaflet-left { left: calc(var(--lw) + 8px); }
+  #side .chipbar { left: calc(var(--lw) + 62px); }
 }
 #splash { margin: auto; text-align: center; color: var(--muted); }
 #splash b { display: block; font-size: calc(22px * var(--fs)); color: var(--text); margin-bottom: 6px; }
@@ -137,6 +147,8 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .outline { border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; font-weight: 800; color: var(--primary); background: var(--surface); }
 .seg { display: flex; gap: 8px; padding: 12px 16px; background: var(--surface); }
 .seg button { flex: 1; padding: 11px; border-radius: 8px; background: var(--sv); color: var(--muted); text-align: center; }
+.seg.targets { gap: 6px; padding: 12px 0; }
+.seg.targets button { padding: 11px 2px; white-space: nowrap; }
 .seg button.on { background: var(--primary); color: var(--on-primary); font-weight: 700; }
 
 /* 고속·시외버스 위치 (coachmap.js): 지도는 그대로 두고 아래 목록만 */
@@ -409,13 +421,17 @@ textarea:focus { border-color: var(--primary); }
 .locbtn { position: absolute; right: 10px; top: 10px; z-index: 600; width: 44px; height: 44px; border-radius: 50%; background: var(--surface); color: var(--text);
   border: 0; box-shadow: 0 2px 10px rgba(0,0,0,.2), 0 0 0 1px rgba(0,0,0,.04); transition: transform .12s; display: flex; align-items: center; justify-content: center; }
 .locbtn:active { transform: scale(.92); }
+/* 내 위치 단추 왼쪽의 지금 시각: 글자를 키우면 너비도 같이 (분류 단추 줄은 그만큼 비킴) */
+.map { --clk: calc(56px * var(--fs)); }
+.mapclock { position: absolute; right: 60px; top: 15px; z-index: 600; width: var(--clk); height: 34px; display: grid; place-items: center; border-radius: 17px; background: var(--surface); color: var(--text); font-size: calc(14px * var(--fs)); font-weight: 700; font-variant-numeric: tabular-nums; box-shadow: 0 2px 10px rgba(0,0,0,.2), 0 0 0 1px rgba(0,0,0,.04); pointer-events: none; }
+.homemap .home-map .mapclock { top: calc(75px + var(--newsh, 0px) + env(safe-area-inset-top)); }
 .locbtn.on { color: var(--primary); }
 .map .leaflet-control-zoom { border: 0; border-radius: 20px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.2), 0 0 0 1px rgba(0,0,0,.04); }
 [data-theme="dark"] .map .leaflet-control-zoom a { background: var(--surface); color: var(--text); border-color: var(--line); }
 /* 서울 실시간 교통 켜기 (내 위치 버튼 아래) */
 .trafficbtn { top: 62px; }
 /* 지도 위 분류 단추 줄 (chips.js): 확대 단추와 내 위치 단추 사이, 넘치면 옆으로 밀어 봄 */
-.chipbar { position: absolute; left: 54px; right: 62px; top: 10px; z-index: 640; pointer-events: none; }
+.chipbar { position: absolute; left: 54px; right: calc(66px + var(--clk, 56px)); top: 10px; z-index: 640; pointer-events: none; }
 /* 소통 자료가 늦을 때 안내 (topis.js): 분류 단추 줄 바로 밑, 레이어 단추 왼쪽 */
 .flowlate { position: absolute; right: 66px; top: 58px; z-index: 630; pointer-events: none; padding: 6px 14px; border-radius: 16px; background: var(--surface); color: var(--text); font-size: calc(13px * var(--fs)); font-weight: 600; box-shadow: 0 1px 4px rgba(0,0,0,.25); white-space: nowrap; }
 .flowlate[hidden] { display: none; }
@@ -565,7 +581,11 @@ textarea:focus { border-color: var(--primary); }
 .stab small { display: inline; font-size: calc(12px * var(--fs)); opacity: .8; margin-left: 2px; }
 .stab.on { color: var(--primary); font-weight: 700; opacity: 1; border-bottom-color: var(--primary); }
 .rebtn { position: absolute; top: 56px; left: 50%; transform: translateX(-50%); z-index: 645; border: 0; border-radius: 20px; padding: 9px 16px; background: var(--float); color: var(--primary); font-weight: 700; font-size: calc(14px * var(--fs)); box-shadow: 0 2px 8px rgba(0,0,0,.22); cursor: pointer; white-space: nowrap; }
-@media (min-width: 860px) { #side .rebtn { left: calc(50% + 214px); } }
+@media (min-width: 860px) { #side .rebtn { left: calc(50% + var(--lw) / 2); } }
+@media (prefers-reduced-motion: reduce) { #app #left, #app #fold { transition: none !important; } }
+/* 문구를 붙일 차를 고르는 동안 지도 위 안내 (phraseui.js) */
+#carpick { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(92px + env(safe-area-inset-bottom)); z-index: 2100; display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(92vw, 460px); padding: 10px 14px; border-radius: 14px; border: 2px solid var(--primary); background: var(--surface); color: var(--text); font-size: calc(14px * var(--fs)); box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+#carpick .link { white-space: nowrap; padding: 6px; }
 #panel.homemap .rebtn { top: calc(124px + var(--newsh, 0px)); }
 /* 길찾기: 첫 버스 실시간 도착 (transitlive.js) */
 small.live { color: #1E9E5A; font-weight: 600; }

@@ -9,8 +9,9 @@ import { placeFix } from "./edits.js";
 import { pickTrain, trainCardHtml } from "./trainpick.js";
 import { MapView } from "./map.js";
 import { act } from "./ui.js";
-import { coachNet, coachesNow, coachDir, coachInfo, coachMark, coachOff, thin } from "./coachall.js";
-import { go } from "./nav.js";
+import { coachNet, coachesNow, coachDir, coachInfo, coachMark, coachOff, coachCarOf, thin } from "./coachall.js";
+import { go, leftCover, unfold } from "./nav.js";
+import { metroCar, railCar } from "./vehicle3d.js";
 import { decodePolyline } from "./busdata.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
@@ -675,7 +676,7 @@ export function trafficLayer(onChange) {
     const days = [0, 1].map((back) => scheduleDay(addDays(seoulNow(), -back)));
     return list.map((x) => {
       const mark = coachMark(coach, x.i, z, coachOff(coach, x.i, min, (back) => days[back]));
-      return { id: x.id, at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { ...mark, dir: coachDir(coach, x, min) } };
+      return { id: x.id, car: coachCarOf(coach, x.i), at: clock.ms, lat: x.lat, lng: x.lng, color: COACH_COLOR, ring: "#fff", r: 8, bus3d: { ...mark, dir: coachDir(coach, x, min) } };
     });
   }
   function coachCard(id) {
@@ -735,7 +736,7 @@ export function trafficLayer(onChange) {
     const key = Date.now();
     for (const no of nos) slides.set("tr:r:" + no, { key, pts: slidePath(rail(), no, old, clockKST()) });
     // 넓은 화면은 왼쪽 목록(440px)이 지도를 덮고 있어 그 뒤로 가도 안 보임 (map.js fit 과 같음)
-    const w = MapView.el.clientWidth, left = w && MapView.el.closest("#side") && matchMedia("(min-width: 860px)").matches ? 440 / w : 0;
+    const w = MapView.el.clientWidth, left = w && MapView.el.closest("#side") ? leftCover() / w : 0;
     const seen = (q, pad) => b.e > b.w && q.lat > b.s + (b.n - b.s) * pad && q.lat < b.n - (b.n - b.s) * pad && q.lng > b.w + (b.e - b.w) * Math.max(pad, left) && q.lng < b.e - (b.e - b.w) * pad;
     if (b && L("train") && seen(old, 0) && !seen(to, 0.06)) MapView.view(to.lat, to.lng, MapView.zoom());
   }
@@ -779,7 +780,7 @@ export function trafficLayer(onChange) {
       trainShown.set(id, railInfo(p));
       const sl = slides.get(id);
       if (sl && Date.now() - sl.key > SLIDE_KEEP_MS) slides.delete(id);
-      out.push({ id, at: clock.ms, slide: slides.get(id), lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, bus3d: { rail: true, no: "", dir: p.dir, caption: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null } });
+      out.push({ id, car: railCar([p.no, ...(p.coupled || []).map((q) => q.no)], p.kind), at: clock.ms, slide: slides.get(id), lat: p.lat, lng: p.lng, color: railColor(p.kind), ring: "#fff", r: 8, bus3d: { rail: true, no: "", dir: p.dir, caption: z >= TRAIN_LABEL_ZOOM ? (p.coupled ? coupledText(p).label : `${p.kind} ${p.no}`) : null } });
     }
     if (metro && z >= METRO_ZOOM) {
       for (const p of metroPositions(metro, clock, metroLinesIn(metro, b))) {
@@ -790,7 +791,7 @@ export function trafficLayer(onChange) {
         trainShown.set(id, { line: "m:" + p.key, station: p.from.name, title: `${line.name} ${p.dest}행`, lines: [`${nm(s0)} ${tm(s0.dep)} 출발 → ${nm(s1)} ${tm(s1.arr)} 도착`, p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`],
           stops: () => p.stops.map((x, k) => ({ name: nm(x), time: tm(k === p.stops.length - 1 ? x.arr : x.dep), past: k < p.nextIdx, next: k === p.nextIdx })) });
         // 버스처럼 열차 모양 안에 노선 이름, 아래에 "OO행" (예전엔 동그라미에 15 축척부터 행선지만)
-        out.push({ id, at: clock.ms, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행 · 시간표` : null, dir: p.dir } });
+        out.push({ id, car: metroCar(p.key, p.no, line.lineName || line.name), at: clock.ms, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행 · 시간표` : null, dir: p.dir } });
       }
     }
     if (seoulLines && z >= METRO_ZOOM) {
@@ -813,7 +814,7 @@ export function trafficLayer(onChange) {
             stops: route.length > 1 ? () => route.map((i, k) => ({ name: l.stations[i][0], time: "", past: k < gone, next: k === gone })) : null });
           // 상·하행이 같은 역에 서면 겹쳐서 가는 쪽 오른쪽으로 화면 7px 비킴
           const [la, ln] = sideOf(t, Math.min(80, MapView.metersPerPx() * 7));   // 멀리서 270m 까지 비켜서 확대한 뒤 선로 밖에 보였음
-          out.push({ id, at: clock.ms, lat: la, lng: ln, color: l.color, ring: "#fff", r: 8,
+          out.push({ id, car: metroCar(l.id, t.no, l.name), at: clock.ms, lat: la, lng: ln, color: l.color, ring: "#fff", r: 8,
             bus3d: { train: true, no: l.name, dir: trainDir(l, t), state: z >= 14 && t.last ? "막차" : null, caption: z >= 14 ? [t.dest && `${t.dest}행`, t.express && "급행"].filter(Boolean).join(" · ") || null : null } });
         }
       }
@@ -918,6 +919,7 @@ export function trafficLayer(onChange) {
       const net = rail(), no = id.startsWith("tr:r:") ? id.slice(5) : null;
       const get = no && net ? () => { const p = coupleTrains(net, railPositions(net, clockKST())).find((q) => String(q.no) === no || (q.coupled || []).some((c) => String(c.no) === no)); return p ? railInfo(p) : null; }
         : () => trainShown.get(id) || null;
+      unfold();
       pickTrain(get, snap);
       return true;
     },
