@@ -2,7 +2,7 @@
 // 관리자(개발자 로그인)가 고치면 서버(/w/edits 의 late)에 저장돼 웹·앱 모든 사용자에게 오늘 하루 보임 (2026-12-26 사용자 결정).
 // 그 밖의 사람이 고친 값은 이 기기에 오늘 하루만: localStorage tagohub.trainLate = {d: "YYYY-MM-DD", m: {열차번호: {역: 분}}}
 import { cachedText, getJson } from "./core.js";
-import { clockKST, railNet, applyTrainFixes, withDelays, setLates, matesAt, railPositions } from "./railtrains.js";
+import { avgLabel, clockKST, railNet, applyTrainFixes, withDelays, setLates, matesAt, railPositions } from "./railtrains.js";
 import { trainFixes, ready as editsReady, onChange as onEdits, onLate, lates, saveLates, isAdmin } from "./edits.js";
 
 const KEY = "tagohub.trainLate";
@@ -60,6 +60,8 @@ onLate(() => { if (net) { setLates(net, all()); tell(null); } });
 // 관리자가 시간표를 고치면 다시 만듦
 onEdits(() => { if (net && JSON.stringify(trainFixes()) !== fixKey) { loading = null; loadRail().catch(() => { /* 다음에 */ }); } });
 
+/** 평균 지연을 부를 이름과 기록 기간 (railtrains.js avgLabel) */
+export const avgName = () => avgLabel(avg, today().replace(/-/g, ""));
 /** 받아 둔 철도망 (아직이면 null). 날짜가 바뀌면 어제 고친 지연을 지움 */
 export function rail() {
   if (net && day !== today()) { day = today(); for (const n of Object.keys(pending)) delete pending[n]; setLates(net, all()); }

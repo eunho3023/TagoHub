@@ -698,7 +698,7 @@ private val LAYER_HELP = mapOf(
     "amenity_buslane" to "시작점과 운영 시간",
     "amenity_oneway" to "시작점과 가는 방향",
     "amenity_crosswalk" to "보행자 신호등·음향신호기가 있는지",
-    com.eunho.tagohub.data.CoachAll.LAYER to "예상 위치 (실시간 아님, 2025년 3월 평일 시간표)",
+    com.eunho.tagohub.data.CoachAll.LAYER to "예상 위치 (실시간 아님, 2025년 3월 평일 시간표) · 속이 빈 점도 예상",
     "seoul_bike" to "지금 빌릴 수 있는 대수",
     "ferry" to "오늘 출항편이 있는 항구 · 빨강이 통제",
     "warn" to "빨강 경보, 주황 주의보, 회색 예비특보",
@@ -884,7 +884,9 @@ private fun MapLayerSheet(
             // 켠 것만 설명 (다 적으면 창이 너무 길어짐)
             options.filter { o -> o.ids.any { it in overlays } }.forEach { o ->
                 LAYER_HELP[o.ids.first()]?.let {
-                    Text("${o.title}: $it", Modifier.padding(horizontal = 20.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val off = if (o.ids.first() == com.eunho.tagohub.data.CoachAll.LAYER && com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))).value > 5)
+                        " · 오늘은 쉬는 날인데 평일 시간표라 안 다니는 편도 있어요" else ""
+                    Text("${o.title}: $it$off", Modifier.padding(horizontal = 20.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             }
@@ -2602,10 +2604,11 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
     val next = if (at >= 0) at else s.indexOfFirst { it.arrSec > now }
     fun hm(sec: Int) = TagoTime.clockText(Math.floorMod(sec / 60, 1440))
     val late = t.late
+    val avg = com.eunho.tagohub.data.TrainLate.avgLabel()
     val lateText = late?.takeIf { it.user || it.avg || (s.getOrNull(next)?.late ?: 0) > 0 }?.let { l ->
         val n = s.getOrNull(next)?.late ?: 0
         if (l.user) (if (n > 0) " · 오늘 ${n}분 늦음" else " · 오늘 정시") + (if (l.from == com.eunho.tagohub.data.TrainLate.From.All) " (운영자가 고침)" else " (직접 고침)")
-        else if (n > 0) " · 최근 2주 평균 ${n}분 늦음" else " · 최근 2주 평균 정시"
+        else if (n > 0) " · ${avg.name} ${n}분 늦음" else " · ${avg.name} 정시"
     }.orEmpty()
     val plan = if (late != null) "계획 " else ""
     // "222분" 대신 "3시간 42분" (웹 coachall.js inMin 과 같게)
@@ -2643,11 +2646,11 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                 when {
                     late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
                     late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
-                    lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
+                    lateText.isNotEmpty() -> "계획 시각에 ${avg.name} 지연${avg.span?.let { "($it)" } ?: ""}을 더한 위치예요. 실시간이 아니에요."
                     v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "실시간 위치가 아니라 예상 위치예요. ${com.eunho.tagohub.data.CoachWeekday.SOURCE} 시간표로 계산해서, 지금은 없어지거나 바뀐 편일 수 있어요." +
                         if (com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(if (now >= 86_400) 1 else 0)).value > 5) " 떠난 날이 쉬는 날이라 다니지 않는 편일 수 있어요." else ""
                     else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요." + (t.made?.let { " $it." } ?: "")
-                },
+                } + (if (t.extras.isEmpty()) "" else " ${t.extras.joinToString("·")} 열차는 정해진 날에만 다니는 임시열차예요."),
                 Modifier.weight(1f).padding(vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -36,6 +36,8 @@ object TrainLate {
 
     @Volatile private var avg: Map<String, Map<String, Int>> = emptyMap()
     @Volatile private var avgAt = 0L
+    /** 평균을 낸 기간 ("20261217" to "20261230", 모르면 null) */
+    @Volatile private var avgSpan: Pair<String?, String?> = null to null
     @Volatile private var avgJob: Job? = null
     /** 이 기기에서 고친 것 (날짜, {번호: {역: 분}}) */
     @Volatile private var local: Pair<String, Map<String, Map<String, Int>>> = "" to emptyMap()
@@ -107,13 +109,16 @@ object TrainLate {
             val got = withContext(Dispatchers.IO) {
                 runCatching {
                     client.newCall(Request.Builder().url("$base/w/ov/train/delays").build()).execute().use { r ->
-                        if (r.isSuccessful) parseMap(JSONObject(r.body.string()).optJSONObject("trains")) else emptyMap()
+                        if (r.isSuccessful) JSONObject(r.body.string()).let { o -> parseMap(o.optJSONObject("trains")).also { if (it.isNotEmpty()) avgSpan = o.optString("from") to o.optString("to") } } else emptyMap()
                     }
                 }.getOrDefault(emptyMap())
             }
             if (got.isNotEmpty()) { avg = got; version.value++ }
         }
     }
+
+    /** 평균 지연을 부를 이름과 기록 기간 */
+    fun avgLabel(): RailTrains.Companion.AvgLabel = RailTrains.avgLabel(avgSpan.first, avgSpan.second, LocalDate.now(ZoneId.of("Asia/Seoul")))
 
     enum class From { All, Me }
 

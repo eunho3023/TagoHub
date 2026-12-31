@@ -116,6 +116,16 @@ object CoachAll {
         return out
     }
 
+    /** 지도 버스 그림의 간판 [no] 과 말풍선 [caption](14 배율부터) */
+    data class Mark(val no: String, val caption: String?)
+
+    /** 실시간 버스로 보이지 않게 간판이 늘 "예상"으로 시작. [off]: 떠난 날이 쉬는 날 (웹 coachall.js coachMark 와 같음) */
+    fun mark(net: Net, i: Int, zoom: Double, off: Boolean): Mark {
+        val t = net.trips[i]
+        val to = net.spots[t.stops.last()]?.name.orEmpty().take(6)
+        return Mark("예상" + (if (to.isEmpty()) "" else " · $to"), if (zoom >= 14) net.name(t.stops.first()) + " 출발" + (if (off) " · 평일 시간표" else "") else null)
+    }
+
     /** 멀리 볼 때 겹치는 점은 하나만 ([m] 미터 칸마다 하나) */
     fun thin(list: List<Now>, m: Double): List<Now> {
         val dLat = m / 111_000

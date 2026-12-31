@@ -135,7 +135,7 @@ data class TimedLate(val no: String, val avg: Boolean, val user: Boolean, val fr
  * 시간표 열차의 출발역 → 종착역과 정차역 (웹 topis.js 열차 카드와 같음).
  * [clock]: 지금이 이 열차 운행일 0시부터 몇 초인지 (창이 떠 있는 동안 다시 셈)
  */
-data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, /** 중련 짝이 따로 달리는 구간 (제목, 정차역) */ val solos: List<Pair<String, List<TimedStop>>> = emptyList(), /** 시간표를 받은 때 */ val made: String? = null, val clock: () -> Int)
+data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, /** 중련 짝이 따로 달리는 구간 (제목, 정차역) */ val solos: List<Pair<String, List<TimedStop>>> = emptyList(), /** 시간표를 받은 때 */ val made: String? = null, /** 정해진 날에만 다니는 임시열차 번호 */ val extras: List<String> = emptyList(), val clock: () -> Int)
 
 /** 버스 탭 / 지하철 탭 — 같은 지도 화면을 레이어만 다르게 */
 /** Transit = 버스·지하철을 한 지도에 (정류장·역·버스·열차 모두) */
@@ -2446,7 +2446,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         return TrainView(
             lineId = "rail", lineName = run.kind, dest = pair?.dests ?: run.destName, trainId = id, trainNo = pair?.let { "${it.nos} 중련" } ?: no, status = null, path = emptyList(),
             focusNorm = null, trainAtNorm = null,
-            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late, solos) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
+            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late, solos,
+                extras = (listOf(run) + pair?.coupled.orEmpty().mapNotNull { (n, _) -> rail.running(n, LocalDateTime.now())?.first })
+                    .filter { com.eunho.tagohub.data.TrainTimetable.isExtra(it.remark) }.map { it.no }) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
         )
     }
 
@@ -3612,7 +3614,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             // 1dp 가 몇 m 인지 × 5dp 칸
             return all.thin(list, 126_600 / Math.pow(2.0, zoom) * 5).map { ManyDot("c:${it.i}", it.at, COACH_COLOR) } to emptyList()
         }
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+        // 떠난 날(오늘·어제)이 쉬는 날인지
+        val off = listOf(0L, 1L).map { com.eunho.tagohub.data.Holidays.scheduleDay(today.minusDays(it)).value > 5 }
         return emptyList<ManyDot>() to list.mapNotNull { x ->
+            val mark = all.mark(net, x.i, zoom, off[if (x.day > 0) 1 else 0])
             val t = net.trips[x.i]
             val w = x.where
             val path = net.line(t.stops[w.k], t.stops[w.k + 1])?.pts ?: return@mapNotNull null
@@ -3622,8 +3628,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             VehiclePin(
                 id = "c:${x.i}", path = path, startFrac = w.f, endFrac = if (left > 0) w.f + (1 - w.f) * ms / left else w.f,
                 durationMs = ms,
-                color = COACH_COLOR, routeNo = net.name(t.stops.last()).take(7),
-                caption = if (zoom >= 14) "${net.name(t.stops.first())} 출발 · 예상" else null,
+                color = COACH_COLOR, routeNo = mark.no,
+                caption = mark.caption,
             )
         }
     }

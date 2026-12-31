@@ -9,7 +9,7 @@ export function nearestDot(spots, x, y, px = 14) {
   return best;
 }
 
-/** Leaflet 지도에 붙임 → { set([{id, lat, lng, color, r}]), hit(latlng) → 점 또는 null } */
+/** Leaflet 지도에 붙임 → { set([{id, lat, lng, color, r, hollow(속을 비움: 예상 위치)}]), hit(latlng) → 점 또는 null } */
 export function manyDots(L, map) {
   const pane = map.createPane("many");
   pane.style.zIndex = 590;   // 노선 선(400) 위, 이름표 있는 점(600) 아래
@@ -29,14 +29,14 @@ export function manyDots(L, map) {
     const ctx = el.getContext("2d");
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = "#fff";
     for (const d of list) {
       const p = map.latLngToLayerPoint([d.lat, d.lng]), x = p.x - o.x, y = p.y - o.y;
       if (x < 0 || y < 0 || x > w || y > h) continue;
       ctx.beginPath();
       ctx.arc(x, y, d.r, 0, 7);
-      ctx.fillStyle = d.color;
+      ctx.fillStyle = d.hollow ? "#fff" : d.color;
+      ctx.strokeStyle = d.hollow ? d.color : "#fff";
+      ctx.lineWidth = d.hollow ? 1.8 : 1;
       ctx.fill();
       ctx.stroke();
       spots.push({ x: p.x, y: p.y, d });

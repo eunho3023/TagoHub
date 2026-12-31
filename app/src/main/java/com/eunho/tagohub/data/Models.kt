@@ -23,6 +23,12 @@ data class Trip(
     val banner: String? = null,
     /** 국토교통부 시간표를 받지 못해(0편이 아니라) 대신 보여 주는 것. 다시 받아 볼 것 */
     val missed: Boolean = false,
+    /** 여객선: 도착이 항로 표준 시간으로 어림한 시각. 도착·걸리는 시간에 "약" */
+    val about: Boolean = false,
+    /** 기차: 그날 임시로 다니는 열차 ([TrainTimetable.extraNos]) */
+    val extra: Boolean = false,
+    /** 항공: 출발은 바뀐 시각인데 도착은 시간표 시각 그대로 */
+    val planArr: Boolean = false,
 )
 
 // ── 고속버스 실시간 도착 ───────────────────────────────────

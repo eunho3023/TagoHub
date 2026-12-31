@@ -8,7 +8,7 @@ import { go } from "./nav.js";
 import * as Edits from "./edits.js";
 import { trainsNow, runsOn, trainDay, norm } from "./trips.js";
 import { shiftStops } from "./timecalc.js";
-import { trainDisplay } from "./railtrains.js";
+import { trainDisplay, isExtra, IRREGULAR_KIND } from "./railtrains.js";
 /** 시간표 파일의 역 이름(수서발 "S수서" 등) → 보이는 이름 */
 const show = (n) => trainDisplay(String(n || ""));
 
@@ -22,7 +22,7 @@ const dayBar = (day, set) => `<div class="seg">${[0, 1, 2].map((k) => `<button c
 export function stationTrains(all, d, name) {
   const k = norm(name), seen = new Set(), out = [];
   for (const x of all) {
-    if (!runsOn(x.remark, d)) continue;
+    if (x.kind === IRREGULAR_KIND || !runsOn(x.remark, d)) continue;   // 지난 기록에만 있는 열차는 뺌 (지도와 같음)
     const i = x.keys.indexOf(k);
     if (i < 0 || seen.has(x.no)) continue;
     seen.add(x.no);
@@ -46,7 +46,7 @@ export function trainStation(root, p) {
     h += `<div class="list">${list.map((r) => `<button class="row ${now >= 0 && (r.dep ?? r.arr) < now ? "gone" : ""}" ${act(() => go("traintrip", r.x.no, { day }))}><span class="grow">` +
       `<b class="trip">${r.x.fixed ? "✎" : ""}${r.dep != null ? clock(r.dep) + " 출발" : clock(r.arr) + " 도착 (종착)"}</b>` +
       `<small>${r.dep != null ? `${esc(show(r.dest))} 방면` : `${esc(show(r.from))}에서 옴`}${r.arr != null && r.dep != null && r.arr !== r.dep ? ` · ${clock(r.arr)} 도착` : ""}${r.i === 0 ? " · 시발" : ""}</small></span>` +
-      `<span class="right"><b class="sm">${esc([r.x.kind, r.x.no].filter(Boolean).join(" "))}</b></span></button>`).join("")}</div>`;
+      `<span class="right"><b class="sm">${esc([r.x.kind, r.x.no].filter(Boolean).join(" "))}</b>${isExtra(r.x.remark) ? "<small>임시열차</small>" : ""}</span></button>`).join("")}</div>`;
     root.innerHTML = h;
     if (now >= 0) root.querySelector(".row:not(.gone)")?.scrollIntoView({ block: "center" });
   };
@@ -93,6 +93,7 @@ export function trainTrip(root, p) {
     const runsToday = runsOn(x.remark, d);
     let h = header(`${[x.kind, x.no].filter(Boolean).join(" ")} · ${show(x.stops[x.stops.length - 1][0])}행`, `정차역 · ${label}`, { back: true }) + dayBar(day, (k) => { day = k; draw(); });
     if (!runsToday) h += note(`이 열차는 ${label.split(" ")[0]} 운행 시간표에 없어요. 다른 날 시간표를 보여 드려요.`);
+    if (isExtra(x.remark)) h += note("정해진 날에만 다니는 임시열차예요.");
     if (x.fixed) h += note("✎ 사람들이 고친 시간표예요.");
     if (!editRows) {
       const now = day ? -1 : nowMin();

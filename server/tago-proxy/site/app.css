@@ -104,6 +104,8 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .notice-body { white-space: pre-line; }
 
 .note { margin: 0; padding: 14px 16px; color: var(--muted); }
+/* 목록이 다음 편으로 내려가도 보이게 아래에 붙는 한 줄 (기차 당일 지연·항공 실시간 실패) */
+.note.pinned { position: sticky; bottom: 0; z-index: 2; padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--line); }
 .shead { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 6px; background: var(--bg); color: var(--muted); font-size: calc(13px * var(--fs)); }
 .shead button { color: var(--primary); font-weight: 600; }
 
