@@ -91,7 +91,7 @@ function glide(m, to, via = null, maxMs = 5000, back = false) {
   if (m._glide) cancelAnimationFrame(m._glide);
   m._glide = 0;
   const far = Math.abs(from.lat - to[0]) > 0.01 || Math.abs(from.lng - to[1]) > 0.01;
-  if (REDUCE() || (far && !via) || document.hidden) { m.setLatLng(to); return; }
+  if (REDUCE() || (far && !(via && via.length)) || document.hidden) { m.setLatLng(to); return; }
   const road = !!via && !back, at = glidePath([from.lat, from.lng], to, via && via.length ? via : null), veh = m._tagoEl && m._tagoEl._veh;
   const ahead = at.m > 0 ? NOSE_M / at.m : 1, behind = at.m > 0 ? TAIL_M / at.m : 1, slow = dur > 5000;
   let last = 0;
