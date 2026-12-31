@@ -420,9 +420,9 @@ export function render(root, _p, ctx) {
           <span class="live-eta${soon ? " soon" : ""}" data-live="${i}">${esc(text)}</span></button>`;
       }).join("") + `<button class="live-more" ${act(findNear)}>내 주변 정류장 모두 보기</button>`;
     }
-    const at = L.at ? `<span class="live-at">${new Date(L.at).toTimeString().slice(0, 5)} 기준</span>` + (liveKind(L.at) === "late" ? dataBadge("late", L.at) : "") : "";
+    const at = L.at ? `<span class="live-at">${new Date(L.at).toTimeString().slice(0, 5)} 기준</span>` + (liveKind(L.at) !== "live" ? dataBadge(liveKind(L.at), L.at) : "") : "";
     return `<div class="livesec"><div class="livecard">
-      <div class="live-head"><span class="live-dot"></span><b>실시간 도착</b>${at}<span class="grow"></span>
+      <div class="live-head"><span class="live-dot${L.at && liveKind(L.at) !== "live" ? " off" : ""}"></span><b>실시간 도착</b>${at}<span class="grow"></span>
         <button class="link" ${act(paintLive)}>새로고침</button></div>
       ${rows}</div></div>`;
   }

@@ -3,11 +3,12 @@
 //  추정     = 받은 위치에서 계산해 옮겨 그린 자리
 //  정류장 기준 = GPS 가 아니라 버스가 지난 정류장만 받은 것 (경기·전주·대전·광주…). 받은 때를 함께
 //  시간표   = 계획 시각으로 계산한 값 (지연 반영 안 됨)
+//  n분 전 자료 = 기관이 자료를 만든 지(모르면 받은 지) 1분이 넘음: 초록 "실시간"으로 보이지 않게 회색
 //  연결 지연 = 새로 받지 못해 전에 받은 값을 보여 주는 중
 // (core.js 는 브라우저 전용이라 불러오지 않음: 시험에서도 쓰게)
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
-export const KINDS = { live: "실시간", est: "추정 위치", sched: "시간표", late: "연결 지연", stop: "정류장 기준" };
+export const KINDS = { live: "실시간", est: "추정 위치", sched: "시간표", late: "연결 지연", old: "지난 자료", stop: "정류장 기준" };
 
 /** 받은 지 얼마나 됐는지: 방금 / 20초 전 / 3분 전 / 2시간 전 (모르면 "") */
 export function agoText(at, now = Date.now()) {
@@ -22,20 +23,33 @@ export function agoText(at, now = Date.now()) {
 /** 실시간으로 받은 값이 이만큼 지나면 "연결 지연"으로 (초) */
 export const STALE_SEC = 120;
 
-/** 실시간으로 받은 때(at)로 종류 정하기: 오래됐으면 연결 지연 */
-export const liveKind = (at, now = Date.now()) => (Number.isFinite(at) && (now - at) / 1000 > STALE_SEC ? "late" : "live");
+/** 자료가 이만큼 지나면 초록 "실시간" 대신 회색 "n분 전 자료"로 (초, 앱 LiveBadge.LIVE_S 와 같음) */
+export const LIVE_SEC = 60;
 
-/** 배지 글자: "실시간 · 20초 전" (sched·est 는 시각을 안 붙임) */
+/** 자료 시각(at)과 받은 때(got)로 종류 정하기: 새로 못 받은 지 오래면 연결 지연, 자료가 1분 넘게 지났으면 지난 자료 */
+export const liveKind = (at, now = Date.now(), got = at) => (Number.isFinite(got) && (now - got) / 1000 > STALE_SEC ? "late" : Number.isFinite(at) && (now - at) / 1000 > LIVE_SEC ? "old" : "live");
+
+/** 배지에 쓸 때: 기관이 알려 준 자료 시각들 중 가장 새것, 모르거나 받은 때보다 뒤면 받은 때 (앱 LiveBadge.dataTime 과 같음) */
+export function dataTime(got, times) {
+  const t = (times || []).filter((x) => Number.isFinite(x) && x > 0);
+  return t.length ? Math.min(got, Math.max(...t)) : got;
+}
+
+/** 지도 버스 이름표 앞에 붙일 말 (있으면 그림도 연하게): GPS 가 아니라 정류장 자리면 "정류장 기준", 자료가 1분 넘게 지났으면 "3분 전 위치", 아니면 null (앱 LiveBadge.vehicleNote 와 같음) */
+export const vehicleNote = (byStop, dataAt, now = Date.now()) => (byStop ? "정류장 기준" : Number.isFinite(dataAt) && dataAt > 0 && (now - dataAt) / 1000 > LIVE_SEC ? agoText(dataAt, now) + " 위치" : null);
+
+/** 배지 글자: "실시간 · 20초 전", "3분 전 자료" (sched·est 는 시각을 안 붙임) */
 function badgeText(kind, at, now) {
+  if (kind === "old" && agoText(at, now)) return `${agoText(at, now)} 자료`;
   const ago = kind === "live" || kind === "late" || kind === "stop" ? agoText(at, now) : "";
   return `${KINDS[kind]}${ago ? ` · ${ago}` : ""}`;
 }
 
-/** 배지 한 개 HTML. at 를 주면 "· 20초 전" 이 붙고, 화면을 다시 그리지 않아도 시간이 흘러 바뀜 (data-at, installBadges) */
-export function dataBadge(kind, at = null, now = Date.now()) {
+/** 배지 한 개 HTML. at 를 주면 "· 20초 전" 이 붙고, 화면을 다시 그리지 않아도 시간이 흘러 바뀜 (data-at, installBadges). got = 받은 때 (자료 시각 at 와 다를 때만) */
+export function dataBadge(kind, at = null, now = Date.now(), got = at) {
   if (!KINDS[kind]) return "";
-  const live = (kind === "live" || kind === "late" || kind === "stop") && Number.isFinite(at) && at > 0;
-  return `<span class="dbadge ${kind}"${live ? ` data-at="${Math.round(at)}"` : ""}>${esc(badgeText(kind, at, now))}</span>`;
+  const live = (kind === "live" || kind === "late" || kind === "old" || kind === "stop") && Number.isFinite(at) && at > 0;
+  return `<span class="dbadge ${kind}"${live ? ` data-at="${Math.round(at)}"${Number.isFinite(got) && got !== at ? ` data-got="${Math.round(got)}"` : ""}` : ""}>${esc(badgeText(kind, at, now))}</span>`;
 }
 
 /** 레이어 고르기 창의 받은 때 한 줄 (앱 LayerGot.note 와 같음): "방금 받음" · "3분 전 받음" · "연결 지연 · 12분 전" · "받지 못했어요" */
@@ -56,14 +70,16 @@ export const HELP = {
   est: "받은 위치에서 계산해 옮겨 그린 자리예요. 실제와 조금 다를 수 있어요.",
   stop: "이 지역은 버스가 지난 정류장만 알려 줘요. 정류장 사이 자리는 걸리는 시간으로 어림해서 실제와 조금 다를 수 있어요.",
   sched: "정해진 시간표 기준이에요. 실제 운행 지연은 반영되지 않아요.",
+  old: "받은 지 1분이 넘었거나 기관이 만든 지 1분이 넘은 자료예요. 지금과 다를 수 있어요.",
   late: "새로 받지 못해서 전에 받은 값을 보여 주고 있어요. 지금과 다를 수 있어요.",
 };
 
-/** 시간이 흐르면 실시간 → 연결 지연으로, 몇 초 전 글자도 새로 (el: dataset.at 를 가진 요소). 바꿨으면 true */
+/** 시간이 흐르면 실시간 → 지난 자료 → 연결 지연으로, 몇 초 전 글자도 새로 (el: dataset.at 를 가진 요소). 바꿨으면 true */
 export function refreshBadge(el, now = Date.now()) {
   const at = Number(el?.dataset?.at);
   if (!Number.isFinite(at) || at <= 0) return false;
-  const now1 = liveKind(at, now), kind = now1 === "live" && /\bstop\b/.test(el.className || "") ? "stop" : now1, text = badgeText(kind, at, now), cls = `dbadge ${kind}`;
+  // 못 받아서 붙인 "연결 지연"은 새로 받아 다시 그릴 때까지 그대로
+  const was = el.className || "", now1 = /\blate\b/.test(was) ? "late" : liveKind(at, now, Number(el.dataset.got) || at), kind = now1 === "live" && /\bstop\b/.test(was) ? "stop" : now1, text = badgeText(kind, at, now), cls = `dbadge ${kind}`;
   if (el.textContent === text && el.className === cls) return false;
   el.className = cls;
   el.textContent = text;

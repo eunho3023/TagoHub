@@ -12,7 +12,7 @@ object HomeText {
     fun routeEtas(arrivals: List<BusArrival>): List<RouteEta> =
         arrivals.groupBy { Triple(it.routeNo, it.routeType, com.eunho.tagohub.data.Tsbis.cityOf(it.routeId)) }.map { (k, list) ->
             val sec = list.mapNotNull { it.arrSeconds }.minOrNull()
-            RouteEta(k.first, k.second, sec?.let(::shortEta), sec)
+            RouteEta(k.first, k.second, sec?.let(::shortEta) ?: list.firstNotNullOfOrNull { it.hold }, sec)
         }.sortedWith(compareBy({ it.seconds ?: Int.MAX_VALUE }, { it.routeNo }))
 
     /**

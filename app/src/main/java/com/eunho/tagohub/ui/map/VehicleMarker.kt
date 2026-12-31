@@ -35,6 +35,8 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     var caption: String? = null
     /** 우리가 확실히 아는 상태만 (출발 대기, 막차) */
     var state: String? = null
+    /** 연하게 (GPS 가 아니라 정류장 자리, 오래된 위치) */
+    var faint = false
     var selected = false
     /** 이 축척부터 말풍선 (고른 차는 언제나) */
     var bubbleZoom = 14.0
@@ -85,7 +87,7 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         val seen = if (appear && ValueAnimator.areAnimatorsEnabled()) ((System.currentTimeMillis() - born).toFloat() / APPEAR_MS).coerceIn(0f, 1f) else 1f
         val k = VehicleLook.scaleAt(zoom) * (if (selected) 1.2f else 1f)
         val (b, s) = art.body(kind, color, deg, aim != null, k)
-        PIC.alpha = (255 * seen).toInt()
+        PIC.alpha = (255 * seen * (if (faint) 0.5f else 1f)).toInt()
         val half = b.width / 2f * s * (0.7f + 0.3f * seen)
         BOX.set(x - half, y - half, x + half, y + half)
         canvas.drawBitmap(b, null, BOX, PIC)

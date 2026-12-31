@@ -27,6 +27,7 @@ object ArrivalText {
     }
 
     fun line(a: BusArrival, elapsedSec: Int = 0): String {
+        a.hold?.let { return it }
         if (implausible(a)) return line(a.copy(arrSeconds = null), elapsedSec).replace("정보없음 · ", "")
         val sec = a.leftSec(elapsedSec)?.coerceAtLeast(0)
         // 언제쯤 떠나는지 시각도 (사용자 요청 2026-12-24)

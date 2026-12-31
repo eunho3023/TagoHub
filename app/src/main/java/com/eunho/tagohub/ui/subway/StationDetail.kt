@@ -27,7 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
-import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 internal fun matchTagoStations(
@@ -54,8 +54,8 @@ enum class DayType(val code: String, val kricCode: String, val label: String) {
     Weekday("01", "8", "평일"), Saturday("02", "7", "토요일"), Sunday("03", "9", "일요일·공휴일");
 
     companion object {
-        /** 공휴일이면 일요일·공휴일 ([com.eunho.tagohub.data.Holidays]) */
-        fun today(): DayType = when (com.eunho.tagohub.data.Holidays.scheduleDay(LocalDate.now())) {
+        /** 공휴일이면 일요일·공휴일 ([com.eunho.tagohub.data.Holidays]). 새벽 3시 전 막차까지는 전날 운행이라 전날 요일 (웹 core.js serviceDay 와 같음) */
+        fun today(now: LocalDateTime = LocalDateTime.now()): DayType = when (com.eunho.tagohub.data.Holidays.scheduleDay(now.toLocalDate().minusDays(if (now.hour < 3) 1L else 0L))) {
             DayOfWeek.SATURDAY -> Saturday
             DayOfWeek.SUNDAY -> Sunday
             else -> Weekday
@@ -84,6 +84,8 @@ class StationDetail(val group: StationGroup) {
     val arrivals = MutableStateFlow<Load<List<SubwayArrival>>>(Load.Loading)
     /** 마지막으로 받은 때 (밀리초)와 그 뒤 새로 받지 못했는지 */
     val arrivalsAt = MutableStateFlow<Long?>(null)
+    /** 서울시가 그 도착 자료를 만든 때 (밀리초, 가장 새 열차 기준). 배지에 씀 (웹과 같음) */
+    val arrivalsMade = MutableStateFlow<Long?>(null)
     val arrivalsFailed = MutableStateFlow(false)
 
     // TAGO 역별 시간표·출구, KRIC 열차별 시간표·노선정보: 노선마다 역 ID 가 달라 노선 선택이 필요
@@ -158,6 +160,9 @@ class StationDetailController(
             val old = d.arrivalsAt.value?.let { com.eunho.tagohub.data.LiveBadge.late(it, System.currentTimeMillis()) } != false
             if (r is TagoResult.Success || old || d.arrivals.value !is Load.Ok) d.arrivals.value = r.toLoad()
             if (r is TagoResult.Success) d.arrivalsAt.value = System.currentTimeMillis()
+            if (fetched is TagoResult.Success) d.arrivalsMade.value = com.eunho.tagohub.data.LiveBadge.dataTime(
+                System.currentTimeMillis(), fetched.data.map { it.received?.atZone(java.time.ZoneId.of("Asia/Seoul"))?.toInstant()?.toEpochMilli() },
+            )
             d.arrivalsFailed.value = r !is TagoResult.Success
             // 못 받으면 2·4·6초 뒤 다시(받아 둔 도착은 그대로), 다른 앱에 갔다 오면 바로
             com.eunho.tagohub.core.AppState.pause(com.eunho.tagohub.core.AppState.retryMs(fails, 20_000), map = true)

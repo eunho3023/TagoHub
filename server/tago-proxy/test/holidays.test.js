@@ -25,3 +25,18 @@ test("지하철 시간표 열차: 평일 공휴일은 휴일(9), 새벽은 전�
   assert.equal(metroClock(clockKST(kst("2026-12-16T12:00:00"))).day, "8");
   assert.equal(metroClock({ iso: 5, sec: 43200 }).day, "8");                   // 날짜를 모르면 요일만
 });
+
+test("지하철 역 시간표 요일: 새벽 3시 전은 전날 운행일 (버스는 그대로, 앱 HolidaysTest 와 같음)", async () => {
+  // core.js 가 브라우저 전역을 씀: 최소한으로 흉내
+  const noop = { addEventListener() {}, removeEventListener() {} };
+  globalThis.location ||= { search: "", href: "http://localhost/" };
+  globalThis.document ||= { hidden: false, ...noop };
+  globalThis.window ||= noop;
+  const { serviceDay, scheduleDay } = await import("../site/js/core.js");
+  const at = (y, m, d, h, dow) => ({ y, m, d, h, mi: 30, dow });
+  assert.equal(serviceDay(at(2027, 1, 1, 0, 5)), 4);    // 신정(금) 00:30 = 12/31(목) 운행
+  assert.equal(serviceDay(at(2027, 1, 1, 3, 5)), 7);    // 03:30 부터 신정(휴일)
+  assert.equal(serviceDay(at(2027, 1, 4, 1, 1)), 7);    // 월 01:30 = 일요일 운행
+  assert.equal(serviceDay(at(2026, 12, 19, 2, 6)), 5);  // 토 02:30 = 금요일 운행
+  assert.equal(scheduleDay(at(2027, 1, 1, 0, 5)), 7);
+});

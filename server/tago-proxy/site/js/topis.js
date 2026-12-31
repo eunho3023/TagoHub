@@ -41,7 +41,7 @@ export const LAYER_LIST = [["traffic", "실시간 교통", "서울 도로 소통
   ["river", "하천 수위", "홍수 기준 수위 대비 (한강홍수통제소, 10분마다) · 노랑 관심 · 주황 주의 · 빨강 경보 · 보라 심각"],
   // 국도·지방도도 같은 레이어로 (2026-12-21 사용자 "국도나 지방도 교통상황은 못해?"). 열쇠는 저장된 켜짐을 살리려고 그대로 exflow
   ["exflow", "도로 소통", "고속도로·국도·지방도·광역시 큰길 구간 속도 (국가교통정보센터) · 초록 원활 · 주황 서행 · 빨강 정체 · 국도·지방도는 더 확대하면"],
-  ["train", "열차", "KTX·일반열차·부산·양산·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간"],
+  ["train", "열차", "KTX·일반열차와 부산·양산·대구·대전·광주·김해 지하철은 시간표, 수도권 지하철은 실시간 (인천 1·2호선·김포골드라인·용인·의정부경전철은 열차 위치가 없어요)"],
   ["coach", "고속·시외버스", "지금 달릴 것으로 보이는 버스 · 예상 위치 (실시간 아님, 2025년 3월 평일 시간표)"],
   ["cctv", "CCTV", "고속도로·국도 실시간 영상"],
   ["rest", "휴게소", "주유 가격·편의시설·메뉴"], ["gas", "주유소", ""],
@@ -767,7 +767,7 @@ export function trafficLayer(onChange) {
         trainShown.set(id, { line: "m:" + p.key, station: p.from.name, title: `${line.name} ${p.dest}행`, lines: [`${nm(s0)} ${tm(s0.dep)} 출발 → ${nm(s1)} ${tm(s1.arr)} 도착`, p.stopped ? `${p.from.name} 정차 중` : `${p.from.name} → ${p.to.name} (약 ${mins(p.sec)}분 뒤 도착)`],
           stops: () => p.stops.map((x, k) => ({ name: nm(x), time: tm(k === p.stops.length - 1 ? x.arr : x.dep), past: k < p.nextIdx, next: k === p.nextIdx })) });
         // 버스처럼 열차 모양 안에 노선 이름, 아래에 "OO행" (예전엔 동그라미에 15 축척부터 행선지만)
-        out.push({ id, at: clock.ms, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행` : null, dir: p.dir } });
+        out.push({ id, at: clock.ms, lat: p.lat, lng: p.lng, color: line.color, ring: "#fff", r: 8, bus3d: { train: true, no: line.lineName || line.name, caption: z >= 14 ? `${p.dest}행 · 시간표` : null, dir: p.dir } });
       }
     }
     if (seoulLines && z >= METRO_ZOOM) {

@@ -4460,8 +4460,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 지도의 버스: GPS 를 주는 API(제주 BIS, TAGO, 서울)는 그 좌표, GPS 가 없는 API(경기 GBIS·전주시: 정류장 순번만)는
-     * 지도에 그리지 않고 노선도(정류장 띠)에서만 보여 준다.
+     * 노선 화면 지도의 버스: GPS 를 주는 API(제주 BIS, TAGO, 서울)는 그 좌표, GPS 가 없는 API(경기 GBIS·전주시: 정류장 순번만)는
+     * 버스가 마지막으로 지난 정류장 자리에 연하게, 이름표에 "정류장 기준"을 붙여 GPS 로 오해하지 않게 (웹 bus.js 와 같음).
+     * 홈 지도에는 이런 버스를 그리지 않음.
      * GPS 버스는 실제 좌표를 지도 도로(국토부 표준 링크, road_links.bin) 위로 붙여 그리고, 직전 위치 → 새 위치로 움직임.
      * 노선 선을 따라가게 하지 않음 (노선 모양이 실제와 다른 곳에서 버스가 엉뚱한 길로 가 보였음). 도로가 30m 안에 없으면 받은 좌표 그대로.
      * 그대로면 멈춤, 뒤로 오는 늦은 좌표는 GpsTracker 가 거름.
@@ -4514,6 +4515,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val color = busRouteColor(d.routeType).toArgb()
         val now = System.currentTimeMillis()
+        val stops = d.stops.value.valueOrNull().orEmpty()
+        // GPS 자리를 한 번도 못 본 노선은 좌표가 있어도 정류장 자리 (배지의 "위치는 정류장 기준"과 같게)
+        val byStop = !d.gpsSeen && d.buses.value.none { com.eunho.tagohub.data.BusSource.gps(it, stops) }
+        val standing = HashMap<LatLng, Int>()
         canvas?.setBuses(d.buses.value.mapIndexedNotNull { n, b ->
             val id = b.vehicleNo ?: "bus$n"
             val mine = rideOf(d)?.takeIf { it.vehicleNo == b.vehicleNo && it.live(now) }
@@ -4524,8 +4529,20 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
             val state = b.vehicleNo?.let { d.gps[it] }
             val g = state?.track
-            // GPS 좌표가 없는 버스(정류장 순번만 주는 지역, TAGO 가 정류장 좌표만 주는 버스)는 지도에 그리지 않는다.
-            // 이런 버스는 노선도(정류장 띠)에서만 보여 준다.
+            // GPS 좌표가 없는 버스(정류장 순번만 주는 지역, TAGO 가 정류장 좌표만 주는 버스)는 마지막으로 지난 정류장 자리에 연하게.
+            // 같은 정류장에 여럿이면 조금씩 비켜 그림 (웹과 같음)
+            if (state?.live != true && (b.lat == null || b.lng == null || byStop)) {
+                val at = com.eunho.tagohub.ui.bus.stopPosition(b, stops) ?: return@mapIndexedNotNull null
+                val k = standing[at] ?: 0
+                standing[at] = k + 1
+                return@mapIndexedNotNull VehiclePin(id, listOf(LatLng(at.lat + k * 0.00008, at.lng)), 1.0, 1.0, 0L, color, d.routeNo,
+                    com.eunho.tagohub.ui.bus.pinCaption(com.eunho.tagohub.data.LiveBadge.vehicleNote(true, b.dataAtMs, now), b),
+                    guess = com.eunho.tagohub.data.VehicleLook.aheadDir(stops, b),
+                    state = if (b.ord != null && b.ord == stops.firstOrNull()?.ord) "출발 대기" else null, faint = true)
+            }
+            // 기관이 위치를 만든 지 1분이 넘었으면 이름표에 알리고 연하게
+            val note = com.eunho.tagohub.data.LiveBadge.vehicleNote(false, b.dataAtMs, now)
+            val label = com.eunho.tagohub.ui.bus.pinCaption(note, b)
             if (g == null || state?.live != true) return@mapIndexedNotNull null
             val prevRaw = g.fromRaw
             // 움직인 방향 (15m 넘게 움직였을 때만): 그 방향 도로에만 붙여 반대 차로·옆 골목에 붙지 않게
@@ -4549,13 +4566,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val p1 = aheadOnRoad(ahead.first)
                 val p2 = aheadOnRoad(ahead.second)
                 // 지도는 지금 보이는 자리에서 이어서 움직임 (뒤에 있으면 짧게 미끄러져 옴)
-                return@mapIndexedNotNull VehiclePin(id, listOf(p1, p2), 0.0, 1.0, if (p1 == p2) 0L else AHEAD_STEP_MS, color, d.routeNo, busCaption(b), dir = heading)
+                return@mapIndexedNotNull VehiclePin(id, listOf(p1, p2), 0.0, 1.0, if (p1 == p2) 0L else AHEAD_STEP_MS, color, d.routeNo, label, dir = heading, faint = note != null)
             }
             val to = onRoad(g.raw)
             val path = if (prevRaw != null) listOf(onRoad(prevRaw), to) else listOf(to)
             val dur = g.durMs.toDouble()
             val k = if (prevRaw == null || state?.still == true) 1.0 else ((now - g.at).toDouble() / dur).coerceIn(0.0, 1.0)
-            VehiclePin(id, path, k, 1.0, ((1 - k) * dur).toLong(), color, d.routeNo, busCaption(b), dir = heading,
+            VehiclePin(id, path, k, 1.0, ((1 - k) * dur).toLong(), color, d.routeNo, label, dir = heading, faint = note != null,
                 // 기점에 서 있는 버스 (웹 bus.js 와 같음)
                 state = if (b.ord == 1 && (state.still || prevRaw == null)) "출발 대기" else null)
         })

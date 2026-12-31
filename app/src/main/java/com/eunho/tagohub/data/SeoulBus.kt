@@ -52,6 +52,14 @@ object SeoulBus {
         if (min == null && sec == null) return null
         return ((min ?: 0) * 60 + (sec ?: 0)) to stops
     }
+
+    /** 아직 떠나지 않은 버스: "회차대기" → "회차 대기", "출발대기" → "출발 대기", 그 밖은 null (웹 busdata.js waitState 와 같음) */
+    fun waitState(msg: String?): String? = when {
+        msg == null -> null
+        "회차대기" in msg -> "회차 대기"
+        "출발대기" in msg -> "출발 대기"
+        else -> null
+    }
 }
 
 /** 서울시 API 응답: <ServiceResult><msgHeader><headerCd>0</headerCd>…<msgBody><itemList>…</itemList>… */
@@ -115,17 +123,21 @@ object SeoulMappers2 {
 
     /** 정류장 도착 (getStationByUid): 한 행에 노선별 첫째·둘째 버스 */
     fun arrivals(r: Row): List<BusArrival> = (1..2).mapNotNull { n ->
-        val (sec, stops) = SeoulBus.parseArrMsg(r.str("arrmsg$n")) ?: return@mapNotNull null
+        // 회차지·기점에서 기다리는 버스는 시간 없이 그 상태만 (예전엔 정보가 없는 것으로 보였음). 두 대 다 기다리면 한 줄만
+        val got = SeoulBus.parseArrMsg(r.str("arrmsg$n"))
+        val hold = if (got == null) SeoulBus.waitState(r.str("arrmsg$n")) else null
+        if (got == null && (hold == null || (n == 2 && SeoulBus.waitState(r.str("arrmsg1")) != null))) return@mapNotNull null
         BusArrival(
             routeId = SeoulBus.app(r.text("busRouteId")),
             routeNo = r.str("busRouteAbrv") ?: r.text("rtNm"),
             routeType = SeoulBus.typeName(r.str("routeType")),
             vehicleType = when (r.str("busType$n")) { "1" -> "저상버스"; "2" -> "굴절버스"; else -> null },
-            prevStops = stops,
-            arrSeconds = sec,
-            atStop = r.str("stationNm$n"),
+            prevStops = got?.second,
+            arrSeconds = got?.first,
+            atStop = if (hold == null) r.str("stationNm$n") else null,
             towards = r.str("adirection"),
-            crowd = Crowd.seoul(r.str("congestion$n"), r.str("isFullFlag$n")),
+            crowd = if (hold == null) Crowd.seoul(r.str("congestion$n"), r.str("isFullFlag$n")) else null,
+            hold = hold,
         )
     }
 

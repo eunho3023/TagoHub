@@ -122,7 +122,7 @@ export function vehicleText(el, b) {
 /** 지도 점 d ({color, bus3d}) → 차량 요소. 가운데가 점 자리 */
 export function vehicleEl(d) {
   const b = d.bus3d, el = document.createElement("div"), kind = kindOf(b), cv = document.createElement("canvas");
-  el.className = "mveh " + kind;
+  el.className = "mveh " + kind + (b.faint ? " faint" : "");
   el.style.setProperty("--c", d.color);
   el._v = { kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: "|" };
   el.appendChild(cv);

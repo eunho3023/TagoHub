@@ -1,5 +1,5 @@
 // 버스 화면: 정류장 찾기, 정류장(실시간 도착), 노선(지도·버스 위치·정류장 목록), 지도 탭.
-import { dataBadge, liveKind } from "./databadge.js";
+import { dataBadge, liveKind, dataTime, vehicleNote } from "./databadge.js";
 import { esc, busColor, naturalCompare, isoDay, scheduleDay, meters, distText, seoulNow, livePoll, onReturn, tryLater } from "./core.js";
 import { act, header, note, sectionHead, bindInput, icon, skeleton, rollText, staggerIn, STAR } from "./ui.js";
 import { go, isWide } from "./nav.js";
@@ -147,20 +147,22 @@ export function stopScreen(root, p) {
     }
     if (!f.waiting && !f.departing && f.arrSeconds != null && f.arrSeconds - elapsed <= 90) { const sn = seoulNow(); nearAt.set(r.id, sn.h * 60 + sn.mi); }
     const parts = B.arrivalParts(f, elapsed);
-    const soon = (f.arrSeconds ?? 0) - elapsed <= 180;
+    const soon = !f.hold && !f.estimated && (f.arrSeconds ?? 0) - elapsed <= 180;   // 어림한 시간은 빨갛게 하지 않음 (앱과 같음)
     const coming = r.arr.filter((a) => !B.passed(a, elapsed));
     const next = coming[1];
     // 오는 차가 첫차·막차면 시각 앞에 표시, 막차 뒤로는 "이후 운행 종료" (앱과 같음, 사용자 요청 2026-12-17)
     const ts = r.sum && (r.sum.first || r.sum.last) ? r.sum : infos.get(r.id) || r.sum;
     const tsn = seoulNow();
-    const tag = (i) => { const t = ts ? B.tripTag(ts.first, ts.last, B.intervalOn(ts, day), tsn.h * 60 + tsn.mi, i, coming.length) : null; return t ? `<span class="ttag ${t === "막차" ? "last" : ""}">${t}</span>` : ""; };
+    const tag = (i) => { const t = ts && !coming[i]?.hold ? B.tripTag(ts.first, ts.last, B.intervalOn(ts, day), tsn.h * 60 + tsn.mi, i, coming.length) : null; return t ? `<span class="ttag ${t === "막차" ? "last" : ""}">${t}</span>` : ""; };
     const tag0 = tag(0);
     const last = lastSoon(r);
     // 다음 저상버스: 먼저 오는 차가 저상이 아니면 그 뒤 저상버스 (차 종류를 주는 지역만)
     const nl = B.LowFloor.on() ? null : B.nextLow(r.arr, elapsed);
+    // 회차·출발 대기뿐이면 언제 올지 모르니 첫차·막차·배차를 함께
+    const plan = f.hold && !next ? B.planText(ts, day) : null;
     const low = nl ? `다음 저상 ${B.arrivalParts(nl, elapsed)[0]}` : nl === false ? `오는 ${r.arr.filter((a) => !B.passed(a, elapsed)).length}대 중 저상 없음` : null;
     return `${tag0}<b class="eta ${soon ? "soon" : ""}">${esc(parts[0])}</b>${parts.length > 1 ? `<small>${esc(parts.slice(1).join(" · "))}</small>` : ""}` +
-      (next ? `<small>${tag(1)}다음 ${esc(B.arrivalParts(next, elapsed).join(" · "))}</small>` : tag0.includes("막차") ? `<small>이후 운행 종료</small>` : "") + (last ? `<small class="eta soon">${esc(last)}</small>` : "") + (low ? `<small>${esc(low)}</small>` : "");
+      (next ? `<small>${tag(1)}다음 ${esc(B.arrivalParts(next, elapsed).join(" · "))}</small>` : tag0.includes("막차") ? `<small>이후 운행 종료</small>` : "") + (plan ? `<small>${esc(plan)}</small>` : "") + (last ? `<small class="eta soon">${esc(last)}</small>` : "") + (low ? `<small>${esc(low)}</small>` : "");
   };
   // 막차가 떠난 뒤 아직 달려오는 버스 (버스 위치로): 도착 정보가 오면 그것을 씀
   let lateBus = { at: 0, list: [] };
@@ -787,6 +789,7 @@ export function routeScreen(root, p, ctx) {
   const isGps = (b, i) => b.lat != null && !b.atStop && (Number.isFinite(b.spd) || (i < 0 ? r.stops : [r.stops[i], r.stops[i + 1]]).every((s) => !s || s.lat == null || meters([s.lat, s.lng], [b.lat, b.lng]) > 25));
   /** 이 노선에서 GPS 자리를 한 번이라도 봤는지 (한 대가 마침 정류장에 서 있다고 "정류장 기준"으로 바뀌지 않게) */
   let gpsSeen = false;
+  const gpsRoute = () => (gpsSeen ||= (pos?.buses || []).some((b) => isGps(b, stopIdx(b))));
   /** GPS 버스가 정류장 i 를 떠나 다음 정류장까지 온 만큼 (분, 정류장 사이 걸리는 시간 중). 모르면 0 → 목록의 "n분"과 지도 자리가 맞음 */
   const gpsGone = (b, i) => {
     if (i < 0 || !isGps(b, i) || !readyLine() || stopM[i] == null) return 0;
@@ -889,13 +892,15 @@ export function routeScreen(root, p, ctx) {
       if (B.LowFloor.on() && b.kind && b.kind !== "저상") continue;
       // 진행 방향은 노선 선의 방향 (선에 붙였을 때). GPS 두 점으로 구한 방향은 꺾인 뒤에도 한동안 예전 방향이었음
       const hd = heading(b.vehicleNo, b.lat, b.lng);
-      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
+      // GPS 자리로 오해하지 않게: 정류장 자리뿐인 버스·1분 넘게 지난 위치는 연하게 그리고 이름표에 알림
+      const note = vehicleNote(!!b.atStop || !gpsRoute(), b.dataAt);
+      dots.push({ id: "b:" + b.vehicleNo, lat: m.xy[0], lng: m.xy[1], via: m.via, color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [note, busCaption(b)].filter(Boolean).join(" · ") || null, faint: !!note, state: z >= 14 && listIdx.get(b.vehicleNo) === 0 && atStart(b) ? "출발 대기" : null, dir: m.dir ?? hd } });
     }
     // 좌표가 없는 지역(경기 등): 버스가 있는 정류장 자리에 (폰 앱과 같음)
     for (const [i, list] of B.busAtStops(r.stops, (pos?.buses || []).filter((b) => b.lat == null))) {
       const xy = at(i);
       if (!xy) continue;
-      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: busCaption(b), state: z >= 14 && i === 0 ? "출발 대기" : null, dir: B.aheadDir(r.stops, b) } }));
+      list.forEach((b, k) => dots.push({ id: "b:" + b.vehicleNo, lat: xy[0] + k * 0.00008, lng: xy[1], color, ring: "#fff", r: 8, bus3d: { no: r.no !== "노선" ? r.no : p.no || "", caption: [vehicleNote(true), busCaption(b)].filter(Boolean).join(" · "), faint: true, state: z >= 14 && i === 0 ? "출발 대기" : null, dir: B.aheadDir(r.stops, b) } }));
     }
     MapView.dots(B.declutterCaptions(dots, MapView.zoom(), MapView.metersPerPx()), (d) => {
       // 레이어 점(돌발·자전거·주차장·편의시설·주유소·휴게소·CCTV): 지도 아래 카드 (topis.js card)
@@ -997,8 +1002,10 @@ export function routeScreen(root, p, ctx) {
       spacing = parts.join(" · ");
     }
     // 정보 종류: 못 받아 전 위치를 보이는 중이면 연결 지연, 좌표 없이 정류장 순번만 오는 노선(경기 등)이면 정류장 기준(앱과 같은 말), 아니면 실시간 (받은 때와 함께)
-    const kind = pos && pos.state === "ok" && pos.buses && pos.buses.length ? (pos.stale ? "late" : pos.buses.every((b) => b.lat == null) ? "stop" : liveKind(pos.at) === "live" && !(gpsSeen ||= pos.buses.some((b) => isGps(b, stopIdx(b)))) ? "stop" : liveKind(pos.at)) : null;
-    root.querySelector("#status").innerHTML = (kind ? dataBadge(kind, pos.at) : "") + `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
+    // 받은 때가 아니라 기관이 자료를 만든 때로 (알 때만). 1분 넘게 지난 자료는 초록 실시간으로 보이지 않게
+    const some = pos && pos.state === "ok" && pos.buses && pos.buses.length, made = some ? dataTime(pos.at, pos.buses.map((b) => b.dataAt)) : null;
+    const age = !some ? null : pos.stale ? "late" : liveKind(made, Date.now(), pos.at), kind = age === "live" && !gpsRoute() ? "stop" : age;
+    root.querySelector("#status").innerHTML = (kind ? dataBadge(kind, kind === "late" ? pos.at : made, Date.now(), pos.at) : "") + `<b>${esc(status)}</b>${come ? `<small><b>${esc(come)}</b></small>` : ""}${spacing ? `<small>${esc(spacing)}</small>` : ""}${plan ? `<small>${esc(plan)}</small>` : ""}` +
       siblings.map((x) => `<button class="link pad" ${act(() => go("route", x.id, { from: p.from, city: x.city, no: x.no, type: x.type || "" }))}>같은 ${esc(x.no)}번 다른 노선${x.first && x.last ? esc(x.first === x.last ? `(${x.first} 출발)` : `(${x.first}~${x.last})`) : ""}에 ${x.n}대 운행 중 ›</button>`).join("") +
       (shapeMissing ? `<small>노선 길 모양을 아직 받지 못해 지도에는 정류장 사이를 곧게 이었어요. 잠시 뒤 다시 받아요</small>` : "");
     list.innerHTML = r.stops.map((st, i) => {

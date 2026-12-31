@@ -1538,9 +1538,9 @@ fun BusDetailScreen(vm: MapViewModel, runLoops: Boolean, onShowMap: () -> Unit, 
     }
 }
 
-/** 도착 정보를 언제 받았는지 한 줄 (웹 정류장 화면의 배지와 같은 말·색). 누르면 뜻 풀이. 목록 자리를 줄이지 않게 번호·방면과 같은 줄에 둠 */
+/** 도착 정보를 언제 받았는지 한 줄 (웹 정류장 화면의 배지와 같은 말·색). [got] 은 받은 때 ([at] 이 기관의 자료 시각일 때만 따로). 누르면 뜻 풀이. 목록 자리를 줄이지 않게 번호·방면과 같은 줄에 둠 */
 @Composable
-internal fun StopLiveBadge(at: Long?, failed: Boolean) {
+internal fun StopLiveBadge(at: Long?, failed: Boolean, got: Long? = at) {
     val context = LocalContext.current
     val now by produceState(System.currentTimeMillis(), at) {
         while (true) {
@@ -1549,11 +1549,12 @@ internal fun StopLiveBadge(at: Long?, failed: Boolean) {
         }
     }
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val late = failed || (at != null && com.eunho.tagohub.data.LiveBadge.late(at, now))   // 새로고침이 실패했다고 알리면서 "실시간"이라고 하지 않게
+    val late = failed || (got != null && com.eunho.tagohub.data.LiveBadge.late(got, now))   // 새로고침이 실패했다고 알리면서 "실시간"이라고 하지 않게
+    val old = at != null && com.eunho.tagohub.data.LiveBadge.old(at, now)   // 1분 넘게 지난 자료는 초록 실시간으로 보이지 않게
     val text = if (at != null) com.eunho.tagohub.data.LiveBadge.text(at, now, late) else if (failed) "받지 못했어요" else "받는 중"
     val (fg, bg) = when {
         late -> if (dark) Color(0xFFFCA5A5) to Color(0xFF3C1614) else Color(0xFFB42318) to Color(0xFFFDE8E6)
-        at == null -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceVariant
+        at == null || old -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceVariant
         else -> if (dark) Color(0xFF6EE7A0) to Color(0xFF12331F) else Color(0xFF0F7A3D) to Color(0xFFE3F6EA)
     }
     Text(
@@ -1562,7 +1563,7 @@ internal fun StopLiveBadge(at: Long?, failed: Boolean) {
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(bg)
             .clickable(enabled = at != null, onClickLabel = "뜻 보기") {
-                android.widget.Toast.makeText(context, com.eunho.tagohub.data.LiveBadge.help(late), android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, com.eunho.tagohub.data.LiveBadge.help(late, old), android.widget.Toast.LENGTH_SHORT).show()
             }
             .padding(horizontal = 10.dp, vertical = 3.dp),
         color = fg, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.labelMedium,
@@ -2036,6 +2037,8 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     // 위치를 새로 못 받는 중이면 "n분 전에 받은 위치" (10초마다 다시 셈: 새 위치가 안 와도 글자가 바뀌게)
     val clock by produceState(LocalTime.now()) { while (true) { kotlinx.coroutines.delay(10_000); value = LocalTime.now() } }
     val staleNote = com.eunho.tagohub.ui.bus.staleBusNote(busesAt, clock, buses.isNotEmpty())
+    // 방금 받았어도 기관의 위치 자료가 1분 넘게 지났으면 알림
+    val oldNote = if (staleNote == null) com.eunho.tagohub.ui.bus.oldDataNote(buses, clock) else null
 
     PanelSurface(roomy = true) {
         RouteBandHeader(
@@ -2047,6 +2050,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                 if (noLive) "실시간 위치가 들어오지 않아요 (${if (com.eunho.tagohub.data.NoLiveText.onceADay(r?.firstTime, r?.lastTime)) "하루 1번 ${r?.firstTime}" else "운행 시간 ${r?.firstTime}~${r?.lastTime}"})" else com.eunho.tagohub.ui.bus.busCountText(buses.size, busesAt != null, busesFailed, r?.firstTime, r?.lastTime, clock.hour * 60 + clock.minute),
                 if (byStop && staleNote == null) "위치는 정류장 기준" else null,
                 staleNote,
+                oldNote,
             ).joinToString(" · "),
             color = color,
             onClose = vm::closePanel,

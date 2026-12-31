@@ -692,3 +692,32 @@ test("방금 지나간 버스의 시간표 시각은 건너뜀", async () => {
   assert.deepEqual(nextPlanned(plan, 3, 548, 547), { at: 596, wait: 48 });
   assert.deepEqual(nextPlanned(plan, 3, 548, 530), { at: 550, wait: 2 });
 });
+
+test("서울 회차대기·출발대기: 사라지지 않고 상태로 (앱 SeoulBusTest 와 같음)", async () => {
+  const { waitState, parseArrMsg, seoulArrivals, arriveStage, sureSec } = await import("../site/js/busdata.js");
+  assert.equal(parseArrMsg("회차대기"), null);
+  assert.equal(waitState("회차대기"), "회차 대기");
+  assert.equal(waitState("출발대기"), "출발 대기");
+  assert.equal(waitState("운행종료"), null);
+  assert.equal(waitState(null), null);
+  const body = (rows) => JSON.stringify({ msgBody: { itemList: rows } });
+  const row = (a, b) => ({ busRouteId: "100100026", busRouteAbrv: "147", routeType: "3", arrmsg1: a, arrmsg2: b });
+  const one = seoulArrivals(body([row("3분5초후[2번째 전]", "회차대기")]));
+  assert.deepEqual(one.map((a) => arrivalParts(a)), [["3분", "2정류장 전"], ["회차 대기"]]);
+  assert.equal(one[0].hold, undefined);
+  const both = seoulArrivals(body([row("출발대기", "출발대기")]));
+  assert.equal(both.length, 1);
+  assert.deepEqual(arrivalParts(both[0], 500), ["출발 대기"]);
+  assert.equal(passed(both[0], 9999), false);
+  assert.equal(arriveStage(both[0]), 0);
+  assert.equal(sureSec(both[0]), 1e9);
+  assert.equal(seoulArrivals(body([row("운행종료", "운행종료")])).length, 0);
+});
+
+test("버스 위치로 어림한 시간은 \"약 N분\" (앱 ArrivalText.line 과 같음)", () => {
+  const a = { arrSeconds: 280, prevStops: 3, estimated: true };
+  assert.deepEqual(arrivalParts(a), ["약 5분", "3정류장 전"]);
+  assert.deepEqual(arrivalParts({ ...a, estimated: false }), ["4분", "3정류장 전"]);
+  assert.deepEqual(arrivalParts({ arrSeconds: 40, prevStops: 1, estimated: true }), ["약 1분", "1정류장 전"]);
+  assert.deepEqual(arrivalParts({ arrSeconds: 20, prevStops: 1, estimated: true }), ["곧 도착", "1정류장 전"]);
+});

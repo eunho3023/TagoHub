@@ -82,7 +82,7 @@ private sealed interface LiveState {
     object NoPermission : LiveState
 
     /** 정류장과 도착 정보를 받음 (정류장이 없으면 빈 목록) */
-    data class Ready(val stops: List<LiveStopRow>, val at: String) : LiveState
+    data class Ready(val stops: List<LiveStopRow>, val at: String, val gotMs: Long = System.currentTimeMillis()) : LiveState
 
     /** 위치·자료 문제로 받지 못함 */
     data class Problem(val text: String) : LiveState
@@ -148,7 +148,7 @@ private object LiveMemory {
                 o.str("tw"),
             )
         }
-        js.getLong("t") to LiveState.Ready(stops, js.getString("at"))
+        js.getLong("t") to LiveState.Ready(stops, js.getString("at"), js.getLong("t"))
     }.getOrNull()
 }
 
@@ -289,8 +289,17 @@ private fun LiveCard(
             // 「모두 보기」는 지도 화면을 여는 버튼이었는데, 이 카드가 이미 지도 화면(홈) 안에 있어 눌러도 아무 일이 없었음 → 뺌 (2026-12-17)
         }
     }
+    // 새로 못 받은 채 1분이 넘으면(저장해 둔 카드도) LIVE 대신 "3분 전 자료"
+    val now by produceState(System.currentTimeMillis(), state) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(5_000L)
+        }
+    }
+    val gotMs = (state as? LiveState.Ready)?.gotMs
     LiveBoard(
         title = "실시간 도착",
+        old = gotMs?.takeIf { com.eunho.tagohub.data.LiveBadge.old(it, now) }?.let { com.eunho.tagohub.data.LiveBadge.text(it, now, late = false) },
         modifier = modifier.fillMaxWidth(),
         sub = (state as? LiveState.Ready)?.let { "${it.at} 기준" },
         footer = footer,

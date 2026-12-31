@@ -284,8 +284,10 @@ private fun StationDetailBody(
             }
         }
         // 상위 탭: 역 정보 안에 숨겨 두었던 출구·편의시설·노선도·혼잡도를 1단으로 펼친다 (시안 06)
+        // 실시간이 없는 노선의 첫 탭은 시간표를 보여 주므로 이름도 그렇게
+        val shownDay by d.dayType.collectAsStateWithLifecycle()
         com.eunho.tagohub.ui.common.UnderlineTabs(
-            labels = listOf("실시간", "시간표", "출구", "편의시설", "노선도", "혼잡도"),
+            labels = listOf(if (d.realtime) "실시간" else if (shownDay == DayType.today()) "오늘 시간표" else "${shownDay.label} 시간표", "시간표", "출구", "편의시설", "노선도", "혼잡도"),
             selectedIndex = section,
             onSelect = { i ->
                 when (i) {
@@ -479,6 +481,7 @@ private fun MetroAlert(n: com.eunho.tagohub.data.LiveInfo.Notice) {
 private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick: ((SubwayArrival) -> Unit)?) {
     val state by d.arrivals.collectAsStateWithLifecycle()
     val updated by d.arrivalsAt.collectAsStateWithLifecycle()
+    val made by d.arrivalsMade.collectAsStateWithLifecycle()
     val failed by d.arrivalsFailed.collectAsStateWithLifecycle()
     val day by d.dayType.collectAsStateWithLifecycle()
     val upDown by d.upDown.collectAsStateWithLifecycle()
@@ -498,7 +501,7 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
         if (alerts.isNotEmpty()) Column(Modifier.heightIn(max = 130.dp).verticalScroll(androidx.compose.foundation.rememberScrollState())) { alerts.forEach { MetroAlert(it) } }
         if (!d.realtime) {
             Text(
-                "실시간 도착 대신 오늘 운행 시간표를 표시해요.",
+                "실시간 도착은 서울시가 자료를 주는 수도권 노선만 있어요. 이 역은 ${if (day == DayType.today()) "오늘" else day.label} 시간표로 보여 드려요",
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -536,7 +539,7 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
                 schedule,
                 onRetry = { c.loadSchedule(d) },
                 isEmpty = { it.isEmpty() },
-                emptyText = "이 방향의 오늘 시간표가 없어요.",
+                emptyText = "이 방향의 시간표가 없어요.",
             ) { departures ->
                 TimetableBoard(departures, color, live = day == DayType.today())
             }
@@ -551,7 +554,7 @@ private fun LiveTab(d: StationDetail, c: StationDetailController, onArrivalClick
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                 )
-                com.eunho.tagohub.ui.map.StopLiveBadge(updated, failed)
+                com.eunho.tagohub.ui.map.StopLiveBadge(made ?: updated, failed, got = updated)
             }
             // 오는 열차가 없으면 고른 노선·방향 시간표로 첫차 전인지 막차 뒤인지
             val none = (schedule as? Load.Ok)?.value?.map { it.serviceMinute }?.takeIf { it.isNotEmpty() && day == DayType.today() }?.let { m ->

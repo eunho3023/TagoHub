@@ -748,6 +748,8 @@ export function parseArrMsg(m) {
   if (min == null && sec == null) return null;
   return [(min || 0) * 60 + (sec || 0), stops];
 }
+/** 아직 떠나지 않은 버스: "회차대기" → "회차 대기", "출발대기" → "출발 대기", 그 밖은 null (앱 SeoulBus.waitState 와 같음) */
+export const waitState = (m) => (/회차대기/.test(m || "") ? "회차 대기" : /출발대기/.test(m || "") ? "출발 대기" : null);
 
 // ── 차 안 혼잡·빈자리 (Crowd, ArrivalText.kt 와 같은 규칙). 없으면 null ──
 /** 서울: congestion 0 정보없음 3 여유 4 보통 5 혼잡 6 매우혼잡, isFullFlag 1 만차 */
@@ -760,12 +762,14 @@ export function crowdGyeonggi(crowded, seats) {
   if (seats != null && seats > 0) return "빈자리 " + seats;
   return { 1: "여유", 2: "보통", 3: "혼잡", 4: "매우혼잡" }[crowded] || null;
 }
-function seoulArrivals(body) {
+export function seoulArrivals(body) {
   return findRows(JSON.parse(body), "arrmsg1").flatMap((r) => [1, 2].map((n) => {
-    const p = parseArrMsg(r["arrmsg" + n]);
-    if (!p) return null;
+    // 회차지·기점에서 기다리는 버스는 시간 없이 그 상태만 (예전엔 "도착 정보 없음"으로 보였음). 두 대 다 기다리면 한 줄만
+    const got = parseArrMsg(r["arrmsg" + n]), hold = got ? null : waitState(r["arrmsg" + n]);
+    if (!got && (!hold || (n === 2 && waitState(r.arrmsg1)))) return null;
+    const p = got || [null, null];
     return { routeId: "SEB" + r.busRouteId, routeNo: str(r.busRouteAbrv) || String(r.rtNm ?? ""), routeType: SEOUL_TYPES[r.routeType] || null,
-      vehicleType: r["busType" + n] === "1" ? "저상버스" : r["busType" + n] === "2" ? "굴절버스" : null, prevStops: p[1], arrSeconds: p[0], towards: str(r.adirection), crowd: crowdSeoul(r["congestion" + n], r["isFullFlag" + n]) };
+      vehicleType: r["busType" + n] === "1" ? "저상버스" : r["busType" + n] === "2" ? "굴절버스" : null, prevStops: p[1], arrSeconds: p[0], towards: str(r.adirection), crowd: hold ? null : crowdSeoul(r["congestion" + n], r["isFullFlag" + n]), ...(hold ? { hold } : {}) };
   }).filter(Boolean));
 }
 function ggArrivals(body) {
@@ -2055,6 +2059,7 @@ export function useApiAtFocus(apiPrev, aways) {
   return apiPrev != null && Math.abs(apiPrev - Math.min(...aways)) <= 1;
 }
 export function arrivalParts(a, elapsed = 0) {
+  if (a.hold) return [a.hold];
   if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
   const sec = a.arrSeconds == null ? null : Math.max(0, leftSec(a, elapsed));
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
@@ -2065,7 +2070,9 @@ export function arrivalParts(a, elapsed = 0) {
   if (a.prevStops === 0 && (sec == null || sec <= 30)) return ["정류장 도착", low, a.crowd].filter(Boolean);
   // 예상 시간이 다 줄었는데 아직 두 정류장 넘게 남음: "곧 도착" 대신 "잠시 후" (전주 "곧 도착 (2개 전)")
   const late = sec != null && sec <= 30 && (a.prevStops ?? 0) >= 2;
-  return [late ? "잠시 후" : timeText(sec), a.prevStops == null ? null : a.prevStops <= 0 ? "이번 정류장" : a.prevStops + "정류장 전", low, a.crowd].filter(Boolean);
+  // 버스 위치로 어림한 시간은 "약 5분" (앱 ArrivalText.line 과 같음)
+  const about = a.estimated && sec != null && sec > 30 ? `약 ${Math.max(1, Math.floor((sec + 30) / 60))}분` : null;
+  return [late ? "잠시 후" : about || timeText(sec), a.prevStops == null ? null : a.prevStops <= 0 ? "이번 정류장" : a.prevStops + "정류장 전", low, a.crowd].filter(Boolean);
 }
 /**
  * 홈 카드·즐겨찾기 한 줄의 시간: 기점에서 기다리는 버스도 이 정류장에 올 때까지 남은 시간 (앱 홈과 같게, 2026-12-23).
