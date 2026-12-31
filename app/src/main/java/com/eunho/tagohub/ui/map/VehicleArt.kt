@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 /**
  * 지도 위 달리는 차량 그림: 위에서 비스듬히 본 버스·전철·기차 (웹 site/js/vehicle3d.js 와 같은 모양).
  * 바닥부터 지붕까지 얇은 층을 조금씩 위로 올려 쌓아 그려서, 어느 쪽으로 돌아도 옆면 창과 두께가 보임.
- * 각도를 칸으로 나눠([STEP]도, 작게 그릴 때는 두 배) 그림을 기억해 둠.
+ * 각도를 칸으로 나눠([STEP]도, 아주 작게 그릴 때는 두 배) 그림을 기억해 두고, 칸 사이 남은 각도는 그릴 때 돌림: 1도씩 이어서 꺾임.
  */
 class VehicleArt(private val density: Float) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -25,15 +25,16 @@ class VehicleArt(private val density: Float) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
-    /** 가운데가 차 가운데인 그림. [scale] 로 그릴 때 흐려지지 않을 크기로 만들어 줌 → (그림, 그림 1px 이 몇 px 인지) */
-    fun body(kind: VehicleKind, color: Int, deg: Double, known: Boolean, scale: Float): Pair<Bitmap, Float> {
+    /** 가운데가 차 가운데인 그림. [scale] 로 그릴 때 흐려지지 않을 크기로 만들어 줌 → (그림, 그림 1px 이 몇 px 인지, 더 돌릴 각도) */
+    fun body(kind: VehicleKind, color: Int, deg: Double, known: Boolean, scale: Float): Triple<Bitmap, Float, Float> {
         val tier = if (scale <= TINY) TINY else if (scale <= SMALL) SMALL else if (scale <= MID) MID else LARGE
         // 앞뒤를 모르면 그림도 위아래로만 (각도 0)
-        val turn = if (tier == LARGE) STEP else STEP * 2
-        val step = (deg / turn).roundToInt() % (360 / turn) * turn
+        val turn = if (tier == TINY) STEP * 2 else STEP
+        val near = (deg / turn).roundToInt() * turn
+        val step = near % 360
         val b = cache.get("$kind|$color|$step|$known|$tier") ?: make(kind, color, step.toFloat(), known, tier * density)
             .also { cache.put("$kind|$color|$step|$known|$tier", it) }
-        return b to scale / tier
+        return Triple(b, scale / tier, (deg - near).toFloat())
     }
 
     private fun make(s: VehicleKind, color: Int, deg: Float, known: Boolean, q: Float): Bitmap {

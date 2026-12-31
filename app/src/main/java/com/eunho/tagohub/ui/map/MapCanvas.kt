@@ -48,6 +48,8 @@ data class VehiclePin(
     val state: String? = null,
     /** 연하게: GPS 가 아니라 정류장 자리이거나 1분 넘게 지난 위치 */
     val faint: Boolean = false,
+    /** [path] 가 노선 선을 따라감: 모퉁이에서 길의 방향을 그대로 봄 (도착할 곳의 방향과 크게 달라도) */
+    val road: Boolean = false,
 )
 
 /** 전국 고속·시외버스처럼 아주 많은 작은 점 */

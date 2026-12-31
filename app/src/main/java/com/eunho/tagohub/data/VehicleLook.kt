@@ -24,7 +24,11 @@ object VehicleLook {
     const val LAYERS = 9
     /** 자료의 방향과 이보다 크게 다르게 움직이면(자리를 바로잡느라 미끄러짐) 자료 쪽을 봄 */
     private const val TRUST_DEG = 75.0
-    private const val TURN_MS = 140.0
+    private const val TURN_MS = 160.0
+    /** 가장 빨리 도는 빠르기(1초에 몇 도): 사거리에서 휙 돌지 않고 1도씩 이어서 꺾임. 웹 vehicle3d.js TURN_MAX 와 같음 */
+    private const val TURN_MAX = 150.0
+    /** 이 축척보다 멀면 차가 작아 지붕에 번호를 못 씀: 차 위 번호표에 (웹 TAG_ZOOM) */
+    const val TAG_ZOOM = 17.6
 
     fun norm360(d: Double): Double = ((d % 360) + 360) % 360
 
@@ -34,7 +38,10 @@ object VehicleLook {
     /** 지금 각도 [deg] 에서 [aim] 으로 [ms] 동안 부드럽게 돈 각도 */
     fun ease(deg: Double, aim: Double, ms: Long): Double {
         val gap = turnBy(deg, aim)
-        return if (abs(gap) < 1) aim else norm360(deg + gap * (1 - exp(-ms.coerceIn(0, 100) / TURN_MS)))
+        if (abs(gap) < 0.5) return aim
+        val dt = ms.coerceIn(0, 100)
+        val by = minOf(abs(gap) * (1 - exp(-dt / TURN_MS)), TURN_MAX * dt / 1000)
+        return norm360(deg + if (gap < 0) -by else by)
     }
 
     fun pickDir(told: Double?, move: Double?): Double? =
@@ -120,25 +127,13 @@ object VehicleLook {
     /** 그림 한 변 (어느 쪽으로 돌아도 다 들어감) */
     fun boxOf(kind: VehicleKind): Float = 2 * ceil(hypot(kind.w, kind.l) / 2 + LAYERS / 2f + 4)
 
-    /** 새해 인사: 2027년 1월 1일 0시(한국 시각)부터 그날 하루, 달리는 차 아래에 (웹 vehicle3d.js NEW_YEAR 와 같음) */
-    val WISHES = listOf(
-        "새해 복 많이 받으세요", "올해도 응원할게요", "당신의 하루가 빛나길", "천천히 가도 괜찮아요", "2027년도 잘 부탁해요", "오늘도 수고했어요",
-        "좋은 일이 오고 있어요", "건강이 최고예요", "잘하고 있어요", "웃는 날이 더 많기를", "꿈꾸던 일 이루세요", "당신은 소중한 사람",
-        "새 출발을 응원해요", "행복이 곧 도착해요", "걱정은 내려놓고 가요", "작은 걸음도 앞으로", "가족 모두 건강하세요", "포기하지 않은 당신, 멋져요",
-        "따뜻한 한 해 되세요", "오늘이 가장 좋은 날", "하는 일마다 술술", "당신 편이 여기 있어요", "늦어도 꽃은 피어요", "올해는 더 행복하기",
-        "안전하게 모실게요", "힘내요, 할 수 있어요", "고마운 마음 전해요", "쉬어 가도 좋아요", "소원 꼭 이루세요", "내일은 더 좋을 거예요",
-        "함께라서 든든해요", "새해엔 좋은 소식만", "당신의 길을 믿어요", "웃으면 복이 와요", "지금 그대로 충분해요", "시작이 반이에요",
-        "행운이 함께 타요", "오늘도 좋은 여행을", "마음까지 따뜻하게", "2027년, 당신의 해",
-    )
-    private val wishOf = HashMap<String, Int>()
-    /** 차 [id] 의 글: 처음 본 차례대로 나눠 줘서 서로 다르고, 같은 차는 그대로 (화면 스레드에서만) */
-    fun wish(id: String): String = WISHES[wishOf.getOrPut(id) { wishOf.size % WISHES.size }]
-    fun isNewYear(now: Long = System.currentTimeMillis()) = now >= 1_798_729_200_000L && now < 1_798_815_600_000L
-
-    /** 축척에 따른 크기: 지도를 줄이면 차도 이어서 작아짐 (한 단계에 약 1.2~1.3배, 웹 vehicle3d.js vehicleScale 과 같은 값) */
+    /**
+     * 축척에 따른 크기: 지도를 줄이면 차도 이어서 작아짐. 차 너비가 그 축척의 큰길 너비를 넘지 않게
+     * (2026-12-31 사용자 "버스 도로에 맞게 줄여줘", 웹 vehicle3d.js vehicleScale 과 같은 값)
+     */
     fun scaleAt(zoom: Double): Float {
-        val z = doubleArrayOf(7.0, 9.0, 11.0, 13.0, 15.0, 17.0, 19.0)
-        val k = floatArrayOf(.22f, .3f, .42f, .64f, .95f, 1.3f, 1.6f)
+        val z = doubleArrayOf(7.0, 9.0, 11.0, 13.0, 15.0, 16.0, 17.0, 18.0, 19.0)
+        val k = floatArrayOf(.22f, .27f, .33f, .4f, .48f, .58f, .76f, 1.05f, 1.4f)
         if (zoom <= z[0]) return k[0]
         for (i in 1 until z.size) if (zoom <= z[i]) return k[i - 1] + (k[i] - k[i - 1]) * ((zoom - z[i - 1]) / (z[i] - z[i - 1])).toFloat()
         return k.last()

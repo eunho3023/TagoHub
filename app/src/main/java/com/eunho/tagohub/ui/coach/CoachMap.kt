@@ -381,7 +381,7 @@ private fun CoachMapView(leg: CoachLeg, lines: List<CoachPos.Line>?, both: Boole
                 caption = if (sel) CoachPos.where(p, snap) else null
                 this.selected = sel
                 appear = false
-                if (com.eunho.tagohub.data.VehicleLook.isNewYear()) wish = com.eunho.tagohub.data.VehicleLook.wish("coach:$id")
+                wishId = "coach:$id"
                 val line = lines?.getOrNull(p.way)
                 if (line != null && line.len > 0) steer(com.eunho.tagohub.data.VehicleLook.headingAt(line.pts, CoachPos.nearestOn(line, p.at).at / line.len))
                 setOnMarkerClickListener { _, _ -> onPick(id); true }

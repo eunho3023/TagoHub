@@ -46,11 +46,12 @@ object KlidLive {
     private fun angDiff(a: Double, b: Double): Double { val d = Math.abs(a - b) % 360.0; return if (d > 180) 360 - d else d }
 
     /** 점을 선에 붙인 자리(처음부터 m). 왕복 노선은 같은 길을 두 번 지나므로 진행 방향과 75° 안인 구간 먼저. [SNAP_M] 안에 없으면 null */
-    fun project(line: Line, p: LatLng, dir: Double?): Double? {
+    fun project(line: Line, p: LatLng, dir: Double?, from: Double = 0.0, to: Double = Double.MAX_VALUE): Double? {
         var best: Double? = null; var bestD = SNAP_M
         var any: Double? = null; var anyD = SNAP_M
         val pts = line.pts
         for (i in 1 until pts.size) {
+            if (line.cum[i] < from || line.cum[i - 1] > to) continue
             val a = pts[i - 1]; val b = pts[i]
             val kx = Math.cos(Math.toRadians(a.lat))
             val bx = (b.lng - a.lng) * kx; val by = b.lat - a.lat
@@ -104,6 +105,41 @@ object KlidLive {
         val sec = ((now - atMs) / 1000.0).coerceIn(0.0, LEAD_MAX_S)
         val done = minOf(lead, v * sec)
         return Move(slice(line, s0, s0 + lead), done / lead, ((lead - done) / v * 1000).toLong())
+    }
+
+    /**
+     * 노선마다 물어 받는 버스(정류장·화면 버스)를 노선 선 위에 놓고, 받을 때마다 앞 자리에서 새 자리까지 선을 따라 이어 감 (웹 app.js place 와 같음).
+     * 전에는 정류장 자리(길가)에 놓여 정류장끼리 이은 방향을 봐서 길을 가로로 막고 서 있었음 (2026-12-31)
+     */
+    class Runner {
+        private class St(val line: Line, val raw: LatLng, val from: Double, val to: Double, val at: Long, val ms: Long, val flip: Boolean)
+        private val st = HashMap<String, St>()
+
+        /** 지나는 길과 끝에서 볼 쪽. 선에서 멀면 null */
+        class Run(val path: List<LatLng>, val startFrac: Double, val leftMs: Long, val dir: Double?)
+
+        /** [dir]: 노선 차례로 본 쪽 (오가는 길이 같은 노선에서 줄을 고름). [ms]: 새 자리까지 가는 시간 (다음 자료가 올 때까지) */
+        fun run(key: String, line: Line, raw: LatLng, dir: Double?, ms: Long, now: Long): Run? {
+            val o = st[key]?.takeIf { it.line === line }
+            val cur = if (o != null && o.raw == raw) o else {
+                val was = o?.let { it.from + (it.to - it.from) * ((now - it.at).toDouble() / it.ms).coerceIn(0.0, 1.0) }
+                // 지난 자리 앞쪽에서 먼저 찾음: 되돌아가는 줄로 붙지 않게
+                val s = (if (was != null) project(line, raw, dir, was - 60, was + 4000) else null) ?: project(line, raw, dir)
+                if (s == null) { st.remove(key); return null }
+                val d = dirAt(line, s)
+                val flip = dir != null && d != null && angDiff(dir, d) > 120
+                // 뒤로 간 것(위치 흔들림)이나 너무 먼 것은 그 자리로
+                val ahead = was != null && (if (flip) s < was else s > was) && Math.abs(s - was) < 4000
+                St(line, raw, if (ahead) was!! else s, s, now, ms, flip).also { st[key] = it }
+            }
+            val end = dirAt(line, cur.to)?.let { if (cur.flip) (it + 180) % 360 else it } ?: dir
+            if (Math.abs(cur.to - cur.from) < 3) return Run(listOf(pointAt(line, cur.to)), 1.0, 0L, end)
+            val path = if (cur.from < cur.to) slice(line, cur.from, cur.to) else slice(line, cur.to, cur.from).reversed()
+            val f = ((now - cur.at).toDouble() / cur.ms).coerceIn(0.0, 1.0)
+            return Run(path, f, ((1 - f) * cur.ms).toLong(), end)
+        }
+
+        fun trim() { if (st.size > 2000) st.clear() }
     }
 
     /** 차마다 앞 위치(평균 속도용)와 이번 위치를 선에 붙인 것 */
