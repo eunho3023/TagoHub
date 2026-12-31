@@ -519,6 +519,17 @@ internal suspend fun routeStopsFor(repo: TagoRepository, routeId: String, cityCo
             // 지도에서 손으로 고친 정류장 위치 ([com.eunho.tagohub.data.MapEdits]; 앱 안 DB 것은 StopDb 가 이미 반영)
             .map { s -> com.eunho.tagohub.data.MapEdits.stop(s.nodeId)?.let { f -> s.copy(lat = f.lat, lng = f.lng) } ?: s }
 
+/** 이동 직접 넣기의 정류장: 노선 화면([loadRouteData])처럼 개편된 경기 노선은 지금 것으로, 서울 노선은 회차 정류장에서 방면을 나눔 */
+internal suspend fun rideStopsFor(repo: TagoRepository, routeId: String, cityCode: String): List<RouteStop> {
+    val stops = routeStopsFor(repo, routeId, cityCode)
+    if (Gyeonggi.isGyeonggi(routeId) && stops.isNotEmpty()) {
+        val info = cachedInfo(routeId) { (Graph.gyeonggi.routeInfo(routeId) as? TagoResult.Success)?.data }
+        if (!GyeonggiRouteBook.sameStop(stops.first().name, info?.startName))
+            return cachedStops(routeId) { (Graph.gyeonggi.routeStops(routeId) as? TagoResult.Success)?.data }?.takeIf { it.isNotEmpty() } ?: stops
+    }
+    return if (SeoulBus.isSeoul(routeId) && stops.isNotEmpty() && stops.all { it.upDown.isNullOrBlank() }) com.eunho.tagohub.data.RouteDirections.markTurn(stops, Graph.seoulBus.turnStation(routeId)) else stops
+}
+
 private suspend fun routeStopsFetch(repo: TagoRepository, routeId: String, cityCode: String): List<RouteStop>? = when {
     Jeju.isJeju(routeId) -> (Graph.jeju.routeStops(routeId) as? TagoResult.Success)?.data
     Gyeonggi.isGyeonggi(routeId) -> (Graph.gyeonggi.routeStops(routeId) as? TagoResult.Success)?.data

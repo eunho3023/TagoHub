@@ -14,6 +14,20 @@ import org.junit.Test
 /** 지도 위 달리는 차량 그림의 계산 (웹 test/vehicle3d.test.js 와 같은 값) */
 class VehicleLookTest {
     @Test
+    fun wishesDifferByVehicle() {
+        assertEquals(VehicleLook.WISHES.size, VehicleLook.WISHES.toSet().size)
+        val first = VehicleLook.WISHES.indices.map { VehicleLook.wish("v$it") }
+        assertEquals(first.size, first.toSet().size)
+        assertEquals(first[3], VehicleLook.wish("v3"))
+    }
+
+    @Test
+    fun newYearGreetingIsOneDayInKorea() {
+        fun at(t: String) = VehicleLook.isNewYear(java.time.OffsetDateTime.parse(t + "+09:00").toInstant().toEpochMilli())
+        assertEquals(listOf(false, true, true, false), listOf("2026-12-31T23:59:59", "2027-01-01T00:00:00", "2027-01-01T23:59:59", "2027-01-02T00:00:00").map(::at))
+    }
+
+    @Test
     fun turnsTheShortWay() {
         assertEquals(20.0, VehicleLook.turnBy(350.0, 10.0), 1e-9)
         assertEquals(-20.0, VehicleLook.turnBy(10.0, 350.0), 1e-9)

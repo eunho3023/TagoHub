@@ -38,6 +38,8 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     /** 연하게 (GPS 가 아니라 정류장 자리, 오래된 위치) */
     var faint = false
     var selected = false
+    /** 새해 첫날 차 아래에 보일 글 */
+    var wish = ""
     /** 이 축척부터 말풍선 (고른 차는 언제나) */
     var bubbleZoom = 14.0
     /** 새로 생길 때 서서히 나타남. 계속 다시 그리지 않는 지도(고속버스 위치)에서는 끔: 흐린 채로 멈춰 안 보였음 */
@@ -94,6 +96,22 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         if (seen < 1f) return
         no?.let { number(canvas, it, x, y, zoom, k) }
         if (selected || zoom >= bubbleZoom) bubble(canvas, x, y - VehicleLook.halfHeight(kind, deg) * k * density - 5 * density, k)
+        if (wish.isNotEmpty() && (selected || zoom >= 12.5) && VehicleLook.isNewYear()) greet(canvas, x, y + VehicleLook.halfHeight(kind, deg) * k * density + 5 * density, k)
+    }
+
+    /** 차 아래 새해 인사 (위쪽 [top]). 겹치면 먼저 그린 차 것만 */
+    private fun greet(c: Canvas, x: Float, top: Float, k: Float) {
+        val u = density * k.coerceIn(.8f, 1.1f)
+        CAP.textSize = 11 * u
+        CAP.isFakeBoldText = true
+        val w = CAP.measureText(wish) / 2 + 8 * u
+        val r = RectF(x - w, top, x + w, top + 19 * u)
+        if (!selected && layer.bubbles.any { RectF.intersects(it, r) }) return
+        layer.bubbles += r
+        FILL.color = 0xFFB3261E.toInt()
+        c.drawRoundRect(r, 10 * u, 10 * u, FILL)
+        CAP.color = Color.WHITE
+        c.drawText(wish, r.left + 8 * u, r.centerY() - (CAP.ascent() + CAP.descent()) / 2, CAP)
     }
 
     private fun number(c: Canvas, text: String, x: Float, y: Float, zoom: Double, k: Float) {

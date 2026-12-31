@@ -6,7 +6,7 @@ import { go } from "./nav.js";
 import { MapView } from "./map.js";
 import * as B from "./busdata.js";
 import { rideLine } from "./transitwalk.js";
-import { rideLines as subwayLines, ways, wayPath, lengthOf } from "./ridelines.js";
+import { rideLines as subwayLines, lineByName, ways, wayPath, lengthOf } from "./ridelines.js";
 import { stationNorm } from "./stations.js";
 import { tripsOpen } from "./newpolicy.js";
 import { isAdmin } from "./edits.js";
@@ -109,12 +109,12 @@ export function tripEditScreen(root, p, ctx) {
   async function reopen(r) {
     const my = pick, n = routeSeq, still = () => alive && pick === my && n === routeSeq && !my.bus && !my.sub;
     if (r.k === "SUBWAY") {
-      const L = (await subwayLines().catch(() => [])).find((l) => l.name === r.no || l.name === r.no.replace("인천", "인천 "));
+      const L = lineByName(await subwayLines().catch(() => []), r.no);
       if (!still() || !L) return;
       const f = (n) => { const i = L.stations.findIndex((s) => stationNorm(s[0]) === stationNorm(n)); return i < 0 ? null : i; };
       const a = f(r.a), b = f(r.b), w = a != null && b != null ? ways(L, a, b) : [];
       // 순환선은 전에 고른 쪽 그대로
-      const way = Math.max(0, w.findIndex((idx) => idx.length === r.s?.length && idx.every((i, n) => L.stations[i][0] === r.s[n])));
+      const way = Math.max(0, w.findIndex((idx) => idx.length === r.s?.length && idx.every((i, n) => stationNorm(L.stations[i][0]) === stationNorm(r.s[n]))));
       Object.assign(pick, { sub: L, a, b: w.length ? b : null, way });
       return draw();
     }
@@ -189,12 +189,14 @@ export function tripEditScreen(root, p, ctx) {
 
   /** 같은 정류장에서 타고 내릴 수 있는 다른 노선 */
   async function findOthers() {
-    const my = pick, { r, city, id } = my.bus, a = r.stops[my.a], b = r.stops[my.b];
+    const my = pick, { r, city, id } = my.bus, ia = my.a, ib = my.b, a = r.stops[ia], b = r.stops[ib];
+    // 찾는 사이 다른 구간·노선을 골랐으면 앞 구간의 답은 버림
+    const gone = () => !alive || pick !== my || my.bus?.r !== r || my.a !== ia || my.b !== ib;
     my.others = "찾는 중...";
     draw();
     const full = async (s) => (await B.stopAt(s.id, s.lat, s.lng).catch(() => null)) || { id: s.id, name: s.name, lat: s.lat, lng: s.lng, city, routes: [] };
     const lists = await Promise.all([a, b].map(async (s) => (s.id ? B.stopRoutes(await full(s)) : []))).catch(() => null);
-    if (!alive || pick !== my) return;
+    if (gone()) return;
     if (!lists) { my.others = "다른 노선을 받지 못했어요"; return draw(); }
     const second = new Set(lists[1].map((x) => B.legacyId(x.id)));
     const names = new Set();
@@ -205,7 +207,7 @@ export function tripEditScreen(root, p, ctx) {
       const cut = cutStops(l, ...ab);
       return { ...x, city: x.city || city, n: cut.length - 1, m: lengthOf(cut.map(at)), ab };
     }))).filter(Boolean).sort((x, y) => x.n - y.n);
-    if (!alive || pick !== my) return;
+    if (gone()) return;
     my.others = out.length ? out : "이 구간을 바로 가는 다른 노선이 없어요";
     my.more = both.length > MAX_OTHERS;
     draw();

@@ -7,7 +7,7 @@ const box = new Map();
 globalThis.localStorage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, String(v)), removeItem: (k) => box.delete(k) };
 globalThis.location ??= { hash: "", href: "http://localhost/", origin: "http://localhost", search: "", pathname: "/" };
 const T = await import("../site/js/mytrips.js");
-const { buildLines, ways, wayPath, lengthOf } = await import("../site/js/ridelines.js");
+const { buildLines, lineByName, ways, wayPath, lengthOf } = await import("../site/js/ridelines.js");
 const asset = (f) => readFileSync(new URL("../../../app/src/main/assets/" + f, import.meta.url), "utf-8");
 const st = (name, i, upDown = null) => ({ id: "X" + name, name, lat: 35.8 + i * 0.01, lng: 127.1, upDown });
 beforeEach(() => box.clear());
@@ -76,6 +76,9 @@ test("지하철 노선: 전국 노선의 역이 모두 이어지고, 순환선�
   const ui = line("의정부경전철");
   assert.equal(ways(ui, at(ui, "발곡"), at(ui, "탑석"))[0].length, 15);
   assert.deepEqual(ways(two, 0, 0), []);
+  for (const [a, b] of [["우이신설경전철", "우이신설선"], ["김포도시철도", "김포골드라인"], ["서울3호선<하행>", "3호선"], ["인천1호선", "인천 1호선"]]) assert.equal(lineByName(L, a)?.name, b);
+  const was = { from: "회사", to: "집", rides: [{ k: "SUBWAY", a: "시청(2호선)", b: "강남" }] };
+  assert.equal(T.withRides(was, [{ k: "SUBWAY", a: "시청", b: "역삼", m: 1 }]).from, "회사");
   // 지선 일부를 같이 지나도 두 쪽
   assert.equal(ways(two, at(two, "용답"), at(two, "강남")).length, 2);
   // 6호선 응암순환은 한쪽으로만
