@@ -237,7 +237,7 @@ fun MainScreen() {
                     Dest.Bus -> com.eunho.tagohub.ui.map.BusDetailScreen(
                         vm = mapVm,
                         runLoops = !mapStarted,
-                        onShowMap = { openMap(MapMode.Bus) },
+                        onShowMap = { openMap(MapMode.Transit) },
                         onLeave = { dest = returnTo },
                     )
                     Dest.Home -> Unit

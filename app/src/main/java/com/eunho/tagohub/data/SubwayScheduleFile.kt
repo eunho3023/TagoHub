@@ -11,7 +11,7 @@ object SubwayScheduleFile {
 
     @Volatile private var data: Data? = null
     /** 테스트용: 파일 글자를 바로 넣기 (바꾸면 읽어 둔 것을 비움) */
-    @Volatile var source: () -> String? = { AssetText.read(NAME) }
+    @Volatile var source: () -> String? = { AssetText.readNewer(NAME) }
         set(v) { field = v; data = null; stampOf = { "" } }
     /** 지금 파일의 판 (노선 DB 를 새로 받으면 바뀜 → 다시 읽음) */
     @Volatile private var stampOf: () -> String = { AssetText.stamp(NAME) }
