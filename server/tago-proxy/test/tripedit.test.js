@@ -110,3 +110,21 @@ test("같은 시각에 떠난 다른 이동은 따로, 꽉 차서 밀려나면 �
   assert.equal(T.MyTrips.put(t(5), true), "full");
   assert.equal(T.MyTrips.all().length, T.MAX_TRIPS); assert.ok(T.MyTrips.all().some((x) => x.id === 100));
 });
+
+test("갈아탄 곳과 지도 점: 탄 노선이 모두 나옴", () => {
+  const p = (...x) => T.encodeLine(x);
+  const t = { rides: [{ k: "BUS", no: "8-2", a: "가", b: "나" }, { k: "SUBWAY", no: "2호선", a: "나(2호선)", b: "다" }, { k: "BUS", no: "79", a: "라", b: "마" }],
+    lines: [{ k: "WALKING", p: p([35.8, 127.1], [35.801, 127.1]) }, { k: "BUS", r: 0, p: p([35.801, 127.1], [35.81, 127.1]) }, { k: "SUBWAY", r: 1, p: p([35.81, 127.1], [35.82, 127.1]) }, { k: "BUS", r: 2, p: p([35.821, 127.1], [35.83, 127.1]) }] };
+  assert.equal(T.transferText(t.rides[0], t.rides[1]), "환승 · 나(2호선)");
+  assert.equal(T.transferText(t.rides[1], t.rides[2]), "환승 · 다 → 라");
+  assert.deepEqual(T.rideDots(t).map((d) => d.label), ["출발", "1. 8-2 · 가", "2. 2호선 · 나(2호선)", "3. 79 · 라", "하차 · 마"]);
+});
+
+test("타고 내린 곳이 그대로면 노선만 바꿔도 걷는 길이 남음", () => {
+  const p = (...x) => T.encodeLine(x), r = { k: "BUS", no: "1", a: "가", b: "나", m: 1000 };
+  const t = { from: "집", to: "회사", m: 1300, rides: [r], lines: [{ k: "WALKING", p: "w" }, { k: "BUS", r: 0, p: "old" }] };
+  const same = T.withRides(t, [{ ...r, no: "2", m: 1100, p: "new" }]);
+  assert.deepEqual([same.from, same.to, same.m, same.rides[0].no, same.lines], ["집", "회사", 1400, "2", [{ k: "WALKING", p: "w" }, { k: "BUS", r: 0, p: "new" }]]);
+  const moved = T.withRides(t, [{ ...r, b: "다", p: "new" }]);
+  assert.deepEqual([moved.to, moved.m, moved.lines], ["다", 1000, [{ k: "BUS", r: 0, p: "new" }]]);
+});

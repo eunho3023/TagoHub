@@ -24,7 +24,7 @@ export function lineOf(pts) {
  * 점을 선에 붙인 자리(처음부터 거리 m). 왕복 노선은 같은 길을 두 번 지나므로 진행 방향(dir, 도)과 75° 안인 구간을 먼저.
  * SNAP_M 안에 없으면 null
  */
-export function project(line, p, dir = null, range = null) {
+export function project(line, p, dir = null, range = null, strict = false) {
   let best = null, bestD = SNAP_M, any = null, anyD = SNAP_M;
   const { pts, cum } = line;
   for (let i = 1; i < pts.length; i++) {
@@ -41,7 +41,16 @@ export function project(line, p, dir = null, range = null) {
     if (d < anyD) { anyD = d; any = s; }
     if (dir != null && angDiff(brg(a, b), dir) <= 75 && d < bestD) { bestD = d; best = s; }
   }
-  return best != null ? best : any;
+  return best != null ? best : strict && dir != null ? null : any;
+}
+/**
+ * 지난 자리 [was](m)에서 이어 갈 새 자리. 방향이 맞는 곳을 앞뒤에서 먼저 찾아 지난 자리에 가까운 쪽으로.
+ * 전엔 앞 4km 안에 방향이 맞는 곳이 없으면 가까운 반대편 차로를 골라, 조금 뒤로 고쳐진 버스가 종점을 돌아오듯 달렸음 (앱 KlidLive.follow 와 같음)
+ */
+export function follow(line, p, dir, was) {
+  const ahead = [was - 60, was + 4000], a = project(line, p, dir, ahead, true), b = project(line, p, dir, [was - 1500, was - 60], true);
+  if (a != null && b != null) return Math.abs(a - was) <= Math.abs(b - was) ? a : b;
+  return a ?? b ?? project(line, p, dir, null, true) ?? project(line, p, dir, ahead) ?? project(line, p, dir);
 }
 
 /** 선 위 거리 s 에서 차가 볼 쪽(도): 앞뒤 [half]m 두 점을 이은 방향이라 모퉁이에서 조금씩 꺾임. 너무 짧으면 null */

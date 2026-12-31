@@ -3,7 +3,7 @@ import { esc, distText } from "./core.js";
 import { act, header, icon, note, sectionHead } from "./ui.js";
 import { go } from "./nav.js";
 import { MapView } from "./map.js";
-import { MyTrips, TRIP_COLORS, KIND_NAMES, decodeLine, monthOf, dayOf, addMonth, summary } from "./mytrips.js";
+import { MyTrips, TRIP_COLORS, KIND_NAMES, decodeLine, monthOf, dayOf, addMonth, summary, transferText, rideDots } from "./mytrips.js";
 
 const hm = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}` : `${m}분`; };
 const clock = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(11, 16);
@@ -12,7 +12,7 @@ const spent = (t) => (t.real && t.sec ? `${clock(t.at)} ~ ${clock(t.at + t.sec *
 const monthText = (ym) => `${ym.slice(0, 4)}년 ${+ym.slice(5)}월`;
 
 /** 고른 기록에서 탄 것마다 타고 내린 곳, 펴 보면 지나는 정류장 */
-const rideHtml = (t) => `<div class="list">${t.rides.map((r) => `<div class="row triprow"><span class="grow"><em style="--c:${TRIP_COLORS[r.k] || TRIP_COLORS.BUS}">${esc(r.no || KIND_NAMES[r.k] || "")}</em> <b>${esc(r.a)} → ${esc(r.b)}</b>` +
+const rideHtml = (t) => `<div class="list">${t.v?.length > 2 ? `<div class="turn">경유 ${t.v.slice(1, -1).map((x) => esc(x[0])).join(", ")}</div>` : ""}${t.rides.map((r, i) => `${i ? `<div class="turn">${esc(transferText(t.rides[i - 1], r))}</div>` : ""}<div class="row triprow"><span class="grow"><em style="--c:${TRIP_COLORS[r.k] || TRIP_COLORS.BUS}">${esc(r.no || KIND_NAMES[r.k] || "")}</em> <b>${esc(r.a)} → ${esc(r.b)}</b>` +
   (r.s?.length > 2 ? `<details><summary>${r.s.length - 1}정거장${r.m ? ` · ${distText(r.m)}` : ""}</summary><small>${r.s.map(esc).join(" → ")}</small></details>` : r.m ? `<small>${distText(r.m)}</small>` : "") + `</span></div>`).join("")}</div>`;
 
 export function myTripsScreen(root, p, ctx) {
@@ -47,7 +47,7 @@ export function myTripsScreen(root, p, ctx) {
       if (d !== day) { html += (day ? "</div>" : "") + sectionHead(dayText(d)) + `<div class="list">`; day = d; }
       html += `<div class="row triprow${t.id === picked ? " on" : ""}"><button class="grow plain" aria-pressed="${t.id === picked}" ${act(() => { picked = picked === t.id ? null : t.id; asking = null; draw(); })}><b>${esc(t.from)} → ${esc(t.to)}</b>` +
         `<small>${t.at > now ? "예정 · " : ""}${spent(t)} · ${distText(t.m)}${t.hand ? " · 직접 넣음" : t.edited ? " · 고침" : ""}</small>` +
-        `<small>${t.rides.map((r) => `<em style="--c:${TRIP_COLORS[r.k] || TRIP_COLORS.BUS}">${esc(r.no || KIND_NAMES[r.k] || "")}</em>`).join(" ")}</small></button>` +
+        `<small>${t.rides.map((r) => `<em style="--c:${TRIP_COLORS[r.k] || TRIP_COLORS.BUS}">${esc(r.no || KIND_NAMES[r.k] || "")}</em>`).join(" → ")}</small></button>` +
         (asking === t.id ? `<button class="mini on" ${act(() => { MyTrips.remove(t.id); asking = null; draw(); })}>지우기</button><button class="mini" ${act(() => { asking = null; draw(); })}>취소</button>`
           : `<button class="mini" aria-label="${esc(t.from)}에서 ${esc(t.to)} 기록 지우기" ${act(() => { asking = t.id; draw(); })}>✕</button>`) + `</div>`;
     }
@@ -60,8 +60,7 @@ export function myTripsScreen(root, p, ctx) {
     const show = one ? [one] : here.filter((t) => t.at <= now);
     const ls = show.flatMap((t) => t.lines.map((l) => ({ pts: decodeLine(l.p), color: TRIP_COLORS[l.k] || TRIP_COLORS.BUS, width: l.k === "WALKING" ? 4 : one ? 6 : 5, dash: l.k === "WALKING" }))).filter((l) => l.pts.length >= 2);
     MapView.lines(ls);
-    const ends = one && ls.length ? [["from", ls[0].pts[0], "#2E9E5B", "출발"], ["to", ls[ls.length - 1].pts.at(-1), "#D7262E", "도착"]] : [];
-    MapView.dots(ends.map(([id, at, color, label]) => ({ id, lat: at[0], lng: at[1], color, ring: "#fff", r: 7, label })));
+    MapView.dots(one ? rideDots(one) : []);
     // 지우기를 묻는 것처럼 보는 것이 그대로면 손으로 옮긴 지도를 되돌리지 않음
     const key = month + "|" + show.map((t) => t.id).join(",");
     if (ls.length && key !== fitted) MapView.fit(ls.flatMap((l) => l.pts));

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lineOf, project, pointAt, noseAt, cornersBetween, liveTracker, LEAD_MAX_S, STOP_GAP_M } from "../site/js/klidlive.js";
+import { lineOf, project, follow, pointAt, noseAt, cornersBetween, liveTracker, LEAD_MAX_S, STOP_GAP_M } from "../site/js/klidlive.js";
 import { glidePath } from "../site/js/mapdiff.js";
 
 // 동쪽으로 1km 갔다가 같은 길로 돌아오는 왕복 노선 (위도 35.5, 경도 0.011° ≈ 1km)
@@ -15,6 +15,16 @@ test("선에 붙이기: 왕복 노선은 진행 방향이 맞는 쪽, 멀면 nul
   assert.equal(project(line, [35.51, 129.005], 90), null);
   const q = pointAt(line, line.cum[1] / 2);
   assert.ok(Math.abs(q.lng - (129 + E / 2)) < 1e-6 && Math.abs(q.dir - 90) < 1);
+});
+
+test("이어 가기: 조금 뒤로 고쳐져도 반대편 차로로 가지 않고, 종점에서 새로 떠난 차는 처음으로", () => {
+  const e = 5000 / (111320 * Math.cos(35.8 * Math.PI / 180)), l = lineOf([[35.8, 127.1], [35.8, 127.1 + e], [35.80005, 127.1 + e], [35.80005, 127.1]]);
+  const at = (m) => [35.80003, 127.1 + e * m / 5000], near = (a, b) => assert.ok(Math.abs(a - b) < 15, `${a} ${b}`);
+  near(follow(l, at(3800), 90, 4000), 3800);
+  near(follow(l, at(4400), 90, 4000), 4400);
+  near(follow(l, at(4600), 270, 4900), 5400);     // 종점을 돌아 나오는 차는 이어서
+  near(follow(l, at(200), 90, 9900), 200);
+  assert.equal(follow(l, [35.9, 127.1], 90, 4000), null);
 });
 
 test("움직이는 버스: 지난 시간 × 속도만큼 선 따라 앞, 오래되면 멈춤, 서 있으면 그대로", () => {

@@ -187,12 +187,36 @@ export function withRides(t, rides) {
   const was = t.rides, a = rides[0], z = rides[rides.length - 1];
   // 길찾기가 남긴 지하철역 이름은 "시청(2호선)" 이라 노선 이름을 떼고 견줌
   const bare = (s) => String(s).replace(/\(.*?\)/g, "").trim(), same = (x, y, k) => x[k] === y[k] || (x.k === "SUBWAY" && y.k === "SUBWAY" && bare(x[k]) === bare(y[k]));
+  // 타고 내린 곳은 그대로고 노선만 바꿨으면 걷는 길도 그대로 맞음
+  if (rides.length === was.length && rides.every((r, i) => same(was[i], r, "a") && same(was[i], r, "b")) && t.lines.every((l) => l.k === "WALKING" || l.r != null)) {
+    const has = new Set(t.lines.map((l) => l.r));
+    return {
+      ...t, m: Math.max(0, t.m + rides.reduce((s, r, i) => s + r.m - was[i].m, 0)), rides: rides.map(({ p, ...r }) => r),
+      lines: [...t.lines.flatMap((l) => (l.k === "WALKING" ? [l] : rides[l.r]?.p ? [{ k: rides[l.r].k, r: l.r, p: rides[l.r].p }] : [])), ...rides.flatMap((r, i) => (r.p && !has.has(i) ? [{ k: r.k, r: i, p: r.p }] : []))],
+    };
+  }
   return {
     ...t, m: rides.reduce((s, r) => s + r.m, 0),
     // 처음 탄 곳·마지막에 내린 곳이 그대로면 적어 둔 출발지·도착지도 그대로
     from: was.length && same(was[0], a, "a") ? t.from : a.a, to: was.length && same(was[was.length - 1], z, "b") ? t.to : z.b,
     rides: rides.map(({ p, ...r }) => r), lines: rides.flatMap((r, i) => (r.p ? [{ k: r.k, r: i, p: r.p }] : [])),
   };
+}
+/** 갈아탄 곳 한 줄: 같은 정류장이면 이름만, 걸어서 옮겼으면 두 곳 */
+export function transferText(a, b) {
+  const bare = (s) => String(s || "").replace(/\(.*?\)/g, "").trim();
+  return bare(a.b) === bare(b.a) ? `환승 · ${b.a}` : `환승 · ${a.b} → ${b.a}`;
+}
+/** 지도에 찍을 점: 떠난 곳, 탈 때마다 노선 번호와 탄 곳, 마지막에 내린 곳. rides 의 선은 ps */
+export function rideDots(t, ps = rideLines(t)) {
+  const dot = (id, x, color, label, r = 7) => ({ id, lat: x[0], lng: x[1], color, ring: "#fff", r, label });
+  const first = t.lines[0], last = t.lines[t.lines.length - 1], out = [];
+  if (first?.k === "WALKING") out.push(dot("from", decodeLine(first.p)[0], "#2E9E5B", "출발"));
+  t.rides.forEach((r, i) => { if (ps[i]) out.push(dot("ride" + i, decodeLine(ps[i])[0], TRIP_COLORS[r.k] || TRIP_COLORS.BUS, `${t.rides.length > 1 ? i + 1 + ". " : ""}${r.no || KIND_NAMES[r.k]} · ${r.a}`)); });
+  const z = t.rides.length - 1;
+  if (last?.k === "WALKING") out.push(dot("to", decodeLine(last.p).at(-1), "#D7262E", "도착"));
+  else if (ps[z]) out.push(dot("to", decodeLine(ps[z]).at(-1), "#D7262E", `하차 · ${t.rides[z].b}`));
+  return out;
 }
 /** 화면에 적은 날짜·시각(한국) → 밀리초. 비었거나 틀리면 null */
 export function whenOf(day, time) { const v = Date.parse(`${day}T${time}:00+09:00`); return Number.isFinite(v) ? v : null; }

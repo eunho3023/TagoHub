@@ -68,7 +68,7 @@ export const dir = { from: null, to: null, vias: [], editing: "from", q: "", rou
 /** 자동차 길 고르기 (앱 DriveOption 과 같은 이름). 유료 구간은 carroute.js 가 조각의 표시로 앎 */
 const CAR_OPTS = [["recommend", "추천"], ["notoll", "무료도로"], ["nomotorway", "고속도로 제외"], ["shortest", "최단거리"]];
 /** 경유지 최대 (앱과 같음) */
-const MAX_VIAS = 5;
+export const MAX_VIAS = 5;
 /** 경유지마다 대중교통 갈아타기 여유 (앱 TripController.joinVia 와 같게 3분) */
 const VIA_BUFFER_S = 180;
 const CAR_RENEW_MS = 5 * 60000;
@@ -192,8 +192,7 @@ async function busShapes(r) {
 }
 
 /** 대중교통 (경유지가 있으면 구간마다 받아 빠른 3개씩 이어 붙임, 경유마다 3분 여유 — 앱 TripController.plan 과 같게) */
-async function transitAll(start = Date.now()) {
-  const legs = legsOf();
+async function transitAll(start = Date.now(), legs = legsOf()) {
   if (legs.length === 1) return transit(...legs[0], start);
   // 뒤 구간은 앞 구간이 끝날 무렵의 시각으로 찾음 (기차·지하철은 시각이 정해져 있음)
   const res = [];
@@ -213,11 +212,28 @@ async function transitAll(start = Date.now()) {
   }
   // 이어 붙인 차례대로 시각을 다시 맞추고, 탈 차가 없어진 것은 뺌
   const lookup = new Map(res.flatMap((r) => [...(r.lookup || [])])), now = kstDaySec(start);
-  const joined = combos.slice(0, 6).map((c) => joinRoutes(c.parts));
+  const joined = combos.slice(0, 6).map((c) => joinRoutes(c.parts, legs.slice(1).map((x) => x[0])));
   joined.forEach((r) => retime(r, now, lookup));
   const ok = rideable(joined);
   return ok.length ? { status: "OK", routes: dropSameTrains(ok.sort((a, b) => a.totalTime - b.totalTime), rideKey), lookup, now } : { status: "MISSED", routes: [] };
 }
+/**
+ * 나의 이동 지도에 넣을 경로 후보 (tripedit.js): 곳 [출발, 경유…, 도착]을 그날 그 시각의 시간표로. 길찾기 화면의 상태(dir)는 건드리지 않음
+ * → {status, routes} 갈아타는 수를 셈에 넣은 빠른 차례
+ */
+export async function findTrips(pts, at) {
+  await routeEngine();
+  const got = await transitAll(at, pts.slice(1).map((b, i) => [pts[i], b]));
+  const cost = (r) => r.totalTime + 300 * r.transfers;
+  // 걷는 시간을 실제 길로 고친 뒤 탈 수 있는 차를 다시 맞춤 (길찾기 목록과 같게)
+  const list = rideable(got.routes).sort((a, b) => cost(a) - cost(b)).slice(0, 8);
+  await Promise.all(list.map((r) => walkSteps(r, BASE).catch(() => false)));
+  if (got.lookup) list.forEach((r) => retime(r, kstDaySec(at), got.lookup));
+  const ok = rideable(list);
+  return { status: ok.length || !list.length ? got.status : "MISSED", routes: ok.sort((a, b) => cost(a) - cost(b)) };
+}
+/** 고른 경로의 선을 도로·선로·걷는 길 모양으로 */
+export async function shapeTrip(r) { await Promise.all([busShapes(r).then(() => coachRoads(r, BASE)), walkSteps(r, BASE)]); return r; }
 /** 고른 시각의 요일로 시간표를 봄 (공휴일은 일요일) */
 const dayOn = (ms) => { const d = new Date(ms + 9 * 3600e3); return scheduleDay({ y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(), dow: d.getUTCDay() }); };
 /** 경로 하나를 고른 시각(도착이면 till 까지)에 맞춤. 못 맞추면 보고 있던 시각을 그대로 두고 late 만 표시 */
@@ -296,10 +312,10 @@ async function nextStart(from, live = () => true) {
   }
   return null;
 }
-function joinRoutes(parts) {
+function joinRoutes(parts, vias = dir.vias) {
   const steps = [];
   parts.forEach((p, i) => {
-    if (i) steps.push({ type: "VIA", name: dir.vias[i - 1]?.name || "경유지", time: VIA_BUFFER_S, distance: 0, stops: [], vehicles: [], points: [] });
+    if (i) steps.push({ type: "VIA", name: vias[i - 1]?.name || "경유지", time: VIA_BUFFER_S, distance: 0, stops: [], vehicles: [], points: [] });
     steps.push(...p.steps.map(cloneStep));   // 조합마다 따로 시각을 맞추므로 복사
   });
   const sum = (f) => parts.reduce((a, p) => a + f(p), 0);

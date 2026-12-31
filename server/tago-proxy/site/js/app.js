@@ -20,7 +20,7 @@ import { stopsIn, stopRoutes, positions, route as routeInfo, shape as routeShape
 export const BUS_STOP_COLOR = "#2F7CF6";
 import { trafficLayer } from "./topis.js";
 import { ChipResults, SearchPins } from "./chips.js";
-import { liveTracker, lineOf, project, pointAt, noseAt, cornersBetween } from "./klidlive.js";
+import { liveTracker, lineOf, project, follow, pointAt, noseAt, cornersBetween } from "./klidlive.js";
 import { turnBy, norm360 } from "./vehicle3d.js";
 import * as home from "./home.js";
 import * as bus from "./bus.js";
@@ -281,10 +281,9 @@ export function stopsMap(host, focus) {
       const p = placeBus(list, x, key, onward, (b) => heading(key, b.lat, b.lng)), at = [p.bus.lat, p.bus.lng];
       let to = at, dir = p.dir;
       if (line) {
-        const was = lineAt.get(key);
-        // 오가는 길이 같은 노선: 지난 자리 앞쪽에서 먼저 찾고(되돌아가는 줄로 붙지 않게), 없으면 볼 쪽이 맞는 곳
-        let m = was != null ? project(line, at, p.dir, [was - 60, was + 4000]) : null;
-        if (m == null) m = project(line, at, p.dir);
+        // 한동안 안 보던 차의 옛 자리에서는 잇지 않음
+        const old = lineAt.get(key), was = old && Date.now() - old.t < BUS_KEEP_MS ? old.m : null;
+        const m = was != null ? follow(line, at, p.dir, was) : project(line, at, p.dir);
         if (m != null) {
           const q = pointAt(line, m), nose = noseAt(line, m);
           // 선을 거꾸로 그린 노선이면 반대로
@@ -293,7 +292,7 @@ export function stopsMap(host, focus) {
           to = [q.lat, q.lng];
           // 뒤로 조금 간 것(GPS 흔들림)은 길 방향을 따라 돌지 않게 back
           if (was != null && was !== m) { d.via = Math.abs(m - was) < 4000 ? cornersBetween(line, was, m) : null; d.back = m < was !== flip; }
-          lineAt.set(key, m);
+          lineAt.set(key, { m, t: Date.now() });
         } else lineAt.delete(key);
       }
       d.lat = to[0]; d.lng = to[1]; d.bus3d.dir = dir;
