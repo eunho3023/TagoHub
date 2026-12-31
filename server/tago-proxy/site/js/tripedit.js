@@ -80,8 +80,8 @@ export function tripEditScreen(root, p, ctx) {
   }
   /** 고른 경로를 지도에: 탈 때마다 노선 번호 */
   function paint() {
-    const keep = d.base && !d.changed ? d.base.lines : null, show = d.choosing && !d.rides.length ? [] : d.rides, ps = show.map((r) => r.p);
-    const lines = !show.length ? [] : keep || (was && !d.changed ? was.lines : show.flatMap((r) => (r.p ? [{ k: r.k, p: r.p }] : [])));
+    const base = d.base || was, show = d.choosing && !d.rides.length ? [] : d.rides, ps = show.map((r) => r.p);
+    const lines = !show.length ? [] : base && !d.changed ? base.lines : withRides(base || { m: 0, from: "", to: "", rides: [], lines: [] }, show).lines;
     const ls = lines.map((l) => ({ pts: decodeLine(l.p), color: TRIP_COLORS[l.k] || TRIP_COLORS.BUS, width: l.k === "WALKING" ? 4 : 6, dash: l.k === "WALKING" })).filter((l) => l.pts.length > 1);
     MapView.lines(ls);
     const ends = ls.length ? rideDots({ rides: show, lines }, ps) : [["from", d.from, "#2E9E5B", "출발"], ...d.vias.map((x, i) => ["via" + i, x, "#E08A00", "경유"]), ["to", d.to, "#D7262E", "도착"]].filter((x) => x[1]).map(([id, x, color, label]) => ({ id, lat: x.lat, lng: x.lng, color, ring: "#fff", r: 7, label: `${label} · ${x.name}` }));
@@ -155,7 +155,7 @@ export function tripEditScreen(root, p, ctx) {
     // 시각을 안 고쳤으면 초까지 그대로
     t.at = !was || d.day !== dayOf(was.at) || d.time !== clock(was.at) ? when : was.at;
     if (d.arrive) { t.sec = spentSec(t.at - (t.at % 60_000), d.day, d.arrive); t.real = 1; }
-    else if (d.changed || t.real) { t.sec = 0; delete t.real; }
+    else if (t.real || (d.changed && !t.lines.some((l) => l.k === "WALKING"))) { t.sec = 0; delete t.real; }
     if (was) t.edited = 1;
     const id = MyTrips.put(t, !was);
     if (id == null || id === "full") { error = id ? "기록이 꽉 차서 이보다 오래된 이동은 남길 수 없어요. 안 쓰는 기록을 지우고 다시 해 주세요" : "이 브라우저의 저장 공간이 없어 남기지 못했어요"; draw(); return; }
