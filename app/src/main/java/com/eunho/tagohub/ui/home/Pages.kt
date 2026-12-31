@@ -190,6 +190,10 @@ fun MorePage(
                 var showCrash by remember { mutableStateOf(false) }
                 com.eunho.tagohub.ui.common.SettingsGroup("기록·데이터", "이 기기에 쌓인 기록") {
                     com.eunho.tagohub.ui.common.SettingsRow("기록·즐겨찾기 관리", onClick = onHistory)
+                    if (com.eunho.tagohub.data.MyTrips.open(com.eunho.tagohub.data.IdAccount.developer.collectAsStateWithLifecycle().value)) {
+                        com.eunho.tagohub.ui.common.SettingsDivider()
+                        com.eunho.tagohub.ui.common.SettingsRow("나의 이동 지도", onClick = { com.eunho.tagohub.ui.map.MyTripsPage.open.value = 0L })
+                    }
                     if (crash != null) {
                         com.eunho.tagohub.ui.common.SettingsDivider()
                         com.eunho.tagohub.ui.common.SettingsRow("최근 오류", onClick = { showCrash = true })

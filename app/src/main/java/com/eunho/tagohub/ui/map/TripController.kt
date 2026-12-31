@@ -1152,6 +1152,8 @@ class TripController(
 
     /** 그린 경로에서 길을 못 찾아 직선으로 둔 곳이 있으면 안내 글 (경로 상세에 보임, 2026-12-22) */
     val straightNote = MutableStateFlow<String?>(null)
+    /** 지금 그린 대중교통 경로의 선. 나의 이동 지도에 남길 때 정류장 사이를 곧게 잇지 않게 (data/MyTrips.kt) */
+    val drawnLines = MutableStateFlow<com.eunho.tagohub.data.MyTrips.Drawn?>(null)
 
     private suspend fun draw(p: TripPlan) {
         val c = canvas() ?: return
@@ -1173,6 +1175,7 @@ class TripController(
                 c.fitTo(walks.flatten() + p.legs.flatMap { it.path.orEmpty() })
             }
             val slots = com.eunho.tagohub.data.TransitLive.walkSlots(p)
+            val walked = ArrayList<List<LatLng>>(); val ridden = ArrayList<List<LatLng>>()
             walks.forEachIndexed { k, w ->
                 val slot = slots?.get(k); val a = w.first(); val b = w.last()
                 val far = com.eunho.tagohub.core.Geo.meters(a.lat, a.lng, b.lat, b.lng)
@@ -1188,7 +1191,7 @@ class TripController(
                     }
                 }
                 if (pub && line.size > 2 && com.eunho.tagohub.data.TransitLive.isDetour(line.zipWithNext { x, y -> com.eunho.tagohub.core.Geo.meters(x.lat, x.lng, y.lat, y.lng) }.sum().toInt(), far)) detour = true
-                segs += TripSegment(line, WALK, true); all += line
+                segs += TripSegment(line, WALK, true); all += line; walked += line
                 // 역 승강장과 출구 사이는 옅은 점선으로
                 if (pub && slot != null) listOfNotNull(
                     p.legs.getOrNull(slot - 1)?.takeIf { it.subway }?.ends?.last()?.let { it to line.first() },
@@ -1198,7 +1201,7 @@ class TripController(
             p.legs.forEachIndexed { i, leg ->
                 val path = (if (pub) busRoad(leg) ?: coachRoad(leg) { roadMissed = true } else null) ?: legPath(leg, db)
                 segs += TripSegment(path, lineColor(leg, i), false)
-                all += path
+                all += path; ridden += path
                 nameTag(leg, path, i)?.let { marks += it }
                 if (i < p.legs.lastIndex) {
                     val a = leg.alightLat
@@ -1210,6 +1213,7 @@ class TripController(
             d?.let { marks += TripMark(it.lat, it.lng, "도", MARK_END); all += LatLng(it.lat, it.lng) }
             c.setTrip(segs, marks)
             c.fitTo(all)
+            drawnLines.value = com.eunho.tagohub.data.MyTrips.Drawn(com.eunho.tagohub.data.MyTrips.lineKey(p), walked, ridden)
             straightNote.value = listOfNotNull(
                 "걷는 길을 찾지 못한 곳은 직선으로 표시했어요. 거리와 시간이 실제와 다를 수 있어요".takeIf { walkMissed },
                 "버스 도로를 찾지 못한 구간은 직선으로 표시했어요".takeIf { roadMissed },

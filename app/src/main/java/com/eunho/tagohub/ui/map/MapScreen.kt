@@ -3090,7 +3090,10 @@ private fun PlanSearch(t: TripController, field: PlanField, showBox: Boolean = t
                     }
                 }
                 is Load.Fail -> item { MessageText(r.message) }
-                is Load.Idle -> item { MessageText("장소를 검색하거나 지도에서 위치를 눌러 선택하세요.") }
+                is Load.Idle -> item {
+                    MessageText("장소를 검색하거나 지도에서 위치를 눌러 선택하세요.")
+                    if (saving == null && field == PlanField.Dest) MyTripsEntry()
+                }
             }
         }
         if (onPickOnMap != null) Surface(
@@ -3162,6 +3165,7 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
     val nextStart by t.nextStart.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
+        if (destination == null && onShowMap != null) MyTripsEntry()
         if (destination != null) {
             androidx.compose.foundation.lazy.LazyRow(
                 Modifier.fillMaxWidth(),
@@ -3760,6 +3764,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                 TextButton(onClick = { t.plan() }) { Text("다시 찾기") }
             }
         }
+        item { MyTripRow(t, p, usable = !missedNow) }
         if (p.legs.any { it.train }) item {
             Text(com.eunho.tagohub.data.TransitLive.trainNote(p),
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
