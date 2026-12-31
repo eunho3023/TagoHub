@@ -469,14 +469,7 @@ internal fun lastKnownLocation(ctx: Context): Location? {
 internal fun startLocationUpdates(ctx: Context, minMeters: Float = 3f, onLocation: (Location) -> Unit): () -> Unit {
     if (!hasLocationPermission(ctx)) return {}
     val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-    // 람다로 쓰면 안드로이드 10 이하에서 위치를 끄고 켤 때 없는 함수를 불러 튕기므로 모두 적음
-    val listener = object : android.location.LocationListener {
-        override fun onLocationChanged(location: Location) = onLocation(location)
-        override fun onProviderEnabled(provider: String) {}
-        override fun onProviderDisabled(provider: String) {}
-        @Deprecated("Deprecated in Java")
-        override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
-    }
+    val listener = com.eunho.tagohub.core.SafeLocationListener(onLocation)
     // 꺼져 있어도 걸어 둠: 앱을 켠 채 위치를 켜면 바로 받게 (전에는 앱을 나갔다 와야 잡혔음, 2026-12-31)
     listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         .forEach { p -> runCatching { lm.requestLocationUpdates(p, 2000L, minMeters, listener, android.os.Looper.getMainLooper()) } }

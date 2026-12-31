@@ -11,7 +11,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.IBinder
@@ -47,7 +46,7 @@ class WalkService : Service() {
     private var ending = false
     private var failed = false
 
-    private val listener = LocationListener { loc -> handleLocation(loc) }
+    private val listener = com.eunho.tagohub.core.SafeLocationListener { loc -> handleLocation(loc) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
