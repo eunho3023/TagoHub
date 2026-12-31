@@ -979,6 +979,8 @@ a.mini { display: inline-flex; align-items: center; }
 .triptime time { flex: none; min-width: 3.2em; font-weight: 700; font-variant-numeric: tabular-nums; }
 .triptime em { display: inline-block; font-style: normal; font-weight: 700; color: #fff; background: var(--c); border-radius: 6px; padding: 0 6px; }
 .triptime small { display: inline; color: var(--muted); }
+.tripbar { display: block; height: 6px; margin: 6px 0 2px; border-radius: 3px; background: linear-gradient(var(--c), var(--c)) 0 / var(--w) 100% no-repeat, var(--line); }
+.tripnos i { display: inline-block; font-style: normal; font-weight: 700; border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin: 2px 0; }
 .triprow.on { background: var(--pcont); }
 .triprow em { display: inline-block; font-style: normal; font-weight: 700; color: #fff; background: var(--c); border-radius: 6px; padding: 1px 6px; margin-top: 4px; }
 .triprow small { display: block; }

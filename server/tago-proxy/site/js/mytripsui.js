@@ -4,7 +4,7 @@ import { act, header, icon, note, sectionHead } from "./ui.js";
 import { go } from "./nav.js";
 import { MapView } from "./map.js";
 import { MyTrips, TRIP_COLORS, KIND_NAMES, decodeLine, monthOf, dayOf, addMonth, summary, transferText, rideDots, yearEnd, uniqueLines } from "./mytrips.js";
-import { timeline, usage, sameWay, heat, HEAT, replayPath, replayMs } from "./tripstats.js";
+import { timeline, usage, sameWay, heat, HEAT, replayPath, replayMs, progress, percent, untried, sameId } from "./tripstats.js";
 
 const hm = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""}` : `${m}분`; };
 const clock = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(11, 16);
@@ -34,12 +34,41 @@ function bookHtml(list, now, whole) {
     `<details class="tripbook"><summary>타고 내린 정류장·역 ${u.stops.length}곳</summary>${many(u.stops, (x) => `<div class="row triprow"><span class="grow"><b>${esc(x.name)}</b><small>${KIND_NAMES[x.k] || ""} · ${x.n}번 · 마지막 ${dayText(dayOf(x.last))}</small></span></div>`)}</details>`;
 }
 
+/** 완주율과 안 타 본 노선에 쓸 노선 자료. 자료 파일만 읽고 서버에 노선을 묻지 않음 */
+const TOP_STOPS = 5;
+async function loadProgress(list, now) {
+  const [B, L] = await Promise.all([import("./busdata.js"), import("./ridelines.js")]);
+  const rides = list.filter((t) => t.at <= now).flatMap((t) => t.rides), routes = new Map(), want = new Map(rides.filter((r) => r.k === "BUS" && r.id).map((r) => [sameId(r.id), r.city]));
+  let bad = 0, metro = [];
+  await Promise.all([...want].map(async ([id, city]) => { const r = await B.knownRoute(id, city).catch(() => { bad++; return false; }); if (r === false || r?.stops?.length > 1) routes.set(id, r); }));
+  const sub = rides.some((r) => r.k === "SUBWAY");
+  if (sub) metro = await L.rideLines().catch(() => { bad++; return null; });
+  if (bad && bad === want.size + (sub ? 1 : 0)) throw new Error("노선 자료 없음");
+  const p = progress(list, routes, (no) => (metro ? L.lineByName(metro, no) : false), now);
+  const at = await Promise.all(p.stops.slice(0, TOP_STOPS).map(async (s) => {
+    const l = (await Promise.all(s.at.map((x) => B.knownStopRoutes(x.id, x.lat, x.lng).catch(() => [])))).flat();
+    return { name: s.name, ...untried(list, l, now), hidden: l.some((x) => !x.no) };
+  }));
+  return { ...p, bad, at: at.filter((s) => s.all) };
+}
+function progressHtml(p) {
+  const rows = p.rows.slice(0, 100);
+  return sectionHead("노선 완주율") + (rows.length ? `<div class="list">${rows.map((x) => { const c = percent(x);
+    return `<div class="row triprow"><span class="grow">${chip(x.k, x.no)}${x.from ? `<small>${esc(x.from)} ↔ ${esc(x.to)}</small>` : ""}<span class="tripbar" style="--c:${TRIP_COLORS[x.k]};--w:${c}%" aria-hidden="true"></span><small>${x.k === "SUBWAY" ? "역" : "정류장"} ${x.all}곳 가운데 ${x.got}곳 지남</small></span><b>${c === 100 ? "완주" : c + "%"}</b></div>`; }).join("")}</div>` : "") +
+    (p.bad ? note(`노선 ${p.bad}개는 자료를 받지 못해 빠졌어요. 접었다가 다시 펴 주세요.`) : "") +
+    note((rows.length ? "지금까지 남긴 모든 이동으로 셌어요. 왕복 노선은 가는 길과 오는 길을 모두 지나야 100%예요." : "완주율을 셀 수 있는 이동이 아직 없어요.") + (p.rows.length > 100 ? ` 많이 지난 차례로 100개까지 보여요 (모두 ${p.rows.length}개).` : "") +
+      (p.unknown.length ? ` 정류장 목록이 없거나 노선이 바뀌어 셀 수 없는 노선: ${p.unknown.slice(0, 20).map(esc).join(", ")}${p.unknown.length > 20 ? ` 외 ${p.unknown.length - 20}개` : ""}. 경기 버스는 이 브라우저에서 노선 화면을 연 적이 있어야 셀 수 있어요.` : "")) +
+    (p.at.length ? sectionHead("안 타 본 노선") + `<div class="list">${p.at.map((s) => `<div class="row triprow"><span class="grow"><b>${esc(s.name)}</b><small>${s.left.length ? `서는 노선 ${s.all}개 가운데 ${s.left.length}개를 안 타 봤어요` : `서는 노선 ${s.all}개를 모두 타 봤어요`}${s.hidden ? " (번호를 모르는 경기 노선은 뺌)" : ""}</small>${s.left.length ? `<small class="tripnos">${s.left.slice(0, 40).map((n) => `<i>${esc(n)}</i>`).join(" ")}${s.left.length > 40 ? ` 외 ${s.left.length - 40}개` : ""}</small>` : ""}</span></div>`).join("")}</div>` +
+      note(`자주 타고 내린 정류장 ${p.at.length}곳에 서는 버스예요. 지금은 다니지 않는 노선이 섞여 있을 수 있어요.`) : "");
+}
+
 /** 고른 기록에서 탄 것마다 타고 내린 곳, 펴 보면 지나는 정류장 */
 const rideHtml = (t) => `<div class="list">${t.v?.length > 2 ? `<div class="turn">경유 ${t.v.slice(1, -1).map((x) => esc(x[0])).join(", ")}</div>` : ""}${t.rides.map((r, i) => `${i ? `<div class="turn">${esc(transferText(t.rides[i - 1], r))}</div>` : ""}<div class="row triprow"><span class="grow"><em style="--c:${TRIP_COLORS[r.k] || TRIP_COLORS.BUS}">${esc(r.no || KIND_NAMES[r.k] || "")}</em> <b>${esc(r.a)} → ${esc(r.b)}</b>` +
   (r.s?.length > 2 ? `<details><summary>${r.s.length - 1}정거장${r.m ? ` · ${distText(r.m)}` : ""}</summary><small>${r.s.map(esc).join(" → ")}</small></details>` : r.m ? `<small>${distText(r.m)}</small>` : "") + `</span></div>`).join("")}</div>`;
 
 export function myTripsScreen(root, p, ctx) {
-  let month = null, picked = p.id ? +p.id : null, asking = null, fitted = null, year = null, hot = false, play = null, raf = 0, shown = "";   // year: 1년 보기의 마지막 달 또는 "all"(전체), hot: 많이 다닌 길 색, play: 재생하는 이동들
+  let month = null, picked = p.id ? +p.id : null, asking = null, fitted = null, year = null, hot = false, play = null, raf = 0, shown = "", prog = null, alive = true;   // prog: 완주율 {of: 센 기록, state: "wait" | "bad" | 결과}
+     // year: 1년 보기의 마지막 달 또는 "all"(전체), hot: 많이 다닌 길 색, play: 재생하는 이동들
   const all = () => MyTrips.all();
   month = monthOf(all().find((t) => t.id === picked)?.at ?? Date.now());
 
@@ -67,7 +96,7 @@ export function myTripsScreen(root, p, ctx) {
       `<div class="map-slot"></div>`;
     if (one) html += `<div class="tripgo"><button class="pillbtn" ${act(() => { picked = null; stop(); draw(); })}>← 이 달 모두 보기</button><span class="grow"></span>${one.lines.length ? playBtn([one], "재생") : ""}<button class="pillbtn" ${act(() => go("tripedit", String(one.id)))}>고치기</button></div>` + timeHtml(one) + rideHtml(one) + sameHtml(list, one);
     else html += `<div class="tripgo"><button class="pillbtn" aria-pressed="${hot}" ${act(() => { hot = !hot; stop(); draw(); })}>${hot ? "교통수단 색으로 보기" : "많이 다닌 길 보기"}</button></div>` +
-      (hot ? `<p class="tripkinds">${HEAT.map(([, c, l]) => `<i style="--c:${c}"></i>${l}`).join(" ")}</p>` : "") + bookHtml(here, now, !!year) + byHand;
+      (hot ? `<p class="tripkinds">${HEAT.map(([, c, l]) => `<i style="--c:${c}"></i>${l}`).join(" ")}</p>` : "") + bookHtml(here, now, !!year) + progHtml(list, now) + byHand;
     if (!here.length) html += note(year ? "이때 남긴 이동이 없어요." : "이 달에 남긴 이동이 없어요.");
     // 1년 보기의 목록은 달마다 한 줄, 누르면 그 달
     if (year && here.length) html += `<div class="list">${[...new Set(here.map((t) => monthOf(t.at)))].map((m) => { const x = summary(here.filter((t) => monthOf(t.at) === m), now);
@@ -102,6 +131,18 @@ export function myTripsScreen(root, p, ctx) {
     if (ls.length && key !== fitted) MapView.fit(ls.flatMap((l) => l.pts));
     fitted = key;
   }
+  /** 누를 때만 셈. 기록이 바뀌면 다시 누르게 */
+  function progHtml(list, now) {
+    const of = list.map((t) => `${t.id}:${t.rides.map((r) => (r.id || r.no) + r.a + r.b).join()}`).join();
+    if (prog && prog.of !== of) prog = null;
+    if (prog && typeof prog.state === "object") return `<div class="tripgo"><button class="pillbtn" aria-expanded="true" ${act(() => { prog = null; draw(); })}>완주율·안 타 본 노선 접기</button></div>` + progressHtml(prog.state);
+    return `<div class="tripgo"><button class="pillbtn" aria-expanded="false" ${prog?.state === "wait" ? "disabled" : act(() => {
+      const mine = prog = { of, state: "wait" };
+      const done = (s) => { if (prog !== mine || !alive) return; mine.state = s; if (!play) draw(); };
+      draw();
+      loadProgress(list, now).then(done, () => done("bad"));
+    })}>${prog?.state === "wait" ? "세는 중..." : "완주율·안 타 본 노선 보기"}</button></div>` + (prog?.state === "bad" ? note("노선 자료를 받지 못했어요. 잠시 뒤 다시 눌러 주세요.") : "");
+  }
   const playBtn = (l, label) => `<button class="pillbtn" ${act(() => { const same = play && play[0].id === l[0].id && play.length === l.length; stop(); if (!same) { play = l; if (picked !== l[0].id || l.length > 1) picked = null; } draw(); if (play) root.querySelector(".map-slot")?.scrollIntoView({ block: "nearest" }); })}>${play && play[0].id === l[0].id && play.length === l.length ? "■ 멈춤" : "▶ " + label}</button>`;
   const dayHead = (d, l) => `<div class="shead"><span role="heading" aria-level="2">${esc(dayText(d))}</span>${l.length > 1 ? playBtn(l, "이 날 재생") : ""}</div>`;
   function stop() { cancelAnimationFrame(raf); raf = 0; play = null; }
@@ -124,5 +165,5 @@ export function myTripsScreen(root, p, ctx) {
   draw();
   const other = (e) => { if (e.key === "tagohub.myTrips") { stop(); draw(); } };
   window.addEventListener("storage", other);
-  return () => { stop(); window.removeEventListener("storage", other); };
+  return () => { alive = false; stop(); window.removeEventListener("storage", other); };
 }

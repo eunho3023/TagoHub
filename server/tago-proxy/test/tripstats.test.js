@@ -5,6 +5,7 @@ globalThis.location ??= { hash: "", href: "http://localhost/", origin: "http://l
 globalThis.localStorage = { getItem: (k) => box.get(k) ?? null, setItem: (k, v) => box.set(k, v), removeItem: (k) => box.delete(k) };
 const { encodeLine } = await import("../site/js/mytrips.js");
 const { timeline, usage, sameWay, heat, HEAT, replayPath, replayMs } = await import("../site/js/tripstats.js");
+const { progress, percent, untried, locate, sameId } = await import("../site/js/tripstats.js");
 const T = Date.parse("2027-01-10T08:00:00+09:00"), D = 86400e3;
 const line = (east = 0, a = 0, b = 50) => encodeLine(Array.from({ length: b - a + 1 }, (_, i) => [35.8 + (a + i) * 0.001, 127.1 + east]));
 const ride = (no, a, b, o = {}) => ({ k: "BUS", no, a, b, m: 5000, id: "JUB1", ...o });
@@ -49,6 +50,47 @@ test("많이 다닌 길: 겹친 곳만 진하게, 건너편 차로는 같은 길
   assert.deepEqual([...new Set(heat([trip({ lines: [{ k: "BUS", r: 0, p: line(0, 0, 140) }] }), trip({ lines: [{ k: "BUS", r: 0, p: line(0, 0, 134) }] })]).map((x) => x.n))].sort(), [1, 2]);
   assert.deepEqual([...new Set(heat([trip({ lines: [{ k: "BUS", r: 0, p: line(0, 0, 25) }, { k: "BUS", r: 1, p: line(0, 25, 50) }] })]).map((x) => x.n))], [1]);
   assert.deepEqual(heat([trip({ lines: [{ k: "WALKING", p: line() }] })]), []);
+});
+
+const stopsOf = (names) => names.map((n, i) => ({ id: "JUB" + i, name: n, lat: 35.8 + i * 0.01, lng: 127.1 }));
+test("완주율: 탄 구간을 합치고, 모르는 노선은 따로, 다 지나야 100", () => {
+  const R = { start: "가", end: "마", stops: stopsOf(["가", "나", "다", "라", "마"]) }, routes = new Map([["JUB1", R]]);
+  const line = { name: "1호선", stations: [["서울"], ["시청"], ["종각"]] }, lineOf = (n) => (n === "서울1호선" ? line : null);
+  const l = [trip({ rides: [ride("61", "가", "다", { s: ["가", "나", "다"] })] }), trip({ id: 2, at: T + D, rides: [ride("61", "나", "라", { s: ["나", "다", "라"] })] }), trip({ id: 3, at: T + 9 * D, rides: [ride("61", "라", "마")] }),
+    trip({ id: 4, rides: [ride("99", "가", "나", { id: "GGB9" }), ride("시외·고속 전주-오산", "전주", "오산", { id: undefined }), ride("서울1호선", "서울역", "시청(2)", { k: "SUBWAY" })] })];
+  const p = progress(l, routes, lineOf, T + 2 * D);
+  assert.deepEqual(p.rows.map((x) => [x.no, x.got, x.all, x.n, percent(x)]), [["61", 4, 5, 2, 80], ["1호선", 2, 3, 1, 66]]);
+  assert.deepEqual(p.unknown, ["99"]);
+  assert.deepEqual(p.stops.map((s) => [s.name, s.n]), [["가", 1], ["다", 1], ["나", 1], ["라", 1]]);
+  assert.equal(percent(progress(l, routes, lineOf, T + 10 * D).rows[0]), 100);
+  // 순환 노선은 기점과 종점이 같은 곳
+  const loop = { stops: stopsOf(["가", "나", "다", "라", "가"]).map((s, i) => (i === 4 ? { ...s, id: "JUB0", lat: 35.8 } : s)) };
+  assert.equal(progress([trip({ rides: [ride("61", "가", "라", { s: ["가", "나", "다", "라"] })] })], new Map([["JUB1", loop]]), lineOf, T + D).rows[0].got, 5);
+});
+
+test("완주율: 이름이 조금 다른 정류장, 인천 옛 번호, 바뀐 역 이름, 받지 못한 자료, 이름만 같은 먼 정류장", () => {
+  const s = stopsOf(["합정역1번출구", "홍대입구", "신촌", "동대문종합시장.종로6가", "라", "마"]);
+  assert.deepEqual(locate(s, ["합정역", "홍대입구", "신촌", "동대문종합시장종로6가"]), [0, 3]);
+  assert.equal(locate(s, ["홍대입구", "강남"]), null);
+  assert.equal(locate(s, ["없는곳", "합정역1번출구", "홍대입구"]), null);   // 노선 밖으로 늘어나면 못 찾은 것
+  assert.equal(sameId("ICB365000059"), "ICB165000059");
+  const R = { stops: stopsOf(["가", "나", "다", "라"]) };
+  const l = [trip({ rides: [ride("202", "가", "나", { id: "ICB165000059" })] }), trip({ id: 2, rides: [ride("202", "다", "라", { id: "ICB365000059" })] }), trip({ id: 3, rides: [ride("서울4호선", "당고개", "상계", { k: "SUBWAY" }), ride("8", "가", "나", { id: "SEB8" })] })];
+  const p = progress(l, new Map([["ICB165000059", R], ["SEB8", false]]), () => ({ name: "4호선", stations: [["불암산"], ["상계"]] }), T + D);
+  assert.deepEqual(p.rows.map((x) => [x.no, x.got]), [["202", 4], ["4호선", 2]]);
+  assert.deepEqual(p.unknown, []);
+  const far = { stops: stopsOf(["가", "나"]).map((x) => ({ ...x, id: "Z" + x.id, lat: x.lat + 1 })) };
+  assert.equal(progress([trip(), trip({ id: 2, rides: [ride("5", "가", "나", { id: "SEB5" })] })], new Map([["JUB1", R], ["SEB5", far]]), () => null, T + D).stops.filter((x) => x.name === "가").length, 2);
+});
+
+test("안 타 본 노선: 같은 번호 갈래는 하나로, 다른 도시 같은 번호는 안 타 본 것", () => {
+  const l = [trip(), trip({ id: 2, at: T + 9 * D, rides: [ride("79", "가", "나")] })];
+  const at = [{ id: "JUB1", no: "61" }, { id: "JUB2", no: "61" }, { id: "JUB3", no: "79" }, { id: "JUB4", no: "110" }, { id: "GGB1", no: null }];
+  assert.deepEqual(untried(l, at, T + D), { all: 3, left: ["79", "110"] });
+  assert.deepEqual(untried(l, [{ id: "SEB1", no: "61" }], T + D), { all: 1, left: ["61"] });
+  // 경기·교통안전공단은 앞 글자가 같아도 시군이 다르면 다른 노선
+  assert.deepEqual(untried([trip({ rides: [ride("1", "가", "나", { id: "GGB208000007" })] })], [{ id: "GGB200000166", no: "1" }, { id: "GGB208000009", no: "1-1" }, { id: "GGB208000008", no: "1" }].slice(0, 2), T + D).left, ["1", "1-1"]);
+  assert.deepEqual(untried([trip({ rides: [ride("1", "가", "나", { id: "GGB208000007" })] })], [{ id: "GGB208000008", no: "1" }], T + D).left, []);
 });
 
 test("재생: 처음·가운데·끝", () => {

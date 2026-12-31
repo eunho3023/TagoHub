@@ -1,10 +1,14 @@
 // 나의 이동 지도의 셈: 타임라인, 많이 다닌 길, 탄 노선·들른 정류장(도감), 같은 구간 견주기, 재생할 길 (앱 TripStats.kt 와 같은 규칙).
 // 이 브라우저에 남긴 기록으로만 셈하고 결과를 저장하거나 보내지 않음 (사용자 요청 2027-01-01)
-import { decodeLine, dayOf, monthOf } from "./mytrips.js";
+import { cutStops, findCut, isLoop, decodeLine, dayOf, monthOf } from "./mytrips.js";
 
 const bare = (s) => String(s || "").replace(/\(.*?\)/g, "").trim();
+/** 노선·정류장 번호표에서 지역. 경기(GGB)·교통안전공단(TSB)은 여러 시군이 함께 써서 뒤의 세 숫자까지 */
+const area = (id) => /^(?:GGB|TSB)\d{3}|^[A-Z]+/.exec(id || "")?.[0] || "";
+/** 인천 노선의 옛 번호와 새 번호를 하나로 (busdata legacyId 와 같음) */
+export const sameId = (id) => (/^ICB[34]/.test(id || "") ? "ICB" + (id[3] - 2) + id.slice(4) : id);
 /** 노선 하나를 가르는 열쇠: 다른 도시의 같은 번호는 노선 번호표 앞 글자(JUB·GGB…)나 도시로 가름. 기차는 편마다 번호가 달라 종류(KTX…)로 */
-const routeKey = (r) => (r.k === "TRAIN" ? "TRAIN|" + trainName(r.no) : `${r.k}|${r.no}|${/^[A-Z]+/.exec(r.id || "")?.[0] || ""}`);
+const routeKey = (r) => (r.k === "TRAIN" ? "TRAIN|" + trainName(r.no) : `${r.k}|${r.no}|${area(r.id)}`);
 const trainName = (no) => String(no || "").replace(/\d.*$/, "").trim() || "기차";
 
 /** 시간 차례: [{at(모르면 null), what: go|on|off|end, name, no?, k?, sure}]. sure 는 직접 적은 때(출발, 적은 도착), 아니면 예상 */
@@ -49,6 +53,84 @@ export function sameWay(list, t, now = Date.now()) {
     v.n++; v.sum += x.sec; v.best = Math.min(v.best, x.sec); if (x.id === t.id) v.mine = true;
   }
   return { n: l.length, real: l.filter((x) => x.real).length, ways: [...by.values()].map((v) => ({ nos: v.nos, n: v.n, avg: Math.round(v.sum / v.n), best: v.best, mine: v.mine })).sort((a, b) => a.avg - b.avg) };
+}
+
+// ── 노선 완주율, 안 타 본 노선 ──
+/** 이름이 바뀐 역: 길찾기 자료의 옛 이름 → 노선 자료의 이름 */
+const OLD = { 당고개: "불암산", 뚝섬유원지: "자양", 화전: "한국항공대", 서구청: "서해구청", 큰고개: "동구청", 성당못: "서부정류장", 이수: "총신대입구", 총신대입구: "이수" };
+const station = (s) => { const t = bare(s).replace(/[\s.·,]/g, ""); return t.length > 2 ? t.replace(/역$/, "") : t; };
+const COACH = /^시외·고속/;
+const plain = (s) => bare(s).replace(/[\s.·,]/g, "");
+const SPOT_M = 500, TRIM = 6;
+/** 탄 구간 찾기: 길찾기 자료와 노선 자료의 정류장 이름이 조금 달라도(「합정역」·「합정역1번출구」) 가운데 정류장들로 맞춤 */
+export function locate(stops, names) {
+  const exact = findCut(stops, names);
+  if (exact) return exact;
+  const s = stops.map((x) => ({ ...x, name: plain(x.name) })), n = names.map(plain);
+  for (let k = 0; k <= Math.min(TRIM, n.length - 2); k++) for (let a = 0; a <= k; a++) {
+    const mid = n.slice(a, n.length - (k - a)), c = findCut(s, mid);
+    // 덜어 냈을 때는 정류장 수가 맞아야 하고, 덜어 낸 만큼 앞뒤로 늘림
+    if (!c || (k && Math.abs(cutStops(s, ...c).length - mid.length) > 1)) continue;
+    const i = c[0] - a, j = c[1] + k - a;
+    if (i >= 0 && j < stops.length) return [i, j];
+  }
+  return null;
+}
+/**
+ * 노선마다 지나간 정류장 {rows: [{k, no, from, to, got, all, n}] (많이 지난 차례), unknown: [정류장 차례를 모르는 노선 번호],
+ * stops: [{name, n, at: [{id, lat, lng}]}] (자주 타고 내린 차례)}. 예정은 세지 않음.
+ * routes: sameId(노선 id) → {start, end, stops}, 자료를 받지 못했으면 false(말없이 뺌), 모르면 없음. lineOf: 지하철 노선 이름 → {name, stations: [[이름, …]]}, 마찬가지
+ */
+export function progress(list, routes, lineOf, now = Date.now()) {
+  const by = new Map(), unknown = new Set(), stops = [];
+  for (const t of list) {
+    if (t.at > now) continue;
+    const here = new Map();
+    for (const r of t.rides) {
+      const names = r.s?.length > 1 ? r.s : [r.a, r.b];
+      if (r.k === "SUBWAY") {
+        const L = lineOf(r.no);
+        if (L === false) continue;
+        if (!L) { unknown.add(r.no || "지하철"); continue; }
+        const v = by.get("S|" + L.name) || by.set("S|" + L.name, { k: r.k, no: L.name, all: new Set(L.stations.map((s) => station(s[0]))), got: new Set(), n: 0 }).get("S|" + L.name);
+        v.n++;
+        for (const x of names) { const s = [station(x), OLD[station(x)]].find((y) => v.all.has(y)); if (s) v.got.add(s); }
+      // 고속·시외버스는 정류장이 두어 곳뿐이라 세지 않음
+      } else if (r.k === "BUS" && !COACH.test(r.no)) {
+        const id = sameId(r.id), R = id && routes.get(id), cut = R && locate(R.stops, names);
+        if (R === false) continue;
+        // 노선이 바뀌어 탔던 정류장이 없으면 셀 수 없음
+        if (!cut) { unknown.add(r.no || "버스"); continue; }
+        const v = by.get(id) || by.set(id, { k: r.k, no: r.no, from: R.start || R.stops[0].name, to: R.end || R.stops.at(-1).name, all: new Set(R.stops), got: new Set(), n: 0 }).get(id);
+        v.n++;
+        for (const s of cutStops(R.stops, ...cut)) v.got.add(s);
+        // 순환 노선의 기점과 종점은 같은 곳
+        if (isLoop(R.stops) && (v.got.has(R.stops[0]) || v.got.has(R.stops.at(-1)))) { v.got.add(R.stops[0]); v.got.add(R.stops.at(-1)); }
+        for (const i of cut) { const s = R.stops[i]; if (s.id && s.lat != null) here.set(s.id, s); }
+      }
+    }
+    const seen = new Set();
+    for (const s of here.values()) {
+      // 길 건너편은 한 곳으로, 이름만 같은 먼 정류장은 따로
+      let v = stops.find((x) => x.name === bare(s.name) && lengthOf([[x.lat, x.lng], [s.lat, s.lng]]) < SPOT_M);
+      if (!v) stops.push(v = { name: bare(s.name), lat: s.lat, lng: s.lng, n: 0, at: new Map() });
+      if (!seen.has(v)) { seen.add(v); v.n++; }
+      v.at.set(s.id, { id: s.id, lat: s.lat, lng: s.lng });
+    }
+  }
+  const rows = [...by.values()].filter((v) => v.got.size).map((v) => ({ k: v.k, no: v.no, from: v.from, to: v.to, got: v.got.size, all: v.all.size, n: v.n }));
+  return { rows: rows.sort((a, b) => b.got / b.all - a.got / a.all || b.n - a.n), unknown: [...unknown],
+    stops: stops.map((s) => ({ name: s.name, n: s.n, at: [...s.at.values()] })).sort((a, b) => b.n - a.n) };
+}
+/** 다 지났을 때만 100 */
+export const percent = (x) => Math.floor((100 * x.got) / x.all);
+/** 정류장에 서는 노선 [{id, no}] 가운데 안 타 본 번호 {all, left}. 같은 번호의 갈래는 하나로, 하나라도 타 봤으면 타 본 것. 번호를 모르는 것은 뺌 */
+export function untried(list, at, now = Date.now()) {
+  const ids = new Set(), nos = new Set();
+  for (const t of list) if (t.at <= now) for (const r of t.rides) if (r.k === "BUS") { if (r.id) ids.add(sameId(r.id)); nos.add(area(r.id) + "|" + bare(r.no)); }
+  const by = new Map();
+  for (const r of at) if (r.no) { const no = bare(r.no); by.set(no, by.get(no) || ids.has(sameId(r.id)) || nos.has(area(r.id) + "|" + no)); }
+  return { all: by.size, left: [...by].filter(([, did]) => !did).map(([no]) => no).sort((a, b) => a.localeCompare(b, "ko", { numeric: true })) };
 }
 
 // ── 많이 다닌 길 ──
