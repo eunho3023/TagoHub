@@ -55,8 +55,8 @@ const later = (load, name) => (root, p, ctx) => {
   });
   return () => { alive = false; done?.(); };
 };
-const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js"), COACH = () => import("./coachmap.js");
-const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip"), coachMap = later(COACH, "coachMap");
+const FIX = () => import("./fixstops.js"), LOGIN = () => import("./login.js"), TRAINS = () => import("./traintimes.js"), COACH = () => import("./coachmap.js"), MYTRIPS = () => import("./mytripsui.js"), TRIPEDIT = () => import("./tripedit.js");
+const fixStopsScreen = later(FIX, "fixStopsScreen"), loginScreen = later(LOGIN, "loginScreen"), trainStation = later(TRAINS, "trainStation"), trainTrip = later(TRAINS, "trainTrip"), coachMap = later(COACH, "coachMap"), myTrips = later(MYTRIPS, "myTripsScreen"), tripEdit = later(TRIPEDIT, "tripEditScreen");
 
 /** 화면 이름 → 그리는 함수 (root, params, ctx) → 정리 함수 */
 const SCREENS = {
@@ -83,6 +83,8 @@ const SCREENS = {
   traintrip: trainTrip,
   coachmap: coachMap,
   timefixes: more.timefixScreen,
+  mytrips: myTrips,
+  tripedit: tripEdit,
 };
 /** 다른 모듈이 화면을 더함 (지하철·기차 등) */
 export function addScreen(name, fn) { SCREENS[name] = fn; }
@@ -690,7 +692,7 @@ Sync.start();
 show();
 document.getElementById("splash")?.remove();
 // 나중에 받는 파일은 첫 화면이 다 뜬 뒤 한가할 때 하나씩 미리 (배포로 옛 파일이 없어지기 전에 받아 두는 뜻도 있음)
-setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX, COACH]) await load().catch(() => {}); }, 5000);
+setTimeout(async () => { for (const load of [routeEngine, TRAINS, LOGIN, FIX, COACH, MYTRIPS, TRIPEDIT]) await load().catch(() => {}); }, 5000);
 watchFresh();
 // 처음 연 사람에게 사용법 (홈으로 열었을 때만: 공유받은 정류장·노선 주소로 바로 들어온 사람은 그 화면부터)
 if (!onboardSeen() && /^#?\/?(home)?$/.test(location.hash)) showOnboarding();

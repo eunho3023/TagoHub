@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         // 지난 운행 기록을 중계 서버에도 모아 다른 사용자들과 함께 씀 (서버를 안 쓰면 아무것도 안 함)
         com.eunho.tagohub.data.ArrivalLog.onHits = com.eunho.tagohub.data.SharedArrivalLog::enqueue
         com.eunho.tagohub.data.DriveLog.init(filesDir)
+        com.eunho.tagohub.data.MyTrips.init(filesDir)
         com.eunho.tagohub.guidance.DriveGuidance.loadPrefs(applicationContext)
         com.eunho.tagohub.ui.theme.ThemeSettings.load(applicationContext)
         com.eunho.tagohub.data.RecentDestinations.load(applicationContext)

@@ -12,3 +12,8 @@ export function autoState(s, user, on) {
   return on ? { user, base: null } : s ? null : { user, seen: true };
 }
 export const policyOn = (now = Date.now()) => now >= POLICY_FROM;
+
+/** 「나의 이동 지도」를 여는 날 (방침에 이동 기록을 더한 2027-01-08 시행분, 2026-12-31 공지). 앱 MyTrips.kt FROM_MS 와 같음 */
+export const TRIPS_FROM = Date.parse("2027-01-08T00:00:00+09:00");
+/** 그 전에는 개발자만 미리 써 봄 */
+export const tripsOpen = (admin, now = Date.now()) => admin || now >= TRIPS_FROM;

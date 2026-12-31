@@ -1,6 +1,7 @@
 // 이 기기에 남기는 것: 즐겨찾기·최근 본 것·집/회사·화면 모드. 설정에서 연동을 켜면 앞의 셋은 계정에도 맞춤 (sync.js).
 // 저장 이름과 모양은 Compose 웹 버전(WebStore.kt)과 같아서 바꾼 뒤에도 그대로 이어짐 (칸은 탭, 줄은 줄바꿈).
 import { storeGet, storeSet as put } from "./core.js";
+import { MyTrips } from "./mytrips.js";
 
 const storedListeners = new Set();
 /** 즐겨찾기·집/회사·최근 본 것이 바뀌면 부름 (연동 sync.js) */
@@ -121,11 +122,11 @@ export const HomeWork = {
   save(kind, p) { storeSet(kind, p ? encPlace(p) : ""); },
 };
 
-/** 이 브라우저에 남긴 즐겨찾기·집·회사·학교·최근 기록·자주 연 시간을 모두 지움 (내 데이터 삭제, 2026-12-30). 화면 모드·글자 크기는 둠 */
+/** 이 브라우저에 남긴 즐겨찾기·집·회사·학교·최근 기록·자주 연 시간·이동 기록을 모두 지움 (내 데이터 삭제, 2026-12-30). 화면 모드·글자 크기는 둠 */
 export function forgetAll() {
   [Favorites.stops, Favorites.stations, Favorites.routes, Recent.stops, Recent.stations, Recent.places, SearchLog.words].forEach((l) => l.clear());
   ["home", "work", "school"].forEach((k) => HomeWork.save(k, null));
-  FavOrder.set(false); storeSet("usage", "");
+  FavOrder.set(false); storeSet("usage", ""); MyTrips.clear();
   try { Object.keys(localStorage).filter((k) => k.startsWith("tagohub.recent.")).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 개인 창 등 */ }
 }
 

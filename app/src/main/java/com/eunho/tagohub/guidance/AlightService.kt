@@ -51,6 +51,11 @@ class AlightService : Service() {
     private var begun = false
     private var lastNotifyAt = 0L
     private var lastFixAt = 0L
+    /** 이동 기록에 첫 점을 남기기 전 (알림을 새로 켜면 앞의 길과 곧게 잇지 않음) */
+    private var freshTrack = true
+    /** 지금 알리는 내릴 곳. 끌 때는 AlightAlert.target 이 먼저 비워지므로 여기 둠 */
+    private var current: AlightAlert.Target? = null
+    private var gpsAt = 0L
 
     private val listener = com.eunho.tagohub.core.SafeLocationListener { loc -> handleLocation(loc) }
 
@@ -62,9 +67,39 @@ class AlightService : Service() {
             return START_NOT_STICKY
         }
         if (!begun) begin()
+        else AlightAlert.target.value?.let { if (!it.same(current)) switchTo(it) }
         // 시스템이 죽였을 때 내릴 곳 없이 되살아나지 않도록 자동 재시작 안 함
         return START_NOT_STICKY
     }
+
+    /** 앞 구간 알림이 끝나기 전에 다음 구간의 내릴 곳을 켬: 끝내기로 한 것을 멈추고 새 내릴 곳으로 (전에는 앞 정류장을 그대로 따라가 새 알림이 안 울렸음, 2026-12-31) */
+    private fun switchTo(target: AlightAlert.Target) {
+        stopJob?.cancel()
+        stopJob = null
+        flushTrack()
+        freshTrack = true
+        lastNotifyAt = 0L
+        val t = watch(target)
+        // 위치가 다시 잡힐 때까지 앞 정류장의 "지금 내리세요"가 남아 있지 않게
+        (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).run {
+            cancel(ALERT_ID)
+            notify(ONGOING_ID, ongoingNotification("${t.label} 하차 알림", "위치를 확인하는 중…", null, null))
+        }
+        noteIfGpsOff()
+        voice?.speak("${t.label}에서 내릴 때 알려드릴게요.")
+    }
+
+    private fun noteIfGpsOff() {
+        if (locationManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == false) AlightAlert.note.value = "위치(GPS)가 꺼져 있습니다. 켜야 하차 알림이 동작합니다."
+    }
+
+    private fun watch(target: AlightAlert.Target): AlightTracker {
+        current = target
+        progress = com.eunho.tagohub.data.AlightProgress(target.stops, if (target.subway) 600.0 else com.eunho.tagohub.data.AlightProgress.NEAR_M)
+        return AlightTracker(target.name, target.lat, target.lng, target.subway).also { tracker = it }
+    }
+
+    private fun flushTrack() { current?.let { com.eunho.tagohub.data.MyTrips.flush(it.name, System.currentTimeMillis()) } }
 
     private fun begin() {
         begun = true
@@ -81,9 +116,7 @@ class AlightService : Service() {
             stopSelf()
             return
         }
-        val t = AlightTracker(target.name, target.lat, target.lng, target.subway)
-        tracker = t
-        progress = com.eunho.tagohub.data.AlightProgress(target.stops, if (target.subway) 600.0 else com.eunho.tagohub.data.AlightProgress.NEAR_M)
+        val t = watch(target)
         try {
             val first = ongoingNotification("${t.label} 하차 알림", "위치를 확인하는 중…", null, null)
             if (Build.VERSION.SDK_INT >= 29) startForeground(ONGOING_ID, first, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
@@ -103,7 +136,7 @@ class AlightService : Service() {
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         locationManager = lm
         try {
-            if (!lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) AlightAlert.note.value = "위치(GPS)가 꺼져 있습니다. 켜야 하차 알림이 동작합니다."
+            noteIfGpsOff()
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, UPDATE_MS, 0f, listener, Looper.getMainLooper())
             // 건물·지하 근처에서 GPS 가 늦을 때를 위해 네트워크 위치도 받음 (오차가 크면 걸러짐)
             if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
@@ -128,6 +161,14 @@ class AlightService : Service() {
     private fun handleLocation(loc: Location) {
         val t = tracker ?: return
         lastFixAt = System.currentTimeMillis()
+        // 「이 경로로 이동」을 누른 경로의 내릴 곳이면 지나간 길도 이 휴대폰에 남김 (data/MyTrips.kt)
+        // GPS 가 잡히는 동안은 기지국·와이파이 위치를 섞지 않음 (서 있는데 왔다 갔다 한 것으로 남음)
+        val gps = loc.provider == LocationManager.GPS_PROVIDER
+        // 너무 흐린 GPS 는 남기지도 않으므로, 그동안은 더 또렷한 네트워크 위치를 씀 (높은 건물 사이·버스 안쪽)
+        if (gps && (!loc.hasAccuracy() || loc.accuracy <= com.eunho.tagohub.data.MyTrips.MAX_ACCURACY_M)) gpsAt = lastFixAt
+        current?.takeIf { gps || lastFixAt - gpsAt > 20_000L }?.let { a ->
+            if (com.eunho.tagohub.data.MyTrips.track(a.name, loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0, lastFixAt, freshTrack)) freshTrack = false
+        }
         if (AlightAlert.note.value?.startsWith("위치 신호") == true) AlightAlert.note.value = null
         val u = t.update(loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy.toDouble() else 0.0)
         AlightAlert.distance.value = u.distanceM
@@ -266,6 +307,7 @@ class AlightService : Service() {
 
     override fun onDestroy() {
         locationManager?.removeUpdates(listener)
+        flushTrack()
         voice?.shutdown()
         wakeLock?.takeIf { it.isHeld }?.release()
         scope.cancel()

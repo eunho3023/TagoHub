@@ -1,5 +1,6 @@
 // 아이디 로그인·회원가입·아이디 찾기·비밀번호 찾기 화면 (따로 된 화면: #/login, #/login/signup, #/login/findid, #/login/reset).
 // 브라우저 뒤로 가기로 앞 화면에 돌아감. 계정 처리는 account.js
+import { MyTrips } from "./mytrips.js";
 import { esc } from "./core.js";
 import { act, header } from "./ui.js";
 import { go } from "./nav.js";
@@ -92,7 +93,7 @@ export function loginScreen(root, p) {
         }));
     }
     if (page === "leave") {
-      if (!current()) return info ? (wiped ? "" : `<p class="authhint">이 브라우저에 저장된 즐겨찾기, 집·회사·학교, 최근 기록은 아직 남아 있어요.</p><button class="btn authbtn" ${act(() => { forgetAll(); wiped = true; info = "이 브라우저의 기록도 지웠어요"; draw(); })}>이 브라우저의 기록도 지우기</button>`) + `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>`
+      if (!current()) return info ? (wiped ? "" : `<p class="authhint">이 브라우저에 저장된 즐겨찾기, 집·회사·학교, 최근 기록, 이동 기록은 아직 남아 있어요.</p><button class="btn authbtn" ${act(() => { forgetAll(); wiped = true; info = "이 브라우저의 기록도 지웠어요"; draw(); })}>이 브라우저의 기록도 지우기</button>`) + `<button class="btn authbtn" ${act(() => go("settings"))}>설정으로</button>`
         : `<p class="authhint">로그인한 뒤에 할 수 있어요.</p><button class="btn authbtn" ${act(() => go("login"))}>로그인하러 가기</button>`;
       return `<p class="authhint"><b>${esc(current().username)}</b> 계정과 계정에 저장한 즐겨찾기·집·회사·학교·최근 기록을 지워요. 폰 앱에서도 이 아이디를 못 쓰게 되고, 되돌릴 수 없어요.</p>` +
         `<p class="authhint">이 브라우저에 저장된 즐겨찾기는 삭제한 뒤 따로 지울 수 있어요. 폰에 저장된 것은 폰 앱에 남아요. 폰 앱에도 로그인해 있다면 먼저 폰 앱에서 로그아웃해 주세요. 보낸 제보는 메일로 요청하면 지워요.</p>` +
@@ -109,8 +110,8 @@ export function loginScreen(root, p) {
       const who = `<p class="authhint">${esc(current().username)} 아이디로 로그인했어요${current().dev ? " · 개발자" : ""}.</p>`;
       // 앞서 다른 아이디로 쓰던 브라우저: 앞사람의 집·즐겨찾기가 이 계정에 섞이지 않게 계정 것만 가져오기를 먼저 (2026-12-25)
       if (!Sync.enabled() && Sync.otherOwner()) return who +
-        `<p class="authhint"><b>이 브라우저에는 다른 아이디로 쓰던 즐겨찾기·집·회사·최근 기록이 있어요.</b><br>「내 계정 것만」을 누르면 이 브라우저에 있던 것은 지워지고 내 계정에 저장된 것으로 바뀌어요. 내 것이 맞으면 「합치기」를 누르세요. 둘 다 연동이 켜져서 계정(구글 Firebase)에 저장해요.</p>` +
-        `<button class="btn authbtn" ${act(() => { Sync.enable(true); done("내 계정에 저장된 즐겨찾기를 가져와요"); })}>내 계정 것만 가져오기</button>` +
+        `<p class="authhint"><b>이 브라우저에는 다른 아이디로 쓰던 즐겨찾기·집·회사·최근 기록${MyTrips.all().length ? "·이동 기록" : ""}이 있어요.</b><br>「내 계정 것만」을 누르면 이 브라우저에 있던 것은 지워지고 내 계정에 저장된 것으로 바뀌어요. 내 것이 맞으면 「합치기」를 누르세요. 둘 다 연동이 켜져서 계정(구글 Firebase)에 저장해요.</p>` +
+        `<button class="btn authbtn" ${act(() => { MyTrips.clear(); Sync.enable(true); done("내 계정에 저장된 즐겨찾기를 가져와요"); })}>내 계정 것만 가져오기</button>` +
         `<button class="link authlink" ${act(() => { Sync.enable(); done("즐겨찾기 연동을 켰어요"); })}>합치기</button>` +
         `<button class="link authlink" ${act(() => done(info))}>나중에 할게요</button>`;
       if (info && !Sync.enabled()) return who +

@@ -8,7 +8,7 @@ import { busSearch } from "./bus.js";
 import * as Edits from "./edits.js";
 import * as Account from "./account.js";
 import * as Sync from "./sync.js";
-import { policyOn } from "./newpolicy.js";
+import { policyOn, tripsOpen } from "./newpolicy.js";
 import { trainsNow } from "./trips.js";
 import { directionsScreen } from "./places.js";
 
@@ -111,7 +111,7 @@ export function settings(root) {
       sectionHead("글자 크기") +
       `<div class="seg">${[["normal", "보통"], ["big", "크게"], ["huge", "아주 크게"]].map(([m, l]) => `<button class="${TextSize.mode === m ? "on" : ""}" ${act(() => { TextSize.set(m); draw(); })}>${l}</button>`).join("")}</div>` +
       sectionHead("즐겨찾기") +
-      `<div class="list"><button class="row" ${act(() => go("favs"))}><span class="grow"><b>즐겨찾기 관리</b><small>순서 바꾸기, 여러 개 지우기, 파일로 내보내기·가져오기</small></span></button></div>` +
+      `<div class="list"><button class="row" ${act(() => go("favs"))}><span class="grow"><b>즐겨찾기 관리</b><small>순서 바꾸기, 여러 개 지우기, 파일로 내보내기·가져오기</small></span></button>${tripsOpen(Edits.isAdmin()) ? `<button class="row" ${act(() => go("mytrips"))}><span class="grow"><b>나의 이동 지도</b><small>「이 경로로 이동」을 누른 대중교통 길. 이 브라우저에만 저장돼요</small></span></button>` : ""}</div>` +
       sectionHead("정보") +
       `<div class="list"><button class="row" ${act(() => showOnboarding())}><span class="grow"><b>사용법 보기</b><small>처음 열었을 때 나온 안내를 다시 봐요</small></span></button>
        ${/iPhone|iPad|iPod/.test(navigator.userAgent) ? "" : `<a class="row" href="${APK_URL}"><span class="grow"><b>안드로이드 앱 내려받기</b><small>앱 파일(APK) 약 46MB · 처음 한 번 「출처를 알 수 없는 앱」 설치를 허용해야 해요. 앱에서는 승차·하차 알림, 막차 알림, 홈 화면 위젯, 전기차 충전소도 볼 수 있어요</small></span></a>`}
