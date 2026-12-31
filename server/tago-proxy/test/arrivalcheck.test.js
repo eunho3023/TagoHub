@@ -1,7 +1,7 @@
 // 도착 예측 점검(tools/arrival_check.mjs)의 계산: 버스 짝짓기, 실제 도착 시각, 오차, 판정
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchBuses, passTime, settle, stats, judge, placeGap, bandOf, results, MiniDom } from "../tools/arrival_check.mjs";
+import { matchBuses, passTime, settle, stats, judge, placeGap, bandOf, results, breakdown, MiniDom } from "../tools/arrival_check.mjs";
 
 test("도착 줄과 버스 짝짓기: 남은 정류장 수가 가장 비슷한 버스, 한 버스는 한 번만", () => {
   const buses = [{ v: "가", idx: 7 }, { v: "나", idx: 4 }, { v: "기점", idx: 0 }, { v: "지난", idx: 12 }];
@@ -42,6 +42,13 @@ test("집계", () => {
   assert.deepEqual([s.n, s.med, s.bias, s.in1, s.in2, s.in3, s.late, s.early], [5, 100, 10, 40, 60, 80, 20, 20]);
   assert.equal(stats([]).med, null);
   assert.deepEqual([bandOf(60), bandOf(180), bandOf(900), bandOf(30)], [0, 1, 2, -1]);
+});
+
+test("노선마다·시간대마다: 잰 수가 적은 노선은 빼고 안 맞는 노선 먼저, 시각은 한국 시각", () => {
+  const at = Date.parse("2026-12-31T07:50:00+09:00"), x = (no, err, o = {}) => ({ place: "전주", no, at, err, ...o });
+  const b = breakdown([x("101", 30), x("101", 60), x("101", 90), x("200", 300), x("200", 10), x("200", 400), x("9", 999), x("101", 500, { at: at + 1200000 })]);
+  assert.deepEqual(b.routes.map(([n, s]) => [n, s.n, s.in2]), [["전주 200", 3, 33], ["전주 101", 4, 75]]);
+  assert.deepEqual(b.hours.map(([n, s]) => [n, s.n]), [["07시", 7], ["08시", 1]]);
 });
 
 const place = (o = {}) => ({ name: "곳", n: 5, in2: 80, lost: 0, noBus: 0, asked: 50, posFail: 0, posAsk: 50, ...o });

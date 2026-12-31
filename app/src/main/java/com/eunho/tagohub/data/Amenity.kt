@@ -76,7 +76,7 @@ object Amenity {
     /** 지도에서 고른 곳 둘레의 카드 종류 (전동휠체어 충전기·정비소) */
     suspend fun cardNear(lat: Double, lng: Double): List<Near> = coroutineScope {
         val d = maxOf(CARD_NEAR_M, CARD_FAR.values.max()) / 110540.0
-        val got = CARD.map { layer -> async { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3).map { layer to it } } }.awaitAll().flatten()
+        val got = CARD.map { layer -> async { runCatching { places(layer, lat - d, lng - d * 1.3, lat + d, lng + d * 1.3) }.getOrDefault(emptyList()).map { layer to it } } }.awaitAll().flatten()
         val lots = runCatching { Parking.features(lat - d, lng - d * 1.3, lat + d, lng + d * 1.3) }.getOrDefault(emptyList())
             .map { Parking.LAYER to Place(it.id, it.title, it.lat, it.lng, listOf(it.details)) }
         nearOf(got + lots, lat, lng)
@@ -117,6 +117,12 @@ object Amenity {
     private val client by lazy { Http.builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build() }
     private val lock = Mutex()
     private val indexes = HashMap<String, List<String>>()
+    private val refs = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** 그 층 자료에 든 가장 늦은 날짜 "2026-10-30" (한 번 받은 뒤에) */
+    fun refOf(layer: String): String? = KINDS[layer]?.key?.let { refs[it] }
+    /** 고정 자료 안내: 언제까지 모은 자료인지 (웹 databadge.js refNote 와 같음) */
+    fun refNote(ref: String?): String =
+        if (ref != null && Regex("""\d{4}-\d{2}-\d{2}""").matches(ref)) "${ref.replace('-', '.')}까지 모은 자료예요. 그 뒤 없어졌거나 바뀌었을 수 있어요" else "그사이 없어졌거나 바뀌었을 수 있어요"
     private val tiles = HashMap<String, List<Place>>()
 
     private suspend fun get(path: String): String? = withContext(Dispatchers.IO) {
@@ -149,22 +155,25 @@ object Amenity {
         return places(layer, s, w, n, e).sortedBy { hypot(it.lat - cla, (it.lng - clo) * 0.8) }.take(MAX).map { feature(layer, it) }
     }
 
-    /** 화면 범위의 한 종류 곳 (있는 칸만 받고, 받은 칸은 기억) */
+    /** 화면 범위의 한 종류 곳 (있는 칸만 받고, 받은 칸은 기억). 못 받아서 보여 줄 것이 없으면 IOException (정말 없는 것과 구분) */
     internal suspend fun places(layer: String, s: Double, w: Double, n: Double, e: Double): List<Place> = coroutineScope {
         val kind = KINDS[layer]?.key ?: return@coroutineScope emptyList()
         val have = lock.withLock {
             indexes[kind] ?: get("amenity/$kind/index.json")?.let { body ->
                 val root = runCatching { com.eunho.tagohub.core.MiniJson.parse(body) }.getOrNull() as? Map<*, *>
+                root?.get("ref")?.let { refs[kind] = it.toString() }
                 (root?.get("tiles") as? List<*>)?.mapNotNull { it?.toString() }
             }?.also { indexes[kind] = it }
-        } ?: return@coroutineScope emptyList()
+        } ?: throw java.io.IOException("편의시설 자료를 받지 못했어요")
         val want = if ("all" in have) listOf("all") else tilesIn(s, w, n, e).filter { it in have }.take(MAX_TILES)
-        val places = want.map { t ->
+        val parts: List<List<Place>?> = want.map { t ->
             async {
                 val key = "$kind/$t"
-                lock.withLock { tiles[key] } ?: parseTile(layer, t, get("amenity/$key.json")).also { got -> if (got.isNotEmpty()) lock.withLock { tiles[key] = got } }
+                lock.withLock { tiles[key] } ?: get("amenity/$key.json")?.let { parseTile(layer, t, it) }?.also { got -> if (got.isNotEmpty()) lock.withLock { tiles[key] = got } }
             }
-        }.awaitAll().flatten()
-        places.filter { it.lat in s..n && it.lng in w..e }
+        }.awaitAll()
+        val places = parts.filterNotNull().flatten().filter { it.lat in s..n && it.lng in w..e }
+        if (places.isEmpty() && parts.any { it == null }) throw java.io.IOException("편의시설 자료를 받지 못했어요")
+        places
     }
 }

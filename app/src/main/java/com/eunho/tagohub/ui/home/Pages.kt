@@ -131,6 +131,7 @@ internal val LEGAL_PAGES = listOf(
     "이용약관" to "terms.html",
     "개인정보 처리방침" to "privacy.html",
     "정보 제공처" to "sources.html",
+    "앱과 웹의 차이" to "differences.html",
     "오픈소스 라이선스" to "licenses.html",
 )
 

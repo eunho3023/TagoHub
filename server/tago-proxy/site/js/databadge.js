@@ -52,17 +52,21 @@ export function dataBadge(kind, at = null, now = Date.now(), got = at) {
   return `<span class="dbadge ${kind}"${live ? ` data-at="${Math.round(at)}"${Number.isFinite(got) && got !== at ? ` data-got="${Math.round(got)}"` : ""}` : ""}>${esc(badgeText(kind, at, now))}</span>`;
 }
 
-/** 레이어 고르기 창의 받은 때 한 줄 (앱 LayerGot.note 와 같음): "방금 받음" · "3분 전 받음" · "연결 지연 · 12분 전" · "받지 못했어요" */
-export function layerNote(got, now = Date.now()) {
+/** 레이어 고르기 창의 받은 때 한 줄 (앱 LayerGot.note 와 같음): "방금 받음" · "3분 전 받음" · "연결 지연 · 12분 전" · "받지 못했어요". drop(ms) 이 지났으면 지도에서 뺐다고 */
+export function layerNote(got, now = Date.now(), drop = null) {
   if (!got) return "";
   if (got.late) return "기관 자료가 늦어지고 있어요";   // 우리는 받았지만 모두 옛것이라 지도에서 뺌
   if (!got.at) return got.failed ? "받지 못했어요" : "";
   const s = Math.max(0, Math.floor((now - got.at) / 1000));
   const ago = s < 60 ? "방금" : s < 3600 ? Math.floor(s / 60) + "분 전" : Math.floor(s / 3600) + "시간 전";
+  if (got.failed && drop != null && now - got.at > drop) return `새로 받지 못해 지도에서 뺐어요 · ${ago} 자료`;
   return got.failed ? `연결 지연 · ${ago}` : `${ago} 받음`;
 }
-/** 새로 못 받은 채 이만큼(ms) 지난 돌발·정체·자전거 대수는 지도에서 뺌 */
-export const DROP_MS = 30 * 60000;
+/** 새로 못 받은 채 이만큼(분) 지난 것은 지도에서 뺌. 빨리 바뀌는 돌발·정체·자전거 대수는 30분, 천천히 바뀌는 것은 더 길게 (앱 LayerGot.dropMs 와 같은 값, 2026-12-31) */
+const DROP_MIN = { dam: 60, river: 60, warn: 60, ferry: 60, risk: 180 };
+export const dropMs = (k) => (DROP_MIN[k] || 30) * 60000;
+/** 고정 자료(주차장·화장실 등) 카드 끝줄: 언제까지 모은 자료인지 (앱 Amenity.refNote 와 같음). ref "2026-10-30" */
+export const refNote = (ref) => (/^\d{4}-\d{2}-\d{2}$/.test(ref || "") ? `${ref.replace(/-/g, ".")}까지 모은 자료예요. 그 뒤 없어졌거나 바뀌었을 수 있어요` : "그사이 없어졌거나 바뀌었을 수 있어요");
 
 /** 배지를 누르면 보이는 뜻 풀이 */
 export const HELP = {

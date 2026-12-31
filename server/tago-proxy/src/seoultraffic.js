@@ -255,23 +255,26 @@ export async function handleSeoulTraffic(url, env, ctx, fetcher = fetch) {
   const json = (v, maxAge) => new Response(JSON.stringify(v), { headers: { ...HEAD, "Cache-Control": `public, max-age=${maxAge}` } });
   if (!key) return new Response(JSON.stringify({ error: "no key" }), { status: 503, headers: HEAD });
   const op = url.pathname.slice("/w/topis/".length);
+  // 기관에서 못 받았으면 빈 목록(200)이 아니라 502: 빈 목록은 "돌발 없음"·"고장 없음"으로 읽혔음 (2026-12-31)
+  const down = () => new Response(JSON.stringify({ error: "upstream" }), { status: 502, headers: HEAD });
   try {
     if (op === "traffic") {
       const ids = [...new Set((url.searchParams.get("links") || "").split(",").filter((s) => /^\d{6,12}$/.test(s)))].slice(0, 60);
       return json(ids.length ? await trafficFor(ids, key, ctx, fetcher) : {}, 60);
     }
-    if (op === "acc") { const v = await accidents(key, ctx, fetcher); return v ? json(v, 60) : json([], 30); }
+    if (op === "acc") { const v = await accidents(key, ctx, fetcher); return v ? json(v, 60) : down(); }
     if (op === "bike") {
-      // 서울 따릉이 + 전국(서울 밖). 한쪽이 실패해도 받은 쪽은 보여 줌 (둘 다 실패면 빈 목록을 짧게)
+      // 서울 따릉이 + 전국(서울 밖). 한쪽이 실패해도 받은 쪽은 보여 줌 (둘 다 실패면 502: 실시간 대수 없는 대여소만 보내면 받아 둔 대수가 모두 지워짐)
       const dg = (env.DATA_GO_KR_KEY || "").trim();
       // 전국 공영자전거(한국지역정보개발원)는 Cloudflare 에서 물으면 막혀(HTTP_ERROR, 2026-11-17부터) 국내 중계를 거침 (src/krrelay.js)
       const viaRelay = fetcher === fetch ? (u, i) => upstreamFetch(u, i || {}, env) : fetcher;
       const [seoul, kr] = await Promise.all([bikes(key, ctx, fetcher).catch(() => null), dg ? nationalBikes(dg, ctx, viaRelay).catch(() => null) : null]);
+      if (!seoul && !kr) return down();
       const live = [...(seoul || []), ...(kr || [])];
       const v = [...live, ...stdBikes(live, !!seoul)];
       return json(v, seoul && (kr || !dg) ? 60 : 30);
     }
-    if (op === "elevator") { const v = await elevators(key, ctx, fetcher); return v ? json(v, 300) : json({}, 30); }
+    if (op === "elevator") { const v = await elevators(key, ctx, fetcher); return v ? json(v, 300) : down(); }
     if (op === "status") {
       const x = await getXml(fetcher, seoulUrl(key, "RoadDivInfo", 1, 5)).catch((e) => "ERR " + (e && e.message));
       return json({ reach: okXml(x), sample: okXml(x) ? rows(x).length : String(x).replace(key, "").slice(0, 120) }, 0);

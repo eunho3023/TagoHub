@@ -421,7 +421,7 @@ const outsideLinks = (stop) => (stop ? B.outsideTimes(stop.lat, stop.lng, stop.c
 const DAY_KEY_NAME = { weekday: "평일(월~금)", sat: "토요일", holi: "일요일·공휴일" };
 
 export function stopTable(root, p) {
-  let alive = true, day = scheduleDay(), log = null, sums = null, failed = false, stop = known.get(p.id);
+  let alive = true, day = scheduleDay(), log = null, sums = null, failed = false, planMiss = false, stop = known.get(p.id);
   // 계획 시각 ↔ 지난 운행 기록 (앱 정류장 시간표와 같게 따로 봄, 사용자 요청 2026-12-17)
   let view = "plan";
   const plans = new Map();   // 노선 id → {sum, offset} (예상 시간표 재료)
@@ -507,7 +507,7 @@ export function stopTable(root, p) {
         (estCount ? ` ~ 표시 노선 ${estCount}개는 첫차·막차·배차 간격으로 출발 시각을 어림했어요.` : "") +
         (fixedCount ? ` ✎ 표시 노선 ${fixedCount}개는 사람들이 고친 시간표예요.` : "")) + editBtn;
       if (!rows.length) {
-        html += note("이 요일에 계산할 첫차·막차·배차 정보가 없어요." + (logRows.length ? " 지난 운행 기록을 보세요." : ""));
+        html += note(planMiss ? "계획 시각을 만들 자료를 받지 못했어요. " + tryLater() : "이 요일에 계산할 첫차·막차·배차 정보가 없어요." + (logRows.length ? " 지난 운행 기록을 보세요." : ""));
         html += sectionHead("노선별 첫차·막차·배차") + `<div class="list">${sums.map((s) => {
           const plan = B.planText(s, day);
           return `<div class="row"><span class="badge" style="background:${busColor(s.type)}">${esc(s.no)}</span><span class="grow"><small>${esc(plan || "정보 없음")}</small></span></div>`;
@@ -562,13 +562,13 @@ export function stopTable(root, p) {
       Promise.all(v.filter((rt) => !plans.has(rt.id)).map((rt) => B.plannedFor(stop, rt).then((x) => { if (x) plans.set(rt.id, x); }).catch(() => null))).then(draw);
     };
     // 노선 목록을 먼저 받고 그 노선들로 기록을 물음 (서버가 표 전체를 훑지 않게)
-    const s = await B.stopRoutes(stop, { onNewer }).catch(() => []);
+    const s = await B.stopRoutes(stop, { onNewer }).catch(() => { planMiss = true; return []; });
     const l = await B.stopLog(stop, s.map((x) => x.id)).catch(() => null);
     if (l == null) failed = true;
     log = l || {}; sums = s;
     draw();
     // 예상 시간표 재료: 노선 정류장 목록(기점에서 걸리는 시간)과 첫차·막차 (모든 노선, 받는 대로 다시 그림. 예전엔 15개까지만)
-    await Promise.all(sums.map((rt) => B.plannedFor(stop, rt).then((x) => { if (x) plans.set(rt.id, x); }).catch(() => null)));
+    await Promise.all(sums.map((rt) => B.plannedFor(stop, rt).then((x) => { if (x) plans.set(rt.id, x); }).catch(() => { planMiss = true; })));
     draw();
   })();
   return () => { alive = false; clearInterval(tick); };

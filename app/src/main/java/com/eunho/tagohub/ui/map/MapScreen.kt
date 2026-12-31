@@ -613,6 +613,7 @@ fun MapScreen(
         }
       }
     }
+    val gotLayers by vm.layerGot.collectAsStateWithLifecycle()
     val liveSignal by vm.selectedSignal.collectAsStateWithLifecycle()
     liveSignal?.let {
         if (com.eunho.tagohub.data.SignalPlans.isPlanId(it.id)) SignalPlanDialog(it, vm::dismissLiveSignal) else LiveSignalDialog(it, vm::dismissLiveSignal)
@@ -633,12 +634,12 @@ fun MapScreen(
             title = feature.title,
             body = (lines - period.toSet()).joinToString("\n").ifBlank { "ITS에서 제공한 도로 정보입니다." },
             period = period,
-            source = when (feature.layer) {
-                "dam", "river" -> "한강홍수통제소 제공"
-                "warn" -> "기상청 제공"
-                "ferry" -> "한국해양교통안전공단 제공"
-                else -> if (feature.layer.startsWith("ex_")) "한국도로공사 제공" else "국토교통부 제공"
-            },
+            source = listOfNotNull(
+                com.eunho.tagohub.data.LayerSource.of(feature) + " 제공",
+                gotLayers[feature.layer]?.note()?.takeIf { it.isNotEmpty() },
+                // 고정 자료: 언제까지 모은 것인지
+                if (feature.layer in com.eunho.tagohub.data.Amenity.KINDS) com.eunho.tagohub.data.Amenity.refNote(com.eunho.tagohub.data.Amenity.refOf(feature.layer)) else null,
+            ).joinToString("\n"),
             onDismiss = vm::dismissItsRoadFeature,
         )
     }
@@ -647,7 +648,7 @@ fun MapScreen(
             title = i.title,
             body = i.address.orEmpty(),
             period = listOfNotNull(com.eunho.tagohub.data.EventTime.period(i.startDate, i.endDate)),
-            source = "UTIC 제공",
+            source = listOfNotNull("경찰청·지자체 (UTIC) 제공", gotLayers["utic_incidents"]?.note()?.takeIf { it.isNotEmpty() }).joinToString("\n"),
             onDismiss = vm::dismissUticIncident,
         )
     }
@@ -869,10 +870,10 @@ private fun MapLayerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         // 실시간 레이어: 언제 받았는지, 새로 못 받았는지 (여러 자료면 못 받은 것·오래된 것 먼저, 2026-12-22)
-                        else if (on) option.ids.filter { it in overlays }.mapNotNull { layerGot[it] }
-                            .minWithOrNull(compareBy({ !it.failed }, { it.at ?: 0L }))?.let { g ->
+                        else if (on) option.ids.filter { it in overlays }.mapNotNull { id -> layerGot[id]?.let { id to it } }
+                            .minWithOrNull(compareBy({ !it.second.failed }, { it.second.at ?: 0L }))?.let { (id, g) ->
                                 Text(
-                                    g.note(), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                                    g.note(drop = com.eunho.tagohub.data.LayerGot.dropMs(id)), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
                                     color = if (g.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -1256,6 +1257,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 }
             }
             val near by vm.nearby.collectAsStateWithLifecycle()
+            val nearFailed by vm.nearbyFailed.collectAsStateWithLifecycle()
             val transit by vm.nearbyTransit.collectAsStateWithLifecycle()
             if (busOpen) {
                 // 주변 버스정류장: 다른 "주변 OO" 목록과 같은 모양. 누르면 그 정류장 패널 (도착 정보)
@@ -1285,8 +1287,10 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                     }
                 }
             } else near?.let { (label, list) ->
-                Text(if (list.isEmpty()) "1.5km 안에 $label 없음" else "가까운 $label", style = MaterialTheme.typography.labelMedium,
+                val missed = nearFailed?.takeIf { it.second == label }
+                Text(if (missed != null) "$label 정보를 받지 못했어요" else if (list.isEmpty()) "1.5km 안에 $label 없음" else "가까운 $label", style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                if (missed != null) TextButton(onClick = { vm.findNearby(missed.first, missed.second) }) { Text("다시 시도") }
                 list.take(6).forEach { pl ->
                     Row(Modifier.fillMaxWidth().clickable { vm.pickPlace(pl) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(pl.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)

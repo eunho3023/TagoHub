@@ -122,7 +122,7 @@ export function settings(root) {
       (Edits.isAdmin() ? healthHtml() + covHtml() : "") +
       adminHtml() +
       sectionHead("약관 및 정책") +
-      `<div class="list">${[["legal/terms.html", "이용약관"], ["legal/privacy.html", "개인정보 처리방침"], ["legal/sources.html", "정보 제공처", "교통 자료·지도를 제공하는 기관"], ["legal/licenses.html", "오픈소스 라이선스"]]
+      `<div class="list">${[["legal/terms.html", "이용약관"], ["legal/privacy.html", "개인정보 처리방침"], ["legal/sources.html", "정보 제공처", "교통 자료·지도를 제공하는 기관"], ["legal/differences.html", "앱과 웹의 차이", "한쪽에만 있는 기능"], ["legal/licenses.html", "오픈소스 라이선스"]]
         .map(([h, t, s]) => `<a class="row" href="${h}"><span class="grow"><b>${t}</b>${s ? `<small>${s}</small>` : ""}</span></a>`).join("")}</div>` +
       `<p class="note" id="dver"${ver ? "" : " hidden"}>${esc(ver || "")}</p>` +
       note("웹 버전 · 폰 앱과 같은 공공 자료를 씁니다. 즐겨찾기·집·회사·최근 기록은 이 기기(브라우저)에만 저장되고, 로그인해 즐겨찾기 연동이 켜져 있을 때만 계정에도 저장돼요. 교통 정보는 제공처 사정으로 늦거나 실제와 다를 수 있어요.");

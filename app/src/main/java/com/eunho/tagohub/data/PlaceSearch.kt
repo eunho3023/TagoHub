@@ -107,16 +107,18 @@ object GeoLookup {
     /**
      * 분류로 장소 찾기 (주변 1.5km, 가까운 순). 주유소(OL7)는 오피넷, 주차장(PK6)은 앱 주차장 자료(공공데이터),
      * 편의점·카페·음식점·약국·병원은 소상공인시장진흥공단 상가정보, 은행(BK9)은 브이월드 장소 (지하철역은 MapViewModel 이 앱 역 자료로)
+     * 못 받으면 IOException: 빈 목록은 정말 없을 때만 (화면이 "없어요"와 "받지 못했어요"를 구분하게)
      * [rough]: 내 위치나 지도 가운데 둘레면 정확한 자리 대신 약 1km 칸으로 물음 (고른 장소 둘레면 그 장소 자리로)
      */
     suspend fun category(code: String, lat: Double, lng: Double, rough: Boolean): List<Place2> = when (code) {
-        "OL7" -> (if (AdTerms.GAS_STATIONS && PublicGeo.on()) (if (rough) PublicGeo.gasRough(lat, lng) else PublicGeo.gas(lat, lng)) else null).orEmpty()
+        "OL7" -> if (AdTerms.GAS_STATIONS && PublicGeo.on()) got(if (rough) PublicGeo.gasRough(lat, lng) else PublicGeo.gas(lat, lng)) else emptyList()
         "PK6" -> if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
         "TOILET" -> Amenity.toilets(lat, lng)
         "SIGHT" -> Amenity.sights(lat, lng)
-        in PublicGeo.STORE_CODES -> (if (PublicGeo.on()) (if (rough) PublicGeo.storesRough(code, lat, lng) else PublicGeo.stores(code, lat, lng)) else null).orEmpty()
+        in PublicGeo.STORE_CODES -> if (PublicGeo.on()) got(if (rough) PublicGeo.storesRough(code, lat, lng) else PublicGeo.stores(code, lat, lng)) else emptyList()
         else -> emptyList()
     }
+    private fun got(list: List<Place2>?): List<Place2> = list ?: throw java.io.IOException("장소를 받지 못했어요")
 
     /** 지도에서 누른 곳 주소 묶음 (이름·도로명·지번·우편번호), 공공 위치 서버가 꺼져 있으면 null */
     suspend fun placeWhere(lat: Double, lng: Double): PublicGeo.Where? = if (PublicGeo.on()) PublicGeo.where(lat, lng) else null

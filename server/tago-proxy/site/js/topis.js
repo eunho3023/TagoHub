@@ -14,10 +14,10 @@ import { go } from "./nav.js";
 import { decodePolyline } from "./busdata.js";
 import { EXFLOW_ZOOM, EXFLOW_COLORS, exflowStatic, exflowNow, flowSegments, exLinks, flowFresh, freshHighway, linkSegments, linkSpeed, highwayGrade, ROADFLOW_ZOOM, roadGrade, ROAD_BRIDGE, roadTilesIn, roadTileIndex, roadTileLinks, roadTileNow, TOWNFLOW_ZOOM, TOWN_T, TOWN_TILES_MAX, townParent, townTileIndex, townTileLinks, townTileNow } from "./exflow.js";
 import { BIKE_ZOOM, bikeDots } from "./bikes.js";
-import { dataBadge, liveKind, layerNote, DROP_MS } from "./databadge.js";
-import { dropCopies, eventOn, eventWhen } from "./eventtime.js";
-import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines } from "./parking.js";
-import { PLACE_KINDS, PLACE_NAMES, CARD_ONLY, placeDots, placesIn } from "./amenity.js";
+import { dataBadge, liveKind, layerNote, dropMs, refNote } from "./databadge.js";
+import { copyOf, dropCopies, eventMs, eventOn, eventWhen } from "./eventtime.js";
+import { PARKING_ZOOM, parkingDots, parkingIn, parkingLines, parkingRef } from "./parking.js";
+import { PLACE_KINDS, PLACE_NAMES, CARD_ONLY, placeDots, placesIn, placeRef } from "./amenity.js";
 import { CHIP_KEYS, chipsHtml, chipZoom, chipName, ChipResults, CHIP_LIST_MAX, CHIP_LABEL_MAX } from "./chips.js";
 import { STORE_KINDS, STORE_ZOOM, storesAt, storeDots, storeCard } from "./stores.js";
 import { parseWarn, warnColor, warnLines } from "./warn.js";
@@ -93,11 +93,13 @@ export const DAM_ZOOM = 7;
 /** 댐 점 색: 총방류량(m³/s) 100 이상 진한 파랑, 1 이상 파랑, 그 밖(멈춤·모름) 회색 */
 export const damColor = (q) => (q >= 100 ? "#1d4ed8" : q >= 1 ? "#3b82f6" : "#94a3b8");
 const m3 = (v) => (v >= 100 ? Math.round(v).toLocaleString("ko-KR") : String(+v.toFixed(1)));
+/** 잰 때 "2026-12-31 14:40" → "14:40 기준". 반나절 넘게 지났으면 날짜도 (어제 값을 오늘 것처럼 보이지 않게, 앱 AlertLayers.damAt 과 같음) */
+export const damAt = (at, now = Date.now()) => (at ? (now - eventMs(at) > 43200000 ? at.slice(5) : at.slice(11)) + " 기준" : null);
 /** 댐 카드 줄: [제목, 줄…] (서버 /w/dam 한 곳) */
 export function damLines(x) {
   const now = x.outflow == null ? "방류량 모름" : x.outflow >= 1 ? `방류 중 · 초당 ${m3(x.outflow)}㎥` : "방류 안 함";
   return [x.name, [now, x.inflow != null && `유입 초당 ${m3(x.inflow)}㎥`].filter(Boolean).join(" · "),
-    x.level != null ? `저수위 ${x.level.toFixed(2)}m` : null, [x.at && x.at.slice(11) + " 기준", x.agency].filter(Boolean).join(" · ")].filter(Boolean);
+    x.level != null ? `저수위 ${x.level.toFixed(2)}m` : null, [damAt(x.at), x.agency].filter(Boolean).join(" · ")].filter(Boolean);
 }
 /** 여객선 항구 점은 이 확대부터 (오늘 출항편이 있는 항구 100곳 남짓) */
 export const FERRY_ZOOM = 7;
@@ -266,11 +268,18 @@ export function trafficLayer(onChange) {
   const farHint = (k) => (L(k) && ZMIN[k] && MapView.zoom() < ZMIN[k] ? "지금은 너무 멀리 봐서 안 보여요 · 지도를 확대해 보세요" : "");
   // 실시간 레이어마다 받은 때·새로 못 받았는지 (2026-12-22). 창이 열려 있으면 그 줄만 고침
   const got = {};
+  /** 새로 못 받은 채 오래되면 지도에서 빼는 레이어 (레이어 창의 말도 그렇게) */
+  const DROPS = new Set(["bike", "event", "risk", "dam", "warn", "ferry", "river", "traffic"]);
+  const gotNote = (k) => layerNote(got[k], Date.now(), DROPS.has(k) ? dropMs(k) : null);
+  /** 카드 끝줄: 제공 기관 · 받은 때 */
+  const foot = (src, k) => { const t = [src, gotNote(k)].filter(Boolean).join(" · "); return t ? `<small>${esc(t)}</small>` : ""; };
+  /** 칸마다 받는 고정 자료: 못 받았을 때만 레이어 창에 적음 */
+  const tileGot = (k, list) => { got[k] = list.failed ? { failed: true } : null; drawGot(); };
   const drawGot = () => {
     if (menu.style.display === "none") return;
     for (const el of menu.querySelectorAll("[data-far]")) { const t = farHint(el.dataset.far); if (el.textContent !== t) el.textContent = t; }
     for (const el of menu.querySelectorAll("[data-got]")) {
-      const g = L(el.dataset.got) ? got[el.dataset.got] : null, t = layerNote(g);
+      const g = L(el.dataset.got) ? got[el.dataset.got] : null, t = g ? gotNote(el.dataset.got) : "";
       if (el.textContent !== t) el.textContent = t;
       el.classList.toggle("late", !!(g && g.failed));
     }
@@ -278,7 +287,7 @@ export function trafficLayer(onChange) {
   /** 레이어 [k] 를 받았는지(ok). 새로 못 받은 채 오래됐으면 clear 로 지움. late: 받았지만 기관 자료가 모두 옛것 */
   const mark = (k, ok, clear = null, late = false) => {
     got[k] = ok ? { at: Date.now() } : { at: got[k] && got[k].at, failed: true, late };
-    if (!ok && clear && Date.now() - (got[k].at || 0) > DROP_MS) { clear(); if (alive) onChange(); }
+    if (!ok && clear && Date.now() - (got[k].at || 0) > dropMs(k)) { clear(); if (alive) onChange(); }
     drawGot();
   };
   const gotTimer = setInterval(drawGot, 20000);
@@ -327,6 +336,7 @@ export function trafficLayer(onChange) {
     if (!c) return;
     const k = c.dataset.chip;
     chip = chip === k ? null : k;
+    chipState = "wait";
     chipOpen = false;
     drawChips();
     on = anyOn();
@@ -353,13 +363,17 @@ export function trafficLayer(onChange) {
     return raw.filter((x) => x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e)
       .map((x) => ({ ...x, dist: Math.round(meters(c[0], c[1], x.lat, x.lng)) })).sort((a, z) => a.dist - z.dist).slice(0, CHIP_LIST_MAX);
   }
-  let chipSig = "";
+  // 켠 단추의 자료를 찾는 중(wait)·다 받음(ok)·받지 못함(fail)
+  let chipSig = "", chipState = "wait";
+  const chipGot = (k, list) => { if (chip === k) chipState = list && !list.failed ? "ok" : "fail"; };
+  const chipWait = (k) => { if (chip === k) chipState = "wait"; };
+  ChipResults.retry = () => { if (!chip) return; chipState = "wait"; refresh(); emitChip(); };
   function emitChip() {
     const items = chip ? chipItems() : [], far = !!chip && MapView.zoom() < chipZoom(chip);
-    const sig = chip ? chip + "|" + far + "|" + items.map((x) => x.id).join(",") : "";
+    const sig = chip ? chip + "|" + far + "|" + chipState + "|" + items.map((x) => x.id).join(",") : "";
     if (sig === chipSig) return;
     chipSig = sig;
-    ChipResults.set(chip ? { key: chip, name: chipName(chip), items, far } : null);
+    ChipResults.set(chip ? { key: chip, name: chipName(chip), items, far, state: chipState } : null);
   }
   const closeChips = () => { if (chipOpen) { chipOpen = false; drawChips(); } };
   document.addEventListener("pointerdown", closeChips);
@@ -383,27 +397,34 @@ export function trafficLayer(onChange) {
     // 주차장: 고정 자료라 칸마다 한 번만 받음. 지도를 옮기는 사이 먼저 물은 것이 늦게 오면 버림 (마지막에 물은 것만)
     if (L("park") && b && MapView.zoom() >= PARKING_ZOOM) {
       const seq = ++parkSeq;
-      parkingIn(b).then((v) => { if (seq !== parkSeq) return; parks = v; if (alive) onChange(); }).catch(() => {});
+      chipWait("park");
+      parkingIn(b).then((v) => { if (seq !== parkSeq) return; parks = v; chipGot("park", v); if (alive) onChange(); }).catch(() => {});
     }
     // CCTV(고속도로·국도 전국 목록, 10분마다)·휴게소(고정 파일): 한 번 받아 화면 안만 그림
     if (L("cctv") && MapView.zoom() >= CCTV_ZOOM) cctvAll().then((v) => { if (!v.length) mark("cctv", false); else if (v !== cctvs || got.cctv?.failed) mark("cctv", true); if (v !== cctvs) { cctvs = v; if (alive) onChange(); } });
-    if (L("rest") && MapView.zoom() >= REST_ZOOM && !rests.length) restAll().then((v) => { rests = v; if (alive) onChange(); });
+    if (L("rest") && MapView.zoom() >= REST_ZOOM) {
+      if (rests.length) chipGot("rest", rests);
+      else { chipWait("rest"); restAll().then((v) => { rests = v; chipGot("rest", v); if (alive) onChange(); }); }
+    }
     // 주유소: 화면 칸마다 오피넷에서 (칸마다 한 번). 늦게 온 옛 화면 것은 버림
     if (L("gas") && b && MapView.zoom() >= GAS_ZOOM) {
       const seq = ++gasSeq;
-      gasIn(b).then((v) => { if (seq !== gasSeq) return; gases = v; if (alive) onChange(); }).catch(() => {});
+      chipWait("gas");
+      gasIn(b).then((v) => { if (seq !== gasSeq) return; gases = v; chipGot("gas", v); if (alive) onChange(); }).catch(() => {});
     }
     // 상가정보 분류(음식점·카페·편의점·약국·병원, 지도 위 단추): 지도 가운데 칸마다 한 번. 늦게 온 옛 화면 것은 버림
     for (const kind of Object.keys(STORE_KINDS)) {
       if (!L("st:" + kind) || !b || MapView.zoom() < STORE_ZOOM) continue;
       const seq = storeSeq[kind] = (storeSeq[kind] || 0) + 1;
-      storesAt(kind, b).then((v) => { if (seq !== storeSeq[kind]) return; stores[kind] = v; if (alive) onChange(); }).catch(() => {});
+      chipWait("st:" + kind);
+      storesAt(kind, b).then((v) => { if (seq !== storeSeq[kind]) return; stores[kind] = v; chipGot("st:" + kind, v); if (alive) onChange(); }).catch(() => {});
     }
     // 편의시설: 주차장과 같은 방식, 종류마다 보이기 시작하는 확대가 다름
     for (const [kind, k] of Object.entries(PLACE_KINDS)) {
       if (!L("pl:" + kind) || !b || MapView.zoom() < k.zoom) continue;
       const seq = placeSeq[kind] = (placeSeq[kind] || 0) + 1;
-      placesIn(kind, b).then((v) => { if (seq !== placeSeq[kind]) return; places[kind] = v; if (alive) onChange(); }).catch(() => {});
+      chipWait("pl:" + kind);
+      placesIn(kind, b).then((v) => { if (seq !== placeSeq[kind]) return; places[kind] = v; chipGot("pl:" + kind, v); tileGot("pl:" + kind, v); if (alive) onChange(); }).catch(() => {});
     }
     // 공사·사고·통제(국가교통정보센터, 서버 5분 저장): 전국을 한 번에 받아 화면 안만 그림. 못 받으면 1분 뒤 다시
     if (L("event") && MapView.zoom() >= EVENT_ZOOM && now - eventAt > 300000) {
@@ -415,7 +436,7 @@ export function trafficLayer(onChange) {
     if (L("risk") && MapView.zoom() >= RISK_ZOOM && now - riskAt > 1800000) {
       riskAt = now;
       getJson("w/utic/risk").then((v) => { risks = Array.isArray(v && v.items) ? v.items : []; if (!risks.length) riskAt = now - 1680000; mark("risk", true); if (alive) onChange(); })
-        .catch(() => { riskAt = now - 1680000; mark("risk", false); });
+        .catch(() => { riskAt = now - 1680000; mark("risk", false, () => { risks = []; }); });
     }
     // 고속도로 돌발·정체 구간(한국도로공사): 전국을 한 번에, 2분마다. 못 받으면 1분 뒤 다시 (받아 둔 것은 비움: 지난 돌발을 지금 것처럼 보이지 않게)
     if (L("burst") && MapView.zoom() >= EXROAD_ZOOM && now - burstAt > 120000) {
@@ -427,31 +448,31 @@ export function trafficLayer(onChange) {
       jams().then((v) => { jamList = v.filter((x) => x.lat != null); jamLate = false; mark("jam", true); }).catch((e) => { jamList = []; jamAt = now - 60000; jamLate = e?.message === "old"; mark("jam", false, null, jamLate); }).finally(() => { if (alive) onChange(); });
     }
     // 실시간 신호 교차로 (서울·울산): 한 번만
-    if (L("signal") && MapView.zoom() >= SIG_ZOOM && !liveSigs.length) spots().then((v) => { if (v.length && v !== liveSigs) { liveSigs = v; if (alive) onChange(); } });
+    if (L("signal") && MapView.zoom() >= SIG_ZOOM && (!liveSigs.length || liveSigs.failed)) spots().then((v) => { if (v.length && v !== liveSigs) { liveSigs = v; if (alive) onChange(); } });
     // 신호 계획 교차로 표(자료 파일, 이 브라우저에 저장): 한 번만
     if (L("signal") && MapView.zoom() >= SIG_ZOOM && !sigs.length) sigAll().then((v) => { if (v.length && v !== sigs) { sigs = v; if (alive) onChange(); } });
     // 댐 방류(한강홍수통제소, 서버 10분 저장): 전국을 한 번에. 못 받으면 1분 뒤 다시
     if (L("dam") && MapView.zoom() >= DAM_ZOOM && now - damAt > 600000) {
       damAt = now;
       getJson("w/dam").then((v) => { if (!(v && v.items && v.items.length)) throw new Error("empty"); dams = v.items; mark("dam", true); if (alive) onChange(); })
-        .catch(() => { damAt = now - 540000; mark("dam", false); });
+        .catch(() => { damAt = now - 540000; mark("dam", false, () => { dams = []; }); });
     }
     // 기상특보(기상청, 서버 5분 저장): 전국 글 하나를 받아 구역마다 나눔. 못 받으면 1분 뒤 다시
     if (L("warn") && now - warnAt > 300000) {
       warnAt = now;
       getText("w/dg/1360000/WthrWrnInfoService/getPwnStatus").then((t) => { const w = parseWarn(t); if (!w) throw new Error("bad"); warns = w; mark("warn", true); if (alive) onChange(); })
-        .catch(() => { warnAt = now - 240000; mark("warn", false); });
+        .catch(() => { warnAt = now - 240000; mark("warn", false, () => { warns = null; }); });
     }
     // 여객선 통제(그날 운항 스케줄, 서버 1분 저장): 켰을 때만 ferry.js 를 불러 5분마다. 못 받으면 1분 뒤 다시
     if (L("ferry") && MapView.zoom() >= FERRY_ZOOM && now - ferryAt > 300000) {
       ferryAt = now;
-      import("./ferry.js").then((m) => m.ferryPorts()).then((v) => { ferries = v; mark("ferry", true); if (alive) onChange(); }).catch(() => { ferryAt = now - 240000; mark("ferry", false); });
+      import("./ferry.js").then((m) => m.ferryPorts()).then((v) => { ferries = v; mark("ferry", true); if (alive) onChange(); }).catch(() => { ferryAt = now - 240000; mark("ferry", false, () => { ferries = []; }); });
     }
     // 하천 수위(한강홍수통제소, 서버 10분 저장): 전국을 한 번에. 못 받으면 1분 뒤 다시
     if (L("river") && MapView.zoom() >= RIVER_ZOOM && now - riverAt > 600000) {
       riverAt = now;
       getJson("w/river").then((v) => { if (!(v && v.items && v.items.length)) throw new Error("empty"); rivers = v.items; mark("river", true); if (alive) onChange(); })
-        .catch(() => { riverAt = now - 540000; mark("river", false); });
+        .catch(() => { riverAt = now - 540000; mark("river", false, () => { rivers = []; }); });
     }
     // 고속도로 소통: 2분마다 등급, 선 모양은 한 번
     if (L("exflow") && MapView.zoom() >= EXFLOW_ZOOM && now - exAt > 120000) {
@@ -829,7 +850,9 @@ export function trafficLayer(onChange) {
     dots() {
       const b = MapView.bounds();
       if (!on || !b) return [];
-      const out = L("traffic") && inSeoul(b) ? acc.filter((a) => eventOn({ ...a, kind: a.type })).map((a) => ({ id: "acc:" + a.id, lat: a.lat, lng: a.lng, color: RED, ring: "#fff", r: 7 })) : [];
+      // 공사·사고·통제 레이어에 이미 있는 돌발은 한 번만 (그 레이어가 보일 때)
+      const shown = L("event") && MapView.zoom() >= EVENT_ZOOM ? events : [];
+      const out = L("traffic") && inSeoul(b) ? acc.filter((a) => eventOn({ ...a, kind: a.type }) && !copyOf(a, shown)).map((a) => ({ id: "acc:" + a.id, lat: a.lat, lng: a.lng, color: RED, ring: "#fff", r: 7 })) : [];
       for (const [kind, k] of Object.entries(PLACE_KINDS)) if (L("pl:" + kind) && MapView.zoom() >= k.zoom) out.push(...placeDots(places[kind] || [], b));
       if (MapView.zoom() >= STORE_ZOOM) for (const kind of Object.keys(STORE_KINDS)) if (L("st:" + kind)) out.push(...storeDots(stores[kind]));
       if (L("park") && MapView.zoom() >= PARKING_ZOOM) out.push(...parkingDots(parks, b));
@@ -859,6 +882,7 @@ export function trafficLayer(onChange) {
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "jm:" + x.id, lat: x.lat, lng: x.lng, color: "#F08C00", ring: "#fff", r: 6 });
       }
       if (L("burst") && MapView.zoom() >= EXROAD_ZOOM) for (const x of bursts) {
+        if (copyOf({ ...x, from: x.time }, shown)) continue;
         if (x.lat >= b.s && x.lat <= b.n && x.lng >= b.w && x.lng <= b.e) out.push({ id: "bu:" + x.id, lat: x.lat, lng: x.lng, color: RED, ring: "#fff", r: 7 });
       }
       if (L("signal") && MapView.zoom() >= SIG_ZOOM) for (const x of liveSigs) {
@@ -906,13 +930,13 @@ export function trafficLayer(onChange) {
         if (!a) return null;
         const kind = [a.type, a.sub].filter(Boolean).join(" · ");
         const when = eventWhen(a);
-        return `<div><b>${esc(kind || "돌발")}</b><small>${esc(a.info.replace(/\n+/g, " "))}</small>${when ? `<small>${esc(when)}</small>` : ""}</div>`;
+        return `<div><b>${esc(kind || "돌발")}</b><small>${esc(a.info.replace(/\n+/g, " "))}</small>${when ? `<small>${esc(when)}</small>` : ""}${foot("서울시 교통정보(TOPIS)", "traffic")}</div>`;
       }
       if (id.startsWith("wr:")) {
         const z = warns && warns.zones.find((v) => "wr:" + v.key === id);
         if (!z) return null;
         const [title, ...rest] = warnLines(z, warns.at);
-        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}${foot("기상청", "warn")}</div>`;
       }
       if (id.startsWith("fy:")) {
         const x = ferries.find((v) => "fy:" + v.code === id);
@@ -924,19 +948,19 @@ export function trafficLayer(onChange) {
         const x = rivers.find((v) => "rv:" + v.id === id);
         if (!x) return null;
         const [title, ...rest] = riverLines(x);
-        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}${foot("한강홍수통제소", "river")}</div>`;
       }
       if (id.startsWith("dam:")) {
         const x = dams.find((v) => "dam:" + v.id === id);
         if (!x) return null;
         const [title, ...rest] = damLines(x);
-        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}${foot("한강홍수통제소", "dam")}</div>`;
       }
       if (id.startsWith("rk:")) {
         const x = risks.find((v) => "rk:" + v.id === id);
         if (!x) return null;
         const [title, ...rest] = riskLines(x);
-        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}${foot("", "risk")}</div>`;
       }
       if (id.startsWith("sg:")) {
         const x = sigs.find((v) => "sg:" + v.id === id);
@@ -957,17 +981,17 @@ export function trafficLayer(onChange) {
         const x = events[+id.slice(3)];
         if (!x) return null;
         const [title, ...rest] = eventLines(x);
-        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(title)}</b>${rest.map((l) => `<small>${esc(l)}</small>`).join("")}${foot("", "event")}</div>`;
       }
       if (id.startsWith("park:")) {
         const x = parks.find((v) => "park:" + v.id === id);
         if (!x) return null;
-        return `<div><b>${esc(x.name)}</b>${parkingLines(x).map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(x.name)}</b>${parkingLines(x).map((l) => `<small>${esc(l)}</small>`).join("")}<small>전국주차장정보표준데이터 · ${esc(refNote(parkingRef()))}</small></div>`;
       }
       if (id.startsWith("pl:")) {
         const x = (places[id.split(":")[1]] || []).find((v) => "pl:" + v.id === id);
         if (!x) return null;
-        return `<div><b>${esc(x.name)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}</div>`;
+        return `<div><b>${esc(x.name)}</b>${x.lines.map((l) => `<small>${esc(l)}</small>`).join("")}<small>${x.kind === "ibk" ? "중소기업은행" : "공공데이터포털 표준데이터"} · ${esc(refNote(placeRef(x.kind)))}</small></div>`;
       }
       if (id.startsWith("cctv:")) {
         const x = cctvs.find((v) => "cctv:" + v.id === id);
@@ -991,7 +1015,7 @@ export function trafficLayer(onChange) {
         const now = x.bikes == null ? "실시간 대수 없음" : `대여 가능 ${x.bikes}대`;
         // 대수는 실시간: 받은 때를 배지로 (2026-12-21 "몇 분 전 자료" 점검, 서버가 1분 저장)
         const badge = x.bikes != null && bikeGot ? dataBadge(liveKind(bikeGot), bikeGot) + " " : "";
-        return `<div><b>${esc(x.name)}</b><small>${badge}${now}${x.racks > 0 ? " · 거치대 " + x.racks : ""}</small>${x.info ? `<small>${esc(x.info)}</small>` : ""}</div>`;
+        return `<div><b>${esc(x.name)}</b><small>${badge}${now}${x.racks > 0 ? " · 거치대 " + x.racks : ""}</small>${x.info ? `<small>${esc(x.info)}</small>` : ""}<small>${x.id.startsWith("std:") ? "전국자전거대여소표준데이터" : x.id.includes(":") ? "한국지역정보개발원" : "서울시 따릉이"}</small></div>`;
       }
       return null;
     },

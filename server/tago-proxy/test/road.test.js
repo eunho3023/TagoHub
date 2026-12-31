@@ -24,6 +24,9 @@ test("실시간 신호: 남은 시간은 지난 만큼 줄고 0 밑으로 안 �
   assert.ok(h.includes("&lt;b&gt;네거리"));
   assert.match(signalHtml("가", null, 0), /불러오는 중/);
   assert.match(signalHtml("가", [], 0), /신호 정보가 없어요/);
+  assert.match(signalHtml("가", null, 0, true), /받지 못했어요/);
+  assert.match(signalHtml("가", now, 4000, true), /녹색/);             // 잠깐 못 받은 것은 이어서 셈
+  assert.match(signalHtml("가", now, 11000, true), /받지 못했어요/);   // 옛 신호를 지금 것처럼 두지 않음
 });
 test("도로 화면은 없애고 레이어에 있음", () => {
   const topis = read("topis.js");

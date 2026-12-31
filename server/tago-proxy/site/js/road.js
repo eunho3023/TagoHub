@@ -1,6 +1,7 @@
 // 도로 자료: 한국도로공사 돌발·정체·휴게소 주유 가격(서버 /w/ex/), 실시간 신호등(서울·울산, /w/signal/). 지도 층(topis.js)과 휴게소 카드(roadlayers.js)가 씀
 import { getText, esc, cachedText } from "./core.js";
 import { flowFresh } from "./flowage.js";
+import { joinLists } from "./parking.js";
 
 const RED = "#D7262E";
 const dist = (m) => (m >= 1000 ? `${Math.floor(m / 1000)}.${Math.floor((m % 1000) / 100)}km` : m + "m");
@@ -72,13 +73,18 @@ function sortSig(states, remains) {
 }
 function ulsanItems(j) { const b = j.body || j.response?.body; const it = b?.items?.item ?? b?.items; return Array.isArray(it) ? it : it ? [it] : []; }
 let spotsP = null;
+/** 실시간 신호 교차로 (서울·울산). 한쪽이라도 못 받았으면 목록에 failed 를 붙이고 1분 뒤부터 다시 물음 */
 export function spots() {
   if (!spotsP) spotsP = Promise.all([
     cachedText("data/files/seoul_signals.tsv").then((t) => t.split("\n").map((l) => l.split("\t")).filter((f) => f.length >= 4 && f[0].trim() && Number.isFinite(+f[2]))
-      .map((f) => ({ id: "seoul:" + f[0].trim(), name: f[1].trim() || "교차로", lat: +f[2], lng: +f[3] }))).catch(() => []),
+      .map((f) => ({ id: "seoul:" + f[0].trim(), name: f[1].trim() || "교차로", lat: +f[2], lng: +f[3] }))).catch(() => null),
     getText("w/signal/ulsan/map").then((t) => ulsanItems(JSON.parse(t)).filter((m) => m.crsrdId && Number.isFinite(+m.mapCtptIntLat))
-      .map((m) => ({ id: "ulsan:" + m.crsrdId, name: m.crsrdNm || "교차로", lat: +m.mapCtptIntLat, lng: +m.mapCtptIntLot }))).catch(() => []),
-  ]).then(([a, b]) => a.concat(b));
+      .map((m) => ({ id: "ulsan:" + m.crsrdId, name: m.crsrdNm || "교차로", lat: +m.mapCtptIntLat, lng: +m.mapCtptIntLot }))).catch(() => null),
+  ]).then((lists) => {
+    const out = joinLists(lists);
+    if (out.failed) setTimeout(() => { spotsP = null; }, 60000);
+    return out;
+  });
   return spotsP;
 }
 async function signalNow(spot) {
@@ -119,9 +125,12 @@ export function jamLines(x) {
   return [[x.route, x.zone].filter(Boolean).join(" ") || "정체 구간", [x.speed != null && `지금 ${x.speed}km/h`, x.dir].filter(Boolean).join(" · "),
     [x.time && x.time + " 기준", "한국도로공사"].filter(Boolean).join(" · ")].filter(Boolean);
 }
-/** 실시간 신호 카드 내용. passed: 받은 뒤 지난 ms */
-export function signalHtml(name, now, passed) {
-  const body = now == null ? "<small>지금 신호를 불러오는 중...</small>" : !now.length ? "<small>이 교차로는 지금 신호 정보가 없어요</small>" :
+/** 새로 못 받은 채 이만큼(ms) 지난 신호는 보이지 않음: 남은 초가 0에 멈춘 옛 신호를 지금 것으로 볼 수 있음 */
+const SIGNAL_KEEP_MS = 10000;
+/** 실시간 신호 카드 내용. passed: 받은 뒤 지난 ms, failed: 마지막에 물은 것을 받지 못했는지 */
+export function signalHtml(name, now, passed, failed = false) {
+  if (failed && now && passed > SIGNAL_KEEP_MS) now = null;
+  const body = now == null && failed ? "<small>지금 신호를 받지 못했어요 · 다시 받는 중이에요</small>" : now == null ? "<small>지금 신호를 불러오는 중...</small>" : !now.length ? "<small>이 교차로는 지금 신호 정보가 없어요</small>" :
     now.map((s) => `<small class="sigrow"><span class="lamp" style="background:${lampColor(s.color)}"></span>${esc((DIRS[s.dir] || s.dir) + " " + (KINDS[s.kind] || s.kind))} · ${lampLabel(s.color)}${s.remainMs != null ? ` <b style="color:${lampColor(s.color)}">${Math.max(0, Math.floor((s.remainMs - passed) / 1000))}초</b>` : ""}</small>`).join("");
   return `<b>${esc(name)}</b>${body}<small>실시간 신호 · 몇 초 늦을 수 있어요. 실제 신호를 꼭 확인하세요</small>`;
 }
@@ -129,16 +138,16 @@ let stopLive = null;
 /** 실시간 신호 카드: 카드가 보이는 동안 2초마다 받고 남은 초를 셈. 카드가 닫히거나 다른 점을 누르면 멈춤 */
 export function signalCard(spot) {
   stopLive?.();
-  let now = null, got = 0, busy = false, missed = 0, asked = 0;
+  let now = null, got = 0, failed = false, busy = false, missed = 0, asked = 0;
   const box = () => [...document.querySelectorAll("[data-sig]")].find((e) => e.dataset.sig === spot.id && e.getClientRects().length);
   const timer = setInterval(() => {
     const el = box();
     if (!el) { if (++missed > 8) stop(); return; }
     missed = 0;
-    el.innerHTML = signalHtml(spot.name, now, Date.now() - got);
+    el.innerHTML = signalHtml(spot.name, now, Date.now() - got, failed);
     if (busy || document.hidden || Date.now() - asked < 2000) return;
     busy = true; asked = Date.now();
-    signalNow(spot).then((v) => { now = v; got = Date.now(); }).catch(() => { now = now || []; }).finally(() => { busy = false; });
+    signalNow(spot).then((v) => { now = v; got = Date.now(); failed = false; }).catch(() => { failed = true; }).finally(() => { busy = false; });
   }, 250);
   const stop = () => { clearInterval(timer); if (stopLive === stop) stopLive = null; };
   stopLive = stop;
