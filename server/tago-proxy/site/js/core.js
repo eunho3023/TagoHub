@@ -348,6 +348,8 @@ export function addDays(t, n) { const d = new Date(Date.UTC(t.y, t.m - 1, t.d + 
 export function isoDay(t = seoulNow()) { return t.dow === 0 ? 7 : t.dow; }
 /** 버스·지하철 시간표를 고를 요일 (월 1 … 일 7): 공휴일이면 일요일 7 (holidays.js, 앱 Holidays.scheduleDay 와 같음) */
 export function scheduleDay(t = seoulNow()) { return scheduleIso(t.y, t.m, t.d, isoDay(t)); }
+/** 지하철 시간표를 고를 요일: 새벽 3시 전 막차까지는 전날 운행이라 전날 요일로 (앱 DayType.today 와 같음) */
+export function serviceDay(t = seoulNow()) { return scheduleDay(t.h < 3 ? addDays(t, -1) : t); }
 
 /** 두 점 사이 거리(m), 짧은 거리용 근사 */
 export function meters(la1, lo1, la2, lo2) {

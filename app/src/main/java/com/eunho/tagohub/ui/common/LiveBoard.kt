@@ -32,6 +32,7 @@ import com.eunho.tagohub.ui.theme.BoardColor
  * @param title 판 제목 ("실시간 도착" · "도착 정보")
  * @param sub 제목 옆 작은 설명 ("15초 갱신")
  * @param footer 판 아래 한 줄 (없으면 그리지 않음)
+ * @param old 받은 지 1분이 넘었으면 LIVE 대신 회색으로 보일 글 ("3분 전 자료")
  */
 @Composable
 fun LiveBoard(
@@ -39,6 +40,7 @@ fun LiveBoard(
     modifier: Modifier = Modifier,
     sub: String? = null,
     footer: (@Composable RowScope.() -> Unit)? = null,
+    old: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Surface(
@@ -56,7 +58,10 @@ fun LiveBoard(
             ) {
                 Text(title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = BoardColor.On)
                 Spacer(Modifier.width(8.dp))
-                LiveBadge()
+                if (old == null) LiveBadge() else Text(
+                    old, Modifier.background(BoardColor.SurfaceAlt, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BoardColor.Muted,
+                )
                 if (sub != null) {
                     Spacer(Modifier.width(8.dp))
                     Text(sub, fontSize = 12.sp, color = BoardColor.Muted)

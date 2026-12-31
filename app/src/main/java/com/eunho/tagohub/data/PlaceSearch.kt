@@ -107,16 +107,18 @@ object GeoLookup {
     /**
      * 분류로 장소 찾기 (주변 1.5km, 가까운 순). 주유소(OL7)는 오피넷, 주차장(PK6)은 앱 주차장 자료(공공데이터),
      * 편의점·카페·음식점·약국·병원은 소상공인시장진흥공단 상가정보, 은행(BK9)은 브이월드 장소 (지하철역은 MapViewModel 이 앱 역 자료로)
+     * 못 받으면 IOException: 빈 목록은 정말 없을 때만 (화면이 "없어요"와 "받지 못했어요"를 구분하게)
      * [rough]: 내 위치나 지도 가운데 둘레면 정확한 자리 대신 약 1km 칸으로 물음 (고른 장소 둘레면 그 장소 자리로)
      */
     suspend fun category(code: String, lat: Double, lng: Double, rough: Boolean): List<Place2> = when (code) {
-        "OL7" -> (if (AdTerms.GAS_STATIONS && PublicGeo.on()) (if (rough) PublicGeo.gasRough(lat, lng) else PublicGeo.gas(lat, lng)) else null).orEmpty()
+        "OL7" -> if (AdTerms.GAS_STATIONS && PublicGeo.on()) got(if (rough) PublicGeo.gasRough(lat, lng) else PublicGeo.gas(lat, lng)) else emptyList()
         "PK6" -> if (PublicGeo.on()) PublicGeo.parking(lat, lng) else emptyList()
         "TOILET" -> Amenity.toilets(lat, lng)
         "SIGHT" -> Amenity.sights(lat, lng)
-        in PublicGeo.STORE_CODES -> (if (PublicGeo.on()) (if (rough) PublicGeo.storesRough(code, lat, lng) else PublicGeo.stores(code, lat, lng)) else null).orEmpty()
+        in PublicGeo.STORE_CODES -> if (PublicGeo.on()) got(if (rough) PublicGeo.storesRough(code, lat, lng) else PublicGeo.stores(code, lat, lng)) else emptyList()
         else -> emptyList()
     }
+    private fun got(list: List<Place2>?): List<Place2> = list ?: throw java.io.IOException("장소를 받지 못했어요")
 
     /** 지도에서 누른 곳 주소 묶음 (이름·도로명·지번·우편번호), 공공 위치 서버가 꺼져 있으면 null */
     suspend fun placeWhere(lat: Double, lng: Double): PublicGeo.Where? = if (PublicGeo.on()) PublicGeo.where(lat, lng) else null
@@ -232,10 +234,25 @@ object KacIntlClient {
         KacDom.toTrips(KacDom.forDate(rows.filter { it.depCode == dep && it.arrCode == arr }, date), date)
     }.fold({ com.eunho.tagohub.core.TagoResult.Success(it) }, { com.eunho.tagohub.core.TagoResult.Error(it.message ?: "국내선 스케줄 조회 실패") })
 
+    /** 인천공항 운항 현황을 받은 때 ("출발|도착|날짜" → ms) */
+    private val icnGot = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** 항공편 목록 위 안내: 오늘 실시간 운항을 못 받았으면 (웹 air.js NO_STATUS 와 같음), 아니면 null */
+    fun failNote(dep: String, arr: String, date: java.time.LocalDate): String? =
+        if (date == java.time.LocalDate.now() && KacStatusClient.gotAt(dep, arr, date) == 0L) "실시간 지연·결항 정보를 받지 못했어요. 시간표만 보여 드려요." else null
+
+    /** 항공편 목록 아래: 오늘 실시간 운항을 언제 어디서 받았는지, 받지 않았으면 null */
+    fun gotNote(dep: String, arr: String, date: java.time.LocalDate): String? {
+        if (date != java.time.LocalDate.now()) return null
+        icnGot["$dep|$arr|$date"]?.let { return LiveInfo.gotText(it, "인천국제공항공사") }
+        return KacStatusClient.gotAt(dep, arr, date)?.takeIf { it > 0 }?.let { LiveInfo.gotText(it, "한국공항공사") }
+    }
+
     /** 인천공항 실시간 운항 현황 (조회일 기준 -3일 ~ +6일) */
     private suspend fun icn(dep: String, arr: String, date: java.time.LocalDate): List<Trip> = withContext(Dispatchers.IO) {
         val today = java.time.LocalDate.now()
         if (date.isBefore(today.minusDays(3)) || date.isAfter(today.plusDays(6))) error("인천공항은 오늘 기준 3일 전부터 6일 후까지만 조회됩니다")
+        icnGot.remove("$dep|$arr|$date")   // 이번에 못 받으면 지난번 받은 때를 보이지 않게
         val departure = dep == "ICN"
         val other = if (departure) arr else dep
         val raw = BuildConfig.TAGO_SERVICE_KEY.trim()
@@ -249,6 +266,7 @@ object KacIntlClient {
             .build()
         val body = client.newCall(Request.Builder().url(url).build()).execute().use { it.body?.string().orEmpty() }
         DataGoError.check(body, "인천국제공항공사 운항 현황")
+        icnGot["$dep|$arr|$date"] = System.currentTimeMillis()
         IcnFlights.toTrips(IcnFlights.parse(body).filter { it.airportCode == other }, departure, date)
     }
 }

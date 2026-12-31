@@ -400,7 +400,7 @@ object TransitRouter {
         }
         // 시간표로 맞추고, 막차가 지난 지하철을 타는 경로는 다른 경로가 있으면 뺌
         val timed = found.mapNotNull { toRoute(net, it, from, to, tt, now) }
-        return pick(timed.ifEmpty { found.mapNotNull { toRoute(net, it, from, to) } })
+        return pick(timed.ifEmpty { found.mapNotNull { toRoute(net, it, from, to)?.copy(missed = true) } })
     }
 
     private fun score(r: TransitPlan.Route) = r.totalTime + TRANSFER_COST_S * r.transfers
@@ -527,7 +527,9 @@ object TransitRouter {
                 // 기차 (KTX·ITX·무궁화 …): 멀 때만
                 val rail = if (trains && km >= RailRouter.MIN_KM) RailTrains.load() else null
                 if (rail == null) base else {
-                    RailRouter.merge(RailRouter.routes(rail, RailRouter.dayTrains(rail, date, late?.let { rail.delays(it.first, it.second) }.orEmpty()), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }, base)
+                    val got = RailRouter.routes(rail, RailRouter.dayTrains(rail, date, late?.let { rail.delays(it.first, it.second) }.orEmpty()), from, to, now) { a, b, sec -> ground(net, a, b, sec, tt) }
+                    // 막차가 지난 버스·지하철은 기차 경로가 있으면 견주지 않음 (기다림을 못 맞춘 짧은 시간이라 탈 수 있는 기차가 밀려났음)
+                    RailRouter.merge(got, if (got.isEmpty()) base else base.filter { !it.missed })
                 }
             }
         }

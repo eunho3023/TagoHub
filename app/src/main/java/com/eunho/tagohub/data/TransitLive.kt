@@ -237,11 +237,11 @@ object TransitLive {
             ?.let { "${it.routeNo} 갈아탈 시간이 빠듯해요. 놓치면 다음 차까지 약 ${Math.round(it.headSec / 60.0)}분이에요" }
 
     /** 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (웹 transitlive.js STALE_SEC 과 같음) */
-    const val STALE_S = 120
+    const val STALE_S = 60
 
     /**
      * 실시간 문구: "3분 뒤 도착 · 2정거장 전 (실시간)", 갈아탈 차는 몇 시에 오는지도 (웹 transitlive.js waitText 와 같음).
-     * 받은 뒤 지난 만큼 줄이고, 2분 넘게 지났으면 몇 분 전 자료인지 함께
+     * 받은 뒤 지난 만큼 줄이고, 1분 넘게 지났으면 몇 분 전 자료인지 함께
      */
     private fun liveText(leg: TripLeg, l: LegLive, nowMs: Long): String {
         if (leg.gone) return "${TripWhen.clock(l.dep)}에 떠났어요 (실시간)"

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { railData, dayTrains, stationsFor, railReach, railRoutes, mergeRail, takeTrain, dropSameTrains, trainKey, cloneStep, BOARD_S } from "../site/js/railroute.js";
 import { retime, pickRoutes, packTransit, unpackTransit } from "../site/js/transitroute.js";
 import { waitText, firstRide, timeNote } from "../site/js/transitlive.js";
-import { withDelays, setLates } from "../site/js/railtrains.js";
+import { setTrainFixes, withDelays, setLates } from "../site/js/railtrains.js";
 import { inStation } from "../site/js/transitwalk.js";
 import { fareOf } from "../site/js/transitfare.js";
 import { fareTable, fareIn, applyFares, fareText, terminalPairs, stationAt } from "../site/js/trainfare.js";
@@ -206,4 +206,20 @@ test("기차 길찾기: 떨어진 지하철역까지는 역 안 통로가 아님
   const w = (m) => [{ type: "TRAIN" }, { type: "WALKING", from: A, to: [A[0] + m / 110574, A[1]] }, { type: "SUBWAY" }];
   assert.equal(inStation(w(200), 1), true);
   assert.equal(inStation(w(800), 1), false);
+});
+
+test("기차 길찾기: 관리자가 바로잡은 시간표로 찾고, 고친 것을 없애면 원래대로", () => {
+  const d = railData(TT, ST), avg = { trains: { 101: { 라: 7 } } };
+  const first = (fixes) => { setTrainFixes(d.net, fixes); withDelays(d.net, avg); setLates(d.net, null); return railRoutes(d, dayTrains(d, 3), A, Z, 580 * 60, { reach: () => null, walkSec, retime: (r) => retime(r, 580 * 60, new Map()) }).find((r) => r.steps[0].vehicles[0] === "KTX 101"); };
+  assert.equal(first({}).steps[0].sched, 600 * 60);
+  const x = first({ 101: [["가", null, 606], ["라", 670, null]] });
+  assert.equal(x.steps[0].sched, 606 * 60);
+  assert.deepEqual(x.steps[0].stops, ["가", "나", "다", "라"].filter((n) => x.steps[0].stops.includes(n)));
+  assert.equal(x.totalTime, (677 - 580) * 60);   // 바로잡은 도착 11:10 + 평소 지연 7분
+  // 같은 고침을 다시 넘기면 그대로, 다른 고침으로 바꾸면 앞의 것은 남지 않음
+  assert.equal(setTrainFixes(d.net, { 101: [["가", null, 606], ["라", 670, null]] }), false);
+  assert.equal(first({ 103: [["가", null, 650], ["라", 710, null]] }).steps[0].sched, 600 * 60);
+  const back = first({});
+  assert.equal(back.steps[0].sched, 600 * 60);
+  assert.equal(back.totalTime, 87 * 60);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { basisOf, rangeOf, orderOf, bestTags, walkSec } from "../site/js/transitpick.js";
+import { basisOf, rangeOf, orderOf, bestTags, walkSec, rideable, trainToday, trainNos, changedLates } from "../site/js/transitpick.js";
 
 const walk = (time) => ({ type: "WALKING", time });
 const bus = (o = {}) => ({ type: "BUS", time: 600, wait: 300, headway: 600, ...o });
@@ -39,4 +39,21 @@ test("줄 세우기와 가장 나은 점", () => {
   assert.ok(bestTags([a, c])[1].includes("가장 싸요"));
   assert.deepEqual(bestTags([a]), [[]]);
   assert.deepEqual(bestTags([a, { ...a }]), [[], []]);
+});
+
+test("막차가 지난 경로는 목록에서 뺌", () => {
+  const a = r([bus()]), b = r([bus()], { missed: true });
+  assert.deepEqual(rideable([a, b]), [a]);
+  assert.deepEqual(rideable([b]), []);
+});
+
+test("고친 지연이 걸리는 경로: 오늘 떠나는 기차만, 달라진 열차 번호만", () => {
+  const now = Date.UTC(2026, 11, 31, 3), train = { type: "TRAIN", time: 600, vehicles: ["KTX 101"] };   // 한국 12시
+  assert.equal(trainToday(r([bus()]), now), false);
+  assert.equal(trainToday(r([train]), now), true);
+  assert.equal(trainToday(r([train], { leaveAt: now + 11 * 3600e3 }), now), true);
+  assert.equal(trainToday(r([train], { leaveAt: now + 13 * 3600e3 }), now), false);
+  assert.deepEqual(trainNos(r([bus({ vehicles: ["700"] }), train])), ["101"]);
+  assert.deepEqual([...changedLates({ 101: { 가: 5, 나: 3 }, 103: { 가: 1 } }, { 101: { 나: 3, 가: 5 }, 105: { 가: 0 } })].sort(), ["103", "105"]);
+  assert.equal(changedLates(undefined, {}).size, 0);
 });

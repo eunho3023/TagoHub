@@ -27,6 +27,17 @@ class AddressCardTest {
         assertTrue(EventTime.on("기타돌발", "20261223200000", null, now) && EventTime.on("공사", null, "2026-12-23", now))
     }
 
+    @Test fun sameIncidentOnce() {
+        fun s(from: String?, lat: Double = 36.345564, lng: Double = 127.487174) = EventTime.Spot(from, lat, lng)
+        val ev = listOf(s("20261231082200"), s("2026-12-31", 35.0, 127.0))
+        assertTrue(EventTime.copyOf(s("2026.12.31 08:22"), ev))
+        assertTrue(EventTime.copyOf(s("2026.12.31 08:22", 36.3468), ev))
+        assertFalse(EventTime.copyOf(s("2026.12.31 08:22", 36.3470), ev))
+        assertFalse(EventTime.copyOf(s("2026.12.31 08:23"), ev))
+        assertFalse(EventTime.copyOf(s("2026.12.31", 35.0, 127.0), ev))
+        assertFalse(EventTime.copyOf(s(null), ev) || EventTime.copyOf(s("2026.12.31 08:22"), emptyList()))
+    }
+
     @Test fun placeNamesStation() {
         assertTrue(StationNear.names("서울역 1번출구", "서울") && StationNear.names("전주역", "전주"))
         assertFalse(StationNear.names("동전주역", "전주") || StationNear.names("전주시청", "전주") || StationNear.names(null, "전주"))

@@ -194,7 +194,7 @@ internal fun StopRouteItem(
             } else {
                 // 오는 차가 첫차·막차면 시각 앞에 표시 (사용자 요청 2026-12-17)
                 val nowMin = java.time.LocalTime.now().let { it.hour * 60 + it.minute }
-                val tags = listOf(0, 1).map { com.eunho.tagohub.data.NoLiveText.tripTag(row.firstTime, row.lastTime, row.interval, nowMin, it, row.arrivals.size) }
+                val tags = listOf(0, 1).map { if (row.arrivals.getOrNull(it)?.hold != null) null else com.eunho.tagohub.data.NoLiveText.tripTag(row.firstTime, row.lastTime, row.interval, nowMin, it, row.arrivals.size) }
                 for ((i, a) in listOf(first, second).withIndex()) {
                     if (a == null) {
                         // 다음 차: 막차가 오는 중이면 그 뒤로는 운행 종료, 아니면 막차 시각을 알면 그것, 모르면 정보없음
@@ -211,7 +211,7 @@ internal fun StopRouteItem(
                         val v = compactArrival(arrivalLine(a, elapsedSec))
                         val cut = v.indexOf(" (").takeIf { it > 0 } ?: v.length
                         val st = (if (i == 0) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium).merge(Tnum)
-                        val col = if (a.estimated || a.scheduled || a.departing) variant else live
+                        val col = if (a.estimated || a.scheduled || a.departing || a.hold != null) variant else live
                         val fw = if (i == 0) FontWeight.Bold else FontWeight.Medium
                         com.eunho.tagohub.ui.common.RollingText(v.substring(0, cut), st, col, fontWeight = fw)
                         if (cut < v.length) Text(v.substring(cut), style = st, color = col, fontWeight = fw, maxLines = 1, overflow = TextOverflow.Ellipsis)

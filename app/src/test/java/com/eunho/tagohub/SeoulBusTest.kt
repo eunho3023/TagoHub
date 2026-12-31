@@ -48,6 +48,24 @@ class SeoulBusTest {
         assertEquals(null, SeoulBus.parseArrMsg("출발대기"))
     }
 
+    /** 회차대기·출발대기: 사라지지 않고 상태로 (웹 crowd.test.js 와 같음) */
+    @Test
+    fun holdingBusesKeepTheirState() {
+        assertEquals("회차 대기", SeoulBus.waitState("회차대기"))
+        assertEquals("출발 대기", SeoulBus.waitState("출발대기"))
+        assertEquals(null, SeoulBus.waitState("운행종료"))
+        assertEquals(null, SeoulBus.waitState(null))
+        fun list(a: String, b: String) = SeoulBusXml.parse(wrap("""<itemList><arrmsg1>$a</arrmsg1><arrmsg2>$b</arrmsg2><busRouteAbrv>147</busRouteAbrv><busRouteId>100100026</busRouteId><routeType>3</routeType></itemList>""")).flatMap(SeoulMappers2::arrivals)
+        val one = list("3분5초후[2번째 전]", "회차대기")
+        assertEquals(listOf("3분 · 2정류장 전", "회차 대기"), one.map { com.eunho.tagohub.data.ArrivalText.line(it) })
+        val both = list("출발대기", "출발대기")
+        assertEquals(listOf("출발 대기"), both.map { com.eunho.tagohub.data.ArrivalText.line(it, 500) })
+        assertEquals(null, both[0].arrSeconds)
+        assertEquals("출발 대기", com.eunho.tagohub.ui.home.HomeText.routeEtas(both).single().text)
+        assertEquals(false, com.eunho.tagohub.data.BoardRule(stops = 2).reached(both[0]))
+        assertEquals(0, list("운행종료", "운행종료").size)
+    }
+
     @Test
     fun stationArrivals_twoBusesPerRoute() {
         val rows = SeoulBusXml.parse(wrap("""<itemList><adirection>노원역</adirection><arrmsg1>3분12초후[2번째 전]</arrmsg1><arrmsg2>14분후[8번째 전]</arrmsg2>

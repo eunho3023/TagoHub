@@ -88,6 +88,10 @@ internal fun staleBusNote(at: LocalTime?, now: LocalTime, hasBuses: Boolean): St
     return if (min >= 10) "연결이 불안정해요 · 10분 넘게 새 위치를 못 받았어요" else "연결이 불안정해요 · ${min}분 전에 받은 위치예요 (다시 받는 중)"
 }
 
+/** 기관이 위치 자료를 만든 지 1분이 넘었으면 "3분 전 위치예요" (가장 새 버스 기준). 자료 시각을 모르거나 새 자료면 null. [clock] 은 화면 시계(10초마다): 다시 세게 */
+internal fun oldDataNote(buses: List<BusLocation>, clock: LocalTime, now: Long = System.currentTimeMillis()): String? =
+    com.eunho.tagohub.data.LiveBadge.vehicleNote(false, buses.mapNotNull { it.dataAtMs }.maxOrNull(), now)?.let { "${it}예요" }
+
 /** 새 위치를 이만큼(초) 못 받으면 있던 버스를 지움 */
 internal const val DROP_BUS_SEC = 600L
 
@@ -1170,6 +1174,9 @@ internal fun jeonjuWithGps(tago: List<BusLocation>?, jeonju: List<BusLocation>?)
         if (t.nodeId == b.nodeId) b.copy(lat = t.lat, lng = t.lng, lowFloor = low) else b.copy(lowFloor = low)
     }
 }
+
+/** 지도 입체 버스 이름표: "정류장 기준 · 저상 · 12가3456" ([note] 는 LiveBadge.vehicleNote) */
+internal fun pinCaption(note: String?, b: BusLocation): String? = listOfNotNull(note, busCaption(b)).joinToString(" · ").ifEmpty { null }
 
 /** 좌표 없는 버스의 자리: 정류장 ID 가 같은 정류장(순번이 가장 가까운 것), 없으면 같은 순번 정류장의 좌표 */
 internal fun stopPosition(b: BusLocation, stops: List<RouteStop>): LatLng? {

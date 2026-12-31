@@ -27,4 +27,11 @@ class AmenityTest {
         val near = Amenity.nearOf(listOf("amenity_toilet" to list[0], "parking" to list[0].copy(id = "p", name = "주차장")), 37.5338, 126.9731)
         assertEquals(listOf("amenity_toilet", "parking"), near.map { it.layer })
     }
+
+    /** 웹 test/databadge.test.js refNote 와 같은 말 */
+    @Test
+    fun refNoteSaysWhen() {
+        assertEquals("2026.10.30까지 모은 자료예요. 그 뒤 없어졌거나 바뀌었을 수 있어요", com.eunho.tagohub.data.Amenity.refNote("2026-10-30"))
+        assertEquals("그사이 없어졌거나 바뀌었을 수 있어요", com.eunho.tagohub.data.Amenity.refNote(null))
+    }
 }

@@ -12,14 +12,43 @@ class LiveBadgeTest {
     private val t = 1_000_000L
 
     @Test
-    fun liveUntilTwoMinutesThenLate() {
+    fun liveForOneMinuteThenOldThenLate() {
         assertEquals("실시간 · 방금", LiveBadge.text(t, t + 9_000))
         assertEquals("실시간 · 20초 전", LiveBadge.text(t, t + 20_000))
-        assertEquals("실시간 · 2분 전", LiveBadge.text(t, t + 120_000))
+        assertEquals("실시간 · 1분 전", LiveBadge.text(t, t + 60_000))
+        assertEquals("1분 전 자료", LiveBadge.text(t, t + 61_000))   // 초록 실시간이 아님
+        assertEquals("2분 전 자료", LiveBadge.text(t, t + 120_000))
+        assertEquals("5분 전 자료", LiveBadge.text(t, t + 300_000, late = false))   // 방금 받았지만 기관 자료가 묵음
         assertEquals("연결 지연 · 2분 전", LiveBadge.text(t, t + 121_000))
         assertEquals("연결 지연 · 20초 전", LiveBadge.text(t, t + 20_000, late = true))   // 새로고침이 실패했을 때
         assertEquals("연결 지연 · 2시간 전", LiveBadge.text(t, t + 7_300_000))
         assertEquals("실시간 · 방금", LiveBadge.text(t, t - 5_000))   // 휴대폰 시계가 뒤로 가도
+    }
+
+    /** 기관이 알려 준 자료 시각, 받은 때보다 뒤거나 모르면 받은 때 */
+    @Test
+    fun badgeUsesAgencyDataTime() {
+        val now = 1_000_000_000L
+        assertEquals(now, LiveBadge.dataTime(now, emptyList()))
+        assertEquals(now, LiveBadge.dataTime(now, listOf(null, 0L)))
+        assertEquals(now - 70_000, LiveBadge.dataTime(now, listOf(now - 90_000, now - 70_000, null)))
+        assertEquals(now, LiveBadge.dataTime(now, listOf(now + 5_000)))
+    }
+
+    /** 지도 버스 이름표 앞말 (웹 vehicleNote 와 같음) */
+    @Test
+    fun vehicleNoteForStopOnlyAndOldPositions() {
+        val now = 1_000_000_000L
+        assertEquals("정류장 기준", LiveBadge.vehicleNote(true, now, now))
+        assertEquals(null, LiveBadge.vehicleNote(false, now - 60_000, now))
+        assertEquals("3분 전 위치", LiveBadge.vehicleNote(false, now - 200_000, now))
+        assertEquals(null, LiveBadge.vehicleNote(false, null, now))
+        val bus = com.eunho.tagohub.data.BusLocation(null, null, 1, "경기70바6024", null, null, lowFloor = true)
+        assertEquals("정류장 기준 · 저상 · 경기70바6024", com.eunho.tagohub.ui.bus.pinCaption("정류장 기준", bus))
+        assertEquals("저상 · 경기70바6024", com.eunho.tagohub.ui.bus.pinCaption(null, bus))
+        fun old(sec: Int) = com.eunho.tagohub.ui.bus.oldDataNote(listOf(bus.copy(dataAtMs = now - 900_000), bus.copy(dataAtMs = now - sec * 1000L)), java.time.LocalTime.NOON, now)
+        assertEquals("3분 전 위치예요", old(200))
+        assertEquals(null, old(30))
     }
 
     @Test

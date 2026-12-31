@@ -46,6 +46,8 @@ data class VehiclePin(
     val guess: Double? = null,
     /** 말풍선 앞에 빨갛게: 확실히 아는 상태만 (출발 대기, 막차) */
     val state: String? = null,
+    /** 연하게: GPS 가 아니라 정류장 자리이거나 1분 넘게 지난 위치 */
+    val faint: Boolean = false,
 )
 
 /** 전국 고속·시외버스처럼 아주 많은 작은 점 */

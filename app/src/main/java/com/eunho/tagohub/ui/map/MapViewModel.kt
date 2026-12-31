@@ -135,7 +135,7 @@ data class TimedLate(val no: String, val avg: Boolean, val user: Boolean, val fr
  * 시간표 열차의 출발역 → 종착역과 정차역 (웹 topis.js 열차 카드와 같음).
  * [clock]: 지금이 이 열차 운행일 0시부터 몇 초인지 (창이 떠 있는 동안 다시 셈)
  */
-data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, /** 중련 짝이 따로 달리는 구간 (제목, 정차역) */ val solos: List<Pair<String, List<TimedStop>>> = emptyList(), /** 시간표를 받은 때 */ val made: String? = null, val clock: () -> Int)
+data class TimedTrain(val badge: String, val color: Int, val stops: List<TimedStop>, val late: TimedLate? = null, /** 중련 짝이 따로 달리는 구간 (제목, 정차역) */ val solos: List<Pair<String, List<TimedStop>>> = emptyList(), /** 시간표를 받은 때 */ val made: String? = null, /** 정해진 날에만 다니는 임시열차 번호 */ val extras: List<String> = emptyList(), val clock: () -> Int)
 
 /** 버스 탭 / 지하철 탭 — 같은 지도 화면을 레이어만 다르게 */
 /** Transit = 버스·지하철을 한 지도에 (정류장·역·버스·열차 모두) */
@@ -475,6 +475,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: IOException) {
                 uticRequestedAt = 0L
                 markLayer(UTIC_INCIDENTS_OVERLAY, false)
+                pushUticIncidents()   // 오래됐으면 지움
                 banner.value = "UTIC 돌발정보를 불러오지 못했어요: ${e.message}"
             } finally {
                 if (generation == uticGeneration) {
@@ -486,13 +487,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 국가교통정보센터 돌발이 지금 지도에 나오는지 (꺼졌거나 오래돼 지웠으면 UTIC 것을 숨기지 않게) */
-    private fun itsEventsShown(): Boolean = "its_events" in overlays.value &&
-        layerGot.value["its_events"]?.at?.let { System.currentTimeMillis() - it < com.eunho.tagohub.data.LayerGot.DROP_MS } != false
+    private fun itsEventsShown(): Boolean = "its_events" in overlays.value && !isOld("its_events")
+    /** 새로 못 받은 채 오래돼 지도에서 빼는 레이어인지 */
+    private fun isOld(id: String): Boolean = com.eunho.tagohub.data.LayerGot.old(id, layerGot.value[id])
+    /** 지금 지도에 보이는 공사·사고·통제의 시작한 때와 자리 (고속도로·서울 돌발에서 같은 것을 뺄 때) */
+    private fun eventSpots(): List<com.eunho.tagohub.data.EventTime.Spot> =
+        (if (itsEventsShown()) itsRoadItems["its_events"].orEmpty().map { com.eunho.tagohub.data.EventTime.Spot(it.from, it.lat, it.lng) } else emptyList<com.eunho.tagohub.data.EventTime.Spot>()) +
+            (if (UTIC_INCIDENTS_OVERLAY in overlays.value && !isOld(UTIC_INCIDENTS_OVERLAY)) uticItems.map { com.eunho.tagohub.data.EventTime.Spot(it.startDate, it.lat, it.lng) } else emptyList<com.eunho.tagohub.data.EventTime.Spot>())
     private var itsEventsWere = false
 
     private fun pushUticIncidents() {
         val box = lastBox
-        val pins = if (box == null) emptyList() else {
+        val pins = if (box == null || isOld(UTIC_INCIDENTS_OVERLAY)) emptyList() else {
             val latMargin = (box[2] - box[0]).coerceAtLeast(0.0) * 0.15
             val lngMargin = (box[3] - box[1]).coerceAtLeast(0.0) * 0.15
             // 국가교통정보센터 돌발과 같은 일은 한 번만 (웹 dropCopies 와 같음)
@@ -665,7 +671,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 itsRoadRequestedAt[id] = if (nation) android.os.SystemClock.elapsedRealtime() else 0L
                 markLayer(id, false)
                 banner.value = "도로 정보를 불러오지 못했어요: ${e.message}"
-                if (id in FLOW_LAYERS || id in DROP_LAYERS) pushItsRoadFeatures()
+                if (id in FLOW_LAYERS || com.eunho.tagohub.data.LayerGot.dropMs(id) != null) pushItsRoadFeatures()
             } finally {
                 if (itsRoadGenerations[id] == generation) {
                     itsRoadJobs.remove(id)
@@ -761,13 +767,15 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val counts = mutableMapOf<String, Int>()
         val now = System.currentTimeMillis()
         var hidOld = false
+        // 공사·사고·통제에 이미 있는 고속도로·서울 돌발은 한 번만 (웹 topis.js 와 같음)
+        val shown = if (COPY_LAYERS.any { it in overlays.value }) eventSpots() else emptyList<com.eunho.tagohub.data.EventTime.Spot>()
         val visible = if (box == null) emptyList() else ITS_ROAD_OVERLAY_IDS
             .filter { it in overlays.value }
             .filter { id ->
                 id in STATIC_ITS_ROAD_LAYERS || itsRoadCoverage[id]?.intersectsBounds(box) == true
             }
-            // 새로 못 받은 채 30분 지난 돌발·정체·자전거 대수는 뺌 (지난 일을 지금 것처럼 보이지 않게)
-            .filter { id -> id !in DROP_LAYERS || layerGot.value[id]?.at?.let { now - it < com.eunho.tagohub.data.LayerGot.DROP_MS } != false }
+            // 새로 못 받은 채 오래된 돌발·정체·자전거·충전기·댐·수위·특보·여객선은 뺌 (지난 일을 지금 것처럼 보이지 않게)
+            .filter { id -> !isOld(id) }
             // 건물 가게 점은 많이 확대했을 때만 (넓게 보면 점이 너무 많음)
             .filter { id -> id != com.eunho.tagohub.data.BuildingShops.LAYER || box[2] - box[0] <= com.eunho.tagohub.data.BuildingShops.MAX_SPAN * 1.6 }
             .flatMap { id ->
@@ -790,7 +798,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     val old = it.at != null && com.eunho.tagohub.data.FlowAge.isOld(it.at, now)
                     if (old) hidOld = true
                     !old
-                }.take(if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.RoadFlow.LAYER) ITS_ROAD_MAX_FLOW_LINES else ITS_ROAD_MAX_PER_LAYER)
+                }.filter { id !in COPY_LAYERS || !com.eunho.tagohub.data.EventTime.copyOf(com.eunho.tagohub.data.EventTime.Spot(it.from, it.lat, it.lng), shown) }.take(if (id == "ex_flow" || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.RoadFlow.LAYER) ITS_ROAD_MAX_FLOW_LINES else ITS_ROAD_MAX_PER_LAYER)
                 counts[id] = features.size
                 features
             }.take(ITS_ROAD_MAX_MARKERS)
@@ -807,16 +815,25 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var evTriedAt = 0L
+
     /** 1분마다 (지도 화면이 보일 때만): 지도를 움직이지 않아도 소통을 새로 받고, 그사이 오래된 색은 지움 (2026-12-22) */
     fun tickFlow() {
         val on = (FLOW_LAYERS + DROP_LAYERS + com.eunho.tagohub.data.AlertLayers.LAYERS).filter { it in overlays.value }
-        if (on.isEmpty()) return
+        // 경찰청·지자체 돌발도 지도를 움직이지 않아도 새로 (받는 간격은 refreshUticIncidents 가 지킴)
+        if (layerGot.value[UTIC_INCIDENTS_OVERLAY] != null) refreshUticIncidents()
+        if (on.isEmpty() && com.eunho.tagohub.data.EvCharger.LAYER !in overlays.value) return
         pushItsRoadFeatures()
         on.filter { itsRoadJobs[it]?.isActive != true }.forEach(::refreshItsRoadLayer)
+        // 전기차 충전기는 하루 요청 수가 정해져 있어 지도를 움직이지 않으면 10분마다만 (못 받았을 때도)
+        val ev = com.eunho.tagohub.data.EvCharger.LAYER
+        val tick = android.os.SystemClock.elapsedRealtime()
+        if (ev in overlays.value && tick - evTriedAt > 10 * 60_000L && itsRoadJobs[ev]?.isActive != true && layerGot.value[ev]?.at?.let { System.currentTimeMillis() - it > 10 * 60_000L } == true) { evTriedAt = tick; refreshItsRoadLayer(ev) }
     }
 
     private fun persistItsRoadCache(id: String, features: List<ItsRoadFeature>, bounds: DoubleArray) {
         if (id in com.eunho.tagohub.data.AlertLayers.LAYERS) return   // 특보·통제는 지난 것을 다시 보이지 않게 저장 안 함
+        if (id == com.eunho.tagohub.data.EvCharger.LAYER || id == com.eunho.tagohub.data.Parking.LAYER) return   // 충전 가능 대수·주차 빈자리도 하루 뒤에 다시 보이지 않게
         // 실시간 소통·돌발·따릉이 대수는 저장해 두면 오래된 것이 보이므로 저장하지 않음
         if (id == "ex_flow" || id == "ex_congest" || id == com.eunho.tagohub.data.RoadFlow.LAYER || id == com.eunho.tagohub.data.SeoulTopis.FLOW || id == com.eunho.tagohub.data.SeoulTopis.ACC || id == com.eunho.tagohub.data.SeoulTopis.BIKE) return
         val saved = features.asSequence().filter {
@@ -1070,6 +1087,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 장소 카드의 '주변 찾기' 결과 (GeoLookup.category) */
     val nearby = MutableStateFlow<Pair<String, List<com.eunho.tagohub.data.Place2>>?>(null)
+    /** 주변 찾기를 받지 못했으면 다시 시도할 (코드, 이름) */
+    val nearbyFailed = MutableStateFlow<Pair<String, String>?>(null)
 
     /**
      * 장소 카드에 함께 보여 줄 "가까운 정류장·역".
@@ -1115,7 +1134,17 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun findNearby(code: String, label: String) {
         val p = picked.value ?: return
-        viewModelScope.launch { nearby.value = label to nearbyPlaces(code, p.lat, p.lng, rough = false) }
+        if (nearbyFailed.value != null) nearby.value = null   // 다시 받는 동안 "없음"으로 보이지 않게
+        nearbyFailed.value = null
+        viewModelScope.launch {
+            val list = try {
+                nearbyPlaces(code, p.lat, p.lng, rough = false)
+            } catch (e: IOException) {
+                if (picked.value == p) nearbyFailed.value = code to label
+                emptyList<com.eunho.tagohub.data.Place2>()
+            }
+            nearby.value = label to list
+        }
     }
 
     /** 주변 지하철역(SW8)은 앱에 든 역 자료로, 나머지는 [com.eunho.tagohub.data.GeoLookup.category] */
@@ -1163,7 +1192,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 검색 화면의 분류(음식점·카페 …) 버튼: 내 위치 주변 그 분류 장소, 가까운 순. 위치를 전혀 모르면 null.
+     * 검색 화면의 분류(음식점·카페 …) 버튼: 내 위치 주변 그 분류 장소, 가까운 순. 위치를 전혀 모르면 null, 못 받으면 IOException.
      * 지도 화면이 아직 안 열렸으면 지도가 내 위치를 몰라서, 화면이 휴대폰에서 받은 위치([here])를 씀. 그것도 없으면 지도 가운데.
      */
     suspend fun nearbyCategory(code: String, here: Pair<Double, Double>?): List<com.eunho.tagohub.data.Place2>? {
@@ -1176,6 +1205,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
      * 아래 목록과 지도 점(가까운 15곳은 이름표)에 보여 줌. 같은 단추를 다시 누르거나 null 이면 끔
      */
     val chip = MutableStateFlow<String?>(null)
+    /** 분류 단추 결과를 받지 못했는지 (빈 목록과 구분, 화면은 「다시 시도」) */
+    val chipFailed = MutableStateFlow(false)
     /** 분류 단추 결과 (null: 찾는 중) */
     val chipPlaces = MutableStateFlow<List<com.eunho.tagohub.data.Place2>?>(null)
     private var chipJob: kotlinx.coroutines.Job? = null
@@ -1185,14 +1216,23 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         if (code != null && searchView.value != null) closeSearch()
         chip.value = code
         chipPlaces.value = null
+        chipFailed.value = false
         canvas?.setPlaceMarks(emptyList())
         if (code == null) return
         val (lat, lng) = lastView?.let { it.first to it.second } ?: me ?: run { chipPlaces.value = emptyList(); return }
         chipJob = viewModelScope.launch {
-            val list = runCatching { nearbyPlaces(code, lat, lng, rough = true) }.getOrDefault(emptyList())
+            val got = try {
+                nearbyPlaces(code, lat, lng, rough = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            val list = got.orEmpty()
                 .map { p -> if (p.distance != null) p else p.copy(distance = com.eunho.tagohub.core.Geo.meters(lat, lng, p.lat, p.lng).toInt()) }
                 .sortedBy { it.distance ?: Int.MAX_VALUE }.take(CHIP_MAX)
             if (chip.value != code) return@launch
+            chipFailed.value = got == null
             chipPlaces.value = list
             canvas?.setPlaceMarks(list.mapIndexed { i, p -> PlaceMark("c:$i", p.name, glyph, p.lat, p.lng, i < CHIP_LABELS) })
         }
@@ -2446,7 +2486,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         return TrainView(
             lineId = "rail", lineName = run.kind, dest = pair?.dests ?: run.destName, trainId = id, trainNo = pair?.let { "${it.nos} 중련" } ?: no, status = null, path = emptyList(),
             focusNorm = null, trainAtNorm = null,
-            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late, solos) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
+            timed = TimedTrain(run.kind, railKindColor(run.kind), stops, late, solos,
+                extras = (listOf(run) + pair?.coupled.orEmpty().mapNotNull { (n, _) -> rail.running(n, LocalDateTime.now())?.first })
+                    .filter { com.eunho.tagohub.data.TrainTimetable.isExtra(it.remark) }.map { it.no }) { LocalDateTime.now().toLocalTime().toSecondOfDay() + shift },
         )
     }
 
@@ -3612,7 +3654,11 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             // 1dp 가 몇 m 인지 × 5dp 칸
             return all.thin(list, 126_600 / Math.pow(2.0, zoom) * 5).map { ManyDot("c:${it.i}", it.at, COACH_COLOR) } to emptyList()
         }
+        val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+        // 떠난 날(오늘·어제)이 쉬는 날인지
+        val off = listOf(0L, 1L).map { com.eunho.tagohub.data.Holidays.scheduleDay(today.minusDays(it)).value > 5 }
         return emptyList<ManyDot>() to list.mapNotNull { x ->
+            val mark = all.mark(net, x.i, zoom, off[if (x.day > 0) 1 else 0])
             val t = net.trips[x.i]
             val w = x.where
             val path = net.line(t.stops[w.k], t.stops[w.k + 1])?.pts ?: return@mapNotNull null
@@ -3622,8 +3668,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             VehiclePin(
                 id = "c:${x.i}", path = path, startFrac = w.f, endFrac = if (left > 0) w.f + (1 - w.f) * ms / left else w.f,
                 durationMs = ms,
-                color = COACH_COLOR, routeNo = net.name(t.stops.last()).take(7),
-                caption = if (zoom >= 14) "${net.name(t.stops.first())} 출발 · 예상" else null,
+                color = COACH_COLOR, routeNo = mark.no,
+                caption = mark.caption,
             )
         }
     }
@@ -4460,8 +4506,9 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 지도의 버스: GPS 를 주는 API(제주 BIS, TAGO, 서울)는 그 좌표, GPS 가 없는 API(경기 GBIS·전주시: 정류장 순번만)는
-     * 지도에 그리지 않고 노선도(정류장 띠)에서만 보여 준다.
+     * 노선 화면 지도의 버스: GPS 를 주는 API(제주 BIS, TAGO, 서울)는 그 좌표, GPS 가 없는 API(경기 GBIS·전주시: 정류장 순번만)는
+     * 버스가 마지막으로 지난 정류장 자리에 연하게, 이름표에 "정류장 기준"을 붙여 GPS 로 오해하지 않게 (웹 bus.js 와 같음).
+     * 홈 지도에는 이런 버스를 그리지 않음.
      * GPS 버스는 실제 좌표를 지도 도로(국토부 표준 링크, road_links.bin) 위로 붙여 그리고, 직전 위치 → 새 위치로 움직임.
      * 노선 선을 따라가게 하지 않음 (노선 모양이 실제와 다른 곳에서 버스가 엉뚱한 길로 가 보였음). 도로가 30m 안에 없으면 받은 좌표 그대로.
      * 그대로면 멈춤, 뒤로 오는 늦은 좌표는 GpsTracker 가 거름.
@@ -4514,6 +4561,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         }
         val color = busRouteColor(d.routeType).toArgb()
         val now = System.currentTimeMillis()
+        val stops = d.stops.value.valueOrNull().orEmpty()
+        // GPS 자리를 한 번도 못 본 노선은 좌표가 있어도 정류장 자리 (배지의 "위치는 정류장 기준"과 같게)
+        val byStop = !d.gpsSeen && d.buses.value.none { com.eunho.tagohub.data.BusSource.gps(it, stops) }
+        val standing = HashMap<LatLng, Int>()
         canvas?.setBuses(d.buses.value.mapIndexedNotNull { n, b ->
             val id = b.vehicleNo ?: "bus$n"
             val mine = rideOf(d)?.takeIf { it.vehicleNo == b.vehicleNo && it.live(now) }
@@ -4524,8 +4575,20 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             }
             val state = b.vehicleNo?.let { d.gps[it] }
             val g = state?.track
-            // GPS 좌표가 없는 버스(정류장 순번만 주는 지역, TAGO 가 정류장 좌표만 주는 버스)는 지도에 그리지 않는다.
-            // 이런 버스는 노선도(정류장 띠)에서만 보여 준다.
+            // GPS 좌표가 없는 버스(정류장 순번만 주는 지역, TAGO 가 정류장 좌표만 주는 버스)는 마지막으로 지난 정류장 자리에 연하게.
+            // 같은 정류장에 여럿이면 조금씩 비켜 그림 (웹과 같음)
+            if (byStop || state?.live != true && (b.lat == null || b.lng == null)) {
+                val at = com.eunho.tagohub.ui.bus.stopPosition(b, stops) ?: return@mapIndexedNotNull null
+                val k = standing[at] ?: 0
+                standing[at] = k + 1
+                return@mapIndexedNotNull VehiclePin(id, listOf(LatLng(at.lat + k * 0.00008, at.lng)), 1.0, 1.0, 0L, color, d.routeNo,
+                    com.eunho.tagohub.ui.bus.pinCaption(com.eunho.tagohub.data.LiveBadge.vehicleNote(true, b.dataAtMs, now), b),
+                    guess = com.eunho.tagohub.data.VehicleLook.aheadDir(stops, b),
+                    state = if (b.ord != null && b.ord == stops.firstOrNull()?.ord) "출발 대기" else null, faint = true)
+            }
+            // 기관이 위치를 만든 지 1분이 넘었으면 이름표에 알리고 연하게
+            val note = com.eunho.tagohub.data.LiveBadge.vehicleNote(false, b.dataAtMs, now)
+            val label = com.eunho.tagohub.ui.bus.pinCaption(note, b)
             if (g == null || state?.live != true) return@mapIndexedNotNull null
             val prevRaw = g.fromRaw
             // 움직인 방향 (15m 넘게 움직였을 때만): 그 방향 도로에만 붙여 반대 차로·옆 골목에 붙지 않게
@@ -4549,13 +4612,13 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 val p1 = aheadOnRoad(ahead.first)
                 val p2 = aheadOnRoad(ahead.second)
                 // 지도는 지금 보이는 자리에서 이어서 움직임 (뒤에 있으면 짧게 미끄러져 옴)
-                return@mapIndexedNotNull VehiclePin(id, listOf(p1, p2), 0.0, 1.0, if (p1 == p2) 0L else AHEAD_STEP_MS, color, d.routeNo, busCaption(b), dir = heading)
+                return@mapIndexedNotNull VehiclePin(id, listOf(p1, p2), 0.0, 1.0, if (p1 == p2) 0L else AHEAD_STEP_MS, color, d.routeNo, label, dir = heading, faint = note != null)
             }
             val to = onRoad(g.raw)
             val path = if (prevRaw != null) listOf(onRoad(prevRaw), to) else listOf(to)
             val dur = g.durMs.toDouble()
             val k = if (prevRaw == null || state?.still == true) 1.0 else ((now - g.at).toDouble() / dur).coerceIn(0.0, 1.0)
-            VehiclePin(id, path, k, 1.0, ((1 - k) * dur).toLong(), color, d.routeNo, busCaption(b), dir = heading,
+            VehiclePin(id, path, k, 1.0, ((1 - k) * dur).toLong(), color, d.routeNo, label, dir = heading, faint = note != null,
                 // 기점에 서 있는 버스 (웹 bus.js 와 같음)
                 state = if (b.ord == 1 && (state.still || prevRaw == null)) "출발 대기" else null)
         })
@@ -4710,8 +4773,10 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         const val ITS_CCTV_MAX_MARKERS = 300
         /** 실시간 도로 소통 선 레이어 */
         val FLOW_LAYERS = listOf("ex_flow", com.eunho.tagohub.data.RoadFlow.LAYER, com.eunho.tagohub.data.SeoulTopis.FLOW)
-        /** 새로 못 받으면 [com.eunho.tagohub.data.LayerGot.DROP_MS] 뒤 지우는 레이어 */
+        /** 1분마다 새로 받고, 못 받으면 [com.eunho.tagohub.data.LayerGot.dropMs] 뒤 지우는 레이어 */
         val DROP_LAYERS = listOf("ex_burst", "ex_congest", "its_events", com.eunho.tagohub.data.SeoulTopis.ACC, com.eunho.tagohub.data.SeoulTopis.BIKE)
+        /** 공사·사고·통제와 같은 일이 겹치는 레이어 */
+        val COPY_LAYERS = setOf("ex_burst", com.eunho.tagohub.data.SeoulTopis.ACC)
         /** 받은 때를 보여 줄 실시간 레이어 */
         val LIVE_LAYERS = FLOW_LAYERS + DROP_LAYERS + com.eunho.tagohub.data.AlertLayers.LAYERS + UTIC_INCIDENTS_OVERLAY + ITS_CCTV_OVERLAY + com.eunho.tagohub.data.EvCharger.LAYER
         /** 재난·통제 레이어를 새로 받는 간격 (서버가 5~10분 저장) */

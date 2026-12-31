@@ -39,6 +39,19 @@ export function rangeOf(r) {
 /** 걷는 초 (환승 걷기 포함) */
 export const walkSec = (r) => r.steps.reduce((a, s) => a + (s.type === "WALKING" ? s.time || 0 : 0), 0);
 
+/** 탈 수 있는 경로만 (막차가 지났거나 3시간 안에 탈 차가 없는 것은 뺌, transitroute.retime 이 missed 로 표시) */
+export const rideable = (routes) => routes.filter((r) => !r.missed);
+const kstDay = (ms) => Math.floor((ms + 9 * 3600e3) / 86400e3);
+/** 오늘 떠나고 기차를 타는 경로인지: 오늘 직접 고친 지연이 걸림 (앱 TransitPick.trainToday 와 같음) */
+export const trainToday = (r, now = Date.now()) => r.steps.some((s) => s.type === "TRAIN") && kstDay(r.leaveAt ?? r.t0 ?? now) === kstDay(now);
+/** 이 경로가 타는 열차 번호들 ("KTX 101" → "101") */
+export const trainNos = (r) => r.steps.filter((s) => s.type === "TRAIN").map((s) => String(s.vehicles[0] || "").split(" ").pop());
+/** 고친 지연 {번호: {역: 분}} 이 달라진 열차 번호들. 역 차례는 상관없음 (앱 TransitPick.changedLates 와 같음) */
+export function changedLates(a, b) {
+  const flat = (p) => JSON.stringify(Object.entries(p || {}).sort(([x], [y]) => (x < y ? -1 : 1)));
+  return new Set([...Object.keys(a || {}), ...Object.keys(b || {})].filter((no) => flat(a?.[no]) !== flat(b?.[no])));
+}
+
 export const SORTS = [["best", "추천 순"], ["fast", "빠른 순"], ["transfer", "환승 적은 순"], ["walk", "도보 적은 순"], ["fare", "요금 싼 순"]];
 const BY = {
   fast: () => 0,

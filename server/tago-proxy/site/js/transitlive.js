@@ -82,8 +82,8 @@ export function departWhen(sec, due) {
 
 const hhmm = (sec) => { const m = ((Math.floor(sec / 60) % 1440) + 1440) % 1440; return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); };
 /** 기다림 문구: 실시간이면 "3분 뒤 도착 · 2정거장 전", 지하철 시간표면 "08:42 출발 (시간표)", 아니면 "배차 약 8분" */
-/** 실시간 도착을 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (databadge.STALE_SEC 과 같음) */
-export const STALE_SEC = 120;
+/** 실시간 도착을 받은 뒤 이만큼(초) 지나면 "n분 전 자료"를 붙임 (databadge.LIVE_SEC 과 같음) */
+export const STALE_SEC = 60;
 /** 기차 시각: 계획 시각 뒤에 지연을 더한 때를 따로 (평소 = 최근 2주 평균, 오늘 = 직접 고친 것). 앱 TransitLive.trainText 와 같음 */
 export function trainText(s) {
   const L = s.late, end = s.sched + s.time, plan = `${hhmm(s.sched - (L?.dep || 0) * 60)} 출발 → ${hhmm(end - (L?.arr || 0) * 60)} 도착 (열차 시간표)`;

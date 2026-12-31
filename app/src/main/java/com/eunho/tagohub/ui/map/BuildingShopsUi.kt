@@ -144,6 +144,7 @@ fun PlaceNearAmenity(lat: Double, lng: Double) {
                 color = if (x.layer == "amenity_drowsy") MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Text(com.eunho.tagohub.data.Amenity.refNote(null), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

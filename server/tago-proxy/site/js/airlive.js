@@ -16,6 +16,23 @@ const hhmm = (s) => (s && String(s).length >= 12 ? `${String(s).slice(8, 10)}:${
 export const S = (v) => (v == null || v === "" || v === "null" ? null : String(v).trim());
 export const normNo = (n) => n.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 
+/** 실시간 운항(오늘의 지연·결항)을 받을 수 있는 공항인지 */
+export const hasStatus = (code) => code === ICN || code in LOT_AIRPORT || code === "KPO";
+/** "14:05 받음 · 한국공항공사" (한국 시각, 앱 LiveInfo.gotText 와 같음) */
+export const gotText = (ms, source) => `${new Date(ms + 9 * 3600e3).toISOString().slice(11, 16)} 받음 · ${source}`;
+export const flightSource = (code) => (code === ICN ? "인천국제공항공사" : "한국공항공사");
+export const NO_STATUS = "실시간 지연·결항 정보를 받지 못했어요. 시간표만 보여 드려요.";
+/** 시간표의 편([depMin] 분)에 실시간 줄 [s] 의 바뀐 출발 시각 → {min, text, plan}. 그대로이거나 결항이면 null. 자정을 넘나들면 min 도 하루를 더하고 뺌 */
+export function changedDep(depMin, s) {
+  if (!s || !s.estimated || s.estimated === s.scheduled || /결항/.test(s.remark || "")) return null;
+  const [h, m] = s.estimated.split(":").map(Number);
+  let min = h * 60 + m;
+  if (!Number.isFinite(min)) return null;
+  if (min < depMin - 720) min += 1440; else if (min > depMin + 720) min -= 1440;
+  return { min, text: s.estimated, plan: s.scheduled || `${pad(Math.floor(depMin / 60) % 24)}:${pad(depMin % 60)}` };
+}
+const pad = (n) => String(n).padStart(2, "0");
+
 export async function status(code, day) {
   if (code === ICN) {
     const term = (t) => ({ P01: "T1", P02: "탑승동", P03: "T2" })[t] || null;

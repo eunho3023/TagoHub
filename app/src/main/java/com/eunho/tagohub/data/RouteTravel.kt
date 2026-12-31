@@ -52,7 +52,7 @@ object RouteTravel {
     /**
      * 정류장 시간표용 소요시간: 웹 버전(site/js/busdata.js offsetMinutes·segMinutes)과 똑같은 계산 —
      * 이웃 정류장 사이마다 서버가 실제 운행 기록으로 잰 평균([segs], [SharedSegTimes])이 있으면 그것,
-     * 없으면 직선거리 ÷ 300m/분(둘 다 좌표가 있을 때) + 정류장마다 0.3분.
+     * 없으면 거리 어림 [gapMinutes] (좌표가 없으면 정차 시간만).
      * 세종 노선([sejongPlan])만 거리 어림이 다르다 (웹 planMinutes 와 같음).
      * 폰마다 다른 실측([SegmentTimes])은 섞지 않고 모두가 같이 보는 서버 자료만 써서 앱과 웹의 시간표 시각이 같게 나온다.
      */
@@ -67,7 +67,7 @@ object RouteTravel {
             val la = a.lat; val lo = a.lng; val lb = b.lat; val gb = b.lng
             val measured = segs["${a.nodeId}|${b.nodeId}"]
             val m = if (la != null && lo != null && lb != null && gb != null) webMeters(la, lo, lb, gb) else 0.0
-            cum[k] = cum[k - 1] + (measured?.div(60.0) ?: if (sejong) sejongMinutes(m) else m / TIMETABLE_M_PER_MIN + TIMETABLE_STOP_MIN)
+            cum[k] = cum[k - 1] + (measured?.div(60.0) ?: gapMinutes(m, if (sejong) SEJONG_FACTOR else if (rural(a.nodeId)) RURAL_FACTOR else 1.0))
         }
         return { from, to ->
             val i = index[from]
@@ -88,8 +88,13 @@ object RouteTravel {
         val dx = (lo2 - lo1) * 111000 * Math.cos(la1 * Math.PI / 180)
         return Math.sqrt(dx * dx + dy * dy)
     }
-    const val TIMETABLE_M_PER_MIN = 300.0
-    const val TIMETABLE_STOP_MIN = 0.3
+
+    /** 농어촌(교통안전공단 통합 BIS, 정류장 ID TSB)은 신호와 타고 내리는 사람이 적어 도시 어림의 1.6배쯤 빠름 (웹 RURAL_FACTOR 와 같음, 2026-12-31) */
+    const val RURAL_FACTOR = 0.65
+    fun rural(stopId: String?): Boolean = stopId != null && stopId.startsWith("TSB")
+
+    /** 정류장 사이 직선거리 [m] → 분: 배수 × (18초 + 800m 까지 시속 18km + 그 뒤 시속 43km). 웹 busdata.js gapMinutes 와 같은 식 */
+    fun gapMinutes(m: Double, factor: Double = 1.0): Double = factor * (18 + minOf(m, 800.0) / 5 + maxOf(0.0, m - 800) / 12) / 60
 
     /**
      * 세종 예상 시간표만 다르게 어림 (웹 busdata.js SEJONG_* 와 같은 값). 정류장 사이가 멀고 전용차로가 많아 전국 어림이 실제의 두 배 가까이 나왔음.
@@ -100,8 +105,6 @@ object RouteTravel {
     private val SEJONG_ALSO = setOf("DJB30300128", "CJB270029300")
     private val SEJONG_NOT = setOf("SJB293000315", "SJB293000345", "SJB293000347")
     fun sejongPlan(routeId: String?): Boolean = routeId != null && (routeId in SEJONG_ALSO || (routeId.startsWith("SJB") && routeId !in SEJONG_NOT))
-    /** 배수 × (18초 + 800m 까지 초속 5m + 그 뒤 초속 12m) → 분 */
-    private fun sejongMinutes(m: Double): Double = (SEJONG_FACTOR * (18 + minOf(m, 800.0) / 5 + maxOf(0.0, m - 800) / 12)) / 60
 
     /** [fromOrd] → [toOrd] 사이 구간 중 실측 시간이 쓰인 곳이 있는지 (시간표에 "실측 반영"을 보여 줄 때) */
     fun usesMeasured(routeId: String, stops: List<RouteStop>, fromOrd: Int, toOrd: Int): Boolean {

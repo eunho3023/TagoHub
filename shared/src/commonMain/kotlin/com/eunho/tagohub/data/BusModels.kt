@@ -79,6 +79,8 @@ data class BusArrival(
     val rideSec: Int? = null,
     /** 이어 센 줄의 하한(초): 화면에서도 이 아래로는 안 줄임 (RepeatClock). 0 이면 시간만 보고 지나간 것으로 빼지 않음 */
     val floorSec: Int? = null,
+    /** 회차지·기점에서 기다려 시간이 없는 버스의 상태 ("회차 대기", "출발 대기"). 서울 도착 API 만 줌. [arrSeconds]·[prevStops] 는 null */
+    val hold: String? = null,
 ) {
     /** 받은 지 [elapsedSec] 초 뒤의 남은 초 (웹 busdata.js leftSec 과 같음) */
     fun leftSec(elapsedSec: Int): Int? = arrSeconds?.minus(elapsedSec)?.let { s -> floorSec?.takeIf { it > 0 }?.let { maxOf(it, s) } ?: s }

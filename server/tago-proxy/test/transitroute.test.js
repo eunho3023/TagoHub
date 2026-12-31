@@ -143,6 +143,10 @@ test("대중교통: 지하철 시간표로 기다림 (내릴 역에 서는 열�
   const x = { access: 0, totalTime: 900, steps: [{ type: "SUBWAY", stopIds: ["C", "D"], time: 300, wait: 150, stops: [], vehicles: [], points: [] }] };
   assert.equal(T.subwayTimes(x, T.subLookup([{ v: 2, ids: ["C", "D"], seqs: [[0, 1]], d: { C: [400, 0] } }]), 13 * 3600), false);
   assert.equal(x.missed, true);
+  // 모두 막차가 지났으면 길은 주되 표시함 (화면은 rideable 로 빼고 다음 차를 찾음)
+  const old = T.subLookup([{ v: 2, ids: ["C", "D"], seqs: [[0, 1]], d: { C: [400, 0] } }]);
+  const gone = T.plan(net, from, to, 13 * 3600, (y) => T.subwayTimes(y, old, 13 * 3600));
+  assert.ok(gone.length && gone.every((y) => y.missed));
 });
 
 test("지하철 공식 환승 시간: 좌표가 300m 넘게 떨어진 잠실 2↔8호선도 표의 시간으로 갈아탐", async () => {

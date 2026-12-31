@@ -96,18 +96,19 @@ class VWorldCanvas(
     private val routeLineLayer = FolderOverlay()
     private val coachDotLayer = object : org.osmdroid.views.overlay.Overlay() {
         var dots: List<ManyDot> = emptyList()
-        private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = Color.WHITE }
+        // 예상 위치라 속을 비움 (웹 manydots.js hollow 와 같음)
+        private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         private val pt = android.graphics.Point()
         private val geo = GeoPoint(0.0, 0.0)
         // 하나씩 Marker 로 올리면 전국 2,800대에 지도가 멈춤
         override fun draw(c: Canvas, p: org.osmdroid.views.Projection) {
             if (dots.isEmpty()) return
             val r = px(if (p.zoomLevel < 9) 2.5f else 4f)
-            ring.strokeWidth = px(0.8f)
+            ring.strokeWidth = px(1.6f)
             for (d in dots) {
                 geo.setCoords(d.at.lat, d.at.lng); p.toPixels(geo, pt)
-                fill.color = d.color
+                ring.color = d.color
                 c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), r, fill)
                 c.drawCircle(pt.x.toFloat(), pt.y.toFloat(), r, ring)
             }
@@ -909,7 +910,7 @@ class VWorldCanvas(
     override fun selectTrain(id: String?) { selectedTrain = id; drawVehicles(trainPins, trains, true, id) }
 
     private fun VehicleMarker.look(v: VehiclePin, sel: Boolean) {
-        kind = v.kind; color = v.color; no = v.routeNo?.takeIf { it.isNotBlank() }; caption = v.caption; state = v.state; selected = sel
+        kind = v.kind; color = v.color; no = v.routeNo?.takeIf { it.isNotBlank() }; caption = v.caption; state = v.state; faint = v.faint; selected = sel
         // 기차 이름표는 축척을 따로 정해 보냄 (TRAIN_LABEL_ZOOM)
         bubbleZoom = if (v.kind == VehicleKind.Rail) 0.0 else 14.0
     }

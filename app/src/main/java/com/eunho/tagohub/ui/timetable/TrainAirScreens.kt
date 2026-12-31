@@ -97,6 +97,11 @@ fun FerryScreen(vm: FerryViewModel = viewModel()) {
             pickerNoun = "항구",
             gradeAllLabel = "전체",
             idleText = "출발 항구와 도착 항구를 고르면 오늘·내일 여객선 운항편이 표시돼요. 풍랑주의보 등으로 통제된 배도 함께 알려 줘요.",
+            endNote = { _, _, date ->
+                val got = com.eunho.tagohub.data.FerryClient.gotAt(date)
+                (if (got != null) com.eunho.tagohub.data.LiveInfo.gotText(got, "한국해양교통안전공단") + ". " else "한국해양교통안전공단 운항 정보예요. ") +
+                    "걸리는 시간은 항로 표준 시간이에요. 날씨에 따라 바뀔 수 있으니 출항 전 선사에 확인해 주세요."
+            },
         )
     }
 }
@@ -118,6 +123,7 @@ fun TrainScreen(vm: TrainViewModel = viewModel()) {
             pickerNoun = "역",
             gradeAllLabel = "전체 차종",
             idleText = "출발역과 도착역을 고르면 시간표가 표시돼요. 직통이 없으면 환승 경로를 찾고, 열차마다 정차역을 볼 수 있어요.\n처음 한 번은 전국 역 목록을 받느라 몇 초 걸립니다.",
+            topNote = { _, _, _ -> "당일 지연·운휴는 공개되지 않아요. 타기 전에 코레일에서 확인하세요." },   // 웹 trips.js NO_TODAY_NOTE
         )
     }
 }
@@ -160,6 +166,8 @@ fun AirScreen(vm: AirViewModel = viewModel()) {
                 pickerNoun = "공항",
                 gradeAllLabel = "전체 항공사",
                 idleText = "출발 공항과 도착 공항을 고르면 그날 운항편이 표시돼요. 한쪽은 김포·김해·제주·청주·대구·무안·양양이어야 해요.",
+                topNote = { d, a, date -> com.eunho.tagohub.data.KacIntlClient.failNote(d.id, a.id, date) },
+                endNote = { d, a, date -> com.eunho.tagohub.data.KacIntlClient.gotNote(d.id, a.id, date) },
             )
         } else {
             TimetablePane(
@@ -167,6 +175,8 @@ fun AirScreen(vm: AirViewModel = viewModel()) {
                 pickerNoun = "공항",
                 gradeAllLabel = "전체 항공사",
                 idleText = "출발 공항과 도착 공항을 고르면 운항편이 표시돼요.",
+                topNote = { d, a, date -> com.eunho.tagohub.data.KacIntlClient.failNote(d.id, a.id, date) },
+                endNote = { d, a, date -> com.eunho.tagohub.data.KacIntlClient.gotNote(d.id, a.id, date) },
             )
         }
     }

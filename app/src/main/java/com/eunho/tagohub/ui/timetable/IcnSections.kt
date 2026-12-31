@@ -45,13 +45,14 @@ internal fun IcnSections() {
     } else listOf("T1", "T2").forEach { t ->
         val gates = live.gates.filter { it.terminal == t }
         val lots = live.lots.filter { it.name.startsWith(t) }
-        if (gates.isNotEmpty()) Section("제${t.drop(1)}터미널 출국장 대기") {
+        if (gates.isNotEmpty()) Section("제${t.drop(1)}터미널 출국장 대기" + (live.at[t]?.let { " · $it 기준" } ?: "")) {
             gates.forEach { g -> LiveLine("${g.gate}번 출국장 (${g.hours})", "${g.wait} · ${g.people}명", levelColor(if (g.max >= 40) 3 else if (g.max >= 20) 2 else 1)) }
         }
-        if (lots.isNotEmpty()) Section("제${t.drop(1)}터미널 주차 빈자리") {
+        if (lots.isNotEmpty()) Section("제${t.drop(1)}터미널 주차 빈자리" + (live.at["lots"]?.let { " · $it 기준" } ?: "")) {
             lots.forEach { l -> LiveLine(l.name.drop(3), if (l.free > 0) "${l.free}대" else "만차", if (l.free > 0) Color.Unspecified else levelColor(4)) }
         }
     }
+    if (live != null && (live.gates.isNotEmpty() || live.lots.isNotEmpty())) Text("인천국제공항공사 실시간 자료예요. 운영하지 않는 출국장은 빼고 보여요.", fontSize = 13.sp, color = note, modifier = Modifier.padding(top = 8.dp))
     TextButton(onClick = { refresh++ }) { Text("새로고침") }
 
     val got by produceState<List<LiveInfo.AirBus>?>(null, refresh) { if (value.isNullOrEmpty()) { value = null; value = LiveInfo.buses().orEmpty() } }

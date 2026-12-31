@@ -31,7 +31,7 @@ class AlertLayersTest {
     @Test fun 댐과_하천_수위() {
         val d = AlertLayers.dams("""{"items":[{"id":"1","name":"충주댐","agency":"한국수자원공사","lat":37.0,"lng":128.0,"at":"2026-12-22 15:30","level":130.5,"inflow":20,"outflow":1234.5}]}""").single()
         assertEquals("dam:2:1", d.id)
-        assertEquals("방류 중 · 초당 1,235㎥ · 유입 초당 20㎥\n저수위 130.50m\n15:30 기준 · 한국수자원공사", d.details)
+        assertEquals("방류 중 · 초당 1,235㎥ · 유입 초당 20㎥\n저수위 130.50m\n12-22 15:30 기준 · 한국수자원공사", d.details)   // 반나절 지난 값은 날짜도
         val r = AlertLayers.rivers("""{"items":[{"id":"7","name":"평창군(송정교)","lat":37.6,"lng":128.5,"at":"15:30","wl":3.51,"stage":1,"att":3.1,"wrn":4.1,"alm":5,"srs":6}]}""").single()
         assertEquals("river:1:7", r.id)
         assertEquals("수위 3.51m · 관심\n기준 수위(m) 관심 3.1 · 주의 4.1 · 경보 5 · 심각 6\n15:30 기준", r.details)
@@ -49,5 +49,35 @@ class AlertLayersTest {
         assertEquals("방금 받음", LayerGot(1000).note(20_000))
         assertEquals("연결 지연 · 12분 전", LayerGot(1000, true).note(1000 + 12 * 60_000))
         assertEquals("받지 못했어요", LayerGot(null, true).note(0))
+    }
+
+    /** 웹 test/databadge.test.js 와 같은 값 */
+    @Test fun 오래된_레이어는_자료마다_다른_때에_뺌() {
+        assertEquals(listOf(30L, 30L, 30L, 30L, 60L, 60L, 60L, 60L), listOf("its_events", "utic_incidents", "seoul_bike", "ev", "dam", "river", "warn", "ferry").map { LayerGot.dropMs(it)!! / 60_000 })
+        assertNull(LayerGot.dropMs("ex_rest"))
+        val got = LayerGot(1000, true)
+        assertEquals("연결 지연 · 30분 전", got.note(1000 + 1_800_000, LayerGot.dropMs("its_events")))
+        assertEquals("새로 받지 못해 지도에서 뺐어요 · 31분 전 자료", got.note(1000 + 1_860_000, LayerGot.dropMs("its_events")))
+        assertEquals("연결 지연 · 31분 전", got.note(1000 + 1_860_000, LayerGot.dropMs("dam")))
+        assertTrue(LayerGot.old("its_events", got, 1000 + 1_860_000) && !LayerGot.old("dam", got, 1000 + 1_860_000))
+        assertTrue(!LayerGot.old("ex_rest", got, Long.MAX_VALUE) && !LayerGot.old("dam", null, Long.MAX_VALUE))
+    }
+
+    @Test fun 댐_잰_때가_오래됐으면_날짜도() {
+        val now = java.time.OffsetDateTime.parse("2026-12-31T15:00:00+09:00").toInstant().toEpochMilli()
+        assertEquals("14:40 기준", AlertLayers.damAt("2026-12-31 14:40", now))
+        assertEquals("12-30 21:30 기준", AlertLayers.damAt("2026-12-30 21:30", now))
+        assertNull(AlertLayers.damAt(null, now))
+    }
+
+    @Test fun 점마다_제공_기관() {
+        fun of(id: String, layer: String) = com.eunho.tagohub.data.LayerSource.of(com.eunho.tagohub.data.ItsRoadFeature(id, layer, "", "", 37.0, 127.0))
+        assertEquals("서울시 따릉이", of("seoul_bike:7:ST-1", "seoul_bike"))
+        assertEquals("한국지역정보개발원", of("seoul_bike:3:3611000000:A1", "seoul_bike"))
+        assertEquals("전국자전거대여소표준데이터", of("seoul_bike:-:std:1", "seoul_bike"))
+        assertEquals("서울시 교통정보(TOPIS)", of("seoul_acc:1", "seoul_acc"))
+        assertEquals("한국도로공사", of("ex_burst:1", "ex_burst"))
+        assertEquals("공공데이터포털 표준데이터", of("amenity_oneway:1", "amenity_oneway"))
+        assertEquals("국토교통부 국가교통정보센터", of("its_events:1", "its_events"))
     }
 }

@@ -613,6 +613,7 @@ fun MapScreen(
         }
       }
     }
+    val gotLayers by vm.layerGot.collectAsStateWithLifecycle()
     val liveSignal by vm.selectedSignal.collectAsStateWithLifecycle()
     liveSignal?.let {
         if (com.eunho.tagohub.data.SignalPlans.isPlanId(it.id)) SignalPlanDialog(it, vm::dismissLiveSignal) else LiveSignalDialog(it, vm::dismissLiveSignal)
@@ -633,12 +634,12 @@ fun MapScreen(
             title = feature.title,
             body = (lines - period.toSet()).joinToString("\n").ifBlank { "ITS에서 제공한 도로 정보입니다." },
             period = period,
-            source = when (feature.layer) {
-                "dam", "river" -> "한강홍수통제소 제공"
-                "warn" -> "기상청 제공"
-                "ferry" -> "한국해양교통안전공단 제공"
-                else -> if (feature.layer.startsWith("ex_")) "한국도로공사 제공" else "국토교통부 제공"
-            },
+            source = listOfNotNull(
+                com.eunho.tagohub.data.LayerSource.of(feature) + " 제공",
+                gotLayers[feature.layer]?.note()?.takeIf { it.isNotEmpty() },
+                // 고정 자료: 언제까지 모은 것인지
+                if (feature.layer in com.eunho.tagohub.data.Amenity.KINDS) com.eunho.tagohub.data.Amenity.refNote(com.eunho.tagohub.data.Amenity.refOf(feature.layer)) else null,
+            ).joinToString("\n"),
             onDismiss = vm::dismissItsRoadFeature,
         )
     }
@@ -647,7 +648,7 @@ fun MapScreen(
             title = i.title,
             body = i.address.orEmpty(),
             period = listOfNotNull(com.eunho.tagohub.data.EventTime.period(i.startDate, i.endDate)),
-            source = "UTIC 제공",
+            source = listOfNotNull("경찰청·지자체 (UTIC) 제공", gotLayers["utic_incidents"]?.note()?.takeIf { it.isNotEmpty() }).joinToString("\n"),
             onDismiss = vm::dismissUticIncident,
         )
     }
@@ -698,7 +699,7 @@ private val LAYER_HELP = mapOf(
     "amenity_buslane" to "시작점과 운영 시간",
     "amenity_oneway" to "시작점과 가는 방향",
     "amenity_crosswalk" to "보행자 신호등·음향신호기가 있는지",
-    com.eunho.tagohub.data.CoachAll.LAYER to "예상 위치 (실시간 아님, 2025년 3월 평일 시간표)",
+    com.eunho.tagohub.data.CoachAll.LAYER to "예상 위치 (실시간 아님, 2025년 3월 평일 시간표) · 속이 빈 점도 예상",
     "seoul_bike" to "지금 빌릴 수 있는 대수",
     "ferry" to "오늘 출항편이 있는 항구 · 빨강이 통제",
     "warn" to "빨강 경보, 주황 주의보, 회색 예비특보",
@@ -869,10 +870,10 @@ private fun MapLayerSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         // 실시간 레이어: 언제 받았는지, 새로 못 받았는지 (여러 자료면 못 받은 것·오래된 것 먼저, 2026-12-22)
-                        else if (on) option.ids.filter { it in overlays }.mapNotNull { layerGot[it] }
-                            .minWithOrNull(compareBy({ !it.failed }, { it.at ?: 0L }))?.let { g ->
+                        else if (on) option.ids.filter { it in overlays }.mapNotNull { id -> layerGot[id]?.let { id to it } }
+                            .minWithOrNull(compareBy({ !it.second.failed }, { it.second.at ?: 0L }))?.let { (id, g) ->
                                 Text(
-                                    g.note(), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
+                                    g.note(drop = com.eunho.tagohub.data.LayerGot.dropMs(id)), style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center,
                                     color = if (g.failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -884,7 +885,9 @@ private fun MapLayerSheet(
             // 켠 것만 설명 (다 적으면 창이 너무 길어짐)
             options.filter { o -> o.ids.any { it in overlays } }.forEach { o ->
                 LAYER_HELP[o.ids.first()]?.let {
-                    Text("${o.title}: $it", Modifier.padding(horizontal = 20.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val off = if (o.ids.first() == com.eunho.tagohub.data.CoachAll.LAYER && com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))).value > 5)
+                        " · 오늘은 쉬는 날인데 평일 시간표라 안 다니는 편도 있어요" else ""
+                    Text("${o.title}: $it$off", Modifier.padding(horizontal = 20.dp, vertical = 2.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             }
@@ -1254,6 +1257,7 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                 }
             }
             val near by vm.nearby.collectAsStateWithLifecycle()
+            val nearFailed by vm.nearbyFailed.collectAsStateWithLifecycle()
             val transit by vm.nearbyTransit.collectAsStateWithLifecycle()
             if (busOpen) {
                 // 주변 버스정류장: 다른 "주변 OO" 목록과 같은 모양. 누르면 그 정류장 패널 (도착 정보)
@@ -1283,8 +1287,10 @@ private fun PickCard(vm: MapViewModel, p: MapViewModel.PickedPlace) {
                     }
                 }
             } else near?.let { (label, list) ->
-                Text(if (list.isEmpty()) "1.5km 안에 $label 없음" else "가까운 $label", style = MaterialTheme.typography.labelMedium,
+                val missed = nearFailed?.takeIf { it.second == label }
+                Text(if (missed != null) "$label 정보를 받지 못했어요" else if (list.isEmpty()) "1.5km 안에 $label 없음" else "가까운 $label", style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                if (missed != null) TextButton(onClick = { vm.findNearby(missed.first, missed.second) }) { Text("다시 시도") }
                 list.take(6).forEach { pl ->
                     Row(Modifier.fillMaxWidth().clickable { vm.pickPlace(pl) }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(pl.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1538,9 +1544,9 @@ fun BusDetailScreen(vm: MapViewModel, runLoops: Boolean, onShowMap: () -> Unit, 
     }
 }
 
-/** 도착 정보를 언제 받았는지 한 줄 (웹 정류장 화면의 배지와 같은 말·색). 누르면 뜻 풀이. 목록 자리를 줄이지 않게 번호·방면과 같은 줄에 둠 */
+/** 도착 정보를 언제 받았는지 한 줄 (웹 정류장 화면의 배지와 같은 말·색). [got] 은 받은 때 ([at] 이 기관의 자료 시각일 때만 따로). 누르면 뜻 풀이. 목록 자리를 줄이지 않게 번호·방면과 같은 줄에 둠 */
 @Composable
-internal fun StopLiveBadge(at: Long?, failed: Boolean) {
+internal fun StopLiveBadge(at: Long?, failed: Boolean, got: Long? = at) {
     val context = LocalContext.current
     val now by produceState(System.currentTimeMillis(), at) {
         while (true) {
@@ -1549,11 +1555,12 @@ internal fun StopLiveBadge(at: Long?, failed: Boolean) {
         }
     }
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val late = failed || (at != null && com.eunho.tagohub.data.LiveBadge.late(at, now))   // 새로고침이 실패했다고 알리면서 "실시간"이라고 하지 않게
+    val late = failed || (got != null && com.eunho.tagohub.data.LiveBadge.late(got, now))   // 새로고침이 실패했다고 알리면서 "실시간"이라고 하지 않게
+    val old = at != null && com.eunho.tagohub.data.LiveBadge.old(at, now)   // 1분 넘게 지난 자료는 초록 실시간으로 보이지 않게
     val text = if (at != null) com.eunho.tagohub.data.LiveBadge.text(at, now, late) else if (failed) "받지 못했어요" else "받는 중"
     val (fg, bg) = when {
         late -> if (dark) Color(0xFFFCA5A5) to Color(0xFF3C1614) else Color(0xFFB42318) to Color(0xFFFDE8E6)
-        at == null -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceVariant
+        at == null || old -> MaterialTheme.colorScheme.onSurfaceVariant to MaterialTheme.colorScheme.surfaceVariant
         else -> if (dark) Color(0xFF6EE7A0) to Color(0xFF12331F) else Color(0xFF0F7A3D) to Color(0xFFE3F6EA)
     }
     Text(
@@ -1562,7 +1569,7 @@ internal fun StopLiveBadge(at: Long?, failed: Boolean) {
             .clip(androidx.compose.foundation.shape.CircleShape)
             .background(bg)
             .clickable(enabled = at != null, onClickLabel = "뜻 보기") {
-                android.widget.Toast.makeText(context, com.eunho.tagohub.data.LiveBadge.help(late), android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(context, com.eunho.tagohub.data.LiveBadge.help(late, old), android.widget.Toast.LENGTH_SHORT).show()
             }
             .padding(horizontal = 10.dp, vertical = 3.dp),
         color = fg, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.labelMedium,
@@ -2036,6 +2043,8 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
     // 위치를 새로 못 받는 중이면 "n분 전에 받은 위치" (10초마다 다시 셈: 새 위치가 안 와도 글자가 바뀌게)
     val clock by produceState(LocalTime.now()) { while (true) { kotlinx.coroutines.delay(10_000); value = LocalTime.now() } }
     val staleNote = com.eunho.tagohub.ui.bus.staleBusNote(busesAt, clock, buses.isNotEmpty())
+    // 방금 받았어도 기관의 위치 자료가 1분 넘게 지났으면 알림
+    val oldNote = if (staleNote == null) com.eunho.tagohub.ui.bus.oldDataNote(buses, clock) else null
 
     PanelSurface(roomy = true) {
         RouteBandHeader(
@@ -2047,6 +2056,7 @@ private fun RoutePanel(vm: MapViewModel, d: BusDest.Route, hasStop: Boolean) {
                 if (noLive) "실시간 위치가 들어오지 않아요 (${if (com.eunho.tagohub.data.NoLiveText.onceADay(r?.firstTime, r?.lastTime)) "하루 1번 ${r?.firstTime}" else "운행 시간 ${r?.firstTime}~${r?.lastTime}"})" else com.eunho.tagohub.ui.bus.busCountText(buses.size, busesAt != null, busesFailed, r?.firstTime, r?.lastTime, clock.hour * 60 + clock.minute),
                 if (byStop && staleNote == null) "위치는 정류장 기준" else null,
                 staleNote,
+                oldNote,
             ).joinToString(" · "),
             color = color,
             onClose = vm::closePanel,
@@ -2602,10 +2612,11 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
     val next = if (at >= 0) at else s.indexOfFirst { it.arrSec > now }
     fun hm(sec: Int) = TagoTime.clockText(Math.floorMod(sec / 60, 1440))
     val late = t.late
+    val avg = com.eunho.tagohub.data.TrainLate.avgLabel()
     val lateText = late?.takeIf { it.user || it.avg || (s.getOrNull(next)?.late ?: 0) > 0 }?.let { l ->
         val n = s.getOrNull(next)?.late ?: 0
         if (l.user) (if (n > 0) " · 오늘 ${n}분 늦음" else " · 오늘 정시") + (if (l.from == com.eunho.tagohub.data.TrainLate.From.All) " (운영자가 고침)" else " (직접 고침)")
-        else if (n > 0) " · 최근 2주 평균 ${n}분 늦음" else " · 최근 2주 평균 정시"
+        else if (n > 0) " · ${avg.name} ${n}분 늦음" else " · ${avg.name} 정시"
     }.orEmpty()
     val plan = if (late != null) "계획 " else ""
     // "222분" 대신 "3시간 42분" (웹 coachall.js inMin 과 같게)
@@ -2643,11 +2654,11 @@ private fun TimedTrainPanel(vm: MapViewModel, v: TrainView, t: TimedTrain) {
                 when {
                     late?.user == true && late.from == com.eunho.tagohub.data.TrainLate.From.All -> "계획 시각에 운영자가 고친 오늘 지연을 더한 위치예요. 실시간이 아니에요."
                     late?.user == true -> "계획 시각에 직접 고친 오늘 지연을 더한 위치예요 (이 기기에만, 오늘 하루). 실시간이 아니에요."
-                    lateText.isNotEmpty() -> "계획 시각에 최근 2주 평균 지연을 더한 위치예요. 실시간이 아니에요."
+                    lateText.isNotEmpty() -> "계획 시각에 ${avg.name} 지연${avg.span?.let { "($it)" } ?: ""}을 더한 위치예요. 실시간이 아니에요."
                     v.lineId == com.eunho.tagohub.data.CoachAll.LAYER -> "실시간 위치가 아니라 예상 위치예요. ${com.eunho.tagohub.data.CoachWeekday.SOURCE} 시간표로 계산해서, 지금은 없어지거나 바뀐 편일 수 있어요." +
                         if (com.eunho.tagohub.data.Holidays.scheduleDay(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(if (now >= 86_400) 1 else 0)).value > 5) " 떠난 날이 쉬는 날이라 다니지 않는 편일 수 있어요." else ""
                     else -> "시간표로 그린 위치예요. 실제로는 몇 분 늦거나 이를 수 있어요." + (t.made?.let { " $it." } ?: "")
-                },
+                } + (if (t.extras.isEmpty()) "" else " ${t.extras.joinToString("·")} 열차는 정해진 날에만 다니는 임시열차예요."),
                 Modifier.weight(1f).padding(vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3221,6 +3232,11 @@ private fun PlanList(t: TripController, onShowMap: (() -> Unit)? = null, cards: 
                                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
                             )
+                            if (result.spots > 0) Text(
+                                com.eunho.tagohub.data.AccidentSpots.text(result.spots, result.mode == PlanMode.Bicycle),
+                                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                            )
                             Text(
                                 "국토지리정보원 도로중심선·인도·자전거도로·육교(공공 자료) " + (if (result.mode == PlanMode.Walk) "도보 경로 · 인도 있는 길을" else "자전거 경로 · 자전거도로를") +
                                     " 먼저 골라요. 횡단보도·지하도 위치는 전국 자료가 모자라 나오지 않아요. 자동차 전용도로는 뺐지만 자료가 틀릴 수 있으니, " +
@@ -3711,6 +3727,8 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
     val origin by t.origin.collectAsStateWithLifecycle()
     val dest by t.dest.collectAsStateWithLifecycle()
     val straight by t.straightNote.collectAsStateWithLifecycle()
+    val missedNow by t.missedNow.collectAsStateWithLifecycle()
+    val lateChanged by t.lateChanged.collectAsStateWithLifecycle()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
         item {
             Text(
@@ -3732,6 +3750,12 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
                 BasisRow(p, null)
                 Text(com.eunho.tagohub.data.TransitPick.basisOf(p).help + " 길이 막히면 더 걸려요.", Modifier.padding(top = 2.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (missedNow || lateChanged) item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                WarnLine(if (missedNow) "이 경로로는 지금 탈 수 있는 차가 없어요" else "열차 지연이 바뀌었어요", Modifier.weight(1f))
+                TextButton(onClick = { t.plan() }) { Text("다시 찾기") }
             }
         }
         if (p.legs.any { it.train }) item {

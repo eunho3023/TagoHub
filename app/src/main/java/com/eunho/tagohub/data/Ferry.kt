@@ -33,7 +33,7 @@ object Ferry {
         val lineKey: String, val reverse: Boolean, val routeName: String,
         /** 정상·통제·비운(운항 안 함)·증회·증선 */
         val kind: String,
-        /** 출항전·출항중·완료 … */
+        /** 출항전·운항중(출항중)·완료 … */
         val state: String,
         val reason: String?,
         /** 내일 "통제 예보(기상악화)" ([LiveInfo.withForecast]) */
@@ -104,7 +104,7 @@ object Ferry {
                 number = s.routeName.ifEmpty { null },
                 depName = s.fromName.ifEmpty { ports[dep]?.name ?: dep },
                 arrName = ports[arr]?.name ?: s.toName,
-                dep = start, arr = end, prices = emptyList(), depId = dep, arrId = arr,
+                dep = start, arr = end, prices = emptyList(), depId = dep, arrId = arr, about = true,
             )
         }.sortedBy { it.dep }
 
@@ -114,7 +114,7 @@ object Ferry {
         "비운" -> "운항 안 함" + (s.reason?.let { "($it)" } ?: "")
         else -> when (s.state) {
             "완료" -> "운항 완료"
-            "출항중" -> "운항 중"
+            "운항중", "출항중" -> "운항 중"   // 2026-12-31 자료는 "운항중" (예전 문서는 "출항중")
             else -> s.forecast ?: if (s.kind == "증회" || s.kind == "증선") s.kind else null
         }
     }
@@ -180,6 +180,9 @@ object FerryClient {
         synchronized(sailCache) { sailCache[ymd] = System.currentTimeMillis() to out }
         out
     }
+
+    /** [date] 운항 스케줄을 받은 때 (아직이면 null) */
+    fun gotAt(date: LocalDate): Long? = synchronized(sailCache) { sailCache[date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)]?.first }
 
     suspend fun trips(dep: String, arr: String, date: LocalDate): TagoResult<List<Trip>> = runCatching {
         val today = LocalDate.now()

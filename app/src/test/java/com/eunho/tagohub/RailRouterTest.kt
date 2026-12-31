@@ -67,6 +67,22 @@ class RailRouterTest {
         assertNull(rail.liveOf(rail.runs[0]))
     }
 
+    /** 웹 railroute.test.js 와 같은 값 */
+    @Test fun 관리자가_바로잡은_시간표로_찾음() {
+        val list = TrainTimetable.parse("101\tKTX\t$all\t가@600;다@640;라@660\t600;638;660\n103\tKTX\t$all\t가@640;라@700\t640;700")
+        fun first(fixes: Map<String, List<Triple<String, Int?, Int?>>>): TransitPlan.Route {
+            val r = RailTrains(TrainTimetable.withFixes(list, fixes), coords)
+            return RailRouter.routes(r, RailRouter.dayTrains(r, java.time.LocalDate.of(2026, 12, 23), r.delays(mapOf("101" to mapOf("라" to 7)), emptyMap())), a, z, 580 * 60) { _, _, _ -> null }
+                .first { names(it).single() == "KTX 101" }
+        }
+        assertEquals(600 * 60, first(emptyMap()).steps[0].sched)
+        val x = first(mapOf("101" to listOf(Triple("가", null, 606), Triple("라", 670, null))))
+        assertEquals(606 * 60, x.steps[0].sched)
+        assertEquals((677 - 580) * 60, x.totalTime)
+        // 정차역이 둘이 안 되는 고침은 쓰지 않음
+        assertEquals(list, TrainTimetable.withFixes(list, mapOf("101" to listOf(Triple("가", null, 606)))))
+    }
+
     @Test fun 기차_요금() {
         fun t(no: String, kind: String, won: Int) = com.eunho.tagohub.data.Trip(kind, no, "가", "라", null, null, listOf("어른" to won))
         val table = com.eunho.tagohub.data.TrainFare.table(listOf(t("101", "KTX", 59800), t("201", "KTX-산천", 53000), t("1201", "무궁화호", 28600)))

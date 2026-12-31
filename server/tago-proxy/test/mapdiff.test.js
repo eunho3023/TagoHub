@@ -88,3 +88,11 @@ test("미끄러지는 길: 꺾이는 점을 지나며 길이 비율대로", asyn
   assert.deepEqual(at(1), [1, 1]);
   assert.deepEqual(glidePath([0, 0], [2, 0], null)(0.5), [1, 0]);
 });
+
+test("연하게 그리는 버스(정류장 자리)로 바뀌면 그림을 새로 만듦", async () => {
+  const { dotShapeKey, dotKey } = await import("../site/js/mapdiff.js");
+  const d = (faint) => ({ id: "b:1", lat: 37, lng: 127, bus3d: { no: "147", faint } });
+  assert.notEqual(dotShapeKey(d(true)), dotShapeKey(d(false)));
+  assert.notEqual(dotKey(d(true)), dotKey(d(false)));
+  assert.equal(dotShapeKey(d(false)), dotShapeKey(d(undefined)));
+});

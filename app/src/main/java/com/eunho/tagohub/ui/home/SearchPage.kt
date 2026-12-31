@@ -244,11 +244,16 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
     val context = androidx.compose.ui.platform.LocalContext.current
     // 지도를 아직 안 열었으면 지도가 내 위치를 몰라서, 휴대폰이 아는 위치(마지막 위치 → 새 위치)를 직접 받아 넘김
     var noLocation by remember(cat.code) { mutableStateOf(false) }
-    val list by produceState<List<Place2>?>(null, cat.code) {
+    // 못 받았는지 (없는 것과 구분), 「다시 시도」를 누른 횟수
+    var failed by remember(cat.code) { mutableStateOf(false) }
+    var tries by remember(cat.code) { mutableStateOf(0) }
+    val list by produceState<List<Place2>?>(null, cat.code, tries) {
+        value = null
         val here = if (com.eunho.tagohub.ui.bus.hasLocationPermission(context)) {
             (com.eunho.tagohub.ui.bus.lastKnownLocation(context) ?: com.eunho.tagohub.ui.bus.currentLocation(context))?.let { it.latitude to it.longitude }
         } else null
-        val found = vm.nearbyCategory(cat.code, here)
+        failed = false
+        val found = try { vm.nearbyCategory(cat.code, here) } catch (e: java.io.IOException) { failed = true; emptyList<Place2>() }
         noLocation = found == null
         value = found.orEmpty()
     }
@@ -259,6 +264,12 @@ private fun CategoryResults(vm: MapViewModel, cat: Category, onPlace: (Place2) -
         }
         when {
             l == null -> item { Text("찾는 중…", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            failed -> item {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("받지 못했어요", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    androidx.compose.material3.TextButton(onClick = { tries++ }) { Text("다시 시도") }
+                }
+            }
             l.isEmpty() -> item {
                 Text(
                     if (noLocation) "내 위치를 알 수 없어요. 위치 권한과 위치(GPS)를 켜 주세요." else "가까운 곳에 ${cat.label}이(가) 없어요.",

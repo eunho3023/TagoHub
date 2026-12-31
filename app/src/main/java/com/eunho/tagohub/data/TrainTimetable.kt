@@ -24,6 +24,9 @@ object TrainTimetable {
 
     private var byNo: Map<String, List<Train>> = emptyMap()
     private var trains: List<Train> = emptyList()
+    /** 바로잡기 전 시간표와, [trains] 에 씌운 고침 ([MapEdits.trainFixes]) */
+    private var raw: List<Train> = emptyList()
+    private var used: Map<String, List<Triple<String, Int?, Int?>>> = emptyMap()
     private var appContext: Context? = null
     @Volatile private var loaded = false
     /** 읽을 때 쓰던 노선 DB: 새 자료를 받으면 다시 읽음 */
@@ -36,10 +39,13 @@ object TrainTimetable {
     }
 
     private fun ensure() {
-        if (loaded && from === StopDb.peek()) return
+        if (loaded && from === StopDb.peek() && used === MapEdits.trainFixes) return
         synchronized(this) {
             val db = StopDb.peek()
-            if (loaded && from === db) return
+            if (loaded && from === db) {
+                if (used !== MapEdits.trainFixes) apply(raw)
+                return
+            }
             // 매주 노선 DB 에 함께 오는 새 시간표가 있으면 그것, 모양이 이상하면 앱 안 파일 (2026-12-31)
             val list = if (appContext == null) emptyList() else
                 AssetText.readNewer(FILE)?.let { runCatching { parse(it) }.getOrNull() }?.takeIf { it.size >= 300 } ?: AssetText.asset(FILE)?.let(::parse).orEmpty()
@@ -50,8 +56,17 @@ object TrainTimetable {
     }
 
     private fun apply(list: List<Train>) {
-        trains = list
-        byNo = list.groupBy { it.no }
+        val fixes = MapEdits.trainFixes
+        raw = list
+        trains = withFixes(list, fixes)
+        byNo = trains.groupBy { it.no }
+        used = fixes
+    }
+
+    /** 관리자가 바로잡은 시간표를 그 번호 열차에 씌움 (평일·토·일 모두, 웹 trips.js withTrainFix·railtrains.js applyTrainFixes 와 같음) */
+    fun withFixes(list: List<Train>, fixes: Map<String, List<Triple<String, Int?, Int?>>>): List<Train> = if (fixes.isEmpty()) list else list.map { t ->
+        val f = fixes[t.no].orEmpty().mapNotNull { (name, arr, dep) -> (dep ?: arr)?.let { Triple(name, it, arr ?: it) } }
+        if (f.size < 2) t else t.copy(stops = f.map { it.first to it.second }, arrivals = f.map { it.third })
     }
 
     internal fun set(list: List<Train>) {
@@ -79,9 +94,9 @@ object TrainTimetable {
 
     /**
      * [trip] 열차가 출발역→도착역 사이에 서는 역과 시각. 시간표에 없으면 null.
-     * 같은 번호가 요일마다 따로 있을 수 있어서 출발역 시각이 같은 것을 우선 고른다.
+     * 같은 번호가 요일마다 따로 있을 수 있어서 [date] 에 다니는 줄을 먼저, 그중 출발역 시각이 가까운 것을 고른다.
      */
-    fun stopsFor(trip: Trip): List<StopTime>? {
+    fun stopsFor(trip: Trip, date: java.time.LocalDate? = null): List<StopTime>? {
         ensure()
         val number = trip.number ?: return null
         val dep = trip.dep ?: return null
@@ -95,7 +110,8 @@ object TrainTimetable {
         }
         // 계획(국토교통부)과 실제 운행기록은 1~2분 다를 수 있어서 출발역 시각이 가장 가까운 편을 고르고, 너무 다르면 다른 열차로 봄
         fun gap(minute: Int): Int = Math.abs(minute % 1440 - depMinuteOfDay).let { minOf(it, 1440 - it) }
-        val best = candidates.minByOrNull { (t, i, _) -> gap(t.stops[i].second) }?.takeIf { (t, i, _) -> gap(t.stops[i].second) <= MAX_GAP_MIN } ?: return null
+        val near = candidates.filter { (t, i, _) -> gap(t.stops[i].second) <= MAX_GAP_MIN }
+        val best = near.filter { (t, _, _) -> date != null && runsOn(t.remark, date) }.ifEmpty { near }.minByOrNull { (t, i, _) -> gap(t.stops[i].second) } ?: return null
         val (t, i, j) = best
         val base = t.stops[i].second
         return (i..j).map { k ->
@@ -108,6 +124,16 @@ object TrainTimetable {
     /** "날짜20261231,…" 표기의 날짜들 (요일로 다니는 열차는 빈 목록) */
     fun datesOf(remark: String): List<java.time.LocalDate> = if (!remark.startsWith(TrainTable.DATES)) emptyList() else
         remark.removePrefix(TrainTable.DATES).split(',').mapNotNull { runCatching { java.time.LocalDate.parse(it, java.time.format.DateTimeFormatter.BASIC_ISO_DATE) }.getOrNull() }
+
+    /** 정해진 날짜에만 다니는 임시열차 줄인지 (웹 railtrains.js isExtra 와 같음) */
+    fun isExtra(remark: String): Boolean = remark.removePrefix("실적").startsWith(TrainTable.DATES)
+
+    /** [date] 에 임시로 다니는 열차 번호들. 같은 번호가 요일 시간표로도 그날 다니면 뺌 (웹 railtrains.js extraNos) */
+    fun extraNos(date: java.time.LocalDate): Set<String> {
+        ensure()
+        val (extra, plain) = trains.filter { runsOn(it.remark, date) }.partition { isExtra(it.remark) }
+        return extra.map { it.no }.toSet() - plain.map { it.no }.toSet()
+    }
 
     /** 운행요일 표기가 이 날짜에 다니는 열차인지 (공용 코드 [TrainTable.runsOn]) */
     fun runsOn(remark: String, date: java.time.LocalDate): Boolean = TrainTable.runsOn(remark, date.dayOfWeek.value, date.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE))
@@ -122,7 +148,8 @@ object TrainTimetable {
         val ak = norm(arrName)
         val start = date.atStartOfDay()
         return trains.mapNotNull { t ->
-            if (!runsOn(t.remark, date)) return@mapNotNull null
+            // 지난 기록에만 있는 열차는 지도·길찾기처럼 뺌
+            if (t.kind == RailTrains.IRREGULAR_KIND || !runsOn(t.remark, date)) return@mapNotNull null
             val i = t.keys.indexOf(dk)
             val j = t.keys.indexOf(ak)
             if (i < 0 || j <= i) return@mapNotNull null

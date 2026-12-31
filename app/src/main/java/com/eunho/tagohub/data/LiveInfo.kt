@@ -20,7 +20,7 @@ import kotlin.math.hypot
  * 있으면 좋은 안내라 못 받으면 조용히 null.
  */
 object LiveInfo {
-    data class Notice(val lines: List<String>, val title: String, val text: String, val at: Long, val done: Boolean) {
+    data class Notice(val lines: List<String>, val title: String, val text: String, val at: Long, val done: Boolean, val by: String = "", /** 시간표에 없는 연장 열차가 다님 */ val late: Boolean = false) {
         /** "08:41" */
         val clock: String get() = Instant.ofEpochMilli(at).atZone(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm"))
     }
@@ -30,7 +30,12 @@ object LiveInfo {
     }
 
     data class Lot(val name: String, val free: Int)
-    data class Icn(val gates: List<Gate>, val lots: List<Lot>)
+    /** [at]: 잰 때 "T1"·"T2"(출국장)·"lots"(주차) → "08:30" (예전 서버 답에는 없음) */
+    data class Icn(val gates: List<Gate>, val lots: List<Lot>, val at: Map<String, String> = emptyMap())
+
+    /** "14:05 받음 · 한국공항공사" (한국 시각, 웹 airlive.js gotText 와 같음) */
+    fun gotText(ms: Long, source: String): String =
+        Instant.ofEpochMilli(ms).atZone(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("HH:mm")) + " 받음 · " + source
 
     /** [t1]·[t2]: 터미널에서 떠나는 시각 "0540" (평일, 주말) */
     data class AirBus(
@@ -54,13 +59,14 @@ object LiveInfo {
     private fun rows(v: Any?) = (v as? List<*>).orEmpty().mapNotNull { it as? Map<*, *> }
 
     fun parseNotices(text: String?): List<Notice>? = root(text)?.let { r ->
-        rows(r["list"]).map { m -> Notice((m["lines"] as? List<*>).orEmpty().map { it.str() }, m["title"].str(), m["text"].str(), m["at"].dbl()?.toLong() ?: 0L, m["done"].str() == "true") }
+        rows(r["list"]).map { m -> Notice((m["lines"] as? List<*>).orEmpty().map { it.str() }, m["title"].str(), m["text"].str(), m["at"].dbl()?.toLong() ?: 0L, m["done"].str() == "true", m["by"].str(), m["late"].str() == "true") }
     }
 
     fun parseIcn(text: String?): Icn? = root(text)?.let { r ->
         Icn(
             rows(r["gates"]).mapNotNull { m -> Gate(m["t"].str(), m["gate"].int() ?: return@mapNotNull null, m["min"].int() ?: 0, m["max"].int() ?: 0, m["people"].int() ?: 0, m["hours"].str()) },
             rows(r["lots"]).map { m -> Lot(m["name"].str(), m["free"].int() ?: 0) },
+            (r["at"] as? Map<*, *>)?.entries?.associate { (k, v) -> k.str() to v.str() }?.filterValues { it.isNotEmpty() } ?: emptyMap(),
         )
     }
 

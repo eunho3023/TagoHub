@@ -104,6 +104,8 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .notice-body { white-space: pre-line; }
 
 .note { margin: 0; padding: 14px 16px; color: var(--muted); }
+/* 목록이 다음 편으로 내려가도 보이게 아래에 붙는 한 줄 (기차 당일 지연·항공 실시간 실패) */
+.note.pinned { position: sticky; bottom: 0; z-index: 2; padding: 8px 16px; background: var(--surface); border-top: 1px solid var(--line); }
 .shead { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 6px; background: var(--bg); color: var(--muted); font-size: calc(13px * var(--fs)); }
 .shead button { color: var(--primary); font-weight: 600; }
 
@@ -163,22 +165,21 @@ small { display: block; color: var(--muted); font-size: calc(13px * var(--fs)); 
 .nr-st { position: absolute; transform: translate(-50%, 8px); white-space: nowrap; font-weight: 700; line-height: 1; font-size: calc(11px * var(--fs)); color: #1f3a4a; text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 3px #fff; }
 /* 버스 정류장: 파란 둥근 네모 + 흰 버스 */
 .mdot.mbus { border-radius: 28%; border-width: 1.5px; display: flex; align-items: center; justify-content: center; }
-/* 달리는 버스·열차 (vehicle3d.js): 가운데가 점 자리. 멀리서 보면(data-vz) 차만 작게, 글자는 그대로 */
-.mveh { --k: 1.15; position: absolute; width: 0; height: 0; }
-.mveh canvas { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--k)); transition: transform .25s ease; pointer-events: none; }
+/* 달리는 버스·열차 (vehicle3d.js): 가운데가 점 자리. 확대 정도에 맞춰 차·번호·말풍선이 이어서 커지고 작아짐: --vk 는 map.js 가 넣는 vehicleScale (2026-12-31 "지도 축소하는데 버스만 크기가 그대로야") */
+.mveh { --k: var(--vk, 1.1); --t: clamp(.62, var(--k), 1.25); position: absolute; width: 0; height: 0; }
+.mveh canvas { position: absolute; left: 0; top: 0; transform: translate(-50%, -50%) scale(var(--k)); transition: transform .25s cubic-bezier(0,0,.25,1); pointer-events: none; }
 /* Leaflet 이 지도 안 canvas 를 z-index 100 으로 올려 번호가 차 뒤로 숨음 */
 .mdot-wrap .mveh canvas { z-index: 0; }
-.mveh::before { content: ""; position: absolute; width: 38px; height: 38px; transform: translate(-50%, -50%); border-radius: 50%; }
-.map[data-vz="far"] .mveh { --k: .4; } .map[data-vz="mid"] .mveh { --k: .52; } .map[data-vz="near"] .mveh { --k: .85; }
-.map[data-vz="far"] .mveh b, .map[data-vz="mid"] .mveh b { font-size: calc(10px * var(--fs)); }
-.map[data-vz="far"] .mveh::before, .map[data-vz="mid"] .mveh::before { width: 28px; height: 28px; }
+/* GPS 가 아니라 정류장 자리에 그리거나 오래된 위치인 버스는 연하게 (bus3d.faint) */
+.mveh.faint canvas { opacity: .5; }
+.mveh::before { content: ""; position: absolute; width: clamp(26px, 38px * var(--k), 44px); height: clamp(26px, 38px * var(--k), 44px); transform: translate(-50%, -50%); border-radius: 50%; }
 .mveh b, .mveh .cap { z-index: 1; }
-.mveh b { position: absolute; left: 0; top: -4px; transform: translate(-50%, -50%); font: 800 calc(12px * var(--fs))/1 var(--font); letter-spacing: -.2px; color: #fff; white-space: nowrap;
+.mveh b { position: absolute; left: 0; top: calc(-4px * var(--k)); transform: translate(-50%, -50%) scale(var(--t)); transition: transform .25s cubic-bezier(0,0,.25,1); font: 800 calc(12px * var(--fs))/1 var(--font); letter-spacing: -.2px; color: #fff; white-space: nowrap;
   text-shadow: 0 0 2px rgba(0,0,0,.75), 0 1px 1px rgba(0,0,0,.7), 0 -1px 1px rgba(0,0,0,.5), 1px 0 1px rgba(0,0,0,.6), -1px 0 1px rgba(0,0,0,.6); }
 .mveh.metro b { color: color-mix(in srgb, var(--c) 82%, #000); text-shadow: 0 0 2px #fff, 0 1px 1px #fff, 0 -1px 1px #fff, 1px 0 1px #fff, -1px 0 1px #fff, 0 0 3px #fff; }
 .mveh b.sign { top: 0; padding: 3px 6px; border-radius: 9px; border: 1.2px solid #fff; background: var(--c); text-shadow: none; font-size: calc(11px * var(--fs)); }
-.map[data-vz="far"] .mveh.metro b, .map[data-vz="mid"] .mveh.metro b { display: none; }
-.mveh .cap { position: absolute; left: 0; bottom: calc(var(--up, 24px) * var(--k) + 5px); transform: translateX(-50%); display: flex; gap: 4px; padding: 3px 7px; border-radius: 7px; background: #fff; color: #222; font: 600 calc(11px * var(--fs))/1.25 var(--font); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
+.map[data-vz="far"] .mveh.metro b, .map[data-vz="mid"] .mveh.metro b, .map[data-vz="far"] .mveh.bus b:not(.sign) { display: none; }
+.mveh .cap { position: absolute; left: 0; bottom: calc(var(--up, 24px) * var(--k) + 5px); transform: translateX(-50%) scale(clamp(.8, var(--k), 1.1)); transform-origin: 50% 100%; transition: transform .25s cubic-bezier(0,0,.25,1); display: flex; gap: 4px; padding: 3px 7px; border-radius: 7px; background: #fff; color: #222; font: 600 calc(11px * var(--fs))/1.25 var(--font); white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.35); }
 .mveh .cap::after { content: ""; position: absolute; left: 50%; bottom: -4px; margin-left: -4px; border: 4px solid transparent; border-top-color: #fff; border-bottom: 0; }
 .mveh .cap strong { color: #D7262E; font-weight: 800; }
 .mveh.in { animation: vehin .3s ease-out; }
@@ -434,6 +435,7 @@ textarea:focus { border-color: var(--primary); }
 .live-head .link { flex: none; font-size: calc(13px * var(--fs)); }
 .live-at { font-size: calc(12px * var(--fs)); color: var(--muted); }
 .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #1E9E5A; flex: none; }
+.live-dot.off { background: #94a3b8; }
 @keyframes livedot { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
 .live-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 54px; padding: 8px 14px; border-top: 1px solid var(--line); }
 .live-row .grow { min-width: 0; }
@@ -496,11 +498,11 @@ textarea:focus { border-color: var(--primary); }
 .layerrow .zhint { color: var(--soon); font-weight: 700; }
 .layerrow .zhint:empty, .layerrow .lgot:empty { display: none; }
 .layerrow .lgot.late { color: var(--soon); font-weight: 700; }
-/* 정보 종류 배지 (databadge.js): 실시간·추정 위치·시간표·연결 지연 */
+/* 정보 종류 배지 (databadge.js): 실시간·추정 위치·시간표·지난 자료·연결 지연 */
 .dbadge { display: inline-block; padding: 1px 8px; margin-right: 6px; border-radius: 999px; font-size: calc(12px * var(--fs)); font-weight: 800; line-height: 1.6; vertical-align: middle; white-space: nowrap; border: 1px solid transparent; }
 .dbadge.live { color: #0f7a3d; background: #e3f6ea; border-color: #b9e6c9; }
 .dbadge.est, .dbadge.stop { color: #9a5b00; background: #fff1d6; border-color: #f2d49a; }
-.dbadge.sched { color: #475569; background: #eef1f5; border-color: #d5dbe3; }
+.dbadge.sched, .dbadge.old { color: #475569; background: #eef1f5; border-color: #d5dbe3; }
 .dbadge.late { color: #b42318; background: #fde8e6; border-color: #f5bcb6; }
 .dbadge { cursor: help; }
 .dbrow { margin: 4px 14px 0; }
@@ -508,7 +510,7 @@ textarea:focus { border-color: var(--primary); }
 [data-theme="dark"] .dbhint { background: #e5e7eb; color: #111827; }
 [data-theme="dark"] .dbadge.live { color: #6ee7a0; background: #12331f; border-color: #1f5a37; }
 [data-theme="dark"] .dbadge.est, [data-theme="dark"] .dbadge.stop { color: #fbbf5c; background: #3a2a0b; border-color: #6b4a12; }
-[data-theme="dark"] .dbadge.sched { color: #b6c0cf; background: #232a35; border-color: #364152; }
+[data-theme="dark"] .dbadge.sched, [data-theme="dark"] .dbadge.old { color: #b6c0cf; background: #232a35; border-color: #364152; }
 [data-theme="dark"] .dbadge.late { color: #fca5a5; background: #3c1614; border-color: #7a2a25; }
 
 /* CCTV 영상 창 (roadlayers.js playCctv) */

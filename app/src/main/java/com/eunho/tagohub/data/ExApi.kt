@@ -321,6 +321,7 @@ object ExMapLayers {
             ).joinToString("\n"),
             lat = lat,
             lng = lng,
+            from = listOfNotNull(r["accDate"], r["accHour"]?.take(5)).joinToString(" "),
         )
     }
 

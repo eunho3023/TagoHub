@@ -20,6 +20,15 @@ class HolidaysTest {
         assertEquals(DayOfWeek.WEDNESDAY, Holidays.scheduleDay(LocalDate.of(2026, 12, 16)))
     }
 
+    /** 지하철 역 시간표: 새벽 3시 전은 전날 운행일 (웹 serviceDay 와 같음) */
+    @Test fun stationTimetableUsesPreviousDayBeforeThree() {
+        fun day(y: Int, m: Int, d: Int, h: Int) = com.eunho.tagohub.ui.subway.DayType.today(java.time.LocalDateTime.of(y, m, d, h, 30))
+        assertEquals(com.eunho.tagohub.ui.subway.DayType.Weekday, day(2027, 1, 1, 0))    // 신정(금) 00:30 = 12/31(목) 운행
+        assertEquals(com.eunho.tagohub.ui.subway.DayType.Sunday, day(2027, 1, 1, 3))
+        assertEquals(com.eunho.tagohub.ui.subway.DayType.Sunday, day(2027, 1, 4, 1))     // 월 01:30 = 일요일 운행
+        assertEquals(com.eunho.tagohub.ui.subway.DayType.Weekday, day(2026, 12, 19, 2))  // 토 02:30 = 금요일 운행
+    }
+
     @Test fun metroTrainsUseHolidayCodeOnWeekdayHolidays() {
         assertEquals("9", com.eunho.tagohub.data.MetroTrains.serviceClock(java.time.LocalDateTime.of(2026, 9, 25, 12, 0)).first)
         assertEquals("9", com.eunho.tagohub.data.MetroTrains.serviceClock(java.time.LocalDateTime.of(2026, 9, 26, 1, 0)).first)   // 새벽 = 전날 운행일

@@ -132,6 +132,15 @@ test("따릉이+전국 합치기: 한쪽이 실패해도 받은 쪽은 보여 �
   assert.match(res.headers.get("Cache-Control"), /max-age=30/);
 });
 
+test("기관에서 못 받으면 빈 목록(200)이 아니라 502, 돌발이 정말 없으면 빈 목록", async () => {
+  fakeCaches();
+  const env = { SEOUL_SUBWAY_KEY: "s", DATA_GO_KR_KEY: "d" }, off = async () => ({ ok: false, text: async () => "" });
+  for (const op of ["acc", "bike", "elevator"]) assert.equal((await handleSeoulTraffic(new URL("https://x/w/topis/" + op), env, ctx, off)).status, 502, op);
+  const none = await handleSeoulTraffic(new URL("https://x/w/topis/acc"), env, ctx, async () => ({ ok: true, text: async () => "<RESULT><CODE>INFO-200</CODE></RESULT>" }));
+  assert.equal(none.status, 200);
+  assert.deepEqual(await none.json(), []);
+});
+
 test("표준데이터 대여소: 실시간 대여소 80m 안·서울(따릉이 받았을 때)은 빼고 bikes 는 null", () => {
   const std = [
     ["세종 가까운 곳", 36.48, 127.2805, 10, "24시간"],

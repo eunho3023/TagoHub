@@ -122,7 +122,7 @@ export function vehicleText(el, b) {
 /** 지도 점 d ({color, bus3d}) → 차량 요소. 가운데가 점 자리 */
 export function vehicleEl(d) {
   const b = d.bus3d, el = document.createElement("div"), kind = kindOf(b), cv = document.createElement("canvas");
-  el.className = "mveh " + kind;
+  el.className = "mveh " + kind + (b.faint ? " faint" : "");
   el.style.setProperty("--c", d.color);
   el._v = { kind, color: d.color, cv, deg: dirOk(b.dir) ? norm360(b.dir) : 0, known: dirOk(b.dir), aim: null, raf: 0, text: "|" };
   el.appendChild(cv);
@@ -167,5 +167,15 @@ export function headingOf(a, b, minM = 1) {
 }
 /** 움직이는 방향 [move] 를 믿을지: 자료의 방향 [told] 과 크게 다르면(위치 바로잡기로 뒤·옆으로 미끄러짐) 자료 쪽 */
 export const pickDir = (told, move) => (move == null ? told : dirOk(told) && Math.abs(turnBy(told, move)) > 75 ? told : move);
-/** 확대 정도에 따른 크기 묶음 (app.css .map[data-vz]) */
+/** 확대 정도에 따른 크기: 지도를 줄이면 차도 이어서 작아짐 (한 단계에 약 1.2~1.3배, 앱 VehicleLook.scaleAt 와 같은 값) */
+const SCALE = [[7, 0.22], [9, 0.3], [11, 0.42], [13, 0.64], [15, 0.95], [17, 1.3], [19, 1.6]];
+export function vehicleScale(z) {
+  if (!(z > SCALE[0][0])) return SCALE[0][1];
+  for (let i = 1; i < SCALE.length; i++) {
+    const [z0, k0] = SCALE[i - 1], [z1, k1] = SCALE[i];
+    if (z <= z1) return k0 + ((k1 - k0) * (z - z0)) / (z1 - z0);
+  }
+  return SCALE[SCALE.length - 1][1];
+}
+/** 번호를 숨길지 정하는 묶음 (app.css .map[data-vz]) */
 export const zoomBand = (z) => (z < 9.5 ? "far" : z < 12.5 ? "mid" : z < 15 ? "near" : "close");

@@ -748,6 +748,8 @@ export function parseArrMsg(m) {
   if (min == null && sec == null) return null;
   return [(min || 0) * 60 + (sec || 0), stops];
 }
+/** 아직 떠나지 않은 버스: "회차대기" → "회차 대기", "출발대기" → "출발 대기", 그 밖은 null (앱 SeoulBus.waitState 와 같음) */
+export const waitState = (m) => (/회차대기/.test(m || "") ? "회차 대기" : /출발대기/.test(m || "") ? "출발 대기" : null);
 
 // ── 차 안 혼잡·빈자리 (Crowd, ArrivalText.kt 와 같은 규칙). 없으면 null ──
 /** 서울: congestion 0 정보없음 3 여유 4 보통 5 혼잡 6 매우혼잡, isFullFlag 1 만차 */
@@ -760,12 +762,14 @@ export function crowdGyeonggi(crowded, seats) {
   if (seats != null && seats > 0) return "빈자리 " + seats;
   return { 1: "여유", 2: "보통", 3: "혼잡", 4: "매우혼잡" }[crowded] || null;
 }
-function seoulArrivals(body) {
+export function seoulArrivals(body) {
   return findRows(JSON.parse(body), "arrmsg1").flatMap((r) => [1, 2].map((n) => {
-    const p = parseArrMsg(r["arrmsg" + n]);
-    if (!p) return null;
+    // 회차지·기점에서 기다리는 버스는 시간 없이 그 상태만 (예전엔 "도착 정보 없음"으로 보였음). 두 대 다 기다리면 한 줄만
+    const got = parseArrMsg(r["arrmsg" + n]), hold = got ? null : waitState(r["arrmsg" + n]);
+    if (!got && (!hold || (n === 2 && waitState(r.arrmsg1)))) return null;
+    const p = got || [null, null];
     return { routeId: "SEB" + r.busRouteId, routeNo: str(r.busRouteAbrv) || String(r.rtNm ?? ""), routeType: SEOUL_TYPES[r.routeType] || null,
-      vehicleType: r["busType" + n] === "1" ? "저상버스" : r["busType" + n] === "2" ? "굴절버스" : null, prevStops: p[1], arrSeconds: p[0], towards: str(r.adirection), crowd: crowdSeoul(r["congestion" + n], r["isFullFlag" + n]) };
+      vehicleType: r["busType" + n] === "1" ? "저상버스" : r["busType" + n] === "2" ? "굴절버스" : null, prevStops: p[1], arrSeconds: p[0], towards: str(r.adirection), crowd: hold ? null : crowdSeoul(r["congestion" + n], r["isFullFlag" + n]), ...(hold ? { hold } : {}) };
   }).filter(Boolean));
 }
 function ggArrivals(body) {
@@ -1294,7 +1298,11 @@ export function timetable(minutes, isoDay) {
 }
 
 // ── 예상 시간표 (기록이 모자란 노선): 첫차·막차·배차 간격 + 기점에서 이 정류장까지 걸리는 시간 ──
-const EST_M_PER_MIN = 300, EST_STOP_MIN = 0.3;
+/** 농어촌(교통안전공단 통합 BIS, 정류장 ID TSB)은 신호와 타고 내리는 사람이 적어 도시 어림의 1.6배쯤 빠름. 군 21곳 자취 43개를 군마다 하나씩 빼고 확인: 오차 0.85 → 0.26 */
+const RURAL_FACTOR = 0.65;
+/** 정류장 사이 직선거리 m → 분: 배수 × (18초 + 800m 까지 시속 18km + 그 뒤 시속 43km). 앱 RouteTravel.gapMinutes 와 같은 식.
+ * 먼 간격도 시속 18km 로 치던 것을 고침 (자취 1,805개: 1.2km 넘는 간격이 있는 도시 노선 오차 0.31 → 0.22. 진안67 이 1시간 21분 거리를 2시간 40분으로 보였음, 2026-12-31) */
+const gapMinutes = (m, factor = 1) => (factor * (18 + Math.min(m, 800) / 5 + Math.max(0, m - 800) / 12)) / 60;
 const clockMin = (t) => { const m = /^(\d{1,2}):?(\d\d)$/.exec(String(t || "").trim()); return m ? +m[1] * 60 + +m[2] : null; };
 /**
  * 노선 요약(sum)과 기점→정류장 걸리는 분(offset)으로 이 요일(day)의 예상 도착 시각(하루 중 분) 목록.
@@ -1361,6 +1369,7 @@ async function stopPasses(stop, routeId) {
   const r = await remembered("passes|" + qs, 3600000, () => getJson("w/log/stop?" + qs));
   return (r && r.routes && r.routes[routeId]) || null;
 }
+const gapM = (a, b) => (a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) : 0);
 /** k 번째 정류장 → 다음 정류장의 실제 운행 기록 평균(초). 없으면 null */
 function segMeasured(stops, k) {
   const a = stops[k], b = stops[k + 1], segs = stops.segs;
@@ -1369,16 +1378,16 @@ function segMeasured(stops, k) {
 }
 /**
  * k 번째 정류장 → 다음 정류장까지 걸리는 분: 실제 운행 기록으로 잰 평균(stops.segs, 서버 /w/log/segs)이 있으면 그것,
- * 없으면 거리 ÷ 시속 18km + 정류장마다 18초 (앱 RouteTravel.timetableFn 과 같음, 2026-12-17)
+ * 없으면 거리 어림 gapMinutes (앱 RouteTravel.timetableFn 과 같음, 2026-12-17)
  */
 export function segMinutes(stops, k) {
   const a = stops[k], b = stops[k + 1], sec = segMeasured(stops, k);
   if (sec != null) return sec / 60;
-  return (a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) / EST_M_PER_MIN : 0) + EST_STOP_MIN;
+  return gapMinutes(gapM(a, b), String(a.id || "").startsWith("TSB") ? RURAL_FACTOR : 1);
 }
 /**
  * 세종 예상 시간표만 다르게 어림 (앱 RouteTravel.SEJONG_* 와 같은 값). 정류장 사이가 멀고 전용차로가 많아 위 어림이 실제의 두 배 가까이 나왔음.
- * 배수 × (18초 + 800m 까지 초속 5m + 그 뒤 초속 12m). 배수는 2026-12-22 저녁·12-24 낮에 잰 버스 자취 97개로 맞춤. 출퇴근 시간은 재지 못함.
+ * gapMinutes 의 배수만 다름. 배수는 2026-12-22 저녁·12-24 낮에 잰 버스 자취 97개로 맞춤. 출퇴근 시간은 재지 못함.
  * 세종을 다니지만 ID 앞 글자가 다른 B1(대전)·B7(청주)도 넣고, 재 보니 오히려 나빠진 205·273·M1(대전 구간)은 뺌
  */
 const SEJONG_FACTOR = 0.668, SEJONG_ALSO = new Set(["DJB30300128", "CJB270029300"]), SEJONG_NOT = new Set(["SJB293000315", "SJB293000345", "SJB293000347"]);
@@ -1388,8 +1397,7 @@ export function planMinutes(stops, k, routeId) {
   if (!sejongPlan(routeId)) return segMinutes(stops, k);
   const sec = segMeasured(stops, k);
   if (sec != null) return sec / 60;
-  const a = stops[k], b = stops[k + 1], m = a.lat != null && b.lat != null ? meters(a.lat, a.lng, b.lat, b.lng) : 0;
-  return (SEJONG_FACTOR * (18 + Math.min(m, 800) / 5 + Math.max(0, m - 800) / 12)) / 60;
+  return gapMinutes(gapM(stops[k], stops[k + 1]), SEJONG_FACTOR);
 }
 /** 서버가 모은 정류장 사이 실제 소요시간 → "정류장a|정류장b" → 초 */
 export function segMap(body) {
@@ -2055,6 +2063,7 @@ export function useApiAtFocus(apiPrev, aways) {
   return apiPrev != null && Math.abs(apiPrev - Math.min(...aways)) <= 1;
 }
 export function arrivalParts(a, elapsed = 0) {
+  if (a.hold) return [a.hold];
   if (implausibleTime(a)) return arrivalParts({ ...a, arrSeconds: null }, elapsed).filter((x) => x !== "정보없음");
   const sec = a.arrSeconds == null ? null : Math.max(0, leftSec(a, elapsed));
   const low = a.vehicleType && a.vehicleType.includes("저상") ? "저상" : null;
@@ -2065,7 +2074,9 @@ export function arrivalParts(a, elapsed = 0) {
   if (a.prevStops === 0 && (sec == null || sec <= 30)) return ["정류장 도착", low, a.crowd].filter(Boolean);
   // 예상 시간이 다 줄었는데 아직 두 정류장 넘게 남음: "곧 도착" 대신 "잠시 후" (전주 "곧 도착 (2개 전)")
   const late = sec != null && sec <= 30 && (a.prevStops ?? 0) >= 2;
-  return [late ? "잠시 후" : timeText(sec), a.prevStops == null ? null : a.prevStops <= 0 ? "이번 정류장" : a.prevStops + "정류장 전", low, a.crowd].filter(Boolean);
+  // 버스 위치로 어림한 시간은 "약 5분" (앱 ArrivalText.line 과 같음)
+  const about = a.estimated && sec != null && sec > 30 ? `약 ${Math.max(1, Math.floor((sec + 30) / 60))}분` : null;
+  return [late ? "잠시 후" : about || timeText(sec), a.prevStops == null ? null : a.prevStops <= 0 ? "이번 정류장" : a.prevStops + "정류장 전", low, a.crowd].filter(Boolean);
 }
 /**
  * 홈 카드·즐겨찾기 한 줄의 시간: 기점에서 기다리는 버스도 이 정류장에 올 때까지 남은 시간 (앱 홈과 같게, 2026-12-23).

@@ -27,7 +27,7 @@ class VehicleArt(private val density: Float) {
 
     /** 가운데가 차 가운데인 그림. [scale] 로 그릴 때 흐려지지 않을 크기로 만들어 줌 → (그림, 그림 1px 이 몇 px 인지) */
     fun body(kind: VehicleKind, color: Int, deg: Double, known: Boolean, scale: Float): Pair<Bitmap, Float> {
-        val tier = if (scale <= SMALL) SMALL else if (scale <= MID) MID else LARGE
+        val tier = if (scale <= TINY) TINY else if (scale <= SMALL) SMALL else if (scale <= MID) MID else LARGE
         // 앞뒤를 모르면 그림도 위아래로만 (각도 0)
         val turn = if (tier == LARGE) STEP else STEP * 2
         val step = (deg / turn).roundToInt() % (360 / turn) * turn
@@ -112,9 +112,10 @@ class VehicleArt(private val density: Float) {
 
     companion object {
         private const val STEP = 5
+        private const val TINY = 0.35f
         private const val SMALL = 0.6f
         private const val MID = 0.9f
-        private const val LARGE = 1.3f
+        private const val LARGE = 1.6f
         // 도시 전체가 보일 때 수백 대가 저마다 다른 쪽을 봄: 모자라면 프레임마다 그림을 새로 만들어 버벅임
         private const val CACHE_BYTES = 40 * 1024 * 1024
         private val GLASS = 0xFF1D2733.toInt()

@@ -1,6 +1,6 @@
 // 편의시설 점 (공공데이터포털 표준데이터: 공중화장실·전동휠체어 급속충전기·졸음쉼터·교통약자 이동지원센터·환승센터·자동차 정비소·버스전용차로 시작점·일방통행 시작점·횡단보도).
 // 자료는 amenity/<종류>/<칸>.json (pipeline/build_amenities.mjs, 위도·경도 0.2도 칸, 적은 종류는 all.json 하나), 그리기는 topis.js 교통 층
-import { parkingIn, parkingLines } from "./parking.js";
+import { parkingIn, parkingLines, okJson, joinLists } from "./parking.js";
 /** 종류마다 글자·색·보이기 시작하는 확대 */
 export const PLACE_KINDS = {
   toilet: { label: "화", color: "#00838f", zoom: 16 },
@@ -66,19 +66,25 @@ export function placeDots(list, b, max = PLACE_MAX) {
     .map(([x]) => ({ id: "pl:" + x.id, lat: x.lat, lng: x.lng, color: PLACE_KINDS[x.kind].color, ring: "#fff", r: 8, label: PLACE_KINDS[x.kind].label }));
 }
 
+const refs = {};
+/** 그 종류 자료에 든 가장 늦은 날짜 (목록을 받은 뒤에, 모르면 "") */
+export const placeRef = (kind) => refs[kind] || "";
 const indexP = new Map();
 const tileP = new Map();
-/** 화면 범위 b 의 한 종류 (있는 칸만 받음, 받은 칸은 기억) */
+/** 화면 범위 b 의 한 종류 (있는 칸만 받음, 받은 칸은 기억). 못 받은 칸이 있으면 목록에 failed */
 export async function placesIn(kind, b) {
-  if (!indexP.has(kind)) indexP.set(kind, fetch(`amenity/${kind}/index.json`).then((r) => (r.ok ? r.json() : { tiles: [] })).catch(() => { indexP.delete(kind); return { tiles: [] }; }));
-  const have = (await indexP.get(kind)).tiles || [];
+  if (!indexP.has(kind)) indexP.set(kind, fetch(`amenity/${kind}/index.json`).then(okJson).catch(() => { indexP.delete(kind); return null; }));
+  const index = await indexP.get(kind);
+  if (!index) return joinLists([null]);
+  refs[kind] = index.ref || "";
+  const have = index.tiles || [];
   const want = have.includes("all") ? ["all"] : placeTilesIn(b).filter((t) => have.includes(t)).slice(0, MAX_TILES);
   const lists = await Promise.all(want.map((t) => {
     const key = `${kind}/${t}`;
-    if (!tileP.has(key)) tileP.set(key, fetch(`amenity/${key}.json`).then((r) => (r.ok ? r.json() : [])).then((rows) => placeList(kind, t, rows)).catch(() => { tileP.delete(key); return []; }));
+    if (!tileP.has(key)) tileP.set(key, fetch(`amenity/${key}.json`).then(okJson).then((rows) => placeList(kind, t, rows)).catch(() => { tileP.delete(key); return null; }));
     return tileP.get(key);
   }));
-  return lists.flat();
+  return joinLists(lists);
 }
 
 /**

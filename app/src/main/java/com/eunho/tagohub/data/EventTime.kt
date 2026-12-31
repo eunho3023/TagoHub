@@ -33,6 +33,19 @@ object EventTime {
         return a == parts(fromB)?.take(3) && kotlin.math.hypot((latA - latB) * 111_000, (lngA - lngB) * 88_000) < 80
     }
 
+    /** 시작한 때와 자리 */
+    data class Spot(val from: String?, val lat: Double, val lng: Double)
+
+    /**
+     * 한국도로공사 돌발·서울시 돌발([x])이 공사·사고·통제([events])에도 있는지: 시작한 때가 분까지 같고 150m 안 (웹 eventtime.js copyOf 와 같음, 2026-12-31).
+     * 시각을 모르면 같다고 하지 않음
+     */
+    fun copyOf(x: Spot, events: List<Spot>): Boolean {
+        val at = minute(x.from) ?: return false
+        return events.any { kotlin.math.hypot((x.lat - it.lat) * 111_000, (x.lng - it.lng) * 88_000) < 150 && minute(it.from) == at }
+    }
+    private fun minute(s: String?): Long? = if (parts(s)?.get(3) == null) null else ms(s)
+
     private fun text(s: String): String {
         val p = parts(s) ?: return s
         val day = String.format(Locale.ROOT, "%04d.%02d.%02d", p[0], p[1], p[2])

@@ -44,13 +44,21 @@ export const CHIP_LIST_MAX = 45, CHIP_LABEL_MAX = 15;
 // topis.js 가 채우고(set·close), home.js 가 목록으로 그리고(on), app.js 가 목록에서 고른 점의 카드를 엶(open)
 const subs = new Set();
 export const ChipResults = {
-  /** { key, name, items: [{ id 점 id, name, sub, lat, lng, dist }], far 확대가 모자람 } 또는 null(꺼짐) */
+  /** { key, name, items: [{ id 점 id, name, sub, lat, lng, dist }], far 확대가 모자람, state "wait" 찾는 중·"ok" 다 받음·"fail" 받지 못함 } 또는 null(꺼짐) */
   now: null,
   set(v) { this.now = v; subs.forEach((f) => f(v)); },
   on(f) { subs.add(f); return () => subs.delete(f); },
   close: () => {},
   open: () => {},
+  retry: () => {},
 };
+/** 결과 목록 위 한 줄 (앱 MapChipSheet 와 같은 뜻). 못 받은 것을 "없어요"로 말하지 않음 (2026-12-31) */
+export function chipNote(c) {
+  if (c.far) return "지도를 조금 더 확대하면 보여요";
+  if (c.state === "fail") return c.items.length ? `일부를 받지 못했어요 · 받은 ${c.items.length}곳만 보여요` : "받지 못했어요";
+  if (c.items.length) return `지금 보는 지도 안 ${c.items.length}곳 · 지도 가운데에서 가까운 순 · 지도를 옮기면 그 자리에서 다시 찾아요`;
+  return c.state === "ok" ? "이 지도 안에서는 찾지 못했어요. 지도를 옮기거나 넓혀 보세요" : "이 지도 안에서 찾는 중이에요";
+}
 
 // 검색 결과 지도 핀 (home.js 검색 결과 탭 → app.js 지도). 핀 id 는 "sp:" 로 시작, 누르면 pick(d)
 const pinSubs = new Set();
