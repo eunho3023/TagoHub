@@ -257,7 +257,7 @@ export function stopsMap(host, focus) {
    */
   const routes = new Map();
   /** 보일 노선: null 이면 노선 버스 없음(초정밀 지역·서울·멀리 봄), true 모두, Set 고른 정류장 노선만 */
-  let only = null, klidDots = [], showT = 0, moreT = 0, busStops = [];
+  let viewCity, only = null, klidDots = [], showT = 0, moreT = 0, busStops = [];
   const stopsMemo = new Map(), stopsGot = new Map();
   // 한 번에 4개 노선씩만 받음: 버스 위치·도착 정보를 받는 것을 막지 않게
   let aimBusy = 0;
@@ -372,7 +372,9 @@ export function stopsMap(host, focus) {
         // 초정밀 버스가 없는 지역(서울 빼고): 화면 안 정류장에 서는 노선마다 버스 위치. 줌 13에서는 이미 보이던 노선만 이어서
         const cla = (b.s + b.n) / 2, clo = (b.w + b.e) / 2, far = (s) => Math.hypot(s.lat - cla, s.lng - clo);
         const near = busStops.filter((s) => s.city && s.lat >= b.s && s.lat <= b.n && s.lng >= b.w && s.lng <= b.e).sort((x, y) => far(x) - far(y));
-        only = klidCovers(b, near[0]?.city) || inSeoulView(b) ? null : true;
+        // 줌 13은 정류장을 안 받아 지역을 모름: 앞서 알던 지역으로 (모르면 이웃 지역 네모에 걸려 양산 버스가 모두 사라졌음)
+        if (near[0]) viewCity = near[0].city;
+        only = klidCovers(b, viewCity) || inSeoulView(b) ? null : true;
         busDots = known(); draw();
         if (only) {
           const cands = new Map();
@@ -540,7 +542,7 @@ export function stopsMap(host, focus) {
       if (!b || !alive) return;
       const z = MapView.zoom();
       [busStops, stations] = await Promise.all([
-        z < VIEW_BUS_ZOOM ? [] : stopsIn(b.s, b.w, b.n, b.e).catch(() => busStops),
+        z < VIEW_BUS_ZOOM ? [] : stopsIn(b.s, b.w, b.n, b.e, z < 15 ? 2000 : undefined).catch(() => busStops),
         !Edits.editing() || z < STATION_ZOOM ? [] : stationGroups().then((gs) => stationsIn(gs, b.s, b.w, b.n, b.e)),
       ]);
       // 줌 14는 버스를 찾는 데만 쓰고 정류장 점은 15부터
