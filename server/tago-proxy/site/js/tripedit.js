@@ -60,6 +60,8 @@ export function tripEditScreen(root, p, ctx) {
     `<div class="row triprow"><span class="grow"><em style="--c:${TRIP_COLORS[r.k] || TRIP_COLORS.BUS}">${esc(r.no || KIND_NAMES[r.k])}</em> <b>${esc(r.a)} → ${esc(r.b)}</b><small>${[r.s?.length > 1 ? `${r.s.length - 1}정거장` : "", r.m ? distText(r.m) : ""].filter(Boolean).join(" · ")}</small></span>` +
     (r.k === "BUS" || r.k === "SUBWAY" ? `<button class="mini" aria-label="${esc(r.no)} 노선이나 정류장 바꾸기" ${act(() => openPick(i))}>고치기</button>` : "") +
     `<button class="mini" aria-label="${esc(r.no)} 빼기" ${act(() => { d.rides.splice(i, 1); d.changed = true; draw(); })}>빼기</button></div>`;
+  /** 고른 경로를 찾은 시각과 지금 적힌 출발 시각이 다름 */
+  const stale = () => !!d.base && !d.choosing && d.pathAt !== whenOf(d.day, d.time);
   function drawForm() {
     stepTo(0);
     const slot = (label, x, c, what, i) => `<div class="tripslot" style="--c:${c}"><i></i><button class="grow plain" ${act(() => openPlace(what, i))}><small>${label}</small><b${x ? "" : ' class="muted"'}>${esc(x?.name || "눌러서 고르기")}</b>${x?.address && x.address !== x.name ? `<small>${esc(x.address)}</small>` : ""}</button>` +
@@ -71,9 +73,10 @@ export function tripEditScreen(root, p, ctx) {
       (d.choosing || !d.rides.length ? `<div id="tcand"></div>` : sectionHead("탄 노선") + `<div class="list">${d.rides.map(rideRow).join("")}</div>` +
         `<div class="tripgo">${places() ? `<button class="pillbtn" ${act(() => { d.choosing = true; draw(); })}>다른 경로 고르기</button>` : ""}<button class="pillbtn" ${act(() => openPick(-1))}>＋ 갈아탄 것 더 넣기</button></div>`) +
       `<div class="map-slot"></div>` + (error ? `<p class="warnline pad" role="alert">${esc(error)}</p>` : "") +
-      (d.rides.length ? `<button class="btn searchgo" ${saving ? "disabled" : act(save)}>${saving ? "길 모양을 받는 중..." : was ? "고친 대로 저장" : "나의 이동 지도에 남기기"}</button>` : "") +
+      `<div id="tstale"${stale() ? "" : " hidden"}>${note("출발 시각이 바뀌었어요. 그 시각의 경로로 넣으려면 「다른 경로 고르기」를 눌러 주세요. 그대로 남기면 걸린 시간은 비워 둬요.")}</div>` +
+      (d.rides.length && !d.choosing ? `<button class="btn searchgo" ${saving ? "disabled" : act(save)}>${saving ? "길 모양을 받는 중..." : was ? "고친 대로 저장" : "나의 이동 지도에 남기기"}</button>` : "") +
       note("기록은 이 브라우저에만 있고 서버로 보내지 않아요. 찾는 말과 노선·정류장 목록만 서버에 물어요.");
-    for (const [id, k] of [["#tday", "day"], ["#ttime", "time"], ["#tarr", "arrive"]]) root.querySelector(id).addEventListener("input", (e) => { d[k] = e.target.value; if (k !== "arrive") { clearTimeout(again); again = setTimeout(() => { if (alive && root.querySelector("#tcand")) candidates(); }, 700); } });
+    for (const [id, k] of [["#tday", "day"], ["#ttime", "time"], ["#tarr", "arrive"]]) root.querySelector(id).addEventListener("input", (e) => { d[k] = e.target.value; if (k !== "arrive") { root.querySelector("#tstale").hidden = !stale(); clearTimeout(again); again = setTimeout(() => { if (alive && root.querySelector("#tcand")) candidates(); }, 700); } });
     ctx.useMap(root.querySelector(".map-slot"));
     candidates();
     paint();
@@ -110,7 +113,7 @@ export function tripEditScreen(root, p, ctx) {
       d.found = { key, ...got };
     }
     const list = d.found.routes;
-    if (!list.length) { const s = d.found.status; if (s === "NO_DATA") d.found = null; out.innerHTML = sectionHead("탄 경로") + note(s === "NO_DATA" ? "경로 자료를 받지 못했어요. 인터넷을 확인하고 다시 해 주세요" : s === "EQUAL_POINTS" ? "두 곳이 너무 가까워 탈 것을 찾지 않았어요" : "그 시각에 탈 수 있는 경로를 찾지 못했어요. 시각을 바꾸거나 노선을 직접 골라 주세요") + byHand; return; }
+    if (!list.length) { const s = d.found.status; if (s === "NO_DATA") d.found = null; out.innerHTML = sectionHead("탄 경로") + note(s === "NO_DATA" ? "경로 자료를 받지 못했어요. 인터넷을 확인하고 다시 해 주세요" : s === "EQUAL_POINTS" ? "두 곳이 너무 가까워 탈 것을 찾지 않았어요" : "그 시각에 탈 수 있는 경로를 찾지 못했어요. 시각을 바꾸거나 노선을 직접 골라 주세요") + (s === "NO_DATA" ? `<button class="link pad" ${act(() => candidates())}>다시 찾기</button>` : "") + byHand; return; }
     const ride = (s) => `<em style="--c:${TRIP_COLORS[s.type]}">${esc(s.vehicles?.[0] || s.guidance || KIND_NAMES[s.type])}</em>`;
     out.innerHTML = sectionHead("어떤 경로로 갔나요?") + `<div class="list">${list.map((r) => {
       const rides = r.steps.filter((s) => TRIP_COLORS[s.type] && s.type !== "WALKING");
@@ -125,12 +128,15 @@ export function tripEditScreen(root, p, ctx) {
     Object.assign(d, { choosing: false, changed: false, moved: true });
     error = ""; fitted = "";
     const mine = d.base.id;
-    d.path = r;
+    d.path = r; d.pathAt = at;
     d.shaping = import("./places.js").then((m) => m.shapeTrip(r)).catch(() => null).then(() => {
       if (d.path !== r) return;
       d.shaping = null;
-      if (d.changed || d.base?.id !== mine) return;
+      if (d.base?.id !== mine) return;
+      const mineRides = d.rides;
       put();
+      // 그 사이 빼거나 바꾼 것이 있으면, 그대로인 노선에만 길 모양을 넣음
+      if (d.changed) { const got = d.rides; d.rides = mineRides.map((x) => ({ ...x, p: got.find((y) => y.k === x.k && y.no === x.no && y.a === x.a && y.b === x.b)?.p || x.p })); }
       if (alive && !pick && !place && !d.choosing) paint();
     });
     draw();
@@ -142,7 +148,7 @@ export function tripEditScreen(root, p, ctx) {
     error = !d.rides.length ? "탄 버스나 지하철을 하나 이상 넣어 주세요" : when == null ? "날짜와 출발 시각을 적어 주세요" : when > Date.now() + 60_000 && !(was && was.at === when) ? "아직 오지 않은 시각이에요. 다녀온 이동만 넣을 수 있어요" : "";
     if (error) { draw(); return; }
     // 길 모양을 받는 중이면 조금 기다렸다가 (곧은 선으로 남지 않게)
-    if (d.shaping && !d.changed) {
+    if (d.shaping) {
       saving = true; draw();
       await Promise.race([d.shaping, new Promise((ok) => setTimeout(ok, SHAPE_WAIT_MS))]);
       saving = false;
@@ -151,11 +157,11 @@ export function tripEditScreen(root, p, ctx) {
     const base = d.base ? { ...d.base, id: was ? was.id : when, hand: was ? was.hand : 1 } : was || { id: when, hand: 1, from: "", to: "", m: 0, sec: 0, rides: [], lines: [] };
     if (base.hand == null) delete base.hand;
     let t = d.changed ? withRides(base, d.rides) : { ...base };
-    if (d.moved && places()) { t.from = d.from.name; t.to = d.to.name; t.v = places().map((x) => [x.name, +x.lat.toFixed(5), +x.lng.toFixed(5)]); }
+    if ((d.moved || was?.v) && places()) { t.from = d.from.name; t.to = d.to.name; t.v = places().map((x) => [x.name, +x.lat.toFixed(5), +x.lng.toFixed(5)]); }
     // 시각을 안 고쳤으면 초까지 그대로
     t.at = !was || d.day !== dayOf(was.at) || d.time !== clock(was.at) ? when : was.at;
     if (d.arrive) { t.sec = spentSec(t.at - (t.at % 60_000), d.day, d.arrive); t.real = 1; }
-    else if (t.real || (d.changed && !t.lines.some((l) => l.k === "WALKING"))) { t.sec = 0; delete t.real; }
+    else if (t.real || stale() || (d.changed && !t.lines.some((l) => l.k === "WALKING"))) { t.sec = 0; delete t.real; }
     if (was) t.edited = 1;
     const id = MyTrips.put(t, !was);
     if (id == null || id === "full") { error = id ? "기록이 꽉 차서 이보다 오래된 이동은 남길 수 없어요. 안 쓰는 기록을 지우고 다시 해 주세요" : "이 브라우저의 저장 공간이 없어 남기지 못했어요"; draw(); return; }
