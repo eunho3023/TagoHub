@@ -72,6 +72,23 @@ class WalkRouterTest {
         assertTrue(r!!.meters.toString(), r.meters in 340..420)
     }
 
+    /** 기차역: 가장 가까운 길이 선로 건너편이어도 역 앞 길로, 역이 아니면 그대로 (웹 walkroute.test.js 와 같은 경우) */
+    @Test fun route_stationUsesTheFrontRoad() {
+        val y = ty / 20.0; val w = tx / 20.0
+        val g = net(tile(
+            0 to listOf(y + 0.0014 to w, y + 0.0014 to w + 0.01), 0 to listOf(y + 0.0014 to w + 0.01, y to w + 0.01), 0 to listOf(y to w, y to w + 0.01),
+        ))
+        val st = LatLng(y + 0.001, w + 0.001); val stop = LatLng(y, w + 0.003)
+        val old = WalkRouter.route(g, st, stop, WalkRouter.Mode.Walk)!!
+        val near = WalkRouter.route(g, st, stop, WalkRouter.Mode.Walk, stationA = true)!!
+        val home = WalkRouter.route(g, stop, st, WalkRouter.Mode.Walk, stationB = true)!!
+        assertTrue(old.meters.toString(), old.meters > 1200)
+        assertTrue(near.meters.toString(), near.meters in 200..330)
+        assertEquals(near.meters, home.meters)
+        assertEquals(st, near.offStart)
+        assertTrue(WalkRouter.nearStation(st, listOf(LatLng(y + 0.0015, w + 0.001))) && !WalkRouter.nearStation(st, listOf(LatLng(y + 0.004, w + 0.001))))
+    }
+
     /** 지도에 색을 나눠 그릴 구간: 이어진 같은 종류는 하나로, 자전거와 도보는 좋은 길이 다름 */
     @Test fun route_splitsSpansByKind() {
         val g = net(tile(8 to listOf(y0 to x[0], y0 to x[1]), 64 to listOf(y0 to x[1], y0 to x[2])))

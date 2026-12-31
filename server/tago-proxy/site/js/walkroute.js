@@ -102,6 +102,21 @@ function snapPair(links, a, b, comp, road) {
   return null;
 }
 
+/**
+ * 기차역은 조금 더 먼 길에도 붙여 봄: 역 좌표가 승강장 쪽이라 가장 가까운 길이 선로 건너편이면
+ * 역 뒤로 나가 0.9km 돌아갔음 (전주역 → 첫마중길 정류장, 2026-12-31). 앱 WalkRouter.others 와 같음.
+ * 역에서만: 다른 곳에도 쓰면 선로·하천을 가로지르는 없는 지름길이 생김 (선로 옆에서 재 보니 바뀐 길의 10%)
+ */
+const ALT_FROM_M = 25, ALT_MORE_M = 120, ALT_MAX = 40, STATION_M = 100;
+/** 기차역 자리인지 (역 좌표 100m 안. 더 넓히면 역 옆 집에서 선로를 가로지름). stations: [[위도, 경도]…] */
+export const nearStation = (p, stations) => stations.some((s) => dist(p, s) <= STATION_M);
+function others(links, p, base, comp, road) {
+  if (base.d < ALT_FROM_M) return [];
+  const c = comp(base.li), by = new Map(), max = base.d + ALT_MORE_M;
+  snaps(links, p, (li) => (comp(li) === c && li !== base.li ? li : -1), max, road).forEach((s, li) => { if (li >= 0) by.set(li, s); });
+  return [...by.values()].sort((x, y) => x.d - y.d).slice(0, ALT_MAX);
+}
+
 /** 이진 힙 (값이 작은 것부터) */
 export class Heap {
   constructor() { this.k = []; this.v = []; }
@@ -131,15 +146,15 @@ export class Heap {
  * 길 목록에서 a → b 가장 짧은 길 (A*) → { pts, m, sec } 또는 null.
  * 길 끝점이 교차점: 같은 좌표면 같은 점. 출발·도착은 가장 가까운 길 조각에 붙여 그 길 양 끝으로 이음
  */
-export function route(links, a, b, mode = "walk") {
-  const near = routeFrom(links, a, b, mode, false);
+export function route(links, a, b, mode = "walk", station = [false, false]) {
+  const near = routeFrom(links, a, b, mode, false, station);
   if (!near || mode === "car" || !near.onPath) return near;
   // 강가 자전거길에 붙었으면 그 옆 큰길에서도 찾아 보고 덜 드는 쪽 (제방 아래 길에 붙어 0.6km 돌아갔음, 대전 갑천 2026-12-22)
-  const road = routeFrom(links, a, b, mode, true);
+  const road = routeFrom(links, a, b, mode, true, station);
   return road && road.cost < near.cost ? road : near;
 }
-/** road: 출발·도착을 자전거·보행자 길과 육교 말고 도로에 붙임 */
-function routeFrom(links, a, b, mode, road) {
+/** road: 출발·도착을 자전거·보행자 길과 육교 말고 도로에 붙임. station: 출발·도착이 기차역 둘레인지 (걸을 때만 봄) */
+function routeFrom(links, a, b, mode, road, station) {
   if (mode === "car") links = links.filter((l) => costOf(l.flag, mode) < Infinity);
   const ids = new Map(), at = [];
   const node = (p) => { const key = Math.round(p[0] * 1e5) * 2e7 + Math.round(p[1] * 1e5); let n = ids.get(key); if (n === undefined) { n = at.length; ids.set(key, n); at.push(p); } return n; };
@@ -166,19 +181,37 @@ function routeFrom(links, a, b, mode, road) {
   at.push(sa.at, sb.at);
   while (out.length <= T) out.push([]);
   const la = links[sa.li], lb = links[sb.li];
-  edge(S, node(la.pts[0]), [sa.at, ...la.pts.slice(0, sa.i + 1).reverse()], lf(la));
-  edge(S, node(la.pts[la.pts.length - 1]), [sa.at, ...la.pts.slice(sa.i + 1)], lf(la));
-  edge(node(lb.pts[0]), T, [...lb.pts.slice(0, sb.i + 1), sb.at], lf(lb));
-  edge(node(lb.pts[lb.pts.length - 1]), T, [...lb.pts.slice(sb.i + 1).reverse(), sb.at], lf(lb));
-  if (sa.li === sb.li) {
+  // 붙일 곳 후보: 가장 가까운 길(S·T)과 조금 더 먼 길들. 더 먼 만큼은 두 배로 셈
+  const comp = (li) => root(first[li]), alt = mode === "walk" || mode === "easy";
+  const starts = [{ s: sa, n: S }], ends = [{ s: sb, n: T }];
+  let slack = 0;
+  if (alt) for (const [list, p, base, from] of [[starts, a, sa, true], [ends, b, sb, false]]) if (station[from ? 0 : 1]) for (const s of others(links, p, base, comp, road)) {
+    const n = at.length;
+    at.push(s.at); out.push([]); list.push({ s, n });
+    const e = { from: from ? S : n, to: from ? n : T, cost: 2 * (s.d - base.d), len: 0, pts: [], back: false, flag: 0, snap: s };
+    out[e.from].push(e);
+    if (!from) slack = Math.max(slack, dist(s.at, sb.at));
+  }
+  for (const { s, n } of starts) {
+    const l = links[s.li];
+    edge(n, node(l.pts[0]), [s.at, ...l.pts.slice(0, s.i + 1).reverse()], lf(l));
+    edge(n, node(l.pts[l.pts.length - 1]), [s.at, ...l.pts.slice(s.i + 1)], lf(l));
+  }
+  for (const { s, n } of ends) {
+    const l = links[s.li];
+    edge(node(l.pts[0]), n, [...l.pts.slice(0, s.i + 1), s.at], lf(l));
+    edge(node(l.pts[l.pts.length - 1]), n, [...l.pts.slice(s.i + 1).reverse(), s.at], lf(l));
+  }
+  for (const x of starts) for (const y of ends) if (x.s.li === y.s.li) {
     // 같은 길 위: 그 길을 따라 바로
-    const fwd = sa.i < sb.i || (sa.i === sb.i && dist(la.pts[sa.i], sa.at) <= dist(la.pts[sa.i], sb.at));
-    const mid = fwd ? la.pts.slice(sa.i + 1, sb.i + 1) : la.pts.slice(sb.i + 1, sa.i + 1).reverse();
-    edge(S, T, [sa.at, ...mid, sb.at], lf(la));
+    const l = links[x.s.li], s = x.s, e = y.s;
+    const fwd = s.i < e.i || (s.i === e.i && dist(l.pts[s.i], s.at) <= dist(l.pts[s.i], e.at));
+    const mid = fwd ? l.pts.slice(s.i + 1, e.i + 1) : l.pts.slice(e.i + 1, s.i + 1).reverse();
+    edge(x.n, y.n, [s.at, ...mid, e.at], lf(l));
   }
   // A*
   const g = new Float64Array(at.length).fill(Infinity), prev = new Array(at.length), done = new Uint8Array(at.length);
-  const h = (n) => dist(at[n], at[T]);
+  const h = (n) => Math.max(0, dist(at[n], at[T]) - slack);
   const heap = new Heap();
   g[S] = 0; heap.push(h(S), S);
   while (heap.size) {
@@ -196,11 +229,13 @@ function routeFrom(links, a, b, mode, road) {
   for (let n = T; n !== S; n = prev[n].from) chain.push(prev[n]);
   chain.reverse();
   // 길 위만 pts. 출발·도착 점과 가장 가까운 길 사이(학교 운동장·건물 안 등 길이 없는 곳)는 gaps 로 따로 (지도에 옅은 점선)
-  const pts = [sa.at];
-  let m = dist(a, sa.at), side = 0, bike = 0, over = 0, tunnel = 0, inside = false;
+  const za = chain[0]?.snap || sa, zb = (chain.length > 1 && chain[chain.length - 1].snap) || sb;
+  const pts = [za.at];
+  let m = dist(a, za.at), side = 0, bike = 0, over = 0, tunnel = 0, inside = false;
   // 지도에 색을 나눠 그릴 구간: tunnel 인도 표시 없는 터널·지하차도, good 인도(자전거는 자전거도로) 있는 길, road 그 밖 (앱 WalkRouter.Span 과 같음)
   const spans = [], good = mode === "bicycle" ? FLAG.BIKE | FLAG.PATH : FLAG.SIDEWALK | FLAG.PATH;
   for (const e of chain) {
+    if (e.snap) continue;
     const geom = e.back ? e.pts.slice().reverse() : e.pts;
     m += e.len;
     const kind = e.flag & FLAG.TUNNEL ? "tunnel" : e.flag & good ? "good" : "road", had = spans[spans.length - 1];
@@ -212,12 +247,12 @@ function routeFrom(links, a, b, mode, road) {
     if (e.len >= 5) { if (e.flag & FLAG.TUNNEL && !inside) tunnel++; inside = !!(e.flag & FLAG.TUNNEL); }
     for (const p of geom) { const q = pts[pts.length - 1]; if (q[0] !== p[0] || q[1] !== p[1]) pts.push(p); }
   }
-  m += dist(sb.at, b);
+  m += dist(zb.at, b);
   const q = pts[pts.length - 1];
-  if (q[0] !== sb.at[0] || q[1] !== sb.at[1]) pts.push(sb.at);
-  const gaps = [[a, sa.at], [sb.at, b]].filter(([p, r]) => dist(p, r) >= 1);
+  if (q[0] !== zb.at[0] || q[1] !== zb.at[1]) pts.push(zb.at);
+  const gaps = [[a, za.at], [zb.at, b]].filter(([p, r]) => dist(p, r) >= 1);
   return { pts, gaps, spans, m: Math.round(m), sec: Math.round(m / SPEED[mode]), side: Math.round(side), bike: Math.round(bike), over, tunnel,
-    cost: g[T] + 2 * (sa.d + sb.d), onPath: !!((la.flag | lb.flag) & (FLAG.PATH | FLAG.OVERPASS)) };
+    cost: g[T] + 2 * (sa.d + sb.d), onPath: !!((la.flag | lb.flag | links[za.li].flag | links[zb.li].flag) & (FLAG.PATH | FLAG.OVERPASS)) };
 }
 
 /** 길 종류 한 줄: "인도 있는 길 1.2km (78%) · 육교 1곳", 자전거는 "자전거도로 3.1km (45%)". 모르면 "" (앱 WalkRouter.kindText 와 같음) */
@@ -242,14 +277,19 @@ function loadTile(ty, tx, base) {
   return tiles.get(key);
 }
 
+let stationsP = null;
+/** 기차역 좌표들 (열차가 서는 역만). 못 받으면 빈 목록이고 다음에 다시 */
+const loadStations = (base) => (stationsP ||= fetch(`${base}data/files/train_stations.tsv`).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); })
+  .then((t) => t.split("\n").map((l) => l.trim().split("\t")).filter((f) => +f[3] > 30 && f[5] !== "0").map((f) => [+f[3], +f[4]])).catch(() => { stationsP = null; return []; }));
+
 /** a, b [위도, 경도], mode "walk"|"bicycle" → { pts, m, sec } 또는 null (멀거나 길을 못 찾음). 도로망을 못 받아 못 찾은 것이면 오류 */
 export async function findRide(a, b, mode = "walk", base = "") {
   if (dist(a, b) > MAX_M[mode]) return null;
-  const before = lost;
+  const before = lost, st = mode === "walk" || mode === "easy" ? await loadStations(base) : [], station = [nearStation(a, st), nearStation(b, st)];
   // 띠 안에서 이어지지 않으면(산·강을 멀리 돌아가는 길, 곡성 → 옥과) 띠를 세 배로 넓혀 한 번 더
   for (const wide of [1, 3]) {
     const links = (await Promise.all(tilesFor(a, b, wide).map(([ty, tx]) => loadTile(ty, tx, base)))).flat();
-    const r = links.length ? route(links, a, b, mode) : null;
+    const r = links.length ? route(links, a, b, mode, station) : null;
     if (r) return r;
   }
   if (lost > before) throw new Error("도로망을 받지 못함");

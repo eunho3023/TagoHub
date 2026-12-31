@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decodeTile, tilesFor, route, SPEED, kindText } from "../site/js/walkroute.js";
+import { decodeTile, tilesFor, route, SPEED, kindText, nearStation } from "../site/js/walkroute.js";
 
 // pipeline/build_walk_tiles.py encode_link 와 같은 방법으로 칸 파일 만들기
 function encodeTile(links, ty, tx) {
@@ -140,4 +140,27 @@ test("인도 표시 없는 터널·지하차도는 돌아갈 길이 3배보다 �
   assert.deepEqual(bike.spans.map((x) => [x.kind, Math.round(x.m)]), [["good", 440], ["road", 440]]);
   assert.deepEqual(bike.spans[0].pts[bike.spans[0].pts.length - 1], bike.spans[1].pts[0]);
   assert.match(kindText(far, "walk"), /인도 표시 없는 터널·지하차도 1곳$/);
+});
+
+test("기차역: 가장 가까운 길이 선로 건너편이어도 역 앞 길로, 역이 아니면 그대로", () => {
+  // 역 뒷길(북쪽 44m)과 앞길(남쪽 111m)은 동쪽 끝 1.8km 를 돌아야 이어짐
+  const back = { flag: 0, pts: [[37.0014, 127], [37.0014, 127.01]] }, side = { flag: 0, pts: [[37.0014, 127.01], [37, 127.01]] }, front = { flag: 0, pts: [[37, 127], [37, 127.01]] };
+  const links = [back, side, front], st = [37.001, 127.001], stop = [37, 127.003];
+  const old = route(links, st, stop), near = route(links, st, stop, "walk", [true, false]), home = route(links, stop, st, "walk", [false, true]);
+  assert.ok(old.m > 1200, String(old.m));
+  assert.ok(near.m > 200 && near.m < 330, String(near.m));
+  assert.equal(home.m, near.m);
+  assert.deepEqual(near.gaps[0][0], st);
+  assert.ok(Math.abs(near.gaps[0][1][0] - 37) < 1e-7);
+  assert.ok(Math.abs(near.pts.at(-1)[1] - 127.003) < 1e-7);
+  assert.equal(route(links, st, stop, "bicycle", [true, true]).m, route(links, st, stop, "bicycle").m);   // 자전거는 그대로
+  assert.ok(nearStation(st, [[37.0015, 127.001]]) && !nearStation(st, [[37.004, 127.001]]));
+});
+
+test("기차역 옆 보행자 길에 붙어도 따로 떨어진 도로 쪽 길을 놓치지 않음", () => {
+  const L = (flag, ...p) => ({ flag, pts: p });
+  const links = [L(16, [37.0013, 127], [37.0013, 127.002]), L(0, [37.0013, 127.002], [37.008, 127.002]), L(0, [37.008, 127.002], [37.008, 127.009]), L(0, [37.008, 127.009], [37.0009, 127.009]),
+    L(0, [37.0009, 127.009], [37.0009, 127.0055]), L(0, [37.0002, 127], [37.0002, 127.002]), L(0, [37.0002, 127.002], [36.997, 127.002]), L(0, [36.997, 127.002], [36.997, 127.009]),
+    L(0, [36.997, 127.009], [37.0009, 127.009]), L(0, [37.0006, 127.0005], [37.0006, 127.007])];
+  assert.ok(route(links, [37.001, 127.001], [37.0008, 127.006], "walk", [true, false]).m < 600);
 });
