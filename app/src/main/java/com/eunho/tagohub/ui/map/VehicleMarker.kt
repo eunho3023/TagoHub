@@ -51,6 +51,7 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
     var selected = false
     /** 차 아래에 예약한 문구를 보일 때 쓸 차 이름 (VehiclePhrases). 비면 안 보임 */
     var wishId = ""
+    var wishCars = emptyList<String>()
     /** 이 축척부터 말풍선 (고른 차는 언제나) */
     var bubbleZoom = 14.0
     /** 새로 생길 때 서서히 나타남. 계속 다시 그리지 않는 지도(고속버스 위치)에서는 끔: 흐린 채로 멈춰 안 보였음 */
@@ -113,7 +114,7 @@ class VehicleMarker(map: MapView, private val art: VehicleArt, private val layer
         val tag = zoom < VehicleLook.TAG_ZOOM
         no?.let { if (!tag) number(canvas, it, x, y, zoom, k) }
         bubble(canvas, x, y - reach, y + reach, k, no?.takeIf { tag && numberSeen(it, zoom) }, selected || zoom >= bubbleZoom)
-        if (wishId.isNotEmpty() && (selected || zoom >= 12.5)) VehiclePhrases.textFor(wishId, kind)?.let { text ->
+        if (wishId.isNotEmpty() && (selected || zoom >= 12.5)) VehiclePhrases.textFor(wishId, kind, cars = wishCars)?.let { text ->
             layer.after += { greet(it, text, x, y + reach, k) }
         }
     }

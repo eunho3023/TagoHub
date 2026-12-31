@@ -448,17 +448,20 @@ fun MapScreen(
         // ── 지도 버튼 (내 위치 · 지도 설정) ──
         // 평소엔 검색창 바로 아래 오른쪽, 안내 중에는 화면 아래쪽 (파란 배너·소통 막대를 가리지 않게)
         val mapButtons: @Composable (Modifier) -> Unit = { m ->
-            Column(m, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(m, verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.End) {
                 if (mapFailed) {
                     SmallFloatingActionButton(onClick = { mapAttempt++ }, shape = androidx.compose.foundation.shape.CircleShape, containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
                         Icon(Icons.Filled.Refresh, contentDescription = "지도 다시 시도")
                     }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (!driving) MapClock(Modifier.padding(end = 6.dp))
                 SmallFloatingActionButton(onClick = {
                     if (driving && vm.recenterGuidance()) Unit
                     else if (hasLocationPermission(context)) locate()
                     else permission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 }, shape = androidx.compose.foundation.shape.CircleShape, containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) { Icon(Icons.Filled.MyLocation, contentDescription = "내 위치") }
+                }
                 // 기차·고속시외·항공·제보·공지사항은 왼쪽 메뉴(☰)로
                 // 지하철 실시간 열차는 늘 표시 (버튼 없앰)
                 // 지도 종류: 기본·위성
@@ -500,7 +503,7 @@ fun MapScreen(
             val flowLate by vm.flowLate.collectAsStateWithLifecycle()
             Box(Modifier.fillMaxWidth()) {
                 if (flowLate) Surface(
-                    Modifier.align(Alignment.TopStart).padding(top = 6.dp, end = 60.dp),
+                    Modifier.align(Alignment.TopStart).padding(top = 6.dp, end = 124.dp),
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 2.dp,
@@ -4034,5 +4037,16 @@ private fun ObservedTimetable(routeId: String, nodeId: String, color: Color) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
+    }
+}
+
+/** 내 위치 단추 옆의 지금 시각, 한국 시각 (2027-01-01 사용자 "현 위치 옆에 현재시간도 나오게", 웹 .mapclock 과 같음) */
+@Composable
+private fun MapClock(modifier: Modifier = Modifier) {
+    fun text() = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Seoul")).let { "%02d:%02d".format(it.hour, it.minute) }
+    // 화면을 껐다 켜면 delay 가 멈춰 있던 만큼 늦으므로 짧게 나눠 봄 (글자가 바뀔 때만 다시 그림)
+    val now by produceState(text()) { while (true) { delay(minOf(60_000 - System.currentTimeMillis() % 60_000 + 20, 5_000L)); value = text() } }
+    Surface(modifier, shape = RoundedCornerShape(17.dp), color = MaterialTheme.colorScheme.surface, shadowElevation = 4.dp) {
+        Text(now, Modifier.padding(horizontal = 10.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
     }
 }

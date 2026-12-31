@@ -50,6 +50,8 @@ data class VehiclePin(
     val faint: Boolean = false,
     /** [path] 가 노선 선을 따라감: 모퉁이에서 길의 방향을 그대로 봄 (도착할 곳의 방향과 크게 달라도) */
     val road: Boolean = false,
+    /** 관리자가 고른 차에만 붙인 문구를 찾을 열쇠 (VehiclePhrases.busCar 등) */
+    val cars: List<String> = emptyList(),
 )
 
 /** 전국 고속·시외버스처럼 아주 많은 작은 점 */

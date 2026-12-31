@@ -29,6 +29,27 @@ class VehicleLookTest {
         assertEquals(listOf(false, true, true, false), listOf("2026-12-31T23:59:59", "2027-01-01T00:00:00", "2027-01-01T23:59:59", "2027-01-02T00:00:00").map { VehiclePhrases.now(VehicleKind.Rail, at(it)) != null })
     }
 
+    /** 웹 vehicle3d.test.js "차 열쇠"·"고른 차에만" 과 같은 값 */
+    @Test
+    fun phraseForOneVehicle() {
+        assertEquals(listOf("bus|전북70자1234", "bus|305001753|1234"), VehiclePhrases.busCar("JUB305001753", "110", "전북70자 1234"))
+        assertTrue(VehiclePhrases.busCar("MPB324000012", "1", "324031265").single() in VehiclePhrases.busCar("MPB324000012", "1", "전남70아1265"))
+        assertEquals(listOf("bus|7-5|1021"), VehiclePhrases.busCar(null, "7-5", "1021"))
+        assertEquals(emptyList<String>(), VehiclePhrases.busCar("JUB1", "110", null))
+        assertEquals("metro|1002|2345", VehiclePhrases.metroCar("1002", "02345"))
+        assertNull(VehiclePhrases.metroCar("1002", ""))
+        assertEquals("rail|388", VehiclePhrases.railCar("00388"))
+        assertEquals("coach|3|9|600|840", VehiclePhrases.coachCar(3, 9, 600, 840))
+        val a = at("2027-01-01T09:00:00")
+        val end = a + 3_600_000L
+        VehiclePhrases.set(VehiclePhrases.parse("""[{"id":1,"start":$a,"end":$end,"target":"car:rail|397,rail|398#KTX 397·398","texts":["생일 축하해요"]},{"id":2,"start":${a + 1},"end":$end,"target":"rail","texts":["모두에게"]}]""")!!)
+        assertEquals("생일 축하해요", VehiclePhrases.textFor("x", VehicleKind.Rail, a + 5, listOf("rail|388", "rail|398")))
+        assertEquals("모두에게", VehiclePhrases.textFor("y", VehicleKind.Rail, a + 5, listOf("rail|101")))
+        VehiclePhrases.set(VehiclePhrases.parse("""[{"id":3,"start":$a,"end":$end,"target":"off","texts":["지움"]}]""")!!)
+        assertNull(VehiclePhrases.textFor("y", VehicleKind.Rail, a + 5))
+        VehiclePhrases.set(emptyList())
+    }
+
     @Test
     fun reservedPhrases() {
         val a = at("2027-01-01T09:00:00")

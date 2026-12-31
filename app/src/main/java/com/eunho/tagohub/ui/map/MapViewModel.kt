@@ -2229,7 +2229,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 .take(MAX_KLID_BUS_PINS)
                 .mapIndexed { n, it ->
                     onRoad(VehiclePin("sb:${it.row.routeId}|${it.bus.vehicleNo ?: n}", listOf(LatLng(it.lat, it.lng)), 1.0, 1.0, 0L,
-                        busRouteColor(it.row.routeType).toArgb(), it.row.routeNo, busCaption(it.bus), guess = it.dir), it.row.routeId, it.bus.vehicleNo != null, MAP_BUS_REFRESH_MS + 2_000)
+                        busRouteColor(it.row.routeType).toArgb(), it.row.routeNo, busCaption(it.bus), guess = it.dir, cars = busCars(it.row.routeId, it.row.routeNo, it.bus.vehicleNo)), it.row.routeId, it.bus.vehicleNo != null, MAP_BUS_REFRESH_MS + 2_000)
                 })
             return
         }
@@ -2244,7 +2244,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             .take(MAX_KLID_BUS_PINS)
             .map { (vb, b, n) ->
                 onRoad(VehiclePin("vb:${vb.route.routeId}|${b.vehicleNo ?: n}", listOf(LatLng(b.lat!!, b.lng!!)), 1.0, 1.0, 0L,
-                    busRouteColor(vb.route.routeType).toArgb(), vb.route.routeNo, busCaption(b), guess = vb.dirs[b]), vb.route.routeId, b.vehicleNo != null, VIEW_BUS_MS)
+                    busRouteColor(vb.route.routeType).toArgb(), vb.route.routeNo, busCaption(b), guess = vb.dirs[b], cars = busCars(vb.route.routeId, vb.route.routeNo, b.vehicleNo)), vb.route.routeId, b.vehicleNo != null, VIEW_BUS_MS)
             }
         busRunner.trim()
         val pins = klidBusPositions.asSequence()
@@ -2273,6 +2273,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     // 서 있는 차는 방향이 -1 로 와서 북쪽으로 돌아가 보였음 → 노선 선의 방향, 그것도 없으면 앞서 보던 쪽 (2026-12-31)
                     dir = (if (line != null && placed != null) com.eunho.tagohub.data.KlidLive.dirAt(line, placed.first) else null) ?: it.headingDeg?.takeIf { d -> d >= 0 },
                     road = line != null && placed != null,
+                    cars = busCars(com.eunho.tagohub.data.KlidLive.routeId(it.stdgCode, it.rteId), it.routeNo, it.vehicleNo),
                 )
             }
             .toList()
@@ -3718,6 +3719,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 durationMs = ms,
                 color = COACH_COLOR, routeNo = mark.no,
                 caption = mark.caption,
+                cars = listOf(com.eunho.tagohub.data.VehiclePhrases.coachCar(t.stops.first(), t.stops.last(), t.dep[0], t.arr.last())),
             )
         }
     }
@@ -3758,6 +3760,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 // 전국을 볼 때는 이름표가 서로 겹쳐 다른 열차와 버스 점을 덮음 (웹 TRAIN_LABEL_ZOOM 과 같음)
                 caption = if (named) "${p.kind} ${p.nos} ${p.dests}행" else null,
                 kind = com.eunho.tagohub.data.VehicleKind.Rail,
+                cars = (listOf(p.no) + p.coupled.map { it.first }).mapNotNull(com.eunho.tagohub.data.VehiclePhrases::railCar),
             )
         }
     }
@@ -3801,6 +3804,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 caption = "${p.dest.name}행 · 시간표",
                 kind = com.eunho.tagohub.data.VehicleKind.Metro,
                 dir = bearing,
+                cars = listOfNotNull(com.eunho.tagohub.data.VehiclePhrases.metroCar(p.lineKey, p.trainNo)),
             )
         }
     }
@@ -4441,6 +4445,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                     kind = com.eunho.tagohub.data.VehicleKind.Metro,
                     dir = facing,
                     state = if (t.last) "막차" else null,
+                    cars = listOfNotNull(com.eunho.tagohub.data.VehiclePhrases.metroCar(t.lineId, t.trainNo)),
                 )
             }
         }
@@ -4599,6 +4604,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         pushBuses()
     }
 
+    private fun busCars(routeId: String?, no: String?, vehicleNo: String?) = com.eunho.tagohub.data.VehiclePhrases.busCar(routeId, no, vehicleNo)
+
     private fun pushBuses() {
         if (mapEdit.value != null) return // 지도 고치기 중엔 고치는 선만
         val d = route.value
@@ -4669,7 +4676,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             VehiclePin(id, path, k, 1.0, ((1 - k) * dur).toLong(), color, d.routeNo, label, dir = heading, faint = note != null,
                 // 기점에 서 있는 버스 (웹 bus.js 와 같음)
                 state = if (b.ord == 1 && (state.still || prevRaw == null)) "출발 대기" else null)
-        })
+        }.map { p -> p.copy(cars = busCars(d.routeId, d.routeNo, p.id.takeUnless { it.startsWith("bus") })) })
         pushKlidBuses()
     }
 
