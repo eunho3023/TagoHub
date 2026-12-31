@@ -734,7 +734,8 @@ class TripController(
                     val tt = com.eunho.tagohub.data.TransitRouter.lastTrains
                     l.mapNotNull { com.eunho.tagohub.data.TransitLive.retime(it, com.eunho.tagohub.data.TransitRouter.kstDaySec(at), { null }, tt) }
                 }
-                next = found.minOfOrNull { maxOf(0, (it.legs.first().waitSec ?: 0) - 120) }?.let { (at + it * 1000L) / 60_000 * 60_000 }
+                // 기차는 늦더라도 계획 출발 5분 앞에 (RailRouter.BOARD_S)
+                next = found.minOfOrNull { p -> p.legs.first().let { maxOf(0, (it.waitSec ?: 0) - if (it.train) 300 + (it.trainLate?.dep ?: 0) * 60 else 120) } }?.let { (at + it * 1000L) / 60_000 * 60_000 }
                 if (next != null) break
             }
             nextStart.value = next?.takeIf { com.eunho.tagohub.data.TripWhen.error(it) == null }
@@ -853,7 +854,8 @@ class TripController(
                 if (w.size != 2 || live.inStation(p, slots[k])) return@mapIndexed null
                 // 지하철역은 출구까지 (몇 번 출구인지도)
                 com.eunho.tagohub.data.SubRide.byExit(sub, p.legs.getOrNull(slots[k] - 1), p.legs.getOrNull(slots[k]), w[0], w[1], ::way)?.let { return@mapIndexed it }
-                way(w[0], w[1])?.takeIf { !live.isPassage(p, slots[k], it.meters, com.eunho.tagohub.core.Geo.meters(w[0].lat, w[0].lng, w[1].lat, w[1].lng)) }
+                val far = com.eunho.tagohub.core.Geo.meters(w[0].lat, w[0].lng, w[1].lat, w[1].lng)
+                way(w[0], w[1])?.takeIf { !live.isBrokenWay(p, slots[k], it.meters, far) && !live.isPassage(p, slots[k], it.meters, far) }
                     ?.let { com.eunho.tagohub.data.TransitLive.Walked(it.full, it.meters, it.seconds, tunnel = it.tunnel) }
             })
         }

@@ -3735,7 +3735,7 @@ private fun PlanDetail(t: TripController, p: TripPlan) {
             }
         }
         if (p.legs.any { it.train }) item {
-            Text("기차는 한국철도공사 시간표의 계획 시각이라 오늘의 지연·매진은 들어 있지 않아요. 표는 코레일에서 따로 확인해 주세요.",
+            Text(com.eunho.tagohub.data.TransitLive.trainNote(p),
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         listOfNotNull(com.eunho.tagohub.data.TransitLive.coachNote(p, com.eunho.tagohub.data.Holidays.scheduleDay(java.time.Instant.ofEpochMilli(p.leaveAt ?: now).atZone(java.time.ZoneId.of("Asia/Seoul")).toLocalDate()).value > 5),

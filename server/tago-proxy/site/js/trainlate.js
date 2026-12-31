@@ -21,6 +21,12 @@ function all() {
   return m;
 }
 
+/** 길찾기에 넘길 오늘 지연 {d, m} (운영자가 고친 것까지 2초만 기다림) */
+export async function todayLates() {
+  await Promise.race([editsReady().catch(() => null), new Promise((ok) => setTimeout(ok, 2000))]);
+  return { d: today(), m: all() };
+}
+
 let net = null, avg = null, loading = null, day = null, fixKey = "";
 const listeners = new Set();
 /** 철도망을 받았거나 지연이 바뀌면 부름: f(null | {nos: [바뀐 열차], old: 바뀌기 전 자리}) → 그만 받기 */

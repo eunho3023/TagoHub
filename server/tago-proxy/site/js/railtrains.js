@@ -265,6 +265,7 @@ export function setTrainLate(net, no, pts) {
 }
 function lateRun(r, pts) {
   r.plan = r.plan || r.stops;
+  r.today = pts != null;   // 오늘 직접 고친 값인지 (붙어 가는 짝에서 옮겨 온 것도, syncCoupled). 길찾기가 씀
   if (pts == null) { r.late = r.avgLate || null; r.lateSrc = r.avgLate ? "avg" : null; r.latePts = null; }
   else {
     const P = typeof pts === "number" ? { [r.plan[0][0]]: pts } : pts;
@@ -365,6 +366,7 @@ function syncCoupled(net) {
       const a = r.late ? r.late[i + d] : 0, b = q.late ? q.late[j + d] : 0;
       const ur = r.lateSrc === "user", uq = q.lateSrc === "user";
       const v = ur && !uq ? a : uq && !ur ? b : Math.max(a, b);
+      if (r.today !== q.today && (ur || uq)) r.today = q.today = true;
       if (a !== v) { setLateAt(r, i + d, v); touched.add(r); }
       if (b !== v) { setLateAt(q, j + d, v); touched.add(q); }
     }

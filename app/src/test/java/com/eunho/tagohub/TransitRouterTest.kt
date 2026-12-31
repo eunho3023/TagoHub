@@ -74,6 +74,14 @@ class TransitRouterTest {
         assertEquals(sec.toDouble(), r.steps.single { it.type == "WALKING" && it.guidance!!.contains("갈아타기") }.time.toDouble(), 2.0)
     }
 
+    /** 직선은 166m 지만 하천·선로 건너편이라 900m 걸어야 하는 짝 (웹 transitroute.test.js 와 같음) */
+    @Test fun 돌아가야_하는_갈아타기() {
+        val far = TransitRouter.TileData(tile.stops, tile.pats, intArrayOf(5, 2, 900))
+        val r = TransitRouter.plan(TransitRouter.buildNet(listOf(far)), LatLng(la, lo), LatLng(la + 5 * dLa, lo + 2 * dLo), 12 * 3600)[0]
+        assertEquals(900, r.steps[1].distance); assertEquals(810, r.steps[1].time)
+        assertEquals(listOf(0, 1, 70), TransitRouter.parseTile("""{"stops":[],"pats":[],"far":[0,1,70]}""")!!.far.toList())
+    }
+
     @Test fun 걸어서_갈아타기() {
         val r = TransitRouter.plan(net, LatLng(la, lo), LatLng(la + 5 * dLa, lo + 2 * dLo), 12 * 3600)[0]
         assertEquals(listOf("BUS", "WALKING", "SUBWAY"), r.steps.map { it.type })

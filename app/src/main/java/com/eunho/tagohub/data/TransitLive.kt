@@ -78,6 +78,10 @@ object TransitLive {
     fun isPassage(p: TripPlan, slot: Int, meters: Int, far: Double) =
         far <= PASSAGE_M && isDetour(meters, far) && (p.legs.getOrNull(slot - 1)?.station == true || p.legs.getOrNull(slot)?.station == true)
 
+    /** 갈아탈 두 정류장이 이 안(m)인데 멀리 도는 길이 나오면 인도·도로 선이나 터미널 안 길이 자료에서 끊긴 것: 어림한 걷기를 그대로 둠 (웹 transitwalk.js isBrokenWay 와 같음) */
+    private const val SAME_M = 60
+    fun isBrokenWay(p: TripPlan, slot: Int, meters: Int, far: Double) = slot in 1 until p.legs.size && far < SAME_M && isDetour(meters, far)
+
     /**
      * 걷기를 실제 길([walks], 걷는 선 차례, 못 찾은 것은 null)로 바꾸고 달라진 만큼 총 시간도 고침 (웹 transitwalk.js walkSteps 와 같음, 2026-12-22:
      * 목록은 걷기 4분인데 열면 21분 거리였음). 실시간·시간표를 맞추기 전에 부름
@@ -122,7 +126,7 @@ object TransitLive {
                 val (o, dep) = RailRouter.take(old.trainOptions, at, p.legs.getOrNull(i - 1)?.train == true) ?: return null
                 val ride = o.arr - o.dep
                 delta += ride - old.rideSec
-                val now = old.copy(waitSec = dep - at, schedSec = Math.floorMod(dep, 86400))
+                val now = old.copy(waitSec = dep - at, schedSec = Math.floorMod(dep, 86400), trainLate = o.late)
                 return@mapIndexed done(if (o.label == old.routeNo) now.copy(rideSec = ride) else now.copy(routeId = "${TransitPlan.ID_PREFIX}RAIL:${o.label}", routeNo = o.label, rideSec = ride,
                     meters = o.meters.toDouble(), stops = o.stops.size - 1, path = o.path, pathNames = o.stops, trainDest = o.dest))
             }
@@ -174,6 +178,22 @@ object TransitLive {
         }
     }
 
+    /** 기차 시각: 계획 시각 뒤에 지연을 더한 때를 따로 (평소 = 최근 2주 평균, 오늘 = 직접 고친 것). 웹 transitlive.js trainText 와 같음 */
+    fun trainText(dep: Int, arr: Int, late: RailRouter.Late?, clock: (Int) -> String): String {
+        val plan = "${clock(Math.floorMod(dep - (late?.dep ?: 0) * 60, 86400))} 출발 → ${clock(Math.floorMod(arr - (late?.arr ?: 0) * 60, 86400))} 도착 (열차 시간표)"
+        return plan + when {
+            late == null -> ""
+            !late.user -> " · 평소 ${late.arr}분 늦어 ${clock(arr)}쯤 도착"
+            late.dep > 0 -> " · 오늘 ${late.dep}분 늦게 ${clock(dep)}쯤 출발, ${clock(arr)}쯤 도착"
+            late.arr > 0 -> " · 오늘 ${late.arr}분 늦게 ${clock(arr)}쯤 도착"
+            else -> " · 오늘 정시"
+        }
+    }
+    /** 경로 아래 기차 안내 (웹 timeNote 의 기차 부분과 같음) */
+    fun trainNote(p: TripPlan): String = (if (p.legs.any { it.trainLate?.user == true }) "기차는 한국철도공사 시간표에 오늘 지연을 더했어요"
+        else if (p.legs.any { it.trainLate != null }) "기차는 한국철도공사 시간표에 최근 2주 평균 지연을 더했고, 오늘 지연은 다를 수 있어요"
+        else "기차는 한국철도공사 시간표의 계획 시각이라 오늘 지연은 들어 있지 않아요") + ". 매진은 알 수 없으니 표는 코레일에서 따로 확인해 주세요."
+
     /** 배차가 이보다 뜸하면(초) 시간표를 확인하라고 덧붙임 */
     const val RARE_S = 2400
     /** 구간 기다림 문구: "14:20쯤 도착 (배차시간표)" · "08:42 출발 (시간표)" · "배차 약 8분". 모르면 null (웹 waitText 와 같음) */
@@ -182,7 +202,7 @@ object TransitLive {
         leg.schedSec?.let { s ->
             fun clock(s: Int) = "%02d:%02d".format(s / 3600 % 24, s / 60 % 60)
             val c = clock(s)
-            if (leg.train) return "$c 출발 → ${clock(s + leg.rideSec)} 도착 (열차 시간표)"
+            if (leg.train) return trainText(s, s + leg.rideSec, leg.trainLate, ::clock)
             return if (leg.intercity) "${c}쯤 출발 (2025년 3월 평일 시간표)" else if (leg.subway) "$c 출발 (시간표)" else "${c}쯤 도착 (배차시간표)"
         }
         leg.afterAt?.let { return "지금 오는 버스는 닿기 전에 지나가요 · 그다음은 ${TripWhen.clock(it)}쯤 (실시간 + 배차 ${max(1, Math.round(leg.headSec / 60.0).toInt())}분 어림)" }

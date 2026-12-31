@@ -48,6 +48,19 @@ test("대중교통: 걸어서 갈아타기 (버스 → 지하철)", () => {
   assert.ok(r.steps[1].rough);
 });
 
+test("대중교통: 갈아탈 정류장이 하천·선로 건너편이면 실제로 걷는 거리로 (멀면 다른 곳에서 갈아탐)", () => {
+  const from = { lat: la, lng: lo }, to = { lat: la + 5 * dLa, lng: lo + 2 * dLo };
+  // 직선 166m 지만 실제로는 900m
+  const r = T.plan(T.buildNet([{ ...tile, far: [5, 2, 900] }]), from, to, 12 * 3600)[0];
+  assert.equal(r.steps[1].distance, 900);
+  assert.equal(r.steps[1].time, 810);
+  // 라 옆에 조금 더 돌아가는 S2선이 있으면 그쪽으로
+  const two = (far) => T.plan(T.buildNet([{ ...tile, far, stops: [...tile.stops, ["E", "라역", Math.round((la + 0.0015) * 1e5), Math.round((lo + 3 * dLo) * 1e5)]],
+    pats: [...tile.pats, ["", 3, "S2선", "", 300, 5 * 3600, 24 * 3600, [7, 6], [360]]] }]), from, to, 12 * 3600)[0].steps[2].vehicles[0];
+  assert.equal(two([]), "S선");
+  assert.equal(two([2, 5, 900]), "S2선");
+});
+
 test("대중교통: 근처에 정류장이 없으면 없음, 조각 고르기", () => {
   assert.deepEqual(T.plan(net, { lat: 36, lng: 127 }, { lat: la, lng: lo }, null), []);
   assert.deepEqual(T.tilesFor({ lat: 37.55, lng: 126.97 }, { lat: 37.49, lng: 127.02 }).sort(), ["74_253", "74_254", "75_253", "75_254"]);

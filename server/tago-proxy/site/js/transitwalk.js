@@ -182,6 +182,12 @@ export const isDetour = (m, far) => m > far * DETOUR_X && m - far > DETOUR_M;
 /** 이 안(m)의 지하철역이 멀리 돌아야 하는 것으로 나오면 출구·지하 통로가 자료에 없는 것으로 보고 어림한 걷기를 그대로 씀 (passage) */
 export const PASSAGE_M = 500;
 /**
+ * 갈아탈 두 정류장이 이 안(m)인데 멀리 도는 길이 나오면 인도·도로 선이나 터미널 안 길이 자료에서 끊긴 것: 어림한 걷기를 그대로 둠
+ * (9m 옆 정류장이 4.6km 로 나왔음. pipeline/build_transfer_gaps.mjs 의 SAME_M 과 같은 값). 앱 TransitLive.isBrokenWay 와 같음
+ */
+export const SAME_M = 60;
+export const isBrokenWay = (m, far) => far < SAME_M && isDetour(m, far);
+/**
  * 걷기 단계를 실제 길(공공 도로중심선)로 바꾸고, 달라진 만큼 총 시간·거리도 고침 (2026-12-22: 목록은 걷기 4분인데 열면 21분이고 총 시간은 그대로였음).
  * 실시간·시간표를 맞추기(refineWaits) 전에 부름. 못 찾으면 직선 그대로 두고 straight 로 표시. 앱 TransitLive.withWalks 와 같음
  */
@@ -198,6 +204,7 @@ export async function walkSteps(r, base, find = findRide) {
     changed = true;
     if (!w) { s.straight = true; return; }
     const far = meters(s.from, s.to), detour = isDetour(w.m, far);
+    if (r.steps[i - 1] && r.steps[i + 1] && isBrokenWay(w.m, far)) { s.rough = false; return; }
     if (detour && far <= PASSAGE_M && (railway(r.steps[i - 1]) || railway(r.steps[i + 1]))) { s.passage = true; s.rough = false; return; }
     r.totalTime = Math.max(1, r.totalTime + w.sec - s.time);
     if (r.totalDistance != null) r.totalDistance += w.m - s.distance;

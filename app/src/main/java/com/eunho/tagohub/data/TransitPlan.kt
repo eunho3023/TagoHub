@@ -13,7 +13,7 @@ object TransitPlan {
         /** 배차(초, 모르면 0), 시간표로 맞춘 출발 시각(하루 중 초) */
         val headSec: Int = 0, val sched: Int? = null,
         /** 기차: 같은 두 역을 바로 가는 그날 열차들 (앞이 늦으면 다음 열차로, [RailRouter.take]) */
-        val options: List<RailRouter.Option> = emptyList(),
+        val options: List<RailRouter.Option> = emptyList(), val late: RailRouter.Late? = null,
         /** 그 노선이 끝나는 정류장 이름, 시간표로 고른 지하철의 종착역 ID (어느 방면인지, [SubRide.wayOf]) */
         val lineEnd: String? = null, val destId: String? = null,
         /** 배차로 어림한 기다림(초)과 타는 정류장의 첫차·막차(초) ([TransitRouter.hoursWait]) */
@@ -47,7 +47,7 @@ object TransitPlan {
                 stops = (s.stops.size - 1).coerceAtLeast(0),
                 meters = s.distance.toDouble(),
                 rideSec = s.time,
-                subway = sub, train = train, trainOptions = s.options, trainDest = s.options.firstOrNull { it.label == no }?.dest,
+                subway = sub, train = train, trainOptions = s.options, trainLate = s.late, trainDest = s.options.firstOrNull { it.label == no }?.dest,
                 boardLat = s.points.firstOrNull()?.lat, boardLng = s.points.firstOrNull()?.lng,
                 alightLat = s.points.lastOrNull()?.lat, alightLng = s.points.lastOrNull()?.lng,
                 path = s.points.takeIf { it.size >= 2 },

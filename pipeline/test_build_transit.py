@@ -88,6 +88,13 @@ def main():
         assert bt.ride_times([slow], S2, {("BS_ACC3_1", "BS_ACC3_3"): 9000})[0][0] is slow                 # 시외버스는 그대로
     else:
         raise AssertionError("고속버스 종류")
+    import os, tempfile
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "g.tsv")
+        assert bt.gap_table(p) == {}
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("A\tC\t900\nB\tZ\t700\n")
+        assert bt.far_pairs([["C"], ["B"], ["A"]], bt.gap_table(p)) == [2, 0, 900]   # 둘 다 이 조각에 있는 짝만
     print("ok")
 
 

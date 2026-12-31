@@ -158,7 +158,9 @@ const passHtml = (s, si) => (s.stops.length > 2 ? `<details class="lift" data-op
 
 /** 대중교통 한 구간: 공공 자료(국가교통DB GTFS). 자료를 못 받았으면 오류로 (못 찾은 것과 다르게 알림) */
 async function transit(from, to, at = Date.now()) {
-  const pub = await findTransit(from, to, BASE, at, cachedText);
+  // 기차를 찾을 만큼 먼 길이면 오늘 직접 고친 열차 지연도 넘김 (평소 지연은 transitroute.js 가 받음)
+  const lates = meters(from.lat, from.lng, to.lat, to.lng) < 14000 ? null : await import("./trainlate.js").then((m) => m.todayLates()).catch(() => null);
+  const pub = await findTransit(from, to, BASE, at, cachedText, lates);
   if (pub && pub.routes.length) return { status: "OK", lookup: pub.lookup, routes: pub.routes.map((r) => ({ ...r, steps: addWalks(r.steps, from, to) })) };
   return { status: (pub && pub.status) || "NO_RESULTS", routes: [] };
 }
@@ -274,7 +276,9 @@ async function nextStart(from, live = () => true) {
     const r = await transitAll(at);
     if (!r.routes.length && r.status !== "NO_RESULTS") return null;
     const ok = r.routes.filter((x) => !x.missed);
-    if (ok.length) return Math.floor((at + Math.min(...ok.map((x) => Math.max(0, (x.steps.find((s) => s.type !== "WALKING")?.wait || 0) - 120))) * 1000) / 60e3) * 60e3;
+    // 기차는 늦더라도 계획 출발 5분 앞에 (railroute.js BOARD_S)
+    const spare = (s) => (s?.type === "TRAIN" ? 300 + (s.late?.dep || 0) * 60 : 120);
+    if (ok.length) return Math.floor((at + Math.min(...ok.map((x) => { const s = x.steps.find((q) => q.type !== "WALKING"); return Math.max(0, (s?.wait || 0) - spare(s)); })) * 1000) / 60e3) * 60e3;
   }
   return null;
 }

@@ -574,11 +574,34 @@ def tile_of(lat, lng):
     return (math.floor(lat / TILE), math.floor(lng / TILE))
 
 
+def gap_table(path):
+    """갈아탈 때 직선보다 많이 돌아가야 하는 정류장 짝 {번호: [(짝 번호, 실제로 걷는 m)]} (build_transfer_gaps.mjs). 파일이 없으면 빈 표"""
+    out = {}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if len(c) == 3:
+                    out.setdefault(c[0], []).append((c[1], int(c[2])))
+    return out
+
+
+def far_pairs(stops, gaps):
+    """조각의 정류장들(stops: [[번호, …]]) 안에 둘 다 있는 짝 → [자리, 자리, m, …]"""
+    at, flat = {s[0]: i for i, s in enumerate(stops)}, []
+    for i, s in enumerate(stops):
+        for b, m in gaps.get(s[0], ()):
+            if b in at:
+                flat += [i, at[b], m]
+    return flat
+
+
 def write():
     """지역 조각: pipeline/cache/transit/tiles/<위도칸>_<경도칸>.json + index.json
     조각 = 그 칸에 정류장이 하나라도 있는 묶음 전부(묶음은 통째로) + 그 묶음들의 정류장.
     stops: [[번호, 이름, 위도×1e5, 경도×1e5]], pats: [[실시간 노선 번호, 종류, 이름, 긴 이름, 배차 초(모르면 0), 첫 출발 초, 마지막 출발 초, [정류장 차례], [앞 정류장에서 걸리는 초], 요금 분류,
-    [토요일 배차 초, 일·공휴일 배차 초] (평일과 다를 때만, 모르면 0)]]"""
+    [토요일 배차 초, 일·공휴일 배차 초] (평일과 다를 때만, 모르면 0)]]
+    far: [정류장 차례, 정류장 차례, 실제로 걷는 m, …] 300m 안이지만 많이 돌아가야 하는 짝 (build_transfer_gaps.mjs)"""
     d = load()
     ps, st = d["patterns"], d["stops"]
     cates = route_cates()
@@ -594,6 +617,7 @@ def write():
     print(" · ".join(f"{k} {v:,}" for k, v in n.items()))
     before = ps
     ps, st = openings.transit(ps, st)      # 새로 연 역·옮긴 터미널 (켠 것만, openings.json)
+    gaps, far_n = gap_table(os.path.join(OUT, "transfer_gaps.tsv")), 0
     tiles = {}
     for i, p in enumerate(ps):
         for s in p["stops"]:
@@ -617,13 +641,15 @@ def write():
                 idx.append(local[s])
             kind = kind_of(p["route"], p["info"])
             off = p["off"]
-            gaps = [max(0, off[j] - off[j - 1]) for j in range(1, len(off))]
+            legs = [max(0, off[j] - off[j - 1]) for j in range(1, len(off))]
             head = p["head"]
             info = p["info"]
-            pats.append([live_route(p["route"]), kind, display_name(info, kind), (info[1] if info and info[1] != "-" else ""), head, p["first"], p["last"], idx, gaps,
+            pats.append([live_route(p["route"]), kind, display_name(info, kind), (info[1] if info and info[1] != "-" else ""), head, p["first"], p["last"], idx, legs,
                          cates.get(p["route"], ""), *([p["week"]] if p.get("week") else [])])
         name = f"{ty}_{tx}"
-        body = json.dumps({"v": 1, "tile": [ty, tx, TILE], "stops": stops, "pats": pats}, ensure_ascii=False, separators=(",", ":"))
+        far = far_pairs(stops, gaps)
+        far_n += len(far) // 3
+        body = json.dumps({"v": 1, "tile": [ty, tx, TILE], "stops": stops, "pats": pats, **({"far": far} if far else {})}, ensure_ascii=False, separators=(",", ":"))
         with open(os.path.join(out, name + ".json"), "w", encoding="utf-8") as f:
             f.write(body)
         total += len(body.encode("utf-8"))
@@ -680,6 +706,7 @@ def write():
         week_days = "sat" in week
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as f:
         json.dump({"v": 1, "tile": TILE, "tiles": index, "sub": subs, "days": week_days, "source": source}, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"돌아가야 하는 환승 짝 {far_n:,}" if gaps else "돌아가야 하는 환승 짝 자료(transfer_gaps.tsv)가 없음: node pipeline/build_transfer_gaps.mjs")
     print(f"조각 {len(index)}개 · 모두 {total / 1e6:.1f}MB · 지하철 시간표 {len(subs)}개 {sub_total / 1e6:.1f}MB")
 
 
