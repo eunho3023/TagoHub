@@ -2702,6 +2702,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val stopsSorted = localGroups.map { it.main }
                 .sortedWith(compareBy({ it.cityCode != here }, { here == null || it.cityCode.take(2) != here.take(2) }))
             val wantRoutes = k.any(Char::isDigit)
+            if (wantRoutes) busProgress.value = 0 to 1   // 노선을 찾는 중 (첫 탭을 노선이 나온 뒤에 고름)
             busResult.value = Load.Ok(BusSearch(stopsSorted, emptyList()))
             if (!wantRoutes) {
                 if (db == null) busResult.value = Load.Fail("저장된 정류장 데이터를 열지 못했어요.")
@@ -2711,6 +2712,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val cities = when (val r = busCitiesCached()) {
                 is TagoResult.Success -> r.data
                 is TagoResult.Error -> {
+                    busProgress.value = null
                     busResult.value = Load.Ok(BusSearch(stopsSorted, emptyList(), warning = "노선 검색 실패: ${r.message}"))
                     return@launch
                 }
