@@ -57,7 +57,7 @@ function progressHtml(p) {
     return `<div class="row triprow"><span class="grow">${chip(x.k, x.no)}${x.from ? `<small>${esc(x.from)} ↔ ${esc(x.to)}</small>` : ""}<span class="tripbar" style="--c:${TRIP_COLORS[x.k]};--w:${c}%" aria-hidden="true"></span><small>${x.k === "SUBWAY" ? "역" : "정류장"} ${x.all}곳 가운데 ${x.got}곳 지남</small></span><b>${c === 100 ? "완주" : c + "%"}</b></div>`; }).join("")}</div>` : "") +
     (p.bad ? note(`노선 ${p.bad}개는 자료를 받지 못해 빠졌어요. 접었다가 다시 펴 주세요.`) : "") +
     note((rows.length ? "지금까지 남긴 모든 이동으로 셌어요. 왕복 노선은 가는 길과 오는 길을 모두 지나야 100%예요." : "완주율을 셀 수 있는 이동이 아직 없어요.") + (p.rows.length > 100 ? ` 많이 지난 차례로 100개까지 보여요 (모두 ${p.rows.length}개).` : "") +
-      (p.unknown.length ? ` 정류장 목록이 없거나 노선이 바뀌어 셀 수 없는 노선: ${p.unknown.slice(0, 20).map(esc).join(", ")}${p.unknown.length > 20 ? ` 외 ${p.unknown.length - 20}개` : ""}. 경기 버스는 이 브라우저에서 노선 화면을 연 적이 있어야 셀 수 있어요.` : "")) +
+      (p.unknown.length ? ` 정류장 목록이 없거나 노선이 바뀌어 셀 수 없는 노선: ${p.unknown.slice(0, 20).map(esc).join(", ")}${p.unknown.length > 20 ? ` 외 ${p.unknown.length - 20}개` : ""}.` : "")) +
     (p.at.length ? sectionHead("안 타 본 노선") + `<div class="list">${p.at.map((s) => `<div class="row triprow"><span class="grow"><b>${esc(s.name)}</b><small>${s.left.length ? `서는 노선 ${s.all}개 가운데 ${s.left.length}개를 안 타 봤어요` : `서는 노선 ${s.all}개를 모두 타 봤어요`}${s.hidden ? " (번호를 모르는 경기 노선은 뺌)" : ""}</small>${s.left.length ? `<small class="tripnos">${s.left.slice(0, 40).map((n) => `<i>${esc(n)}</i>`).join(" ")}${s.left.length > 40 ? ` 외 ${s.left.length - 40}개` : ""}</small>` : ""}</span></div>`).join("")}</div>` +
       note(`자주 타고 내린 정류장 ${p.at.length}곳에 서는 버스예요. 지금은 다니지 않는 노선이 섞여 있을 수 있어요.`) : "");
 }
