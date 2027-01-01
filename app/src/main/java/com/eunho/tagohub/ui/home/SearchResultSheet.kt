@@ -70,10 +70,13 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
     val stops = remember(bus, v) { vm.searchStopRows() }
     val busDone = bus is Load.Ok || bus is Load.Fail
 
-    // 처음 탭: 장소가 있으면 장소, 없으면 정류장, 그것도 없으면 노선 (웹과 같음). 장소를 다 받은 뒤 한 번만 고름
-    LaunchedEffect(v.q, places == null, busDone) {
-        if (places != null && busDone && vm.firstSearchTab()) {
+    // 처음 탭: 적은 번호의 노선이 있으면 노선, 장소가 있으면 장소, 없으면 정류장, 그것도 없으면 노선 (웹과 같음). 장소를 다 받은 뒤 한 번만 고름
+    val finding = progress != null && routes.isEmpty()
+    LaunchedEffect(v.q, places == null, busDone, finding) {
+        if (places != null && busDone && !finding && vm.firstSearchTab()) {
             val pick = when {
+                // 적은 번호의 노선이 있으면 노선부터 (웹 home.js 와 같음)
+                routes.firstOrNull()?.let { com.eunho.tagohub.data.RouteQuery.split(v.q, names).exact(it.routeNo) } == true -> 1
                 places.isNotEmpty() -> 0
                 stops.isNotEmpty() -> 2
                 routes.isNotEmpty() -> 1
@@ -105,7 +108,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                     Triple(2, "정류장", if (busDone) stops.size else null),
                 ).forEach { (i, label, n) ->
                     val on = tab == i
-                    Column(Modifier.weight(1f).selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab) { vm.pickSearchTab(i) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.weight(1f).selectable(selected = on, role = androidx.compose.ui.semantics.Role.Tab) { vm.firstSearchTab(); vm.pickSearchTab(i) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             label + (n?.let { " $it" } ?: ""),
                             Modifier.padding(vertical = 10.dp),
@@ -118,7 +121,7 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            if (tab != 1) SearchBasePicker { vm.rebaseSearch() }
+            SearchBasePicker { vm.rebaseSearch() }
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (tab == 0 && com.eunho.tagohub.ui.common.isBigText()) "가까운 순" else if (v.mine) "내 위치에서 가까운 순"
                     else "지도 가운데에서 가까운 순" + if (vm.knowsMe) " · 거리는 내 위치에서" else "", Modifier.weight(1f), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -156,12 +159,13 @@ fun SearchResultSheet(vm: MapViewModel, maxHeight: Dp) {
                     }
                 }
                 1 -> when {
-                    !busDone -> empty("찾는 중…")
+                    !busDone || finding -> empty("찾는 중…")
                     routes.isEmpty() -> empty(if (v.q.any(Char::isDigit)) "맞는 노선이 없어요. 번호를 다시 확인하거나 정류장 이름으로 찾아보세요." else "노선은 번호로 찾아요 (예: 101, 마을 3).")
                     else -> LazyColumn {
                         itemsIndexed(routes.take(60), key = { i, r -> "$i:${r.routeId}" }) { i, r ->
                             androidx.compose.foundation.layout.Box(if (i < 12) Modifier.riseIn(i) else Modifier) { RouteListRow(r, names[r.cityCode]) { vm.pickRoute(r) } }
                         }
+                        com.eunho.tagohub.data.RouteQuery.more(routes.size, 60)?.let { m -> item { androidx.compose.material3.Text(m, Modifier.padding(16.dp), style = androidx.compose.material3.MaterialTheme.typography.bodySmall) } }
                     }
                 }
                 else -> when {

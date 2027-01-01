@@ -212,11 +212,12 @@ export function render(root, _p, ctx) {
       // 치는 중: 미리 보기
       SearchPins.set([]); dropRebtn();
       const ps = places.slice(0, 4), ss = f.stops.slice(0, 6), ls = f.lines.slice(0, 2), rs = f.routes.slice(0, 4);
-      body.innerHTML = baseHtml(() => { found = null; draw(); }) + `<div class="list"><button class="row" id="seeall">${icon("search", 20)}<b class="grow">「${esc(q)}」 검색 결과 보기</b></button></div>` + sayRow(f) +
+      const lineList = ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "";
+      body.innerHTML = baseHtml(() => { found = null; draw(); }) + `<div class="list"><button class="row" id="seeall">${icon("search", 20)}<b class="grow">「${esc(q)}」 검색 결과 보기</b></button></div>` + sayRow(f) + (f.routes.sure ? lineList : "") +   // 적은 번호의 노선이 있으면 노선부터
         (f.stations.length ? sectionHead("지하철역") + `<div class="list">${f.stations.map((g, i) => stationRow(f, g, i)).join("")}</div>` : "") +
         (f.places == null ? note("장소 찾는 중...") : ps.length ? sectionHead("장소") + `<div class="list">${ps.map((pl, i) => placeRow(f, pl, i)).join("")}</div>` : "") +
         (ss.length ? sectionHead("정류장") + `<div class="list">${ss.map((s, i) => stopRow(f, s, i)).join("")}</div>` : "") +
-        (ls.length || rs.length ? sectionHead("노선") + `<div class="list">${ls.map(lineRow).join("")}${rs.map(routeRow).join("")}</div>` : "") +
+        (f.routes.sure ? "" : lineList) +
         (f.places != null && !ps.length && !f.stations.length && !ss.length && !ls.length && !rs.length ? note(f.placesFailed ? "장소 검색이 지금 잘 안 돼요. 잠시 뒤에 다시 해 주세요" : "찾는 장소·정류장·노선이 없어요. " + TIP) + (f.placesFailed ? `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 다시 찾기</b></button></div>` : "")
           : f.placesFailed ? note("장소는 지금 찾지 못했어요. 역·정류장·노선만 보여요") + `<div class="list"><button class="row" id="placeretry"><b class="grow">↻ 장소 다시 찾기</b></button></div>` : "") +
         `<div class="list"><button class="row" id="aibtn">${icon("pin", 20)}<span class="grow"><b>AI로 장소 찾기</b><small>「${esc(q)}」에 맞는 곳을 AI가 찾아요</small></span></button></div><div id="aiplaces"></div>`;
@@ -228,7 +229,7 @@ export function render(root, _p, ctx) {
     }
     // 검색 결과: 탭 (장소를 먼저, 없으면 정류장, 그다음 노선)
     const nRoute = f.lines.length + f.routes.length;
-    if (!st.tab) st.tab = f.places == null || places.length ? "place" : f.stops.length || f.stations.length ? "stop" : "route";
+    if (!st.tab) st.tab = f.routes.sure ? "route" : f.places == null || places.length ? "place" : f.stops.length || f.stations.length ? "stop" : "route";
     const tab = (k, label, n) => `<button class="stab${st.tab === k ? " on" : ""}" data-tab="${k}">${label}${n != null ? ` <small>${n}</small>` : ""}</button>`;
     let list = "", pins = [];
     if (st.tab === "place") {
@@ -243,10 +244,10 @@ export function render(root, _p, ctx) {
       pins = ss.slice(0, 30).map((s, i) => ({ id: "sp:s:" + i, lat: s.lat, lng: s.lng, color: PIN, ring: "#fff", r: 10, bus: true, label: i < 10 ? s.name : null, labelColor: PIN }));
       pins = [...f.stations.map((g, i) => ({ id: "sp:g:" + i, lat: g.lat, lng: g.lng, color: PIN, ring: "#fff", r: 10, label: stName(g), labelColor: PIN })), ...pins];
     } else {
-      list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` : note("찾은 노선이 없어요. 버스 번호나 「2호선」처럼 찾아보세요");
+      list = nRoute ? `<div class="list">${f.lines.map(lineRow).join("")}${f.routes.map(routeRow).join("")}</div>` + (f.routes.more ? note(B.moreRoutes(f.routes)) : "") : note("찾은 노선이 없어요. 버스 번호나 「2호선」처럼 찾아보세요");
     }
     body.innerHTML = `<div class="stabs">${tab("place", "장소", f.places == null ? null : places.length)}${tab("route", "노선", nRoute)}${tab("stop", "정류장·역", f.stops.length + f.stations.length)}</div>` +
-      (st.tab !== "route" ? baseHtml(() => { found = null; draw(); }) : "") + (f.at && st.tab !== "route" ? `<p class="muted chipnote">${orderText(f)}</p>` : "") + sayRow(f) + list;
+      baseHtml(() => { found = null; draw(); }) + (f.at ? `<p class="muted chipnote">${orderText(f)}</p>` : "") + sayRow(f) + list;
     body.querySelectorAll("[data-tab]").forEach((b) => b.addEventListener("click", () => { st.tab = b.dataset.tab; draw(); }));
     body.querySelector("#placeretry")?.addEventListener("click", () => { found = null; draw(); });
     // 결과가 처음 나올 때(검색어·탭이 바뀔 때)만 줄이 차례로 떠오름 (사용법 안내 2쪽처럼). 장소가 늦게 와서 다시 그릴 때는 그대로
@@ -307,7 +308,7 @@ export function render(root, _p, ctx) {
         // 이름 목록 파일은 검색어로 "시작"하는 이름만 있어서, 가까운 순의 기준 자리 둘레(약 8km) 정류장 중 이름에 검색어가 든 것도 ("전북교육청 동암고")
         const key = st.q.trim().replace(/ /g, ""), d = 0.07;
         let [named, byNo, routes, lines, stations, around] = await Promise.all([
-          B.searchStops(st.q, 60).catch(() => null), B.searchStopsByNo(st.q).catch(() => []), B.searchRoutes(st.q, 30).catch(() => []), searchLines(st.q).catch(() => []), findStations(st.q, at).catch(() => []),
+          B.searchStops(st.q, 60).catch(() => null), B.searchStopsByNo(st.q).catch(() => []), B.searchRoutes(st.q, 30, at).catch(() => []), searchLines(st.q).catch(() => []), findStations(st.q, at).catch(() => []),
           at ? B.stopsIn(at.lat - d, at.lng - d * 1.2, at.lat + d, at.lng + d * 1.2, 100000).then((ss) => ss.filter((s) => s.name.replace(/ /g, "").includes(key))).catch(() => []) : [],
         ]);
         if (my !== seq || !alive) return;

@@ -1335,6 +1335,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         searchView.value = v.copy(lat = lat, lng = lng, mine = false)
         searchFitted.add("p")   // 사용자가 맞춘 지도를 그대로 둠
         loadSearchPlaces(r)
+        resortRoutes(LatLng(lat, lng))
     }
 
     private fun loadSearchPlaces(r: Double?) {
@@ -2687,6 +2688,8 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
         val k = q.trim()
         if (k.isEmpty()) return
         busSearchJob?.cancel()
+        busProgress.value = null   // 앞 검색이 도중에 끊기면 진행 막대가 남았음
+        resort = null
         busQuery = k
         busSearchJob = viewModelScope.launch {
             busResult.value = Load.Loading
@@ -2699,6 +2702,7 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val stopsSorted = localGroups.map { it.main }
                 .sortedWith(compareBy({ it.cityCode != here }, { here == null || it.cityCode.take(2) != here.take(2) }))
             val wantRoutes = k.any(Char::isDigit)
+            if (wantRoutes) busProgress.value = 0 to 1   // 노선을 찾는 중 (첫 탭을 노선이 나온 뒤에 고름)
             busResult.value = Load.Ok(BusSearch(stopsSorted, emptyList()))
             if (!wantRoutes) {
                 if (db == null) busResult.value = Load.Fail("저장된 정류장 데이터를 열지 못했어요.")
@@ -2708,12 +2712,18 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             val cities = when (val r = busCitiesCached()) {
                 is TagoResult.Success -> r.data
                 is TagoResult.Error -> {
+                    busProgress.value = null
                     busResult.value = Load.Ok(BusSearch(stopsSorted, emptyList(), warning = "노선 검색 실패: ${r.message}"))
                     return@launch
                 }
             }
             if (cityNames.value.isEmpty()) cityNames.value = cities.associate { it.code to it.name }
             val kotsaCities = stopDb?.routeCities.orEmpty()
+            // 「임실 201」처럼 지역을 함께 적은 것, 가까이 지나는 노선 먼저 (2027-01-01)
+            val (want, around) = withContext(Dispatchers.IO) {
+                com.eunho.tagohub.data.RouteQuery.split(k, stopDb?.cityNames().orEmpty()) to stopDb?.routesAround(sortSpot()).orEmpty()
+            }
+            var nearIds = around
             val order = cities.filter {
                 it.code != com.eunho.tagohub.data.Jeju.CITY && !com.eunho.tagohub.data.Gyeonggi.isGyeonggiCity(it.code) && it.code !in kotsaCities
             }.sortedWith(
@@ -2725,36 +2735,45 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
                 kotsaCities.associateWith { if (it == here) -1 else order.size }
             val foundRoutes = ArrayList<BusRoute>()
             // 교통안전공단 노선 (농어촌·시외 지역): 앱 안 목록에서 바로
-            stopDb?.let { db -> foundRoutes += withContext(Dispatchers.IO) { db.searchRoutes(k) } }
+            stopDb?.let { db -> foundRoutes += withContext(Dispatchers.IO) { db.searchRoutes(want, nearIds) } }
+            // 적은 지역에서 찾았으면 다른 지역은 묻지 않음
+            val inRegion = want.cities != null && foundRoutes.any { want.inRegion(it.cityCode) && want.exact(it.routeNo) }
             // 경기: GBIS 노선번호 검색 한 번으로 경기 전체 (TAGO 시군별 조회 대신)
             // 경기: 노선 번호부(처음 한 번 받아 계속 저장)에서, 없으면 경기 API
+            fun sorted() = com.eunho.tagohub.data.RouteQuery.sort(foundRoutes.toList(), want, nearIds) { rank[it.cityCode] ?: Int.MAX_VALUE }
+            resort = { ids -> nearIds = ids; (busResult.value as? Load.Ok)?.let { busResult.value = Load.Ok(it.value.copy(routes = sorted())) } }
+            // 앱 안 목록에서 찾은 것부터 바로 보여 줌. 나머지를 받는 동안은 「없어요」가 뜨지 않게 진행 중으로
+            val ask = if (inRegion) order.filter { want.inRegion(it.code) } else order
+            busProgress.value = 0 to ask.size.coerceAtLeast(1)
+            busResult.value = Load.Ok(BusSearch(stopsSorted, sorted()))
+            if (!inRegion || want.gyeonggi) {
             val gBook = tracked { com.eunho.tagohub.data.GyeonggiRouteBook.get(Graph.gyeonggi) }
-            if (gBook != null) foundRoutes += com.eunho.tagohub.data.GyeonggiRouteBook.search(gBook, k)
-            else (tracked { Graph.gyeonggi.searchRoutes(k) } as? TagoResult.Success)?.data?.let { foundRoutes += it }
+            if (gBook != null) foundRoutes += com.eunho.tagohub.data.GyeonggiRouteBook.search(gBook, want.no)
+            else (tracked { Graph.gyeonggi.searchRoutes(want.no) } as? TagoResult.Success)?.data?.let { foundRoutes += it }
+            }
             // 제주: 제주 BIS 노선 목록에서 번호로 (TAGO 대신)
-            (Graph.jeju.routes() as? TagoResult.Success)?.data
-                ?.filter { it.routeNo.contains(k, ignoreCase = true) && foundRoutes.none { f -> f.routeId == it.routeId } }   // 앱 안 자료에서 이미 찾은 노선은 빼고
+            if (!inRegion || want.inRegion(com.eunho.tagohub.data.Jeju.CITY)) (Graph.jeju.routes() as? TagoResult.Success)?.data
+                ?.filter { it.routeNo.contains(want.no, ignoreCase = true) && foundRoutes.none { f -> f.routeId == it.routeId } }   // 앱 안 자료에서 이미 찾은 노선은 빼고
                 ?.let { foundRoutes += it }
+            busResult.value = Load.Ok(BusSearch(stopsSorted, sorted()))
             var done = 0
             var failed = 0
-            busProgress.value = 0 to order.size
+            if (ask.isNotEmpty()) busProgress.value = 0 to ask.size
             val gate = Semaphore(3)
             coroutineScope {
-                order.forEach { c ->
+                ask.forEach { c ->
                     launch {
-                        val r = gate.withPermit { tracked { repo.routesByNo(c.code, k) } }
+                        val r = gate.withPermit { tracked { repo.routesByNo(c.code, want.no) } }
                         done++
                         when (r) {
                             is TagoResult.Success -> foundRoutes += r.data.filter { x -> foundRoutes.none { it.routeId == x.routeId } }
                             is TagoResult.Error -> failed++
                         }
-                        busProgress.value = done to order.size
+                        busProgress.value = done to ask.size
                         busResult.value = Load.Ok(
                             BusSearch(
                                 stops = stopsSorted,
-                                routes = foundRoutes.sortedWith(
-                                    compareBy<BusRoute>({ rank[it.cityCode] ?: Int.MAX_VALUE }).thenBy(com.eunho.tagohub.core.naturalOrder) { it.routeNo }
-                                ),
+                                routes = sorted(),
                                 warning = if (failed > 0) "${failed}개 지역은 노선 응답이 없어 빠졌을 수 있어요." else null,
                             )
                         )
@@ -2764,6 +2783,14 @@ class MapViewModel(app: Application) : AndroidViewModel(app) {
             busProgress.value = null
         }
     }
+
+    /** 찾아 둔 노선을 새 자리에서 가까운 순으로 다시 세움 (서버에 묻지 않음) */
+    private var resort: ((Set<String>) -> Unit)? = null
+    private fun resortRoutes(at: LatLng?) {
+        val f = resort ?: return
+        viewModelScope.launch { val ids = withContext(Dispatchers.IO) { stopDb?.routesAround(at).orEmpty() }; if (resort === f) f(ids) }
+    }
+    init { viewModelScope.launch { var first = true; com.eunho.tagohub.data.SearchBase.map.collect { if (first) first = false else resortRoutes(sortSpot()) } } }
 
     fun clearBusSearch() {
         // 검색 결과 보기에서 노선·정류장을 연 것이면 그대로 둠. 예전엔 지워서, 닫고 돌아오면 「찾는 중…」에서 멈췄음 (2026-12-23)

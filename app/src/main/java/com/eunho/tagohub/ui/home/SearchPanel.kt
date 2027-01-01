@@ -207,7 +207,8 @@ fun SearchResults(vm: MapViewModel, scope: SearchScope, query: String, actions: 
                 is Load.Ok -> {
                     if (r.value.routes.isNotEmpty()) {
                         SectionHeader("노선 ${r.value.routes.size}")
-                        r.value.routes.take(30).forEach { route -> RouteListRow(route, names[route.cityCode]) { actions.onRoute(route) } }
+                        r.value.routes.take(60).forEach { route -> RouteListRow(route, names[route.cityCode]) { actions.onRoute(route) } }
+                        com.eunho.tagohub.data.RouteQuery.more(r.value.routes.size, 60)?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                     if (r.value.stops.isNotEmpty()) {
                         SectionHeader("정류장 ${r.value.stops.size}")

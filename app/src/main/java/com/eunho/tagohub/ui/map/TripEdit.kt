@@ -410,7 +410,7 @@ internal fun TripEditDialog(was: MyTrips.Trip?, trip: TripController, onClose: (
                 legs = if (p.index >= 0) legs.toMutableList().also { it[p.index] = leg } else legs + leg
                 changed = true; error = null; f.choosing = false
                 p.close(); pick = null
-            } else RoutePicker(p)
+            } else RoutePicker(p, (f.from ?: f.to)?.let { LatLng(it.lat, it.lng) } ?: trip.spot())
             return@TripsWindow
         }
         Head(if (was != null) "기록 고치기" else "직접 넣기", "이 휴대폰에만 저장돼요") { back() }
@@ -512,7 +512,7 @@ private fun LazyListScope.routeRows(list: List<BusRoute>, cities: Map<String, St
 
 /** 노선이나 정류장·역 이름으로 찾기. 앱 안 자료에서 찾아 서버에 묻지 않음 (경기 노선 번호부만 처음 한 번 받음) */
 @Composable
-private fun ColumnScope.RoutePicker(p: Pick) {
+private fun ColumnScope.RoutePicker(p: Pick, spot: LatLng?) {
     var routes by remember { mutableStateOf<List<BusRoute>>(emptyList()) }
     var stops by remember { mutableStateOf<List<BusStop>>(emptyList()) }
     var lines by remember { mutableStateOf<List<RideLines.Line>>(emptyList()) }
@@ -536,15 +536,18 @@ private fun ColumnScope.RoutePicker(p: Pick) {
             state = if (routes.isEmpty()) "서는 노선을 찾지 못했어요" else ""
             return@LaunchedEffect
         }
-        if (q.isEmpty()) { routes = emptyList(); stops = emptyList(); state = "탄 버스의 노선 번호나 정류장 이름을 적어 주세요."; return@LaunchedEffect }
+        if (q.isEmpty()) { routes = emptyList(); stops = emptyList(); state = "탄 버스의 노선 번호나 정류장 이름을 적어 주세요. 「임실 201」처럼 지역을 함께 적어도 돼요."; return@LaunchedEffect }
         delay(250)
         state = "찾는 중..."
         val db = StopDb.peek()
         if (db == null) { state = "저장된 정류장 데이터를 열지 못했어요."; return@LaunchedEffect }
-        val (r, st) = withContext(Dispatchers.IO) { cities = db.cityNames(); (if (q.any(Char::isDigit)) db.searchRoutes(q) else emptyList()) to db.search(q, 20) }
-        val gg = if (q.any(Char::isDigit)) GyeonggiRouteBook.get(Graph.gyeonggi)?.let { GyeonggiRouteBook.search(it, q) }.orEmpty() else emptyList()
-        routes = (r + gg).distinctBy { TagoIds.legacy(it.routeId) }   // 번호·기종점이 같아도 다른 노선이 있음 (포항 206)
-            .sortedWith(compareBy({ it.routeNo != q }, { it.routeNo.length })).take(200)
+        val digits = q.any(Char::isDigit)
+        cities = withContext(Dispatchers.IO) { db.cityNames() }
+        val want = RouteQuery.split(q, cities)
+        val near = withContext(Dispatchers.IO) { if (digits) db.routesAround(spot) else emptySet() }
+        val (r, st) = withContext(Dispatchers.IO) { (if (digits) db.searchRoutes(want, near) else emptyList()) to db.search(q, 20) }
+        val gg = if (digits) GyeonggiRouteBook.get(Graph.gyeonggi)?.let { GyeonggiRouteBook.search(it, want.no) }.orEmpty() else emptyList()
+        routes = RouteQuery.sort((r + gg).distinctBy { TagoIds.legacy(it.routeId) }, want, near).take(200)   // 번호·기종점이 같아도 다른 노선이 있음 (포항 206)
         stops = st
         state = if (routes.isEmpty() && st.isEmpty()) "찾는 노선이나 정류장이 없어요" else ""
     }

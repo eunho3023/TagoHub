@@ -31,7 +31,28 @@ test("검색 파일: 앞 두 글자의 초성", () => {
 
 
 test("노선 번호 검색: '-' 가 있으면 '-' 까지 맞아야 함 (3-1 → 31번 안 나옴)", async () => {
-  const { routeMatch } = await import("../site/js/busdata.js");
+  const { routeMatch, splitRoute, rankRoutes } = await import("../site/js/busdata.js");
+  // 지역을 함께 적은 노선 번호와 가까운 차례 (임실 201 이 안 나오던 것, 2027-01-01)
+  const names = { 35350: "전라북도 임실군", 35010: "전라북도 전주시", 11: "서울특별시", 31010: "경기도 수원시", 35320: "전라북도 진안군" };
+  const at = (q) => { const s = splitRoute(q, names); return [s.no, s.cities && [...s.cities].sort().join()]; };
+  for (const q of ["임실 201", "임실201", "임실군 201번", "201 임실", "임실 201번 버스"]) assert.deepEqual(at(q), ["201", "35350"], q);
+  assert.deepEqual(at("201번"), ["201", null]);
+  assert.deepEqual(at("수원 10"), ["10", "GG"]);
+  assert.deepEqual(at("전북 201"), ["201", "35010,35320,35350"]);
+  assert.deepEqual(at("강남03"), ["강남03", null]);
+  const all = { 11: { 201: ["SEB1"], 2012: ["SEB2"] }, 35350: { 201: ["TSB1", "TSB2"] }, 35010: { 20: ["JUB1"] }, 35320: { 진안67: ["TSB67"] }, GG: { 201: ["GGB1"] } };
+  const ids = (q, near) => rankRoutes(all, names, q, new Set(near)).map((x) => x.id);
+  assert.deepEqual(ids("201"), ["SEB1", "TSB1", "TSB2", "GGB1", "SEB2"]);
+  assert.deepEqual(ids("201", ["TSB2"]), ["TSB2", "SEB1", "TSB1", "GGB1", "SEB2"]);
+  assert.deepEqual(ids("임실 201"), ["TSB1", "TSB2"]);
+  assert.deepEqual(ids("전주 201", ["TSB1"]), ["TSB1", "SEB1", "TSB2", "GGB1", "SEB2"]);
+  assert.deepEqual(ids("진안67"), ["TSB67"]);
+  for (const q of ["전북 임실 201", "임실 201 버스", "201 버스 임실", "전라북도 임실201"]) assert.deepEqual(at(q.replace("201 버스 임실", "201 임실")), ["201", "35350"], q);
+  // 번호 자체가 지역 이름으로 시작하는 노선은 늘 맨 앞
+  const n2 = { 36040: "전라남도 나주시", 24: "광주광역시", TS155: "대구광역시 수성구", 22: "대구광역시", 11: "서울특별시" };
+  const a2 = { 36040: { 160: ["N160"] }, 24: { 나주160: ["KJB160"] }, 22: { 수성5: ["DGB5"] }, 11: { 5: Array.from({ length: 40 }, (_, i) => "S" + i) } };
+  assert.deepEqual(rankRoutes(a2, n2, "나주160").map((x) => x.id), ["KJB160", "N160"]);
+  for (const q of ["수성5", "대구 수성5"]) assert.equal(rankRoutes(a2, n2, q)[0].id, "DGB5", q);
   assert.equal(routeMatch("31", "3-1"), -1);
   assert.equal(routeMatch("3-1", "3-1"), 0);
   assert.equal(routeMatch("3-1(고산)", "3-1"), 1);

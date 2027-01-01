@@ -13,7 +13,7 @@ import { tripsOpen } from "./newpolicy.js";
 import { isAdmin } from "./edits.js";
 import { MAX_VIAS } from "./places.js";
 import { HomeWork, Recent } from "./store.js";
-import { askSpot } from "./searchbase.js";
+import { askSpot, searchSpot } from "./searchbase.js";
 import { tripOf, transferText, rideDots, MyTrips, TRIP_COLORS, KIND_NAMES, encodeLine, decodeLine, thin, dayOf, cutStops, findCut, sameCut, headings, rideLines, withRides, whenOf, spentSec } from "./mytrips.js";
 
 const clock = (ms) => new Date(ms + 9 * 3600e3).toISOString().slice(11, 16);
@@ -243,7 +243,7 @@ export function tripEditScreen(root, p, ctx) {
       return draw();
     }
     if (!r.id) return;
-    const hit = r.city != null ? { id: r.id, city: r.city, no: r.no } : (await B.searchRoutes(r.no).catch(() => [])).find((x) => B.legacyId(x.id) === B.legacyId(r.id));
+    const hit = r.city != null ? { id: r.id, city: r.city, no: r.no } : await B.findRoute(r.id, r.no).catch(() => null);
     if (still() && hit) await openRoute(hit, { names: r.s?.length > 1 ? r.s : [r.a, r.b] });
   }
 
@@ -400,13 +400,13 @@ export function tripEditScreen(root, p, ctx) {
       out.innerHTML = hits.length ? `<div class="list">${hits.map(({ L, at: i }) => `<button class="row" ${act(() => { routeSeq++; Object.assign(k, { sub: L, a: i >= 0 ? i : null, b: null }); draw(); })}><span class="grow">${badge(L.name, L.color)}<small>${i >= 0 ? `${esc(L.stations[i][0])}역에서 탐` : `${esc(L.stations[0][0])} ~ ${esc(L.stations.at(-1)[0])}`}</small></span></button>`).join("")}</div>` : note("찾는 역이나 노선이 없어요");
       return;
     }
-    if (!q) { out.innerHTML = note("탄 버스의 노선 번호나 정류장 이름을 적어 주세요."); return; }
+    if (!q) { out.innerHTML = note("탄 버스의 노선 번호나 정류장 이름을 적어 주세요. 「임실 201」처럼 지역을 함께 적어도 돼요."); return; }
     out.innerHTML = note("찾는 중...");
-    const [routes, stops] = await Promise.all([B.searchRoutes(q).catch(() => null), B.searchStops(q, 20).catch(() => null)]);
+    const [routes, stops] = await Promise.all([B.searchRoutes(q, 30, d.from || d.to || searchSpot()).catch(() => null), B.searchStops(q, 20).catch(() => null)]);
     if (!still()) return;
     if (!routes && !stops) { out.innerHTML = note("노선 목록을 받지 못했어요. 인터넷을 확인해 주세요"); return; }
     const row = (x, stop) => `<button class="row" ${act(() => openRoute(x, { stop }))}><span class="grow">${badge(x.no, busColor(x.type))}<small>${esc([x.cityName, [x.start, x.end].filter(Boolean).join(" ↔ ")].filter(Boolean).join(" · "))}</small></span></button>`;
-    out.innerHTML = (routes?.length ? sectionHead("노선") + `<div class="list">${routes.map((x) => row(x)).join("")}</div>` : "") +
+    out.innerHTML = (routes?.length ? sectionHead("노선") + `<div class="list">${routes.map((x) => row(x)).join("")}</div>` + (routes.more ? note(B.moreRoutes(routes)) : "") : "") +
       (stops?.length ? sectionHead("정류장") + `<div class="list" id="tstops">${stops.map((s) => `<button class="row" ${act(async () => {
         const m = ++seq;
         out.innerHTML = note("서는 노선을 받는 중...");

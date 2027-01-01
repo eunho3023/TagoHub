@@ -164,16 +164,28 @@ class StopDb private constructor(private val db: SQLiteDatabase) {
     // ── 한국교통안전공단 노선 (TSB…, 농어촌·시외 지역) ──
 
     /** 노선번호로 찾기 (앱 안 목록, 서버 호출 없음) */
-    fun searchRoutes(q: String, limit: Int = 200): List<BusRoute> {
-        val k = q.trim()
-        if (k.isEmpty()) return emptyList()
-        return query(
+    fun searchRoutes(want: RouteQuery.Want, near: Set<String>, limit: Int = 200): List<BusRoute> {
+        if (want.no.isEmpty()) return emptyList()
+        val all = query(
             """SELECT id, no, start_name, end_name, city, rtype FROM routes
-               WHERE no LIKE ? ORDER BY (no = ?) DESC, length(no), no LIMIT $limit""",
-            arrayOf("%$k%", k),
+               WHERE no LIKE ? OR no LIKE ? ORDER BY (no = ?) DESC, (no = ?) DESC, length(no), no LIMIT 3000""",
+            arrayOf("%${want.no}%", "%${want.raw}%", want.raw, want.no),
         ) { it.toRoute() }
+        // 지역을 적었으면 그 지역 것은 차례와 상관없이 모두 (흔한 번호 한 자리는 위에서 잘릴 수 있음)
+        val here = want.cities.orEmpty().flatMap { c ->
+            query("SELECT id, no, start_name, end_name, city, rtype FROM routes WHERE city = ? AND no LIKE ?", arrayOf(c, "%${want.no}%")) { it.toRoute() }
+        }
+        return RouteQuery.sort((here + all).distinctBy { it.routeId }, want, near).take(limit)
     }
 
+    /** 이 둘레(약 8km) 정류장에 서는 노선 id (TagoIds.legacy) */
+    fun routesAround(at: LatLng?): Set<String> = if (at == null) emptySet() else query(
+        """SELECT DISTINCT r.route_id FROM stops s JOIN route_stops r ON r.stop_id = s.id
+           WHERE s.lat BETWEEN ? AND ? AND s.lng BETWEEN ? AND ?""",
+        arrayOf(at.lat - AROUND, at.lat + AROUND, at.lng - AROUND * 1.2, at.lng + AROUND * 1.2).map { it.toString() }.toTypedArray(),
+    ) { it.getString(0) }.toSet()
+
+    private val AROUND = 0.07
     private val typeCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /** 노선 종류 (routes.rtype: 간선·지선·순환·마을·일반버스 …). 없으면 null. 정류장 노선 목록이 자주 물어 기억해 둠 */
