@@ -154,6 +154,8 @@ class TripController(
     /** 한두 글자 틀린 말과 비슷한 역·정류장 이름 (휴대폰 안에서) */
     private val similar: suspend (String) -> List<String> = { emptyList() },
 ) {
+    /** 가까운 순으로 세울 자리 (휴대폰 안에서만 씀) */
+    fun spot(): LatLng? = me() ?: center()
     val origin = MutableStateFlow<PlanPoint?>(null)
     val dest = MutableStateFlow<PlanPoint?>(null)
     val editing = MutableStateFlow<PlanField?>(PlanField.Dest)

@@ -2,7 +2,8 @@
 # 끄려면: Unregister-ScheduledTask -TaskName 'TagoHub 국내 중계' -Confirm:$false ; Get-Process node | Where-Object { $_.CommandLine -match 'relay.mjs' } | Stop-Process
 $name = 'TagoHub 국내 중계'
 $start = Join-Path $PSScriptRoot 'start-relay.ps1'
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$start`""
+# conhost --headless: 창을 아예 만들지 않음. powershell 을 바로 부르면 -WindowStyle Hidden 이어도 5분마다 창이 깜빡였음 (2027-01-01)
+$action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$start`""
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 # 5분마다도 불러서, 중계가 꺼져 있으면 다시 켬 (돌고 있으면 start-relay.ps1 이 바로 끝남)
 $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 5)

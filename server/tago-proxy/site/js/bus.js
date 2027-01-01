@@ -7,6 +7,7 @@ import { busCar } from "./vehicle3d.js";
 import { MapView } from "./map.js";
 import { Favorites, Recent, Usage } from "./store.js";
 import * as B from "./busdata.js";
+import { searchSpot } from "./searchbase.js";
 import * as Edits from "./edits.js";
 import { parseTimes, dayKey, busFixPayload } from "./timecalc.js";
 import { tidyRoad, removeKnots } from "./roadline.js";
@@ -56,7 +57,7 @@ export function busSearch(root, chipsHtml) {
     out.innerHTML = note("찾는 중...");
     // 숫자가 든 검색어는 노선 번호·정류장 번호로도 (사용자 요청 2026-12-07)
     const [named, routes, byNo] = await Promise.all([
-      B.searchStops(q).catch(() => null), B.searchRoutes(q).catch(() => []), B.searchStopsByNo(q).catch(() => []),
+      B.searchStops(q).catch(() => null), B.searchRoutes(q, 30, searchSpot()).catch(() => []), B.searchStopsByNo(q).catch(() => []),
     ]);
     if (my !== seq) return;
     lastFailed = !named && !routes.length && !byNo.length;
@@ -67,7 +68,7 @@ export function busSearch(root, chipsHtml) {
     if (!r.length && !routes.length) { out.innerHTML = note("찾는 정류장·노선이 없어요"); return; }
     const routeHtml = routes.length ? sectionHead("노선") + `<div class="list">${routes.map((x) => `<button class="row route" ${act(() => go("route", x.id, { city: x.city, no: x.no, type: x.type }))}>
         <span class="grow">${x.type ? `<span class="badge rtype" style="background:${busColor(x.type)}">${esc(String(x.type).replace(/버스$/, ""))}</span>` : ""}<span class="badge big" style="background:${busColor(x.type)}">${esc(x.no)}</span><small>${esc([x.cityName, x.start && x.end ? `${x.start} ↔ ${x.end}` : x.start || x.end].filter(Boolean).join(" · "))}</small></span></button>`).join("")}</div>` : "";
-    out.innerHTML = routeHtml + (r.length ? (routes.length ? sectionHead("정류장") : "") + `<div class="list" id="stoplist">${r.map((s) => stopLine(s, "")).join("")}</div>` : "");
+    out.innerHTML = routeHtml + (routes.more ? note(B.moreRoutes(routes)) : "") + (r.length ? (routes.length ? sectionHead("정류장") : "") + `<div class="list" id="stoplist">${r.map((s) => stopLine(s, "")).join("")}</div>` : "");
     // 시군 이름과 방면(지나는 노선의 다음 정류장)은 나중에 채움
     const rows = out.querySelectorAll("#stoplist .row small");
     const info = r.map(() => ({ c: null, t: null, n: null }));

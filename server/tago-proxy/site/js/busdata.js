@@ -273,33 +273,92 @@ export function routeMatch(no, query) {
   const k = /-/.test(query) ? dash(no) : routeKey(no);
   return k === q ? 0 : k.startsWith(q) ? 1 : -1;
 }
+const SHORT = { 전북: "전라북", 전남: "전라남", 경북: "경상북", 경남: "경상남", 충북: "충청북", 충남: "충청남" };
+const bareNo = (s) => s.trim().replace(/([0-9A-Za-z])\s*(번\s*버스|번|버스)$/, "$1");
 /**
- * 노선 번호로 (숫자가 든 검색어만, data/routes_by_no.json — 경기 노선은 "GG" 아래).
- * 번호가 똑같은 것 먼저, 그다음 그 번호로 시작하는 것. [{id, no, city, start, end, type, cityName}]
+ * 「임실 201」·「임실201번」·「201 임실」·「전북 임실 201 버스」 → { no: "201", cities: 그 지역 도시 코드 }. 지역이 없으면 cities 는 null.
+ * names: 도시 코드 → 이름. 경기 시군은 노선 목록이 한 묶음(GG)이라 "GG" (앱 RouteQuery.kt 와 같음)
  */
-export async function searchRoutes(query, limit = 30) {
-  const q = routeKey(query);
-  if (!q || !/\d/.test(q) || q.length > 12) return [];
-  if (!byNoP) byNoP = cached("data/routes_by_no.json").catch(() => { byNoP = null; return {}; });
-  const all = await byNoP;
-  const hits = [];
+export function splitRoute(query, names) {
+  const raw = bareNo(String(query || "")), all = Object.entries(names || {}).map(([c, n]) => [c, String(n).split(" ")]);
+  const inside = (l, word) => l.filter(([, parts]) => parts.some((x) => x.startsWith(SHORT[word] || word)));
+  const words = [], left = [];
+  for (const t of raw.split(/\s+/)) (/^[가-힣]{2,}$/.test(t) ? words : left).push(t);
+  let no = left.join(" "), hit = words.reduce(inside, all);
+  const full = no;   // 「대구 달성6」은 번호가 「달성6」
+  // 붙여 쓴 것 (「임실201」). 지역이 아니면(「강남03」·「급행1」) 번호의 일부
+  const m = /^([가-힣]{2,})(\d.*)$/.exec(no), glued = m ? inside(hit, m[1]) : [];
+  if (glued.length) { words.push(m[1]); no = m[2]; hit = glued; }
+  if (!words.length || !hit.length) return { no: raw, cities: null, raw };
+  return { no: bareNo(no), cities: new Set(hit.map(([c]) => (/^31/.test(c) ? "GG" : c))), raw: glued.length ? full : raw };
+}
+/**
+ * 번호가 맞는 노선을 차례대로: 적은 말과 번호가 통째로 같은 것(「수성5」·「나주160」은 지역 이름이 든 번호) → 적은 지역 →
+ * 번호가 똑같은 것 → 가까이 지나는 것(near: 노선 id) → 짧은 번호. 적은 지역에 똑같은 번호가 없으면(「전주 201」: 전주를 지나지만
+ * 임실 노선) 다른 지역 것도. all: data/routes_by_no.json
+ */
+export function rankRoutes(all, names, query, near = new Set()) {
+  const { no: want, cities, raw } = splitRoute(query, names), hits = [];
   for (const [city, nos] of Object.entries(all || {})) {
+    const here = !cities || cities.has(city);
     for (const [no, ids] of Object.entries(nos || {})) {
-      const m = routeMatch(no, query);
-      if (m < 0) continue;
-      for (const id of ids) hits.push({ id, no, city: city === "GG" ? null : city, exact: m === 0 });
+      const a = routeMatch(no, want), b = routeMatch(no, raw);
+      if (a < 0 && b < 0) continue;
+      for (const id of ids) hits.push({ id, no, city: city === "GG" ? null : city, here, whole: b === 0, exact: a === 0 || b === 0, near: near.has(legacyId(id)) });
     }
   }
-  hits.sort((a, b) => (a.exact ? 0 : 1) - (b.exact ? 0 : 1) || a.no.length - b.no.length || naturalCompare(a.no, b.no));
-  const top = hits.slice(0, limit);
+  const only = cities && hits.some((h) => h.here && h.exact);
+  return (only ? hits.filter((h) => h.here || h.whole) : hits)
+    .sort((x, y) => y.whole - x.whole || y.here - x.here || y.exact - x.exact || y.near - x.near || x.no.length - y.no.length || naturalCompare(x.no, y.no));
+}
+/** 이 둘레(약 8km) 정류장에 서는 노선 id. 자료 조각이 늦으면 기다리지 않음 (가까운 차례만 빠짐) */
+const AROUND_WAIT_MS = 1500;
+let aroundKey = "", aroundP = null;
+function routesAround(at) {
+  if (!at) return new Set();
+  const d = 0.07, key = at.lat.toFixed(2) + "," + at.lng.toFixed(2);
+  if (key !== aroundKey) {
+    const s = at.lat - d, n = at.lat + d, w = at.lng - d * 1.2, e = at.lng + d * 1.2;
+    aroundKey = key;
+    aroundP = Promise.all(tileNames(s, w, n, e).map(tile)).then((l) => {
+      const out = new Set();
+      for (const x of l.flat()) if (x.lat >= s && x.lat <= n && x.lng >= w && x.lng <= e) for (const id of x.routes) out.add(legacyId(id));
+      if (!out.size) aroundKey = "";
+      return out;
+    });
+  }
+  return Promise.race([aroundP, new Promise((ok) => setTimeout(() => ok(new Set()), AROUND_WAIT_MS))]);
+}
+const byNo = () => (byNoP ||= cached("data/routes_by_no.json").catch(() => { byNoP = null; return {}; }));
+/**
+ * 노선 번호로 (숫자가 든 검색어만, data/routes_by_no.json — 경기 노선은 "GG" 아래). 지역을 함께 적어도 됨 (「임실 201」).
+ * at: 가까운 것부터 세울 자리. [{id, no, city, start, end, type, cityName}], more: 번호가 똑같은데 넘쳐서 뺀 수
+ */
+export async function searchRoutes(query, limit = 30, at = null) {
+  const q = routeKey(query);
+  if (!q || !/\d/.test(q) || q.length > 24) return [];
+  const [all, { names }, near] = await Promise.all([byNo(), cities(), routesAround(at)]);
+  const hits = rankRoutes(all, names, query, near), region = !!splitRoute(query, names).cities;
+  // 지역을 적었으면 그 지역의 똑같은 번호는 모두 (안동 410 은 49개)
+  const top = hits.slice(0, Math.max(limit, region ? hits.filter((h) => h.here && h.exact).length : 0));
   const sums = await routeSums(top.map((h) => h.id)).catch(() => ({}));
-  const { names } = await cities();
-  return top.map((h) => {
+  const out = top.map((h) => {
     const s = sums[h.id];
     // 경기(GG…)는 시군을 모름 → "경기"
     return { id: h.id, no: h.no, city: h.city, start: s?.start || null, end: s?.end || null, type: s?.type || null,
       cityName: h.city ? names[h.city] || null : h.id.startsWith("GGB") ? "경기" : null };
   });
+  out.sure = !!hits[0]?.exact;   // 적은 번호의 노선이 있음 → 검색 결과에서 노선 탭부터
+  out.more = region ? 0 : hits.slice(limit).filter((h) => h.exact).length;
+  return out;
+}
+/** 넘쳐서 못 보인 노선이 있을 때 안내 (없으면 "") */
+export const moreRoutes = (l) => (l?.more ? `번호가 같은 노선이 ${l.more}개 더 있어요. 「임실 201」처럼 지역을 함께 적어 보세요.` : "");
+/** 번호와 id 를 아는 노선의 도시 {id, no, city} (없으면 null) */
+export async function findRoute(id, no) {
+  const want = legacyId(id);
+  for (const [city, nos] of Object.entries(await byNo())) for (const x of nos?.[no] || []) if (legacyId(x) === want) return { id: x, no, city: city === "GG" ? null : city };
+  return null;
 }
 
 /** 이 범위 안의 정류장 (지도) */
