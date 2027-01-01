@@ -10,7 +10,7 @@ import { seoulTime, dropOld } from "./busahead.js";
 export const cleanNo = (s) => String(s ?? "").replace(/\(기본\)/g, "").replace(/\(기본-/g, "(").trim();
 
 // ── 자료 조각 주소 (pipeline/build_web_data.py 와 같게) ──
-function bucket(id) {
+export function bucket(id) {
   let h = 0x811c9dc5;
   for (const b of new TextEncoder().encode(id)) { h ^= b; h = Math.imul(h, 0x01000193) >>> 0; }
   return h % 1024;
@@ -488,15 +488,26 @@ async function routeRaw(id, city) {
 
 /**
  * 서버에 묻지 않고 아는 노선만 (나의 이동 지도의 완주율: 어떤 노선을 탔는지 서버에 알리지 않게).
- * 자료 파일(경기 밖 전국)과, 경기는 전에 열어 봐서 이 브라우저에 남은 것. 모르면 null, 자료를 받지 못했으면 오류
+ * 자료 파일(경기는 data/ggroutes, 나머지 전국은 data/routes)과, 파일에 없으면 전에 열어 봐서 이 브라우저에 남은 것.
+ * 모르면 null, 자료를 받지 못했으면 오류
  */
+const GG_BUCKETS = 64;
 export async function knownRoute(id, city = null) {
-  const legacy = legacyId(id), m = (await cached(`data/routes/${bucket(legacy)}.json`))[legacy];
-  if (m && m.no != null) return route(id, city);
+  const legacy = legacyId(id);
+  let lost = null;
+  if (ggId(legacy)) {
+    const g = await cached(`data/ggroutes/${bucket(legacy) % GG_BUCKETS}.json`).then((f) => f[legacy]).catch((e) => { lost = e; return null; });
+    if (g) return { id: legacy, no: String(g[0]), start: str(g[1]), end: str(g[2]), city: "31", region: "경기", type: null, sum: null,
+      stops: g[3].map((a) => ({ seq: int(a[0]) || 0, id: str(a[1]), name: String(a[2] ?? ""), lat: num(a[3]), lng: num(a[4]), upDown: str(a[5]) })) };
+  } else {
+    const m = (await cached(`data/routes/${bucket(legacy)}.json`))[legacy];
+    if (m && m.no != null) return route(id, city);
+  }
   for (const c of new Set([city || "", "", "31"])) {
     const s = await cacheGet("route:" + (ggId(id) ? "g2:" : "") + legacy + ":" + c).catch(() => null);
     if (s?.r?.stops?.length) return s.r;
   }
+  if (lost) throw lost;
   return null;
 }
 /** 정류장(점 하나로 묶인 다른 시군 것까지)에 서는 노선 [{id, no}], 자료 파일로만. 번호를 모르는 노선(경기)은 no 가 null */

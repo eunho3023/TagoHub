@@ -28,7 +28,7 @@ def test_build_small_db():
         CREATE TABLE routes(id TEXT PRIMARY KEY, no TEXT, start_name TEXT, end_name TEXT, start_node TEXT, end_node TEXT, city TEXT, region TEXT, rtype TEXT, realtime TEXT);
         INSERT INTO routes VALUES('R1','104','송천동','평화동','S1','S2','35010','전주','일반','tago');
         CREATE TABLE route_stops(route_id TEXT, seq INTEGER, stop_id TEXT, name TEXT, lat REAL, lng REAL, updown TEXT);
-        INSERT INTO route_stops VALUES('R1',1,'S1','',NULL,NULL,'0'),('R1',2,'S2','',NULL,NULL,'0'),('R1',3,NULL,'새 정류장',35.83,127.15,'1');
+        INSERT INTO route_stops VALUES('R1',1,'S1','',NULL,NULL,'0'),('R1',2,'S2','',NULL,NULL,'0'),('R1',3,NULL,'새 정류장',35.83,127.15,'1'),('GGB200000085',1,NULL,'수원역',37.266,127.0001234,'0'),('GGB200000085',2,NULL,'강남역',37.4979,127.0276,'1');
         CREATE TABLE route_info(id TEXT PRIMARY KEY, first TEXT, last TEXT, interval INTEGER, int_sat INTEGER, int_sun INTEGER);
         INSERT INTO route_info VALUES('R1','06:00','23:00',15,20,25);
         CREATE TABLE gbis_shapes(id TEXT PRIMARY KEY, poly TEXT); INSERT INTO gbis_shapes VALUES('GGB200000006','_p~iF~ps|U_ulLnnqC');
@@ -73,6 +73,10 @@ def test_build_small_db():
         assert json.loads((out / f"routesum/{bw.bucket('GGB200000085')}.json").read_text(encoding="utf-8"))["GGB200000085"] == ["3000", "수원역", "강남역", None, None, None, None, None, None]
         assert json.loads((out / f"routesum/{bw.bucket('R1')}.json").read_text(encoding="utf-8"))["R1"][0] == "104"
         assert not (out / f"routes/{bw.bucket('GGB200000085')}.json").exists() or "GGB200000085" not in json.loads((out / f"routes/{bw.bucket('GGB200000085')}.json").read_text(encoding="utf-8"))
+        # 경기 정류장 목록은 완주율용 조각에만 (64개로 나눔)
+        gg = json.loads((out / f"ggroutes/{bw.bucket('GGB200000085') % bw.GG_BUCKETS}.json").read_text(encoding="utf-8"))
+        assert gg == {"GGB200000085": ["3000", "수원역", "강남역", [[1, None, "수원역", 37.266, 127.00012, "0"], [2, None, "강남역", 37.4979, 127.0276, "1"]]]}
+        assert len(list((out / "ggroutes").iterdir())) == 1
         c = json.loads((out / "cities.json").read_text(encoding="utf-8"))
         assert c["names"] == {"35010": "전주"}
         # 노선 번호 검색: 경기 노선은 "GG" 아래 (routes 표에 있는 R1 은 경기에 다시 넣지 않음)

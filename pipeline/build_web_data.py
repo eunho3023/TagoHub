@@ -7,6 +7,7 @@
                                   칸 파일과 같이 숨길 정류장만 뺌
   nos/{번호 앞 세 자리}.json      : 정류장 번호(숫자)가 그 세 자리로 시작하는 정류장 (번호 검색용, 칸 파일과 같은 모양)
   routesum/{0~1023}.json        : 노선 요약 {노선 id: [번호, 기점, 종점, 종류, 첫차, 막차, 배차, 토, 일]} (정류장 화면 첫 표시용, 작음)
+  ggroutes/{0~63}.json          : 경기 노선 정류장 {노선 id: [번호, 기점, 종점, [[순번, 정류장 id, 이름, 위도, 경도, 방향]...]]}, 묶음 번호 % 64 (나의 이동 지도 완주율만 읽음)
   routes/{0~1023}.json          : 노선 묶음 {노선 id: {no, start, end, city, region, rtype, realtime, info, stops}}
                                   묶음 번호 = FNV-1a 32비트(노선 id, UTF-8) % 1024 (앱 공용 코드 WebData.bucket 과 같게)
   cities.json                   : names {시군 코드: 이름}, alias {TS… 시군: TAGO 도시코드}
@@ -34,6 +35,7 @@ RELEASE_KR_SHAPES = "https://github.com/eunho3023/TagoHub/releases/download/data
 RELEASE_LOTS = "https://github.com/eunho3023/TagoHub/releases/download/data-latest/address_lots.tsv.gz"
 LOT_SHARDS = 2
 BUCKETS = 1024
+GG_BUCKETS = 64  # 경기 노선 정류장 조각 수 (busdata.js GG_BUCKETS 와 같게)
 # 파일 하나가 25MB 를 넘으면 올라가지 않으므로 큰 DB 는 빼고, 나머지 자료 파일만
 SKIP_FILES = {"bus_stops.db"}
 MAX_FILE = 25 * 1024 * 1024
@@ -323,7 +325,7 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
         dump(out / "routes" / f"{b}.json", g)
         # 정류장을 누르자마자 보여 줄 노선 요약 (정류장 목록 없이 작게): [번호, 기점, 종점, 종류, 첫차, 막차, 배차, 토, 일]
         sums[b].update({rid: [r["no"], r["start"], r["end"], r["rtype"], *(r["info"] or [None] * 5)] for rid, r in g.items()})
-    # 경기 노선(GBIS)은 routes 표가 아니라 gbis_routes 표에 번호·기점·종점만 있음 → 요약에만 넣음 (정류장 목록은 웹이 서버에 물음).
+    # 경기 노선(GBIS)은 routes 표가 아니라 gbis_routes 표에 번호·기점·종점만 있음 → 요약에만 넣음 (노선 화면의 정류장 목록은 웹이 서버에 물음).
     # 예전엔 빠져서 경기 노선 5,549개는 정류장 검색에 번호가 안 나왔음 (2026-11-23)
     if "gbis_routes" in tables:
         for rid, no, start, end in db.execute("SELECT id, no, start_name, end_name FROM gbis_routes"):
@@ -332,6 +334,13 @@ def build(db_path: pathlib.Path, out: pathlib.Path, assets: pathlib.Path = ASSET
                 sums[b][rid] = [no, start, end, None, None, None, None, None, None]
                 # 노선 번호 검색에도 (시군을 몰라 "GG" 아래에)
                 by_no["GG"][clean_no(no)].append(rid)
+        # 정류장 목록은 완주율에서만 읽게 따로 (노선 화면은 서버의 지금 목록을 씀). routes 조각에 넣으면 모든 노선 화면이 무거워짐 (2027-01-01)
+        gg = defaultdict(dict)
+        for rid, no, start, end in db.execute("SELECT id, no, start_name, end_name FROM gbis_routes WHERE id LIKE 'GGB%' ORDER BY id"):
+            if no and len(stops_of.get(rid, [])) >= 2:
+                gg[bucket(rid) % GG_BUCKETS][rid] = [clean_no(no), start, end, [[s[0], s[1], s[2], s[3] and round(s[3], 5), s[4] and round(s[4], 5), s[5]] for s in stops_of[rid]]]
+        for b, g in gg.items():
+            dump(out / "ggroutes" / f"{b}.json", g)
     for b, g in sums.items():
         dump(out / "routesum" / f"{b}.json", g)
     # 노선 실제 경로 (앱과 같은 자료): 경기 GBIS 경로이력(gbis_shapes) + 서울 TBIS 경유노드(assets/bus_route_shapes.tsv)
